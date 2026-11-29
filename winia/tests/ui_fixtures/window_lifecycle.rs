@@ -94,6 +94,11 @@ fn window(ctx: &mut ComposeCtx, mode: &str) {
             .transparent(true)
             .decorations(false);
     }
+    if mode == "window-app-bar-backdrop" {
+        builder = builder
+            .app_bar(AppBarOptions::bottom(48.0))
+            .backdrop(WindowBackdrop::System);
+    }
     let declared_id = builder
         .on_close_requested(move |id, reason| {
             append_out(&format!("requested={reason:?}\n"));
@@ -134,6 +139,7 @@ fn window(ctx: &mut ComposeCtx, mode: &str) {
                 "owner-query" => owner_query_scenario(ctx, id),
                 "window-properties" => window_properties_scenario(ctx, id),
                 "window-backdrop" | "window-backdrop-system" => backdrop_scenario(ctx, id),
+                "window-app-bar-backdrop" => app_bar_backdrop_scenario(ctx, id),
                 "existing-command-new-root" => {
                     let once = ctx.remember(|| Rc::new(Cell::new(false))).get();
                     if !once.get() {
@@ -266,6 +272,19 @@ fn backdrop_scenario(ctx: &mut ComposeCtx, id: WindowId) {
         state.backdrop_status()
     ));
     Text::new("backdrop").build(ctx);
+}
+
+fn app_bar_backdrop_scenario(ctx: &mut ComposeCtx, id: WindowId) {
+    let state = id.state();
+    let capabilities = id.capabilities();
+    append_out(&format!(
+        "backdrop={:?}\nstatus={:?}\nbackdrop-capability={}\napp-bar-capability={}\n",
+        state.backdrop(),
+        state.backdrop_status(),
+        capabilities.backdrop,
+        capabilities.app_bar
+    ));
+    Text::new("app-bar backdrop").build(ctx);
 }
 
 fn window_properties_scenario(ctx: &mut ComposeCtx, id: WindowId) {

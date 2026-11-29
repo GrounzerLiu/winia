@@ -387,6 +387,10 @@ fn window_id_and_content_share_the_same_reactive_insets() {
     assert!(text.contains("top: 2.0"), "{text:?}");
 }
 
+fn has_line(text: &str, expected: &str) -> bool {
+    text.lines().any(|line| line == expected)
+}
+
 #[cfg(target_os = "windows")]
 fn assert_declared_backdrop_reaches_the_platform(mode: &str, expected: &str) {
     let mut fixture = Fixture::spawn(mode, mode);
@@ -395,13 +399,13 @@ fn assert_declared_backdrop_reaches_the_platform(mode: &str, expected: &str) {
     // other rejection still fails the assertion below.
     const UNSUPPORTED_BUILD: &str = "status=Rejected(-2147024809)";
     let text = fixture.wait_for_text(Duration::from_secs(10), |text| {
-        text.contains("status=Applied") || text.contains(UNSUPPORTED_BUILD)
+        has_line(text, "status=Applied") || has_line(text, UNSUPPORTED_BUILD)
     });
-    assert!(text.contains(&format!("backdrop={expected}")), "{text:?}");
-    if text.contains(UNSUPPORTED_BUILD) {
+    assert!(has_line(&text, &format!("backdrop={expected}")), "{text:?}");
+    if has_line(&text, UNSUPPORTED_BUILD) {
         return;
     }
-    assert!(text.contains("status=Applied"), "{text:?}");
+    assert!(has_line(&text, "status=Applied"), "{text:?}");
 }
 
 #[cfg(target_os = "windows")]
@@ -414,6 +418,22 @@ fn a_declared_backdrop_reaches_the_platform() {
 #[test]
 fn the_system_backdrop_reaches_the_platform() {
     assert_declared_backdrop_reaches_the_platform("window-backdrop-system", "System");
+}
+
+#[test]
+fn app_bar_backdrop_follows_the_platform_policy() {
+    let mut fixture = Fixture::spawn("window-app-bar-backdrop", "window-app-bar-backdrop");
+    let text = fixture.wait_for_text(Duration::from_secs(10), |text| {
+        has_line(text, "status=Applied") || has_line(text, "status=Unsupported")
+    });
+    assert!(has_line(&text, "backdrop=System"), "{text:?}");
+    let app_bar_owned = has_line(&text, "app-bar-capability=true");
+    let backdrop_capable = has_line(&text, "backdrop-capability=true");
+    if app_bar_owned || !backdrop_capable {
+        assert!(has_line(&text, "status=Unsupported"), "{text:?}");
+    } else {
+        assert!(has_line(&text, "status=Applied"), "{text:?}");
+    }
 }
 
 #[test]

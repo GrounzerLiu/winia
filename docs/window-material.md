@@ -100,5 +100,6 @@ call sites need no `cfg`.
 | macOS | build and run over light and dark desktops | winia call site compiled; winit backend/runtime not built here |
 | Wayland | run under KDE or an `ext-background-effect` compositor | winia call site compiled; winit backend/runtime not built here |
 
-The repository has no cross-platform CI. No target-specific winia branch remains uncompiled; what
-remains unverified is winit's platform backend implementation and the resulting runtime behaviour.
+The repository has no cross-platform CI. No target-specific branch in this backdrop dispatch
+remains uncompiled; what remains unverified is winit's platform backend implementation and the
+resulting runtime behaviour.

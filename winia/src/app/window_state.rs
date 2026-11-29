@@ -532,9 +532,9 @@ impl WindowState {
     /// limited to the title bar.
     ///
     /// A shell-owned Windows app-bar keeps the request but reports [`BackdropStatus::Unsupported`].
-    /// An app-bar request on a platform without app-bar support is an ordinary window and applies the
-    /// backdrop normally. On a platform without a backdrop backend the request is still recorded and
-    /// reported as [`BackdropStatus::Unsupported`], so the declaration stays inspectable.
+    /// An app-bar request on a platform without app-bar support follows the normal backdrop policy.
+    /// On a platform without a backdrop backend the request is still recorded and reported as
+    /// [`BackdropStatus::Unsupported`], so the declaration stays inspectable.
     pub fn set_backdrop(&self, backdrop: WindowBackdrop) {
         if with_cell(self.id, |cell| cell.terminal.get()).unwrap_or(true) {
             return;

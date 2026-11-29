@@ -87,7 +87,7 @@ Consequences:
 | `Pending` | queued: the window does not exist yet, or the write has not run yet |
 | `Applied` | Windows accepted the call and read back the requested value |
 | `Unverified(hresult)` | Windows accepted the call, but the read-back failed |
-| `Unsupported` | no backend, or a named Windows material on another platform |
+| `Unsupported` | no backend, a named Windows material on another platform, or a shell-owned app-bar |
 | `Rejected(hresult)` | Windows refused the call; pre-22621 builds return `E_INVALIDARG` |
 | `Mismatch { requested, reported }` | Windows read back a different value |
 
@@ -119,5 +119,6 @@ wgpu surface path carried alpha on Windows 11 build 26300:
 - `WindowCapabilities::backdrop` is true on Windows, macOS and Wayland. Named Windows materials
   report `Unsupported` on macOS and Wayland; `System` uses winit's blur there.
 - A supported Windows app-bar is shell-owned: builder and runtime backdrop requests are kept
-  for inspection but report `Unsupported`. An app-bar request on another platform is an ordinary
-  window, so `System` applies normally.
+  for inspection but report `Unsupported`. An app-bar request on another platform follows the normal
+  backdrop policy: `System` applies when that platform has a backdrop backend, otherwise it reports
+  `Unsupported`.
