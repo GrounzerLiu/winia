@@ -16,8 +16,8 @@ use crate::runtime::state::State;
 /// re-subscribes when the receiver is replaced; for a value that only has to follow a computation
 /// use snapshot_flow.
 ///
-/// Timing is LaunchedEffect's: the producer starts during composition, not after the frame
-/// commits. Use side_effect for work that must see the finished tree.
+/// Timing is LaunchedEffect's: the producer starts after the composition commits. Use
+/// `side_effect` for work that must see the finished tree.
 #[composable]
 pub fn produce_state<T, K, F>(
     ctx: &mut ComposeCtx,
@@ -51,6 +51,39 @@ mod tests {
                 tokio::task::yield_now().await;
             }
         });
+    }
+
+    /// The producer starts after composition and runs inside the spawned task.
+    #[test]
+    fn the_producer_starts_after_composition_inside_its_task() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = rt.enter();
+        let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let mut composer = crate::runtime::composer::Composer::new();
+
+        composer.compose(|ctx: &mut ComposeCtx| {
+            let l = log.clone();
+            let _ = produce_state(ctx, 0u32, (), move |_state| {
+                l.lock().unwrap().push("producer");
+                async {}
+            });
+            log.lock().unwrap().push("compose");
+        });
+
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec!["compose"],
+            "the producer must not run on the composer thread"
+        );
+        drive(&rt);
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec!["compose", "producer"],
+            "the producer must start after composition inside its task"
+        );
     }
 
     /// The producer publishes into the returned state, and a new key restarts it.

@@ -43,25 +43,25 @@ impl<T: PartialEq + Clone + Send + 'static> DisposableEffect<T> {
         };
 
         if key_changed {
-            // NOTHING here runs user code while the guard is alive. A panic in the caller's
-            // cleanup would poison the mutex, and from then on every `lock().unwrap()` in this
-            // effect panics — the instance is dead for the rest of the run. A caller that touches
-            // the same state from inside its cleanup would deadlock outright, because `std::sync::
-            // Mutex` is not reentrant. Both were reachable: the cleanup and the setup used to be
-            // called with `s` still locked.
-            let previous = {
-                let mut s = state_clone.lock().unwrap();
-                s.cleanup.take()
-            };
-            if let Some(cleanup) = previous {
-                cleanup();
-            }
-            // Setup outside the lock too. `effect` is the caller's code and gets the same treatment
-            // for the same reason.
-            let next = Box::new(effect(self.key.clone())) as Box<dyn FnOnce() + Send>;
-            let mut s = state_clone.lock().unwrap();
-            s.cleanup = Some(next);
-            s.prev_key = Some(self.key);
+            // Queue the whole restart. Nothing in the composition body may observe or mutate the
+            // installed effect: a later panic in this pass must leave the old cleanup in place.
+            let state_for_apply = Arc::clone(&state_clone);
+            let key = self.key.clone();
+            ctx.side_effect(move || {
+                // User code runs outside the guard. A panicking cleanup must not poison the mutex,
+                // and a re-entrant cleanup must not deadlock.
+                let previous = {
+                    let mut s = state_for_apply.lock().unwrap();
+                    s.cleanup.take()
+                };
+                if let Some(cleanup) = previous {
+                    cleanup();
+                }
+                let next = Box::new(effect(key.clone())) as Box<dyn FnOnce() + Send>;
+                let mut s = state_for_apply.lock().unwrap();
+                s.cleanup = Some(next);
+                s.prev_key = Some(key);
+            });
 
             // Registered once per (re)start: the callback lives in this slot's map until the slot
             // is dropped, and it only reads the stable `Arc` captured above.

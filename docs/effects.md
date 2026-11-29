@@ -81,11 +81,11 @@ LaunchedEffect::new(key).build(ctx, move |scope| async move {
 ```
 
 - Starts the body once for a given key; a new key aborts the previous body and starts a new one.
-- The replacement **waits for the old body to stop** (`JoinHandle` + `abort`, then await). Not
-  pinned by a test: on a `current_thread` runtime the abort lands before the new task is polled
-  either way, and the interleaving that needs it only happens on the multi-threaded runtime
-  `run_app` builds.
-- Body starts **during composition**, not after it. See the module docs.
+- The replacement **waits for the old body to stop** (`JoinHandle` + `abort`, then await). The
+  two-worker test `a_replacement_waits_for_the_aborted_body_to_stop` pins the join; a
+  `current_thread` runtime can hide the interleaving.
+- The block factory and task start run **after composition commits**. A composition that panics
+  before commit leaves the previous task installed.
 
 ### `DisposableEffect<T>`
 
@@ -96,9 +96,12 @@ DisposableEffect::new(key).build(ctx, |k| {
 });
 ```
 
-- Same key semantics; the OLD cleanup runs before the new setup.
-- Setup and cleanup are the caller's code and are never invoked while a framework lock is held —
-  a panic in them cannot poison the effect, and re-entering the same state cannot deadlock.
+- Same key semantics; on a key change the OLD cleanup runs before the new setup, both after
+  composition commits. A pre-commit panic leaves the old cleanup installed.
+- Setup and key-change cleanup are the caller's code and are never invoked while a framework lock
+  is held — a panic in them cannot poison the effect, and re-entering the same state cannot
+  deadlock.
+- Cleanup when the composition point is removed still runs from `on_forget` during slot teardown.
 
 ### `side_effect(ctx, f)`
 
@@ -141,9 +144,10 @@ let status = produce_state(ctx, Status::Unknown, (), move |state| async move {
 ```
 
 The state is remembered at `initial` and returned to read in composition; the producer receives a
-clone of the same handle, so it publishes with `state.set(..)`. A new `key` cancels the running
-producer and starts another, and leaving the composition cancels it for good — both are
-`LaunchedEffect`'s contract, which is what this is built on.
+clone of the same handle, so it publishes with `state.set(..)`. The producer factory runs after
+composition commits. A new `key` cancels the running producer and starts another, and leaving the
+composition cancels it for good — both are `LaunchedEffect`'s contract, which is what this is built
+on.
 
 Reach for it when the source is not a `watch` channel: an API with a callback, a socket, a query
 with intermediate results. For a `watch::Receiver` prefer `observe_watch` (which also re-subscribes
@@ -210,11 +214,11 @@ an overlay follows the same window.
 
 ## 4. What is NOT guaranteed
 
-1. **Post-apply timing.** Compose runs its effects after the composition commits; `LaunchedEffect`,
-   `DisposableEffect` and `observe_watch` here run inside the compose pass instead, because moving
-   them needs a commit hook the composer does not have. `side_effect` is the exception — it is
-   queued and drained at the end of the pass — so reach for it when the work has to see the finished
-   tree. Treat a `LaunchedEffect`/`DisposableEffect` body as "runs somewhere inside the frame".
+1. **Removal cleanup timing.** `LaunchedEffect`/`DisposableEffect` setup and key-change
+   restart now run after commit, but cleanup registered through `on_forget` still runs while the
+   slot tree is being torn down, before materialization finishes. `observe_watch` also still starts
+   its subscription inside the compose pass. `side_effect` remains the general post-commit publish
+   hook.
 2. **Cleanup order is not defined.** Callbacks are drained into one list per removed subtree: a
    slot's own callbacks come from a `HashMap` (arbitrary order), and the slots themselves are
    visited parent first. Compose runs `onForgotten` in reverse composition order; this does not.

@@ -44,13 +44,13 @@ Impact:
 
 Classification: partial implementation and semantic deviation.
 
-### 3. `LaunchedEffect` and `DisposableEffect` setup runs during composition
+### 3. Post-apply effect setup — resolved after the baseline
 
-`side_effect` already runs after a successful compose pass. However, `LaunchedEffect` spawns directly from composition and `DisposableEffect` calls setup directly from composition. `produce_state` inherits the same timing. Evidence: [`winia/src/effect/launched.rs:62-91`](../winia/src/effect/launched.rs#L62-L91), [`winia/src/effect/disposable.rs:45-64`](../winia/src/effect/disposable.rs#L45-L64), [`winia/src/effect/produce.rs:19-20`](../winia/src/effect/produce.rs#L19-L20).
+At the audit baseline, `LaunchedEffect` spawned directly from composition, `DisposableEffect` called setup directly from composition, and `produce_state` inherited the same timing. That allowed an effect to observe a partially committed tree, write state with composition-time dependency attribution, or outlive a composition that later panicked.
 
-Compose starts these effects after composition is applied. The difference means a winia effect can observe a partially committed tree, write state with composition-time dependency attribution, or outlive a composition that later panics.
+The follow-up implementation queues setup and key-change restart through the existing post-commit callback drain. `LaunchedEffect` now calls its block factory and spawns after commit; `DisposableEffect` runs old cleanup before new setup after commit; `produce_state` starts its producer inside that post-commit task. The pre-commit panic guarantee applies to queued setup/key-change restart only. Removal cleanup still comes from `on_forget` during slot teardown and is not transactional. See [`winia/src/effect/launched.rs:62-98`](../winia/src/effect/launched.rs#L62-L98), [`winia/src/effect/disposable.rs:45-79`](../winia/src/effect/disposable.rs#L45-L79), and [`winia/src/effect/produce.rs:19-20`](../winia/src/effect/produce.rs#L19-L20).
 
-Classification: semantic deviation.
+Classification at baseline: semantic deviation. Current status: resolved for setup/start and key-change restart.
 
 ## P1: cross-cutting foundations
 

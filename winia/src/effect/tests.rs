@@ -133,6 +133,73 @@ fn a_key_change_runs_the_old_cleanup_before_the_new_setup() {
     );
 }
 
+/// Setup is deferred until the composition body has finished.
+#[test]
+fn disposable_effect_setup_waits_until_after_composition() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let log = StdArc::new(StdMutex::new(Vec::<&'static str>::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    composer.compose(|ctx: &mut ComposeCtx| {
+        let l = log.clone();
+        DisposableEffect::new(()).build(ctx, move |_| {
+            l.lock().unwrap().push("setup");
+            Box::new(|| {})
+        });
+        log.lock().unwrap().push("compose");
+    });
+
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["compose", "setup"],
+        "setup must run after the composition body"
+    );
+}
+
+/// A key change that panics before commit leaves the old effect installed.
+#[test]
+fn a_failed_composition_does_not_restart_a_disposable_effect() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let log = StdArc::new(StdMutex::new(Vec::<String>::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    let l = log.clone();
+    composer.compose(move |ctx: &mut ComposeCtx| {
+        let l2 = l.clone();
+        DisposableEffect::new(1u32).build(ctx, move |k| {
+            l2.lock().unwrap().push(format!("setup {k}"));
+            let l3 = l2.clone();
+            Box::new(move || l3.lock().unwrap().push(format!("cleanup {k}")))
+        });
+    });
+
+    let l = log.clone();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            let l2 = l.clone();
+            DisposableEffect::new(2u32).build(ctx, move |k| {
+                l2.lock().unwrap().push(format!("setup {k}"));
+                let l3 = l2.clone();
+                Box::new(move || l3.lock().unwrap().push(format!("cleanup {k}")))
+            });
+            panic!("composition failed before commit");
+        });
+    }));
+    assert!(failed.is_err(), "the test composition must panic");
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["setup 1".to_string()],
+        "a failed composition must not clean up or restart the effect"
+    );
+
+    drop(composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["setup 1".to_string(), "cleanup 1".to_string()],
+        "the old effect must remain installed until the composer is dropped"
+    );
+}
+
 /// Leaving the composition runs the last cleanup.
 #[test]
 fn leaving_the_composition_runs_the_cleanup() {
@@ -273,7 +340,110 @@ fn observe_watch_follows_a_replaced_receiver() {
     );
 }
 
-// LaunchedEffect: replacement order.
+// LaunchedEffect: post-apply start and replacement order.
+
+/// The block factory is deferred until the composition body has finished.
+#[test]
+fn launched_effect_start_waits_until_after_composition() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let log = StdArc::new(StdMutex::new(Vec::<&'static str>::new()));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    composer.compose(|ctx: &mut ComposeCtx| {
+        let l = log.clone();
+        LaunchedEffect::new(()).build(ctx, move |_scope| {
+            l.lock().unwrap().push("launched");
+            async {}
+        });
+        log.lock().unwrap().push("compose");
+    });
+
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["compose", "launched"],
+        "the block factory must run after the composition body"
+    );
+}
+
+/// A key change that panics before commit leaves the old task running.
+#[test]
+fn a_failed_composition_does_not_restart_a_launched_effect() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    struct Marker(StdArc<StdMutex<Vec<&'static str>>>, &'static str);
+    impl Drop for Marker {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push(self.1);
+        }
+    }
+
+    let log = StdArc::new(StdMutex::new(Vec::<&'static str>::new()));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    let l = log.clone();
+    composer.compose(move |ctx: &mut ComposeCtx| {
+        let l2 = l.clone();
+        LaunchedEffect::new(1u32).build(ctx, move |_scope| {
+            let l3 = l2.clone();
+            async move {
+                let _guard = Marker(l3.clone(), "old dropped");
+                l3.lock().unwrap().push("old start");
+                std::future::pending::<()>().await;
+            }
+        });
+    });
+    rt.block_on(async {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    });
+
+    let l = log.clone();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            let l2 = l.clone();
+            LaunchedEffect::new(2u32).build(ctx, move |_scope| {
+                let l3 = l2.clone();
+                async move {
+                    l3.lock().unwrap().push("new start");
+                }
+            });
+            panic!("composition failed before commit");
+        });
+    }));
+    assert!(failed.is_err(), "the test composition must panic");
+    rt.block_on(async {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["old start"],
+        "a failed composition must not abort or replace the old task"
+    );
+
+    drop(composer);
+    rt.block_on(async {
+        for _ in 0..40 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["old start", "old dropped"],
+        "the old task must remain installed until the composer is dropped"
+    );
+}
 
 /// A key change ABORTS the old body (a parked future is dropped, it does not linger) and runs the
 /// replacement exactly once.
@@ -561,18 +731,16 @@ fn a_scope_is_cancelled_by_its_composition_point_not_by_refcount() {
 
 // side_effect: after the composition commits.
 
-/// A side effect is deferred past the rest of the composition.
-///
-/// It is registered FIRST here and still runs LAST, which is the whole contract: the callback runs
-/// at the end of the compose pass, after the tree is materialized, not at its call position.
+/// Post-apply callbacks run after the rest of the composition, in registration order.
 #[test]
-fn a_side_effect_runs_after_the_whole_composition_is_built() {
+fn post_apply_callbacks_run_after_the_whole_composition_is_built() {
     use std::sync::{Arc as StdArc, Mutex as StdMutex};
     let log: StdArc<StdMutex<Vec<&'static str>>> = StdArc::new(StdMutex::new(Vec::new()));
     let mut composer = crate::runtime::composer::Composer::new();
 
     let l1 = log.clone();
     let l2 = log.clone();
+    let log_in = log.clone();
     composer.compose(move |ctx: &mut ComposeCtx| {
         let l = l1.clone();
         side_effect(ctx, move || l.lock().unwrap().push("side effect"));
@@ -580,13 +748,14 @@ fn a_side_effect_runs_after_the_whole_composition_is_built() {
             l2.lock().unwrap().push("setup");
             Box::new(|| {})
         });
+        log_in.lock().unwrap().push("compose");
     });
     composer.layout(crate::layout::Constraints::new(0.0, 100.0, 0.0, 100.0));
 
     assert_eq!(
         *log.lock().unwrap(),
-        vec!["setup", "side effect"],
-        "the side effect is deferred past the rest of the composition"
+        vec!["compose", "side effect", "setup"],
+        "both callbacks are deferred past the composition body"
     );
 }
 

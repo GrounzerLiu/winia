@@ -60,35 +60,42 @@ impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
         };
 
         if key_changed {
-            // Take the old task out from under the lock, then abort it OUTSIDE it: the abort itself
-            // is not user code, but keeping every call to a task handle off the shared guard is the
-            // rule this file follows.
-            let previous = {
-                let mut s = state_clone.lock().unwrap();
-                s.task.take()
-            };
-            // `abort` takes `&self`, so the handle stays usable for the join below.
-            if let Some(old) = &previous {
-                old.abort();
-            }
-            // The body was handed this scope, so anything it spawned through `scope.spawn` belongs
-            // to the restart too: a Compose coroutine cancels its children with it.
-            scope.abort_spawned();
-            // The new body waits for the old one to finish before it runs. Without this the two
-            // bodies overlap for as long as the aborted future takes to unwind, which for an effect
-            // that mutates shared state is a real interleaving rather than a theoretical one.
-            let fut = block(scope.clone());
-            let join_handle = scope.rt.spawn(async move {
-                if let Some(old) = previous {
-                    // An aborted task resolves with `Err(Cancelled)`; either way it has STOPPED by
-                    // the time this returns, which is the whole point.
-                    let _ = old.await;
+            // Queue the whole restart. A composition that panics before commit must leave the old
+            // task running and must not call the new block factory.
+            let state_for_apply = Arc::clone(&state_clone);
+            let scope_for_apply = scope.clone();
+            let key = self.key.clone();
+            ctx.side_effect(move || {
+                // Take the old task out from under the lock, then abort it OUTSIDE it: the abort itself
+                // is not user code, but keeping every call to a task handle off the shared guard is the
+                // rule this file follows.
+                let previous = {
+                    let mut s = state_for_apply.lock().unwrap();
+                    s.task.take()
+                };
+                // `abort` takes `&self`, so the handle stays usable for the join below.
+                if let Some(old) = &previous {
+                    old.abort();
                 }
-                fut.await;
+                // The body was handed this scope, so anything it spawned through `scope.spawn` belongs
+                // to the restart too: a Compose coroutine cancels its children with it.
+                scope_for_apply.abort_spawned();
+                // The new body waits for the old one to finish before it runs. Without this the two
+                // bodies overlap for as long as the aborted future takes to unwind, which for an effect
+                // that mutates shared state is a real interleaving rather than a theoretical one.
+                let fut = block(scope_for_apply.clone());
+                let join_handle = scope_for_apply.rt.spawn(async move {
+                    if let Some(old) = previous {
+                        // An aborted task resolves with `Err(Cancelled)`; either way it has STOPPED by
+                        // the time this returns, which is the whole point.
+                        let _ = old.await;
+                    }
+                    fut.await;
+                });
+                let mut s = state_for_apply.lock().unwrap();
+                s.task = Some(join_handle);
+                s.prev_key = Some(key);
             });
-            let mut s = state_clone.lock().unwrap();
-            s.task = Some(join_handle);
-            s.prev_key = Some(self.key);
 
             // Registered once per (re)start, not once per frame: `remember_on_forget` keeps the
             // callback in this slot's map, where it survives recomposition until the slot is

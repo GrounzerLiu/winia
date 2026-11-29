@@ -9,21 +9,13 @@
 //!
 //! Requires the tokio runtime (already a project dependency).
 //!
-//! # Timing: these run DURING composition, not after it
+//! # Timing: setup and restarts run after composition commits
 //!
-//! Compose runs `DisposableEffect`'s setup/cleanup and starts `LaunchedEffect`'s coroutine after the
-//! composition is applied. Here both happen inline in the compose pass: `DisposableEffect`'s setup and
-//! cleanup are plain synchronous calls from `build`, and `LaunchedEffect` spawns its task from the same
-//! place. Two consequences a caller has to know about:
-//!
-//! - A setup/cleanup that reads layout, window size or a `State` another branch of the same
-//!   composition is still writing sees a HALF-BUILT tree, not the frame that is about to be shown.
-//! - Writing a `State` from a setup marks its readers dirty while they may still be composing in this
-//!   same pass.
-//!
-//! Moving effects after the apply phase needs a commit hook the composer does not have yet, so this is
-//! documented rather than changed: treat an effect body as "runs somewhere inside the frame", and keep
-//! it to work that does not depend on the frame being finished.
+//! `DisposableEffect` setup/key-change cleanup and `LaunchedEffect` start/key-change restart are queued
+//! during composition and run after the slot tree is materialized and the dependency frame is closed.
+//! `produce_state` inherits `LaunchedEffect`'s timing. A composition that panics before commit drops
+//! queued setup/key-change callbacks without running them, leaving the previously installed setup or
+//! task untouched. Removal cleanup still runs from `on_forget` during slot teardown.
 //!
 //! # Lock discipline
 //!
