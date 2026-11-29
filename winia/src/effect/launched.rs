@@ -3,6 +3,7 @@
 use crate::composable;
 use crate::effect::scope::CoroutineScope;
 use crate::runtime::composer::ComposeCtx;
+use futures_util::FutureExt;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::task::AbortHandle;
@@ -91,11 +92,28 @@ where
             if task_phase.load(Ordering::SeqCst) == GENERATION_CANCELLED {
                 return;
             }
-            let handle = rt.spawn(async move { future.await });
+            let body_failed = Arc::clone(&task_failed);
+            let body_scope = task_scope.clone();
+            let handle = rt.spawn(async move {
+                if let Err(panic) = std::panic::AssertUnwindSafe(future).catch_unwind().await {
+                    // Publish failure in the body task itself. Waiting for the supervisor to observe
+                    // the JoinHandle left a window where a same-key compose could miss the failure.
+                    body_failed.store(true, Ordering::SeqCst);
+                    body_scope.close();
+                    std::panic::resume_unwind(panic);
+                }
+            });
             *slot = Some(handle.abort_handle());
             handle
         };
-        let _ = body_handle.await;
+        if let Err(error) = body_handle.await {
+            if error.is_panic() {
+                // Fallback for a panic outside the wrapped body future. The body task normally
+                // publishes failure before completing; Cancelled is the restart/removal path.
+                task_failed.store(true, Ordering::SeqCst);
+                task_scope.close();
+            }
+        }
     });
 
     Generation {
@@ -123,7 +141,7 @@ pub struct LaunchedEffect<T: PartialEq + Clone + Send + 'static> {
 
 impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
     /// Create an effect for `key`. The block receives a generation scope that is cancelled on the
-    /// next key change and when the composition point is disposed.
+    /// next key change, a body panic, and composition-point disposal.
     pub fn new(key: T) -> Self {
         Self { key }
     }

@@ -90,8 +90,9 @@ LaunchedEffect::new(key).build(ctx, move |scope| async move {
   pin the ordering; a `current_thread` runtime can hide the interleaving.
 - The block factory runs **inside its Tokio task**, after the old bodies stop and after composition
   commits. Factory start is reserved atomically against cancellation. A composition that panics
-  before commit leaves the previous task installed; a factory panic marks the generation inactive
-  so the same key retries on the next composition.
+  before commit leaves the previous task installed. A factory or async-body panic marks the
+  generation inactive and closes its scope, so the same key retries on the next composition;
+  ordinary cancellation does not mark it failed.
 - Each generation owns an independent scope. Restart closes the old scope before aborting its body,
   so a child spawned by cancellation cleanup is rejected instead of escaping into the replacement.
 
@@ -161,8 +162,8 @@ The state is remembered at `initial` and returned to read in composition; the pr
 clone of the same handle, so it publishes with `state.set(..)`. The producer factory runs inside its
 Tokio task after composition commits and after retired producers stop. A new `key` cancels the
 running producer; only the latest pending key starts, so an intermediate key may never start.
-Leaving the composition cancels it for good — both are `LaunchedEffect`'s contract, which is what
-this is built on.
+A producer panic follows `LaunchedEffect`'s body-panic recovery: the generation is marked inactive
+and the same key retries on the next composition. Leaving the composition cancels it for good.
 
 Reach for it when the source is not a `watch` channel: an API with a callback, a socket, a query
 with intermediate results. For a `watch::Receiver` prefer `observe_watch` (which also re-subscribes

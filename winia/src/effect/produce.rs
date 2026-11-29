@@ -18,7 +18,8 @@ use crate::runtime::state::State;
 /// use snapshot_flow.
 ///
 /// Timing is LaunchedEffect's: the producer starts inside its Tokio task after the composition
-/// commits and after retired producers stop. Use `side_effect` for work that must see the finished
+/// commits and after retired producers stop. A producer panic marks the generation inactive so the
+/// same key retries on the next composition. Use `side_effect` for work that must see the finished
 /// tree.
 #[composable]
 pub fn produce_state<T, K, F>(
@@ -176,6 +177,51 @@ mod tests {
         drive(&rt);
         assert_eq!(*starts.lock().unwrap(), vec![1, 2]);
     }
+
+    /// A producer panic runs in the LaunchedEffect body, so it retries the same key.
+    #[test]
+    fn a_panicking_producer_retries_the_same_key() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = rt.enter();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let replacement_started = Arc::new(AtomicBool::new(false));
+        let mut composer = crate::runtime::composer::Composer::new();
+        let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+            let attempts = attempts.clone();
+            let replacement_started = replacement_started.clone();
+            composer.compose(move |ctx: &mut ComposeCtx| {
+                let _ = produce_state(ctx, 0u32, (), move |_| async move {
+                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        panic!("producer blew up");
+                    }
+                    replacement_started.store(true, Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                });
+            });
+        };
+
+        frame(&mut composer);
+        drive(&rt);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1, "the first producer ran");
+        assert!(!replacement_started.load(Ordering::SeqCst));
+
+        frame(&mut composer);
+        drive(&rt);
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            2,
+            "the same key retries the producer"
+        );
+        assert!(
+            replacement_started.load(Ordering::SeqCst),
+            "the replacement producer starts"
+        );
+    }
+
     /// Leaving the composition drops the producer's future instead of leaving it parked.
     #[test]
     fn leaving_the_composition_cancels_the_producer() {

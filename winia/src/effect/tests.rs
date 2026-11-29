@@ -1387,6 +1387,100 @@ fn a_panicking_launched_factory_retries_the_same_key() {
         "the replacement body starts"
     );
 }
+
+/// A body panic marks the generation inactive, closes its scope, and retries the same key.
+#[test]
+fn a_panicking_launched_body_retries_the_same_key_and_closes_its_scope() {
+    use std::sync::Arc as StdArc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct Marker(StdArc<AtomicBool>);
+    impl Drop for Marker {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let attempts = StdArc::new(AtomicUsize::new(0));
+    let child_started = StdArc::new(AtomicBool::new(false));
+    let child_dropped = StdArc::new(AtomicBool::new(false));
+    let replacement_started = StdArc::new(AtomicBool::new(false));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+        let attempts = attempts.clone();
+        let child_started = child_started.clone();
+        let child_dropped = child_dropped.clone();
+        let replacement_started = replacement_started.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            LaunchedEffect::new(()).build(ctx, move |scope| {
+                let attempts = attempts.clone();
+                let child_started = child_started.clone();
+                let child_dropped = child_dropped.clone();
+                let replacement_started = replacement_started.clone();
+                async move {
+                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        let child_started_for_child = child_started.clone();
+                        scope.spawn(async move {
+                            child_started_for_child.store(true, Ordering::SeqCst);
+                            let _guard = Marker(child_dropped);
+                            std::future::pending::<()>().await;
+                        });
+                        for _ in 0..100 {
+                            if child_started.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            tokio::task::yield_now().await;
+                        }
+                        assert!(child_started.load(Ordering::SeqCst), "the child started");
+                        panic!("body blew up");
+                    }
+                    replacement_started.store(true, Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                }
+            });
+        });
+    };
+
+    frame(&mut composer);
+    rt.block_on(async {
+        for _ in 0..200 {
+            if child_dropped.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(attempts.load(Ordering::SeqCst), 1, "the first body ran");
+    assert!(
+        child_dropped.load(Ordering::SeqCst),
+        "body panic closes the generation scope"
+    );
+    assert!(!replacement_started.load(Ordering::SeqCst));
+
+    frame(&mut composer);
+    rt.block_on(async {
+        for _ in 0..100 {
+            if replacement_started.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "the same key retries the body"
+    );
+    assert!(
+        replacement_started.load(Ordering::SeqCst),
+        "the replacement body starts"
+    );
+}
 /// A panicking setup leaves no installed cleanup, so the same key retries on the next pass.
 #[test]
 fn a_panicking_setup_retries_the_same_key() {
