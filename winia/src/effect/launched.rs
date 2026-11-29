@@ -3,17 +3,117 @@
 use crate::composable;
 use crate::effect::scope::CoroutineScope;
 use crate::runtime::composer::ComposeCtx;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::task::AbortHandle;
+
+const GENERATION_PENDING: u8 = 0;
+const GENERATION_STARTED: u8 = 1;
+const GENERATION_CANCELLED: u8 = 2;
+
+struct Generation {
+    /// The supervisor is never aborted by a restart. It owns the previous supervisor handle, so
+    /// aborting it would detach the older body and sever the no-overlap join chain.
+    supervisor: tokio::task::JoinHandle<()>,
+    body: Arc<Mutex<Option<AbortHandle>>>,
+    scope: CoroutineScope,
+    /// CAS reserves factory execution. Cancellation and start therefore have one linearization
+    /// point instead of a check-then-call race.
+    phase: Arc<AtomicU8>,
+    failed: Arc<AtomicBool>,
+}
+
+fn cancel_generation(generation: &Generation) {
+    // The body slot is also the supervisor's start gate. Holding it while publishing cancellation
+    // prevents a supervisor from registering a body after cleanup has already found the slot empty.
+    let mut body_slot = generation.body.lock().unwrap();
+    generation
+        .phase
+        .store(GENERATION_CANCELLED, Ordering::SeqCst);
+    // Close before aborting the body: an old body's cancellation Drop may call scope.spawn, and
+    // that late spawn must be rejected rather than surviving alongside the replacement.
+    generation.scope.close();
+    if let Some(body) = body_slot.take() {
+        body.abort();
+    }
+}
+
+fn spawn_generation<F>(
+    previous: Vec<Generation>,
+    parent_scope: CoroutineScope,
+    block: impl FnOnce(CoroutineScope) -> F + Send + 'static,
+) -> Generation
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let previous_supervisors: Vec<_> = previous.into_iter().map(|g| g.supervisor).collect();
+    let scope = parent_scope.child();
+    let rt = scope.rt.clone();
+    let phase = Arc::new(AtomicU8::new(GENERATION_PENDING));
+    let failed = Arc::new(AtomicBool::new(false));
+    let body = Arc::new(Mutex::new(None));
+
+    let task_phase = Arc::clone(&phase);
+    let task_failed = Arc::clone(&failed);
+    let task_body = Arc::clone(&body);
+    let task_scope = scope.clone();
+    let supervisor = rt.clone().spawn(async move {
+        for previous in previous_supervisors {
+            let _ = previous.await;
+        }
+        if task_phase
+            .compare_exchange(
+                GENERATION_PENDING,
+                GENERATION_STARTED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return;
+        }
+
+        // Compose invokes the effect block inside its coroutine, not on the composer thread.
+        let future = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            block(task_scope.clone())
+        })) {
+            Ok(future) => future,
+            Err(panic) => {
+                // The supervisor owns the only JoinHandle, so mark the generation before the panic
+                // is captured there. The next composition can then retry the same key.
+                task_failed.store(true, Ordering::SeqCst);
+                task_scope.close();
+                std::panic::resume_unwind(panic);
+            }
+        };
+        let body_handle = {
+            let mut slot = task_body.lock().unwrap();
+            if task_phase.load(Ordering::SeqCst) == GENERATION_CANCELLED {
+                return;
+            }
+            let handle = rt.spawn(async move { future.await });
+            *slot = Some(handle.abort_handle());
+            handle
+        };
+        let _ = body_handle.await;
+    });
+
+    Generation {
+        supervisor,
+        body,
+        scope,
+        phase,
+        failed,
+    }
+}
 
 /// Internal state.
 struct LaunchedEffectState<T: PartialEq> {
     prev_key: Option<T>,
-    /// The RUNNING task, not just its abort handle: replacing the effect has to wait for the old
-    /// body to actually stop. `AbortHandle::abort` only asks — it returns immediately, so the old
-    /// body can still be mid-await when the new one starts, and the two then race for whatever
-    /// shared state they touch. Compose's `LaunchedEffect` joins for that reason.
-    task: Option<tokio::task::JoinHandle<()>>,
+    current: Option<Generation>,
+    /// Retired supervisors stay here until setup consumes them. If another cleanup panics before
+    /// this setup phase, the next pass must still join the retired generation before starting.
+    retired: Vec<Generation>,
 }
 
 /// Run `block` in a coroutine for one key; cancel it when the key changes or the point leaves.
@@ -22,8 +122,8 @@ pub struct LaunchedEffect<T: PartialEq + Clone + Send + 'static> {
 }
 
 impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
-    /// The coroutine scope bound to the composition's lifetime; every unfinished task is
-    /// cancelled when the effect is disposed.
+    /// Create an effect for `key`. The block receives a generation scope that is cancelled on the
+    /// next key change and when the composition point is disposed.
     pub fn new(key: T) -> Self {
         Self { key }
     }
@@ -36,20 +136,14 @@ impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
         ctx: &mut ComposeCtx,
         block: impl FnOnce(CoroutineScope) -> F + Send + 'static,
     ) {
-        // Inlined instead of calling `remember_coroutine_scope`: that is a `#[composable]`
-        // function, so it would add a scope slot per effect per frame purely to get a remember key
-        // this `build` already has. The teardown registration is the part that must NOT be skipped —
-        // without it a `scope.spawn` in the body outlives the slot (its task holds a scope clone, so
-        // the refcount never reaches zero and `ScopeState::drop` never aborts it).
-        let scope: CoroutineScope = ctx.remember_handle(CoroutineScope::from_runtime);
-        crate::effect::scope::hook_scope_teardown(ctx, &scope);
+        let parent_scope: CoroutineScope = ctx.remember_handle(CoroutineScope::from_runtime);
+        crate::effect::scope::hook_scope_teardown(ctx, &parent_scope);
 
-        // `remember_handle`, not `remember`: nothing ever writes this slot, so the `State` wrapper
-        // would be a `StateInner` + `StateSignal` per effect instance with no possible reader.
         let state: Arc<Mutex<LaunchedEffectState<T>>> = ctx.remember_handle(|| {
             Arc::new(Mutex::new(LaunchedEffectState {
                 prev_key: None,
-                task: None,
+                current: None,
+                retired: Vec::new(),
             }))
         });
 
@@ -57,57 +151,53 @@ impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
         let key_changed = {
             let s = state_clone.lock().unwrap();
             s.prev_key.as_ref() != Some(&self.key)
+                || s.current.is_none()
+                || !s.retired.is_empty()
+                || s.current
+                    .as_ref()
+                    .is_some_and(|generation| generation.failed.load(Ordering::SeqCst))
         };
 
         if key_changed {
-            // Queue the whole restart. A composition that panics before commit must leave the old
-            // task running and must not call the new block factory.
-            let state_for_apply = Arc::clone(&state_clone);
-            let scope_for_apply = scope.clone();
-            let key = self.key.clone();
-            ctx.side_effect(move || {
-                // Take the old task out from under the lock, then abort it OUTSIDE it: the abort itself
-                // is not user code, but keeping every call to a task handle off the shared guard is the
-                // rule this file follows.
+            let state_for_cleanup = Arc::clone(&state_clone);
+            ctx.post_cleanup(move || {
                 let previous = {
-                    let mut s = state_for_apply.lock().unwrap();
-                    s.task.take()
+                    let mut s = state_for_cleanup.lock().unwrap();
+                    s.current.take()
                 };
-                // `abort` takes `&self`, so the handle stays usable for the join below.
-                if let Some(old) = &previous {
-                    old.abort();
+                if let Some(generation) = previous {
+                    cancel_generation(&generation);
+                    state_for_cleanup.lock().unwrap().retired.push(generation);
                 }
-                // The body was handed this scope, so anything it spawned through `scope.spawn` belongs
-                // to the restart too: a Compose coroutine cancels its children with it.
-                scope_for_apply.abort_spawned();
-                // The new body waits for the old one to finish before it runs. Without this the two
-                // bodies overlap for as long as the aborted future takes to unwind, which for an effect
-                // that mutates shared state is a real interleaving rather than a theoretical one.
-                let fut = block(scope_for_apply.clone());
-                let join_handle = scope_for_apply.rt.spawn(async move {
-                    if let Some(old) = previous {
-                        // An aborted task resolves with `Err(Cancelled)`; either way it has STOPPED by
-                        // the time this returns, which is the whole point.
-                        let _ = old.await;
-                    }
-                    fut.await;
-                });
-                let mut s = state_for_apply.lock().unwrap();
-                s.task = Some(join_handle);
+            });
+
+            let state_for_setup = Arc::clone(&state_clone);
+            let scope_for_setup = parent_scope.clone();
+            let key = self.key.clone();
+            ctx.post_setup(move || {
+                let previous = {
+                    let mut s = state_for_setup.lock().unwrap();
+                    std::mem::take(&mut s.retired)
+                };
+                let generation = spawn_generation(previous, scope_for_setup, block);
+                let mut s = state_for_setup.lock().unwrap();
+                s.current = Some(generation);
                 s.prev_key = Some(key);
             });
 
-            // Registered once per (re)start, not once per frame: `remember_on_forget` keeps the
-            // callback in this slot's map, where it survives recomposition until the slot is
-            // dropped, and the closure below only reads the stable `Arc` it captured.
             let state_for_remove = Arc::clone(&state_clone);
             ctx.remember_on_forget(move || {
-                let taken = {
+                let (current, retired) = {
                     let mut s = state_for_remove.lock().unwrap();
-                    s.task.take()
+                    (s.current.take(), std::mem::take(&mut s.retired))
                 };
-                if let Some(task) = taken {
-                    task.abort();
+                for generation in retired.iter().chain(current.iter()) {
+                    cancel_generation(generation);
+                }
+                // No replacement needs the join chain after removal. Aborting the newest
+                // supervisors is safe because every older generation is already cancelled.
+                for generation in retired.into_iter().chain(current) {
+                    generation.supervisor.abort();
                 }
             });
         }

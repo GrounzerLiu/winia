@@ -39,26 +39,31 @@ impl<T: PartialEq + Clone + Send + 'static> DisposableEffect<T> {
         let state_clone = Arc::clone(&state);
         let key_changed = {
             let s = state_clone.lock().unwrap();
-            s.prev_key.as_ref() != Some(&self.key)
+            s.prev_key.as_ref() != Some(&self.key) || s.cleanup.is_none()
         };
 
         if key_changed {
-            // Queue the whole restart. Nothing in the composition body may observe or mutate the
-            // installed effect: a later panic in this pass must leave the old cleanup in place.
-            let state_for_apply = Arc::clone(&state_clone);
-            let key = self.key.clone();
-            ctx.side_effect(move || {
+            // Nothing in the composition body may observe or mutate the installed effect: a later
+            // panic in this pass must leave the old cleanup in place. Cleanup and setup use separate
+            // post-commit queues so every forgotten observer runs before any remembered observer.
+            let state_for_cleanup = Arc::clone(&state_clone);
+            ctx.post_cleanup(move || {
                 // User code runs outside the guard. A panicking cleanup must not poison the mutex,
                 // and a re-entrant cleanup must not deadlock.
                 let previous = {
-                    let mut s = state_for_apply.lock().unwrap();
+                    let mut s = state_for_cleanup.lock().unwrap();
                     s.cleanup.take()
                 };
                 if let Some(cleanup) = previous {
                     cleanup();
                 }
+            });
+
+            let state_for_setup = Arc::clone(&state_clone);
+            let key = self.key.clone();
+            ctx.post_setup(move || {
                 let next = Box::new(effect(key.clone())) as Box<dyn FnOnce() + Send>;
-                let mut s = state_for_apply.lock().unwrap();
+                let mut s = state_for_setup.lock().unwrap();
                 s.cleanup = Some(next);
                 s.prev_key = Some(key);
             });

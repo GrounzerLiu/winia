@@ -506,6 +506,16 @@ impl<'a> ComposeCtx<'a> {
         self.composer.post_compose.push(Box::new(effect));
     }
 
+    /// Queue a forgotten-observer callback in Compose's first post-commit phase.
+    pub(crate) fn post_cleanup(&mut self, effect: impl FnOnce() + Send + 'static) {
+        self.composer.post_cleanup.push(Box::new(effect));
+    }
+
+    /// Queue a remembered-observer callback in Compose's second post-commit phase.
+    pub(crate) fn post_setup(&mut self, effect: impl FnOnce() + Send + 'static) {
+        self.composer.post_setup.push(Box::new(effect));
+    }
+
     /// 使用固定 key 记住一个状态（不受 remember_counter 影响，适合跨分支持久化的值）
     pub fn remember_at_key<T: Clone + 'static>(
         &mut self,

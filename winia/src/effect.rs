@@ -13,9 +13,12 @@
 //!
 //! `DisposableEffect` setup/key-change cleanup and `LaunchedEffect` start/key-change restart are queued
 //! during composition and run after the slot tree is materialized and the dependency frame is closed.
-//! `produce_state` inherits `LaunchedEffect`'s timing. A composition that panics before commit drops
+//! The drain follows Compose's phase order: every old cleanup, then every new setup, then `SideEffect`.
+//! `LaunchedEffect` invokes its block factory inside a generation supervisor after all retired bodies
+//! have stopped; `produce_state` inherits that timing. A composition that panics before commit drops
 //! queued setup/key-change callbacks without running them, leaving the previously installed setup or
-//! task untouched. Removal cleanup still runs from `on_forget` during slot teardown.
+//! task untouched. Removal cleanup still runs from `on_forget` during slot teardown, under a no-deps
+//! frame so its reads cannot subscribe the surviving tree.
 //!
 //! # Lock discipline
 //!

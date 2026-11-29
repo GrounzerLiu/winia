@@ -272,13 +272,20 @@ fn a_panicking_cleanup_does_not_kill_the_effect() {
         "setup 2 had not run yet when the panic escaped"
     );
 
-    // THE POINT: the effect still works. With the old code the cleanup ran under the guard, so
-    // this second key change would panic on `lock().unwrap()` with a PoisonError instead of
-    // running setup 3.
-    frame(&mut composer, 3);
+    // Retry the SAME key. The failed cleanup left no installed cleanup, so the next pass must
+    // retry setup 2 instead of mistaking the stale key for an already-installed effect.
+    frame(&mut composer, 2);
     assert_eq!(
         *setups.lock().unwrap(),
         2,
+        "the same key retries setup after a panicking cleanup"
+    );
+
+    // The effect still works after that retry as well.
+    frame(&mut composer, 3);
+    assert_eq!(
+        *setups.lock().unwrap(),
+        3,
         "a panicking cleanup must not poison the effect's lock: setup 3 has to run"
     );
 }
@@ -342,7 +349,7 @@ fn observe_watch_follows_a_replaced_receiver() {
 
 // LaunchedEffect: post-apply start and replacement order.
 
-/// The block factory is deferred until the composition body has finished.
+/// The block factory is deferred until the composition body has finished and runs inside its task.
 #[test]
 fn launched_effect_start_waits_until_after_composition() {
     use std::sync::{Arc as StdArc, Mutex as StdMutex};
@@ -365,8 +372,49 @@ fn launched_effect_start_waits_until_after_composition() {
 
     assert_eq!(
         *log.lock().unwrap(),
+        vec!["compose"],
+        "the block factory must not run synchronously during composition"
+    );
+    rt.block_on(async {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(
+        *log.lock().unwrap(),
         vec!["compose", "launched"],
-        "the block factory must run after the composition body"
+        "the block factory runs after composition inside the spawned task"
+    );
+}
+
+/// The block factory runs on a Tokio worker rather than the composer thread.
+#[test]
+fn launched_effect_factory_runs_on_a_runtime_worker() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex, mpsc};
+    use std::time::Duration;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let composer_thread = std::thread::current().id();
+    let (tx, rx) = mpsc::channel();
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.compose(move |ctx: &mut ComposeCtx| {
+        LaunchedEffect::new(()).build(ctx, move |_| {
+            tx.send(std::thread::current().id()).unwrap();
+            async {}
+        });
+    });
+
+    let factory_thread = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the factory ran");
+    assert_ne!(
+        factory_thread, composer_thread,
+        "the factory runs inside its task"
     );
 }
 
@@ -731,7 +779,7 @@ fn a_scope_is_cancelled_by_its_composition_point_not_by_refcount() {
 
 // side_effect: after the composition commits.
 
-/// Post-apply callbacks run after the rest of the composition, in registration order.
+/// Post-commit phases run cleanup, then setup, then SideEffect after the composition body.
 #[test]
 fn post_apply_callbacks_run_after_the_whole_composition_is_built() {
     use std::sync::{Arc as StdArc, Mutex as StdMutex};
@@ -754,8 +802,8 @@ fn post_apply_callbacks_run_after_the_whole_composition_is_built() {
 
     assert_eq!(
         *log.lock().unwrap(),
-        vec!["compose", "side effect", "setup"],
-        "both callbacks are deferred past the composition body"
+        vec!["compose", "setup", "side effect"],
+        "Compose lifecycle setup precedes SideEffect, and both follow the composition body"
     );
 }
 
@@ -1028,5 +1076,606 @@ fn a_key_change_cancels_the_tasks_the_old_body_spawned() {
         *log.lock().unwrap(),
         vec!["child of key 1"],
         "the old body's child must be cancelled by the restart"
+    );
+}
+
+/// Rapid 1→2→3 restarts must keep every retired supervisor in the join chain.
+#[test]
+fn rapid_key_changes_preserve_the_oldest_join() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc as StdArc, mpsc};
+    use std::time::Duration;
+
+    struct GatedStop {
+        gate: mpsc::Receiver<()>,
+        drop_entered: StdArc<AtomicBool>,
+        stopped: StdArc<AtomicBool>,
+    }
+    impl Drop for GatedStop {
+        fn drop(&mut self) {
+            self.drop_entered.store(true, Ordering::SeqCst);
+            let _ = self.gate.recv_timeout(Duration::from_secs(5));
+            self.stopped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn wait_for(flag: &AtomicBool) {
+        for _ in 0..2000 {
+            if flag.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("timed out waiting for the effect state");
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+    let started = StdArc::new(AtomicBool::new(false));
+    let drop_entered = StdArc::new(AtomicBool::new(false));
+    let stopped = StdArc::new(AtomicBool::new(false));
+    let key2_factory = StdArc::new(AtomicBool::new(false));
+    let (release, gate) = mpsc::channel();
+    let (third_tx, third_rx) = mpsc::channel();
+
+    let mut frame = |composer: &mut crate::runtime::composer::Composer,
+                     key: u32,
+                     gate: Option<mpsc::Receiver<()>>,
+                     third: Option<mpsc::Sender<()>>| {
+        let started = started.clone();
+        let drop_entered = drop_entered.clone();
+        let stopped = stopped.clone();
+        let key2_factory = key2_factory.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            LaunchedEffect::new(key).build(ctx, move |_| {
+                if key == 2 {
+                    key2_factory.store(true, Ordering::SeqCst);
+                }
+                async move {
+                    if key == 1 {
+                        started.store(true, Ordering::SeqCst);
+                        let _guard = GatedStop {
+                            gate: gate.expect("key 1 owns the stop gate"),
+                            drop_entered,
+                            stopped,
+                        };
+                    }
+                    if key == 3 {
+                        third
+                            .expect("key 3 owns the start signal")
+                            .send(())
+                            .unwrap();
+                    }
+                    std::future::pending::<()>().await;
+                }
+            });
+        });
+    };
+
+    frame(&mut composer, 1, Some(gate), None);
+    wait_for(&started);
+    frame(&mut composer, 2, None, None);
+    wait_for(&drop_entered);
+    let key2_factory_ran_early = key2_factory.load(Ordering::SeqCst);
+    frame(&mut composer, 3, None, Some(third_tx));
+
+    let key3_overlapped = third_rx.recv_timeout(Duration::from_millis(200)).is_ok();
+    release.send(()).unwrap();
+    wait_for(&stopped);
+    if !key3_overlapped {
+        third_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("key 3 starts after key 1 stops");
+    }
+
+    assert!(
+        !key2_factory_ran_early,
+        "key 2 factory ran before key 1 stopped"
+    );
+    assert!(!key3_overlapped, "key 3 started before key 1 stopped");
+    assert!(
+        !key2_factory.load(Ordering::SeqCst),
+        "superseded key 2 never starts"
+    );
+}
+
+/// A child spawned by the old body's cancellation Drop must not escape its closed generation scope.
+#[test]
+fn a_cancellation_drop_cannot_spawn_into_the_replacement_generation() {
+    use std::sync::Arc as StdArc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct LateSpawn {
+        scope: CoroutineScope,
+        spawned: StdArc<AtomicBool>,
+        dropped: StdArc<AtomicBool>,
+    }
+    impl Drop for LateSpawn {
+        fn drop(&mut self) {
+            let spawned = self.spawned.clone();
+            self.scope.spawn(async move {
+                spawned.store(true, Ordering::SeqCst);
+            });
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let started = StdArc::new(AtomicBool::new(false));
+    let spawned = StdArc::new(AtomicBool::new(false));
+    let dropped = StdArc::new(AtomicBool::new(false));
+    let replacement_started = StdArc::new(AtomicBool::new(false));
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    let st = started.clone();
+    let sp = spawned.clone();
+    let dr = dropped.clone();
+    composer.compose(move |ctx: &mut ComposeCtx| {
+        LaunchedEffect::new(1u32).build(ctx, move |scope| {
+            let guard = LateSpawn {
+                scope,
+                spawned: sp,
+                dropped: dr,
+            };
+            async move {
+                st.store(true, Ordering::SeqCst);
+                let _guard = guard;
+                std::future::pending::<()>().await;
+            }
+        });
+    });
+    rt.block_on(async {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert!(started.load(Ordering::SeqCst), "the old body started");
+
+    let replacement = replacement_started.clone();
+    composer.compose(move |ctx: &mut ComposeCtx| {
+        LaunchedEffect::new(2u32).build(ctx, move |_| {
+            let replacement = replacement.clone();
+            async move {
+                replacement.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            }
+        });
+    });
+    rt.block_on(async {
+        for _ in 0..1000 {
+            if replacement_started.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        // Give any escaped child a bounded chance to run before the assertion.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    });
+
+    assert!(
+        replacement_started.load(Ordering::SeqCst),
+        "the replacement body started"
+    );
+    assert!(dropped.load(Ordering::SeqCst), "the old body was dropped");
+    assert!(
+        !spawned.load(Ordering::SeqCst),
+        "a late child escaped the closed scope"
+    );
+}
+
+/// Compose apply order is all old cleanups, then all new setups, then SideEffects.
+#[test]
+fn all_old_cleanups_precede_any_new_setup() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let log = StdArc::new(StdMutex::new(Vec::<String>::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut frame = |composer: &mut crate::runtime::composer::Composer, key: u32| {
+        let a = log.clone();
+        let b = log.clone();
+        let side = log.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            DisposableEffect::new(("a", key)).build(ctx, move |(name, key)| {
+                let cleanup_log = a.clone();
+                a.lock().unwrap().push(format!("setup {name}{key}"));
+                Box::new(move || {
+                    cleanup_log
+                        .lock()
+                        .unwrap()
+                        .push(format!("cleanup {name}{key}"))
+                })
+            });
+            DisposableEffect::new(("b", key)).build(ctx, move |(name, key)| {
+                let cleanup_log = b.clone();
+                b.lock().unwrap().push(format!("setup {name}{key}"));
+                Box::new(move || {
+                    cleanup_log
+                        .lock()
+                        .unwrap()
+                        .push(format!("cleanup {name}{key}"))
+                })
+            });
+            side_effect(ctx, move || {
+                side.lock().unwrap().push("side effect".to_string())
+            });
+        });
+    };
+
+    frame(&mut composer, 1);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["setup a1", "setup b1", "side effect"]
+    );
+    log.lock().unwrap().clear();
+    frame(&mut composer, 2);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec![
+            "cleanup a1",
+            "cleanup b1",
+            "setup a2",
+            "setup b2",
+            "side effect"
+        ],
+        "one effect's setup must not run before its sibling's old cleanup"
+    );
+}
+
+/// A factory panic marks the generation inactive, so the same key retries on the next pass.
+#[test]
+fn a_panicking_launched_factory_retries_the_same_key() {
+    use std::sync::Arc as StdArc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let attempts = StdArc::new(AtomicUsize::new(0));
+    let replacement_started = StdArc::new(AtomicBool::new(false));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+        let attempts = attempts.clone();
+        let replacement_started = replacement_started.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            LaunchedEffect::new(()).build(ctx, move |_| {
+                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    panic!("factory blew up");
+                }
+                let replacement_started = replacement_started.clone();
+                async move {
+                    replacement_started.store(true, Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                }
+            });
+        });
+    };
+
+    frame(&mut composer);
+    rt.block_on(async {
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(attempts.load(Ordering::SeqCst), 1, "the first factory ran");
+    assert!(!replacement_started.load(Ordering::SeqCst));
+
+    frame(&mut composer);
+    rt.block_on(async {
+        for _ in 0..100 {
+            if replacement_started.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "the same key retries the factory"
+    );
+    assert!(
+        replacement_started.load(Ordering::SeqCst),
+        "the replacement body starts"
+    );
+}
+/// A panicking setup leaves no installed cleanup, so the same key retries on the next pass.
+#[test]
+fn a_panicking_setup_retries_the_same_key() {
+    use std::sync::Arc as StdArc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let attempts = StdArc::new(AtomicUsize::new(0));
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+        let attempts = attempts.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            DisposableEffect::new(()).build(ctx, move |_| {
+                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    panic!("setup blew up");
+                }
+                Box::new(|| {})
+            });
+        });
+    };
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut composer)));
+    assert!(panicked.is_err(), "the first setup really panicked");
+    frame(&mut composer);
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "the same key retries setup"
+    );
+}
+
+/// A setup State write happens after dependency commit and survives as next-pass input.
+#[test]
+fn an_effect_setup_write_survives_the_committing_pass() {
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let value = State::new(0i32);
+    let seen = StdArc::new(StdMutex::new(Vec::<i32>::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut scene = || {
+        let value = value.clone();
+        let seen = seen.clone();
+        move |ctx: &mut ComposeCtx| {
+            seen.lock().unwrap().push(value.get());
+            DisposableEffect::new(()).build(ctx, move |_| {
+                value.set(1);
+                Box::new(|| {})
+            });
+        }
+    };
+
+    composer.compose(scene());
+    assert_eq!(*seen.lock().unwrap(), vec![0]);
+    assert_eq!(value.peek(), 1, "setup ran after the composition body");
+    assert!(
+        composer.has_pending_states(),
+        "the setup write belongs to the next pass"
+    );
+    composer.recompose_to_stable(&mut scene);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![0, 1],
+        "the next pass observes the setup write"
+    );
+}
+
+/// A removal cleanup read must not subscribe the surviving composition to that State.
+#[test]
+fn a_removal_cleanup_read_does_not_create_a_dependency() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let show = State::new(true);
+    let read = State::new(0i32);
+    let cleaned = Arc::new(AtomicBool::new(false));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.compose(|ctx: &mut ComposeCtx| {
+        if show.get() {
+            let read = read.clone();
+            let cleaned = cleaned.clone();
+            DisposableEffect::new(()).build(ctx, move |_| {
+                let read = read.clone();
+                let cleaned = cleaned.clone();
+                Box::new(move || {
+                    let _ = read.get();
+                    cleaned.store(true, Ordering::SeqCst);
+                })
+            });
+        }
+    });
+
+    show.set(false);
+    assert!(
+        composer.recompose(|_ctx: &mut ComposeCtx| {}),
+        "the branch is removed"
+    );
+    assert!(
+        cleaned.load(Ordering::SeqCst),
+        "the removal cleanup actually ran"
+    );
+    read.set(1);
+    assert!(
+        !composer.recompose(|_ctx: &mut ComposeCtx| {}),
+        "a cleanup read must not schedule a recomposition"
+    );
+}
+
+/// Effects inside an unchanged restartable group neither restart nor re-register callbacks on Skip.
+#[test]
+fn effects_do_not_restart_when_their_restart_group_skips() {
+    use crate::runtime::composer::GroupStatus;
+    use std::sync::Arc as StdArc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let skipped = StdArc::new(AtomicBool::new(false));
+    let setups = StdArc::new(AtomicUsize::new(0));
+    let cleanups = StdArc::new(AtomicUsize::new(0));
+    let factories = StdArc::new(AtomicUsize::new(0));
+    let producers = StdArc::new(AtomicUsize::new(0));
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+        let skipped = skipped.clone();
+        let setups = setups.clone();
+        let cleanups = cleanups.clone();
+        let factories = factories.clone();
+        let producers = producers.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            let key = ctx.next_key();
+            match ctx.start_restartable_group(
+                key,
+                crate::modifier::Modifier::new(),
+                crate::layout::BoxLayout::new(),
+            ) {
+                GroupStatus::Skip => skipped.store(true, Ordering::SeqCst),
+                GroupStatus::Enter => {
+                    LaunchedEffect::new(()).build(ctx, move |_| {
+                        factories.fetch_add(1, Ordering::SeqCst);
+                        async { std::future::pending::<()>().await }
+                    });
+                    DisposableEffect::new(()).build(ctx, move |_| {
+                        setups.fetch_add(1, Ordering::SeqCst);
+                        let cleanups = cleanups.clone();
+                        Box::new(move || {
+                            cleanups.fetch_add(1, Ordering::SeqCst);
+                        })
+                    });
+                    let _ = produce_state(ctx, 0u32, (), move |_| {
+                        producers.fetch_add(1, Ordering::SeqCst);
+                        async { std::future::pending::<()>().await }
+                    });
+                }
+            }
+            ctx.end_restartable_group();
+        });
+    };
+
+    frame(&mut composer);
+    composer.layout(crate::layout::Constraints::new(0.0, 100.0, 0.0, 100.0));
+    rt.block_on(async {
+        for _ in 0..60 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(setups.load(Ordering::SeqCst), 1);
+    assert_eq!(factories.load(Ordering::SeqCst), 1);
+    assert_eq!(producers.load(Ordering::SeqCst), 1);
+
+    skipped.store(false, Ordering::SeqCst);
+    frame(&mut composer);
+    composer.layout(crate::layout::Constraints::new(0.0, 100.0, 0.0, 100.0));
+    rt.block_on(async {
+        for _ in 0..60 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert!(
+        skipped.load(Ordering::SeqCst),
+        "the unchanged group really skipped"
+    );
+    assert_eq!(setups.load(Ordering::SeqCst), 1);
+    assert_eq!(factories.load(Ordering::SeqCst), 1);
+    assert_eq!(producers.load(Ordering::SeqCst), 1);
+
+    composer.compose(|_ctx: &mut ComposeCtx| {});
+    composer.layout(crate::layout::Constraints::new(0.0, 100.0, 0.0, 100.0));
+    assert_eq!(
+        cleanups.load(Ordering::SeqCst),
+        1,
+        "removal still tears the effect down"
+    );
+}
+
+/// A queued key-change callback from a failed composition is discarded before the next pass.
+#[test]
+fn a_failed_key_change_discards_queued_callbacks_on_the_next_pass() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let log = StdArc::new(StdMutex::new(Vec::<String>::new()));
+    let should_panic = StdArc::new(AtomicBool::new(false));
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut frame = |composer: &mut crate::runtime::composer::Composer, key: u32| {
+        let log = log.clone();
+        let should_panic = should_panic.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            let setup_log = log.clone();
+            DisposableEffect::new(key).build(ctx, move |key| {
+                setup_log.lock().unwrap().push(format!("setup {key}"));
+                let cleanup_log = log.clone();
+                Box::new(move || cleanup_log.lock().unwrap().push(format!("cleanup {key}")))
+            });
+            if should_panic.load(Ordering::SeqCst) {
+                panic!("composition failed before commit");
+            }
+        });
+    };
+
+    frame(&mut composer, 1);
+    should_panic.store(true, Ordering::SeqCst);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut composer, 2)));
+    assert!(failed.is_err());
+    assert_eq!(*log.lock().unwrap(), vec!["setup 1"]);
+
+    should_panic.store(false, Ordering::SeqCst);
+    frame(&mut composer, 2);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["setup 1", "cleanup 1", "setup 2"],
+        "the failed pass's queued restart must not run twice"
+    );
+}
+
+/// The same discard guarantee holds for LaunchedEffect's queued restart.
+#[test]
+fn a_failed_launched_key_change_is_not_replayed_on_the_next_pass() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc as StdArc, Mutex as StdMutex};
+    let log = StdArc::new(StdMutex::new(Vec::<String>::new()));
+    let should_panic = StdArc::new(AtomicBool::new(false));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _entered = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+    let mut frame = |composer: &mut crate::runtime::composer::Composer, key: u32| {
+        let log = log.clone();
+        let should_panic = should_panic.clone();
+        composer.compose(move |ctx: &mut ComposeCtx| {
+            LaunchedEffect::new(key).build(ctx, move |_| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(format!("start {key}"));
+                    std::future::pending::<()>().await;
+                }
+            });
+            if should_panic.load(Ordering::SeqCst) {
+                panic!("composition failed before commit");
+            }
+        });
+    };
+
+    frame(&mut composer, 1);
+    rt.block_on(async {
+        for _ in 0..30 {
+            tokio::task::yield_now().await;
+        }
+    });
+    should_panic.store(true, Ordering::SeqCst);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut composer, 2)));
+    assert!(failed.is_err());
+    rt.block_on(async {
+        for _ in 0..30 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(*log.lock().unwrap(), vec!["start 1"]);
+
+    should_panic.store(false, Ordering::SeqCst);
+    frame(&mut composer, 2);
+    rt.block_on(async {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["start 1", "start 2"],
+        "the failed pass's queued restart must not run twice"
     );
 }

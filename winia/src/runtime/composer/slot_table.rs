@@ -766,7 +766,15 @@ impl SlotTable {
     /// Register a lifecycle callback on the CURRENT slot, replacing any earlier one at the same
     /// key. It runs when the slot is dropped, never on a plain recomposition.
     pub(super) fn remember_on_forget(&mut self, slot_key: u64, f: Box<dyn FnOnce() + Send>) {
-        self.current_slot().forget.insert(slot_key, f);
+        self.current_slot().forget.insert(
+            slot_key,
+            Box::new(move || {
+                // Teardown can run while the next composition's dependency frame is active. A
+                // cleanup read must not subscribe the surviving tree to that State.
+                let _no_deps = crate::runtime::state::begin_no_deps_frame();
+                f();
+            }),
+        );
     }
 
     /// Drain a whole removed subtree's callbacks into `out`. Moves out of the slot rather than

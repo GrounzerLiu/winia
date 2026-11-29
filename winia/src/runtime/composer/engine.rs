@@ -63,10 +63,11 @@ pub struct Composer {
     /// 顶层弹出层（Popup/Dialog/DropdownMenu——组合期注册，compose 后取走；
     /// 内容为独立组合单元——独立 Composer 物化/布局/渲染，不参与主树布局）
     pub(crate) overlays: Vec<crate::overlay::OverlayDesc>,
-    /// Callbacks queued by `ComposeCtx::side_effect`, run once at the END of a successful
-    /// `compose()` — after the slot tree is materialized and after the dependency frame closed.
-    /// Compose's `SideEffect`: publishing to the world outside the composition, with no cleanup
-    /// and no rollback. A pass that panics before the drain drops them unrun.
+    /// Post-commit lifecycle phases. Compose runs all forgotten observers, then all remembered
+    /// observers, then SideEffects; keeping three queues preserves that ordering across siblings.
+    pub(super) post_cleanup: Vec<Box<dyn FnOnce() + Send>>,
+    pub(super) post_setup: Vec<Box<dyn FnOnce() + Send>>,
+    /// Compose's `SideEffect`: publishing outside composition, with no cleanup and no rollback.
     pub(super) post_compose: Vec<Box<dyn FnOnce() + Send>>,
     /// 本帧组合期各 overlay 的 active 状态（Popup/Dialog build 总执行时记录——
     /// Skip 帧不记录 → sync 保留上帧；主动关闭 visible=false → 记录 false →
@@ -281,6 +282,8 @@ impl Composer {
             node_stack: Vec::new(),
             group_skip_stack: Vec::new(),
             overlays: Vec::new(),
+            post_cleanup: Vec::new(),
+            post_setup: Vec::new(),
             post_compose: Vec::new(),
             overlay_active: HashMap::new(),
             slot_deps: HashMap::new(),
@@ -1198,6 +1201,8 @@ impl Composer {
         self.overlay_active.clear(); // 每帧组合期重记录（Skip 帧不记录）
         // A pass that panicked before its drain leaves its callbacks behind; they belong to a
         // composition that never committed, so they must not run in this one.
+        self.post_cleanup.clear();
+        self.post_setup.clear();
         self.post_compose.clear();
         self.current_group_key = 0;
         self.lifecycle.reset_for_compose();
@@ -1413,6 +1418,12 @@ impl Composer {
         // pass (a subcomposition), committing the inner frame restores the outer LAYOUT frame, and a
         // read in a side effect would be filed as that composer's layout dependency.
         let _no_deps = crate::runtime::state::begin_no_deps_frame();
+        for effect in std::mem::take(&mut self.post_cleanup) {
+            effect();
+        }
+        for effect in std::mem::take(&mut self.post_setup) {
+            effect();
+        }
         for effect in std::mem::take(&mut self.post_compose) {
             effect();
         }

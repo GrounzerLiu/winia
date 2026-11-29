@@ -9,15 +9,17 @@ use crate::runtime::state::State;
 ///
 /// The state starts at initial and is returned to the caller to read in composition. The producer
 /// receives a clone of the same handle, so it publishes with state.set(..); a new key cancels the
-/// running producer and starts a new one, and leaving the composition cancels it for good.
+/// running producer. Only the latest pending key starts after retired producers stop, so an
+/// intermediate key may never start. Leaving the composition cancels it for good.
 ///
 /// This is the bridge for a source that is not a watch channel: an API with a callback, a socket,
 /// a query with intermediate results. For a watch::Receiver use observe_watch, which also
 /// re-subscribes when the receiver is replaced; for a value that only has to follow a computation
 /// use snapshot_flow.
 ///
-/// Timing is LaunchedEffect's: the producer starts after the composition commits. Use
-/// `side_effect` for work that must see the finished tree.
+/// Timing is LaunchedEffect's: the producer starts inside its Tokio task after the composition
+/// commits and after retired producers stop. Use `side_effect` for work that must see the finished
+/// tree.
 #[composable]
 pub fn produce_state<T, K, F>(
     ctx: &mut ComposeCtx,
@@ -56,11 +58,14 @@ mod tests {
     /// The producer starts after composition and runs inside the spawned task.
     #[test]
     fn the_producer_starts_after_composition_inside_its_task() {
-        let rt = tokio::runtime::Builder::new_current_thread()
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .unwrap();
         let _entered = rt.enter();
+        let composer_thread = std::thread::current().id();
+        let (tx, rx) = std::sync::mpsc::channel();
         let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
         let mut composer = crate::runtime::composer::Composer::new();
 
@@ -68,21 +73,23 @@ mod tests {
             let l = log.clone();
             let _ = produce_state(ctx, 0u32, (), move |_state| {
                 l.lock().unwrap().push("producer");
+                tx.send(std::thread::current().id()).unwrap();
                 async {}
             });
             log.lock().unwrap().push("compose");
         });
 
-        assert_eq!(
-            *log.lock().unwrap(),
-            vec!["compose"],
-            "the producer must not run on the composer thread"
-        );
-        drive(&rt);
+        let producer_thread = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the producer ran");
         assert_eq!(
             *log.lock().unwrap(),
             vec!["compose", "producer"],
             "the producer must start after composition inside its task"
+        );
+        assert_ne!(
+            producer_thread, composer_thread,
+            "the producer must run on a runtime worker, not the composer thread"
         );
     }
 
@@ -128,6 +135,47 @@ mod tests {
         assert_eq!(kept.lock().unwrap().as_ref().unwrap().peek(), 2);
     }
 
+    /// A composition that panics before commit leaves the old producer installed and discards
+    /// the queued replacement.
+    #[test]
+    fn a_failed_composition_does_not_restart_the_producer() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = rt.enter();
+        let starts = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let should_panic = Arc::new(AtomicBool::new(false));
+        let mut composer = crate::runtime::composer::Composer::new();
+        let mut frame = |composer: &mut crate::runtime::composer::Composer, key: u32| {
+            let starts = starts.clone();
+            let should_panic = should_panic.clone();
+            composer.compose(move |ctx: &mut ComposeCtx| {
+                let _ = produce_state(ctx, 0u32, key, move |_| async move {
+                    starts.lock().unwrap().push(key);
+                    std::future::pending::<()>().await;
+                });
+                if should_panic.load(Ordering::SeqCst) {
+                    panic!("composition failed before commit");
+                }
+            });
+        };
+
+        frame(&mut composer, 1);
+        drive(&rt);
+        should_panic.store(true, Ordering::SeqCst);
+        let failed =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame(&mut composer, 2)));
+        assert!(failed.is_err());
+        drive(&rt);
+        assert_eq!(*starts.lock().unwrap(), vec![1]);
+
+        should_panic.store(false, Ordering::SeqCst);
+        frame(&mut composer, 2);
+        drive(&rt);
+        assert_eq!(*starts.lock().unwrap(), vec![1, 2]);
+    }
     /// Leaving the composition drops the producer's future instead of leaving it parked.
     #[test]
     fn leaving_the_composition_cancels_the_producer() {

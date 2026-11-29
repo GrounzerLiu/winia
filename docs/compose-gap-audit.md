@@ -12,7 +12,7 @@ winia already has a working declarative runtime: a slot table, remembered state,
 
 The largest remaining gaps are:
 
-1. Compose's core state and composition semantics: snapshot isolation, compiler-driven restart/skip, and post-apply effect setup.
+1. Compose's core state and composition semantics: snapshot isolation, compiler-driven restart/skip, and transactional removal cleanup / `observe_watch` timing.
 2. Application foundations: lifecycle, configuration/resources, and platform accessibility bridges.
 3. Public extension models: a unified ModifierNode lifecycle, pointer-input DSL, drag-and-drop, focus/IME services, lookahead, and generic lazy/prefetch APIs.
 
@@ -48,7 +48,7 @@ Classification: partial implementation and semantic deviation.
 
 At the audit baseline, `LaunchedEffect` spawned directly from composition, `DisposableEffect` called setup directly from composition, and `produce_state` inherited the same timing. That allowed an effect to observe a partially committed tree, write state with composition-time dependency attribution, or outlive a composition that later panicked.
 
-The follow-up implementation queues setup and key-change restart through the existing post-commit callback drain. `LaunchedEffect` now calls its block factory and spawns after commit; `DisposableEffect` runs old cleanup before new setup after commit; `produce_state` starts its producer inside that post-commit task. The pre-commit panic guarantee applies to queued setup/key-change restart only. Removal cleanup still comes from `on_forget` during slot teardown and is not transactional. See [`winia/src/effect/launched.rs:62-98`](../winia/src/effect/launched.rs#L62-L98), [`winia/src/effect/disposable.rs:45-79`](../winia/src/effect/disposable.rs#L45-L79), and [`winia/src/effect/produce.rs:19-20`](../winia/src/effect/produce.rs#L19-L20).
+The follow-up implementation queues setup and key-change restart through a phased post-commit drain: all old cleanups, then all new setups, then SideEffects. `LaunchedEffect` keeps a generation-supervisor join chain, invokes its block factory inside the Tokio task after retired bodies stop, and gives each generation an independently closable scope. `DisposableEffect` retries the same key after a post-commit cleanup/setup panic. `produce_state` starts its producer inside that task. The pre-commit panic guarantee applies to queued setup/key-change restart only. Removal cleanup still comes from `on_forget` during slot teardown and is not transactional, but it now runs under a no-dependency frame. See [`winia/src/effect/launched.rs:10-74`](../winia/src/effect/launched.rs#L10-L99), [`winia/src/effect/disposable.rs:39-74`](../winia/src/effect/disposable.rs#L39-L74), [`winia/src/effect/produce.rs:19-20`](../winia/src/effect/produce.rs#L19-L20), and [`winia/src/runtime/composer/engine.rs:1416-1426`](../winia/src/runtime/composer/engine.rs#L1421-L1429).
 
 Classification at baseline: semantic deviation. Current status: resolved for setup/start and key-change restart.
 
@@ -126,7 +126,7 @@ The audit does not recommend rebuilding these:
 - State, StateList, and StateMap.
 - CompositionLocal.
 - `snapshot_flow`.
-- Effect API surface, despite the setup-timing deviation.
+- Effect API surface; setup/start and key-change restart are post-apply. Removal cleanup and `observe_watch` retain documented timing differences.
 - Saveable registry and opt-in JSON persistence.
 - Movable-content fundamentals, with documented placement restrictions.
 - Custom Layout and intrinsic measurement.
@@ -138,7 +138,7 @@ The audit does not recommend rebuilding these:
 
 ## Recommended order
 
-1. **Runtime correctness:** post-apply effects, automatic restart/skip, then a documented snapshot-consistency model.
+1. **Runtime correctness:** automatic restart/skip, a documented snapshot-consistency model, then transactional removal cleanup / `observe_watch` timing.
 2. **Lifecycle + Configuration/Resources:** the application-layer foundation for Android and lifecycle-safe navigation.
 3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
 4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.

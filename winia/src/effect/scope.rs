@@ -24,6 +24,8 @@ pub struct CoroutineScope {
 
 struct ScopeState {
     handles: Mutex<Vec<JoinHandle<()>>>,
+    /// Closed scopes reject new tasks, including spawns from an old body's cancellation Drop.
+    closed: std::sync::atomic::AtomicBool,
     /// Set once this scope's composition point has registered its teardown. The registration has to
     /// happen once per scope, not once per frame: `remember_coroutine_scope` runs on every
     /// recomposition of its call site.
@@ -31,8 +33,10 @@ struct ScopeState {
 }
 
 impl ScopeState {
-    /// Abort every task this scope spawned. Idempotent — the list is drained.
+    /// Abort every task this scope spawned and reject future spawns. Idempotent.
     fn abort_all(&self) {
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Release);
         let handles: Vec<JoinHandle<()>> = {
             let mut h = self.handles.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *h)
@@ -68,6 +72,7 @@ impl CoroutineScope {
         CoroutineScope {
             state: Arc::new(ScopeState {
                 handles: Mutex::new(Vec::new()),
+                closed: std::sync::atomic::AtomicBool::new(false),
                 forget_hooked: std::sync::atomic::AtomicBool::new(false),
             }),
             rt,
@@ -76,17 +81,33 @@ impl CoroutineScope {
 
     /// Spawn a coroutine; it is aborted automatically when the composable leaves the tree.
     pub fn spawn(&self, fut: impl std::future::Future<Output = ()> + Send + 'static) {
+        if self.state.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         let handle = self.rt.spawn(fut);
         let mut h = self.state.handles.lock().unwrap();
+        if self.state.closed.load(std::sync::atomic::Ordering::Acquire) {
+            handle.abort();
+            return;
+        }
         h.retain(|jh| !jh.is_finished());
         h.push(handle);
     }
 
-    /// Abort every task spawned through this scope without dropping the scope itself.
-    ///
-    /// Used on a key change: the body is cancelled and restarted, and the tasks it spawned belong
-    /// to that cancelled body, the way a Compose coroutine's children die with it.
-    pub(super) fn abort_spawned(&self) {
+    /// Create an independent generation scope on the same runtime.
+    pub(super) fn child(&self) -> Self {
+        Self {
+            state: Arc::new(ScopeState {
+                handles: Mutex::new(Vec::new()),
+                closed: std::sync::atomic::AtomicBool::new(false),
+                forget_hooked: std::sync::atomic::AtomicBool::new(false),
+            }),
+            rt: self.rt.clone(),
+        }
+    }
+
+    /// Close this generation's scope. Existing children are aborted and later spawns are ignored.
+    pub(super) fn close(&self) {
         self.state.abort_all();
     }
 }

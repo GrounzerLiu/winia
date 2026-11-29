@@ -46,8 +46,10 @@ conditional `remember_infinite_transition`, say — is only handled correctly by
 ### When it runs
 
 During the composition pass, at the moment the slot is dropped — not after the frame is applied.
-The effects module documents the same caveat for effect bodies: a callback that reads layout or
-another branch's `State` sees a half-built tree. See `winia/src/effect.rs` module docs.
+A removal cleanup that reads layout or another branch's `State` can therefore see a half-built tree.
+Setup and key-change callbacks are post-commit and do not have this caveat. Removal callbacks run
+under a no-dependency frame, so their `State` reads do not subscribe the surviving tree. See
+`winia/src/effect.rs` module docs.
 
 ## 2. Why it is not a leaf node
 
@@ -80,12 +82,18 @@ LaunchedEffect::new(key).build(ctx, move |scope| async move {
 });
 ```
 
-- Starts the body once for a given key; a new key aborts the previous body and starts a new one.
-- The replacement **waits for the old body to stop** (`JoinHandle` + `abort`, then await). The
-  two-worker test `a_replacement_waits_for_the_aborted_body_to_stop` pins the join; a
-  `current_thread` runtime can hide the interleaving.
-- The block factory and task start run **after composition commits**. A composition that panics
-  before commit leaves the previous task installed.
+- Starts the body once for a given key; a new key aborts the previous body. Only the latest
+  pending key starts after retired bodies stop, so an intermediate key may never start.
+- Every retired generation stays in a supervisor join chain. Rapid 1→2→3 changes cannot detach the
+  oldest body: the replacement waits until every older body has stopped. The two-worker tests
+  `a_replacement_waits_for_the_aborted_body_to_stop` and `rapid_key_changes_preserve_the_oldest_join`
+  pin the ordering; a `current_thread` runtime can hide the interleaving.
+- The block factory runs **inside its Tokio task**, after the old bodies stop and after composition
+  commits. Factory start is reserved atomically against cancellation. A composition that panics
+  before commit leaves the previous task installed; a factory panic marks the generation inactive
+  so the same key retries on the next composition.
+- Each generation owns an independent scope. Restart closes the old scope before aborting its body,
+  so a child spawned by cancellation cleanup is rejected instead of escaping into the replacement.
 
 ### `DisposableEffect<T>`
 
@@ -97,11 +105,14 @@ DisposableEffect::new(key).build(ctx, |k| {
 ```
 
 - Same key semantics; on a key change the OLD cleanup runs before the new setup, both after
-  composition commits. A pre-commit panic leaves the old cleanup installed.
+  composition commits. All sibling cleanups run before any sibling setup. A pre-commit panic leaves
+  the old cleanup installed.
 - Setup and key-change cleanup are the caller's code and are never invoked while a framework lock
   is held — a panic in them cannot poison the effect, and re-entering the same state cannot
-  deadlock.
-- Cleanup when the composition point is removed still runs from `on_forget` during slot teardown.
+  deadlock. A post-commit cleanup/setup panic drops the remaining callbacks in that phase and later
+  phases; the next composition retries the same key because no new cleanup was installed.
+- Cleanup when the composition point is removed still runs from `on_forget` during slot teardown,
+  under a no-dependency frame.
 
 ### `side_effect(ctx, f)`
 
@@ -126,9 +137,12 @@ re-entered through `take_compose_after_layout()`, not through the pending-state 
 `side_effect` there lands on the next frame and its intermediate value can be visible for one frame.
 
 No cleanup and no rollback: a composition that is skipped does not re-run it, and a pass that panics
-before the drain drops it unrun. If an effect panics DURING the drain, the effects queued after it in
-the same pass are dropped unrun — the queue was already taken, so the next pass does not retry them. That makes it right for idempotent publishing to something outside
-the composition, and wrong for anything that needs a teardown — use `DisposableEffect` for that.
+before the drain drops it unrun. Post-commit callbacks run in three phases: old cleanups, new setups,
+then SideEffects. A panic drops the remaining callbacks in its phase and all later phases. Dropped
+SideEffects are not retried; lifecycle effects reconcile from their installed state on the next
+composition and may queue a fresh setup. That makes `SideEffect` right for idempotent publishing to
+something outside the composition, and wrong for anything that needs a teardown — use
+`DisposableEffect` for that.
 
 ### `produce_state(ctx, initial, key, producer)`
 
@@ -144,10 +158,11 @@ let status = produce_state(ctx, Status::Unknown, (), move |state| async move {
 ```
 
 The state is remembered at `initial` and returned to read in composition; the producer receives a
-clone of the same handle, so it publishes with `state.set(..)`. The producer factory runs after
-composition commits. A new `key` cancels the running producer and starts another, and leaving the
-composition cancels it for good — both are `LaunchedEffect`'s contract, which is what this is built
-on.
+clone of the same handle, so it publishes with `state.set(..)`. The producer factory runs inside its
+Tokio task after composition commits and after retired producers stop. A new `key` cancels the
+running producer; only the latest pending key starts, so an intermediate key may never start.
+Leaving the composition cancels it for good — both are `LaunchedEffect`'s contract, which is what
+this is built on.
 
 Reach for it when the source is not a `watch` channel: an API with a callback, a socket, a query
 with intermediate results. For a `watch::Receiver` prefer `observe_watch` (which also re-subscribes
