@@ -78,6 +78,7 @@ The Graphite/wgpu Skia variant builds from source and needs a C++ toolchain plus
 - [Animation review](docs/animation-review.md) — against animation-core 1.13.0-beta01: fixed / open / missing
 - [Debug Server 指南](docs/debug-server.md) — WS/stdin 调试通道：事件注入、布局树（含 overlay）、帧抓取
 - [架构文档](docs/architecture.md) — 当前的模块分层、一帧的流程、各子系统与 Compose 对照
+- [Compose gap audit](docs/compose-gap-audit.md) — non-component runtime, UI-core, navigation, and platform gaps (v2 @ 64155b0)
 - [Permission design](docs/permissions-design.md) — capability model, platform backends, special permissions, and request flow
 - [Back navigation design](docs/back-navigation.md) — Android back gesture and predictive back: dispatcher, JNI bridge, NavDisplay preview pop, overlay unification
 - [Windowing design](docs/windowing-design.md) — window identity, lifetime and state: four invariants, one authority per attribute, close pipeline, command queue

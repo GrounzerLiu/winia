@@ -1,0 +1,161 @@
+# Compose gap audit
+
+Audit date: 2026-11-29.
+Baseline: `v2 @ 64155b0`.
+Scope: Jetpack Compose runtime, UI, foundation, Navigation 3, and the surrounding application/platform layer. Material and winia component coverage are deliberately excluded.
+
+This is a capability audit, not a defect report. It distinguishes complete omissions, partial implementations, semantic deviations, and deliberate simplifications. Historical gap documents were used as leads; every conclusion below was checked against the current source tree. No overall percentage is reported because the areas do not share a meaningful denominator.
+
+## Executive summary
+
+winia already has a working declarative runtime: a slot table, remembered state, keys, incremental recomposition, observable collections, composition locals, effects, custom layout, nested scroll, animation primitives, Navigation 3 basics, desktop multi-window support, a semantics tree, and an internal UI test harness.
+
+The largest remaining gaps are:
+
+1. Compose's core state and composition semantics: snapshot isolation, compiler-driven restart/skip, and post-apply effect setup.
+2. Application foundations: lifecycle, configuration/resources, and platform accessibility bridges.
+3. Public extension models: a unified ModifierNode lifecycle, pointer-input DSL, drag-and-drop, focus/IME services, lookahead, and generic lazy/prefetch APIs.
+
+## P0: core semantic gaps
+
+### 1. Snapshot isolation and transactions are absent
+
+Compose provides `Snapshot`, mutable snapshots, a global snapshot version, thread-local read snapshots, apply observers, and atomic multi-state publication.
+
+winia's `State<T>` reads and writes an `RwLock<T>` directly, so writes are immediately visible. `write_batch` coalesces notifications but does not provide a reader-visible atomic snapshot. Evidence: [`winia/src/runtime/state.rs:440-484`](../winia/src/runtime/state.rs#L440-L484).
+
+Impact:
+
+- One composition can observe several shared states at different moments.
+- There is no public transaction that publishes multiple state changes as one consistent world.
+- `snapshot_flow`, `StateList`, and `StateMap` rely on winia-specific approximations rather than Compose's snapshot consistency model.
+
+Classification: complete omission, currently a deliberate simplification. It remains a real semantic gap under Compose alignment.
+
+### 2. `#[composable]` does not generate automatic restart/skip groups
+
+The Compose compiler generates restart groups and parameter comparisons for composable functions. winia's macro primarily injects scope and statement keys; the working skip logic lives in manually declared restartable containers. Evidence: [`winia-macros/src/lib.rs:470-489`](../winia-macros/src/lib.rs#L470-L489), [`winia/src/runtime/composer/engine.rs:728-780`](../winia/src/runtime/composer/engine.rs#L728-L780).
+
+Impact:
+
+- Ordinary composable helper functions rerun when their parent recomposes.
+- Fine-grained skipping is weaker than Compose.
+- Component authors must manually declare every skip-relevant parameter; omissions silently execute the new body instead of skipping.
+
+Classification: partial implementation and semantic deviation.
+
+### 3. `LaunchedEffect` and `DisposableEffect` setup runs during composition
+
+`side_effect` already runs after a successful compose pass. However, `LaunchedEffect` spawns directly from composition and `DisposableEffect` calls setup directly from composition. `produce_state` inherits the same timing. Evidence: [`winia/src/effect/launched.rs:62-91`](../winia/src/effect/launched.rs#L62-L91), [`winia/src/effect/disposable.rs:45-64`](../winia/src/effect/disposable.rs#L45-L64), [`winia/src/effect/produce.rs:19-20`](../winia/src/effect/produce.rs#L19-L20).
+
+Compose starts these effects after composition is applied. The difference means a winia effect can observe a partially committed tree, write state with composition-time dependency attribution, or outlive a composition that later panics.
+
+Classification: semantic deviation.
+
+## P1: cross-cutting foundations
+
+| Area | Compose equivalent | Current state | Impact |
+| --- | --- | --- | --- |
+| Lifecycle and ViewModel | `LocalLifecycleOwner`, `ViewModelStore`, lifecycle-aware effects | No application-level RESUMED/PAUSED/STOPPED lifecycle, LifecycleOwner, or ViewModelStore | Subscriptions, sensors, cameras, navigation resources, and background work cannot be lifecycle-safe |
+| Configuration and resources | `LocalConfiguration`, `stringResource`, `pluralsResource`, `painterResource`, `fontResource` | `AssetManifest` provides raw bytes, paths, and density only | Locale/qualifier changes, localization, resource IDs, and full font-scale/configuration restoration are missing |
+| Unified ModifierNode lifecycle | `ModifierNode`, attach/detach/update, observer nodes | Draw/pointer/key/layout node traits exist, but `Modifier` stores `elements` and `nodes` in separate vectors | No unified chain order or lifecycle; semantics remains a closed enum element |
+| Pointer-input DSL | `PointerInputScope`, `awaitPointerEventScope` | Raw pointer events, pre/bubble dispatch, and built-in tap/drag/long-press exist | Complex multi-pointer gestures and cross-node cooperation lack a public foundation API |
+| Drag and drop | `dragAndDropSource`, drop targets, payload and drag events | Complete omission | No list reordering, cross-component drop, cross-window drag, or custom drag preview |
+| Focus model | `FocusManager`, `FocusState`, `FocusDirection`, focus capture | Requester, focusable, focus groups, Tab/direction traversal exist | Public moveFocus, capture, enter/exit callbacks, custom order, and unified state queries are missing |
+| IME/text-input service | `TextInputService`, keyboard options, IME action | Preedit/commit/delete callbacks and Android IME bridge exist | Custom input controls lack a stable public input-session contract |
+| Lookahead | `LookaheadLayout`, `LookaheadScope` | Complete omission; an extra layout pass is used as a stand-in | Target-size animation, shared elements, and size-dependent animation cannot use predicted layout |
+| Placeable/placement | `MeasureScope`, `Placeable.place*`, layer and z-order placement | MeasurePolicy returns `(Size, Vec<Placement>)`; placement has size and position | Custom layouts cannot directly express placement blocks, zIndex, clip, shadow, or layer transform |
+| SubcomposeLayout | Stateful keyed subcompose slots | Measure-time subcompose exists, but the public model is narrow | Complex measure-time content and reusable slot caches are difficult |
+| Generic lazy layout and prefetch | `LazyLayout`, prefetch state/handles | List/grid/staggered layouts exist; prefetch is a fixed `beyond_bounds` window | Custom lazy layouts cannot reuse the anchor/recycling model; prefetch lacks cancel/priority/budget control |
+| SaveableStateHolder and Saver | Scoped holder/provider and `Saver<T>` | Registry and fixed `SavedValue` exist; navigation has a separate pool | Arbitrary subtrees and custom save/restore types lack a common public model |
+| Public remember API | `remember { arbitrary T }`, keyed `remember` | Public `remember` returns `State<T>`; arbitrary handles are crate-private and key reset is manual | Remembering non-Clone handles or ordinary objects is awkward and easy to misuse |
+| RememberObserver | `onRemembered` / `onForgotten` | Only `remember_on_forget` exists | Lifecycle-aware remembered objects and post-apply setup are harder to implement correctly |
+| Desktop insets | Platform insets source and IME insets | Model, consumption, and Android JNI exist; desktop sources are mostly manual | Custom title bars and system safe areas cannot automatically follow Windows/macOS/Linux |
+| Accessibility bridges | Semantics publication on Android, macOS, Linux, and Windows | Semantics model and Windows UIA exist | Android AccessibilityNodeProvider, macOS AX, and Linux AT-SPI are missing; text/progress actions are incomplete |
+| Public testing API | Compose test rule, semantics matchers/actions, idling, image capture | Internal fixture harness, semantics JSON, input injection, screenshots, and animation tracing exist | Consumers lack a public test API, idling registry, and stable screenshot contract |
+
+Important nuance: `remember_derived_state` already caches its result and deduplicates unchanged outputs. The inconsistency is that `DerivedValue<T>` recomputes on every `get()`; see [`winia/src/runtime/state/derived.rs:13-24`](../winia/src/runtime/state/derived.rs#L13-L24) and [`winia/src/runtime/flow.rs:156-193`](../winia/src/runtime/flow.rs#L156-L193). It would be inaccurate to report `derivedStateOf` as wholly absent.
+
+## Navigation 3 gaps
+
+Already present: typed keys, back stack, metadata, scene strategies, SinglePane/ListDetail, push/pop transitions, result bus, predictive back state machine, Android back bridge, and shared-element basics.
+
+Remaining gaps:
+
+- **Deep links:** only manual `set_stack`; no URI parser, matcher registry, or Android intent entry point. Evidence: [`winia/src/nav/back_stack.rs:79-81`](../winia/src/nav/back_stack.rs#L79-L81).
+- **Navigation lifecycle and ViewModelStore:** the lifecycle-aware decorator is a placeholder. Evidence: [`winia/src/nav/decorator.rs:124-135`](../winia/src/nav/decorator.rs#L124-L135).
+- **Serializable back stack:** deliberately deferred; process death and configuration recreation can lose navigation state.
+- **Composite multi-back-stack display:** multiple stacks can exist, but `NavDisplay` accepts one stack.
+- **Result semantics:** one bus per display; one-shot event state and persistent state are not as clearly separated as Compose's APIs.
+- **Dialog navigation:** single overlay, no exit animation, and ordinary overlay `remember` does not survive across frames.
+- **Shared-element `sizeTransform`:** not implemented.
+- **Independent predictive transition spec:** predictive back is implemented, but it reuses the normal transition spec rather than exposing Compose's separate predictive-pop specification.
+- **Documentation drift:** predictive back is implemented, while the older navigation gap document still marks it as not done. [`docs/back-navigation.md`](back-navigation.md) is the current design/status record.
+
+## P2: platform and product capabilities
+
+- Public Clipboard API: the implementation is private and currently serves text selection only. Evidence: [`winia/src/lib.rs:67-68`](../winia/src/lib.rs#L67-L68), [`winia/src/clipboard.rs`](../winia/src/clipboard.rs).
+- File selection: research only; no OpenDocument/CreateDocument API.
+- Native view interop: no AndroidView/UIKitView equivalent.
+- Android multi-window/Activity Embedding: desktop multi-window exists, but Android windows composite into one Activity.
+- Desktop permission/TCC backends: not implemented.
+- App-scoped persistent background work: only composition-bound coroutine scope exists.
+- Smaller API parity gaps: AbsoluteAlignment, custom Alignment implementations, additional Constraints helpers, and Ruler `fitInside`/`fitOutside`.
+
+## P2: runtime robustness
+
+- **Recomposer/Composition/apply-observer abstraction:** scheduling is bound directly to `Composer` and the window frame loop; external frame drivers and unified apply observation are missing.
+- **Panic transaction boundary:** rollback restores runtime context, pending state, and layout data, but not the complete SlotTable/arena/remember graph. A poisoned composer or root rebuild is not yet a public recovery contract.
+- **Movable content:** one placement per handle per composition and no nested invocation; Compose permits multiple independent placements.
+
+## Deliberate simplifications
+
+These are not accidental omissions, but they remain differences from Compose:
+
+- A faithful record-based Snapshot system was deliberately avoided in favor of a cheaper single-threaded-oriented model.
+- `LookaheadLayout` is a deliberate non-goal; shared-element code performs another layout pass instead.
+- Serializable navigation and general `movableContentOf` parity were deferred.
+- Async image/resource loading is intentionally left to a mature third-party crate.
+- ConstraintLayout is a separate artifact and is out of scope.
+
+## Existing strengths
+
+The audit does not recommend rebuilding these:
+
+- SlotTable, remember, keys, and incremental recomposition fundamentals.
+- State, StateList, and StateMap.
+- CompositionLocal.
+- `snapshot_flow`.
+- Effect API surface, despite the setup-timing deviation.
+- Saveable registry and opt-in JSON persistence.
+- Movable-content fundamentals, with documented placement restrictions.
+- Custom Layout and intrinsic measurement.
+- Nested scroll, overscroll, and animation primitives.
+- Navigation 3 foundations and predictive back.
+- Desktop multi-window support.
+- Semantics tree and Windows UIA bridge.
+- Internal UI test harness, screenshots, semantics queries, and animation tracing.
+
+## Recommended order
+
+1. **Runtime correctness:** post-apply effects, automatic restart/skip, then a documented snapshot-consistency model.
+2. **Lifecycle + Configuration/Resources:** the application-layer foundation for Android and lifecycle-safe navigation.
+3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
+4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.
+5. **One non-Windows accessibility bridge + public testing API/idling:** prove the model through a real consumer.
+6. **Deep links, navigation persistence, Clipboard, native interop, and file selection:** prioritize by actual application needs.
+
+If strict Compose parity is the governing goal, items 1 and 2 are core semantics rather than optional optimizations. For a desktop-first product, lifecycle/resources, accessibility, and a public test API can be pulled forward.
+
+## Re-checking this audit
+
+The source tree is the authority. Re-run the relevant searches and read the cited files before treating any item as still open:
+
+```bash
+grep -R "MutableSnapshot\|SnapshotStateObserver" -n winia/src/runtime
+grep -R "LookaheadLayout\|LazyLayoutPrefetch\|DragAndDropSource" -n winia/src
+grep -R "DeepLinkRequest\|LifecycleOwner\|ViewModelStore" -n winia/src
+grep -R "AndroidView\|ComposeTestRule\|IdlingResource" -n winia/src
+```
+
+A match in a comment or design note is not an implementation. Verify the public API and its call path before treating an item as closed.

@@ -10,6 +10,8 @@ caller* — or as machinery that has been approximated three times in three plac
 
 Status as of 2026-10-19 (branch `v2`, 1592 lib tests).
 
+> For the current non-component audit, see [compose-gap-audit.md](compose-gap-audit.md). This file remains the earlier foundation-specific survey.
+
 ## What is missing
 
 ### 1. Snapshot — the state system underneath everything
