@@ -271,7 +271,7 @@ pub fn remember_saveable<T: Saveable>(
         // dropped again) and, worse, a key that changed after the first pass would never be the one
         // saved: the old key would keep writing the old state forever.
         type RegistrationCell = Arc<std::sync::Mutex<Option<(String, Arc<SaveableRegistration>)>>>;
-        let cell: RegistrationCell = ctx.remember_handle(|| Arc::new(std::sync::Mutex::new(None)));
+        let cell: RegistrationCell = ctx.remember_value(|| Arc::new(std::sync::Mutex::new(None)));
         let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
         let stale = slot
             .as_ref()

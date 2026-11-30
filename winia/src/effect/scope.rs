@@ -123,7 +123,7 @@ pub fn remember_coroutine_scope(ctx: &mut ComposeCtx) -> CoroutineScope {
     // `remember_handle`: the slot holds the scope itself, not a `State` wrapping it. There is
     // nothing to invalidate here, and a `State` would cost a `StateInner` plus a `StateSignal`
     // per effect instance for a value that is never written.
-    let scope = ctx.remember_handle(CoroutineScope::from_runtime);
+    let scope = ctx.remember_value(CoroutineScope::from_runtime);
 
     hook_scope_teardown(ctx, &scope);
     scope

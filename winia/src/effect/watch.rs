@@ -36,7 +36,7 @@ pub fn observe_watch<T: Clone + Send + Sync + PartialEq + 'static>(
     // wrapper it replaced only added a layer: the outer handle was written once at init and read once
     // per frame, so it could never invalidate anything the inner one did not.
     let state: State<T> = ctx.remember(|| initial.clone());
-    let slot: Arc<Mutex<WatchSubscription<T>>> = ctx.remember_handle(|| {
+    let slot: Arc<Mutex<WatchSubscription<T>>> = ctx.remember_value(|| {
         Arc::new(Mutex::new(WatchSubscription {
             rx: None,
             task: None,

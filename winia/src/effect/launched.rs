@@ -154,10 +154,10 @@ impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
         ctx: &mut ComposeCtx,
         block: impl FnOnce(CoroutineScope) -> F + Send + 'static,
     ) {
-        let parent_scope: CoroutineScope = ctx.remember_handle(CoroutineScope::from_runtime);
+        let parent_scope: CoroutineScope = ctx.remember_value(CoroutineScope::from_runtime);
         crate::effect::scope::hook_scope_teardown(ctx, &parent_scope);
 
-        let state: Arc<Mutex<LaunchedEffectState<T>>> = ctx.remember_handle(|| {
+        let state: Arc<Mutex<LaunchedEffectState<T>>> = ctx.remember_value(|| {
             Arc::new(Mutex::new(LaunchedEffectState {
                 prev_key: None,
                 current: None,

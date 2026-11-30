@@ -5502,3 +5502,108 @@ mod derived_expression_tests {
         assert_eq!(enters.get(), 1);
     }
 }
+
+/// A remembered handle is slot-owned: `init` runs once, and every later composition of the same call
+/// site gets the same instance rather than a fresh one wrapped in `State`.
+#[test]
+fn remember_value_keeps_the_same_handle_and_initializes_once() {
+    use crate::composable;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    thread_local! {
+        static INITS: Cell<u32> = const { Cell::new(0) };
+        static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[composable]
+    fn host(ctx: &mut ComposeCtx) {
+        let handle: Rc<Cell<u32>> = ctx.remember_value(|| {
+            INITS.with(|count| count.set(count.get() + 1));
+            Rc::new(Cell::new(0))
+        });
+        handle.set(handle.get() + 1);
+        SEEN.with(|seen| seen.borrow_mut().push(handle.get()));
+    }
+
+    INITS.with(|count| count.set(0));
+    SEEN.with(|seen| seen.borrow_mut().clear());
+    let mut composer = Composer::new();
+    let constraints = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
+    for _ in 0..3 {
+        composer.compose(|ctx| host(ctx));
+        composer.layout(constraints);
+    }
+
+    assert_eq!(INITS.with(|count| count.get()), 1, "init runs once per slot");
+    assert_eq!(
+        SEEN.with(|seen| seen.borrow().clone()),
+        vec![1, 2, 3],
+        "the same handle carries its counter across recompositions"
+    );
+}
+
+/// The keyed form ignores the statement ordinal, so changing the key re-initializes on purpose.
+#[test]
+fn remember_value_at_key_reinitializes_when_the_key_changes() {
+    use crate::composable;
+    use std::cell::Cell;
+
+    thread_local! {
+        static INITS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    #[composable]
+    fn host(ctx: &mut ComposeCtx, key: u64) {
+        let value: u64 = ctx.remember_value_at_key(key, || {
+            INITS.with(|count| count.set(count.get() + 1));
+            key
+        });
+        assert_eq!(value, key, "the stored value follows the key it was built for");
+    }
+
+    INITS.with(|count| count.set(0));
+    let mut composer = Composer::new();
+    let constraints = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
+
+    composer.compose(|ctx| host(ctx, 10));
+    composer.layout(constraints);
+    composer.compose(|ctx| host(ctx, 10));
+    composer.layout(constraints);
+    assert_eq!(INITS.with(|count| count.get()), 1, "an unchanged key keeps the value");
+
+    composer.compose(|ctx| host(ctx, 11));
+    composer.layout(constraints);
+    assert_eq!(INITS.with(|count| count.get()), 2, "a new key initializes again");
+}
+
+/// Two `remember_value` calls in one statement must not share a slot (the ordinal disambiguates them).
+#[test]
+fn sibling_remember_value_calls_in_one_statement_stay_distinct() {
+    use crate::composable;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[composable]
+    fn host(ctx: &mut ComposeCtx) {
+        let pair: (u32, u32) = (ctx.remember_value(|| 1), ctx.remember_value(|| 2));
+        SEEN.with(|seen| seen.borrow_mut().push(pair));
+    }
+
+    SEEN.with(|seen| seen.borrow_mut().clear());
+    let mut composer = Composer::new();
+    let constraints = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
+    for _ in 0..2 {
+        composer.compose(|ctx| host(ctx));
+        composer.layout(constraints);
+    }
+
+    assert_eq!(
+        SEEN.with(|seen| seen.borrow().clone()),
+        vec![(1, 2), (1, 2)],
+        "each call site keeps its own value"
+    );
+}

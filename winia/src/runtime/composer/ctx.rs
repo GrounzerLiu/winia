@@ -481,12 +481,29 @@ impl<'a> ComposeCtx<'a> {
     ///
     /// `remember` always allocates a `State<T>` — a `StateInner` plus a `StateSignal` — even when
     /// the caller only wants somewhere to keep a handle, which for an effect is every instance.
-    /// This is the same storage the typed helpers below use; it is crate-private because exposing
-    /// it would hand callers a slot they can never invalidate, which is a decision the framework
-    /// has not made yet (`docs/state-handles.md` §7.5).
-    pub(crate) fn remember_handle<T: Clone + 'static>(&mut self, init: impl FnOnce() -> T) -> T {
+    /// This is the same storage the typed helpers below use. A remembered value is owned by the slot
+    /// and dropped when the slot is forgotten — it is NOT a reactive source (there is no setter that
+    /// could wake a reader). Use [`Self::remember`] when the value has to be observable.
+    ///
+    /// The slot key comes from [`Self::next_remember_key`] (the calling statement plus an ordinal), so
+    /// two calls in one statement stay distinct and a handle keeps its identity across recompositions.
+    /// See `docs/state-handles.md` §7.5 for why this is the right shape for `ScrollState`,
+    /// `MutableInteractionSource`, and coroutine scopes.
+    pub fn remember_value<T: Clone + 'static>(&mut self, init: impl FnOnce() -> T) -> T {
         let slot_key = self.next_remember_key();
         self.composer.slot_table.remember_handle(slot_key, init)
+    }
+
+    /// [`Self::remember_value`] under an explicit key instead of the statement ordinal.
+    ///
+    /// Use it when the value has to survive a structural change at the call site (a branch inserted
+    /// above it) or when several placements must share one instance.
+    pub fn remember_value_at_key<T: Clone + 'static>(
+        &mut self,
+        key: u64,
+        init: impl FnOnce() -> T,
+    ) -> T {
+        self.composer.slot_table.remember_handle(key, init)
     }
 
     /// Queue `effect` to run once the composition being built has committed.

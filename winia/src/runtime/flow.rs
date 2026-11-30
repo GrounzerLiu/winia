@@ -178,7 +178,7 @@ pub fn remember_derived_state<T: Clone + PartialEq + Send + Sync + 'static>(
     let state: crate::runtime::state::State<T> = ctx.remember(move || seed());
     let observer: std::sync::Arc<Derived<T>> = {
         let state = state.clone();
-        ctx.remember_handle(move || {
+        ctx.remember_value(move || {
             let derived = std::sync::Arc::new(Derived::new(compute, state));
             let _ = derived.me.set(std::sync::Arc::downgrade(&derived));
             derived
