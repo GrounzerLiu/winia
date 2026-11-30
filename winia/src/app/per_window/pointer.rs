@@ -366,7 +366,7 @@ pub(crate) fn handle_pointer_down(
         {
             if row == 0 {
                 if let Some(selection) = menu.registrar.build_selection() {
-                    crate::clipboard::request_text(selection.text());
+                    crate::clipboard::copy_selection_text(selection.text());
                 }
             } else if menu.registrar.select_all() {
                 menu.registrar.fire_on_change();

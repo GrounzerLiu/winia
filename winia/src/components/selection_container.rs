@@ -139,7 +139,7 @@ impl SelectionContainer {
                                     crate::components::dropdown_menu::DropdownMenuItem::new("Copy")
                                         .on_click(move || {
                                             if let Some(selection) = reg_copy.build_selection() {
-                                                crate::clipboard::request_text(selection.text());
+                                                crate::clipboard::copy_selection_text(selection.text());
                                             }
                                             close_copy.set(false);
                                         })
@@ -206,7 +206,7 @@ pub(crate) fn apply_selection_key(reg: &SelectionRegistrar, ke: &crate::input::K
             let Some(selection) = reg.build_selection() else {
                 return false;
             };
-            crate::clipboard::request_text(selection.text());
+            crate::clipboard::copy_selection_text(selection.text());
             return true;
         }
         return false;
@@ -268,7 +268,7 @@ impl crate::modifier::KeyNode for CopySelectionKey {
         let Some(selection) = self.registrar.build_selection() else {
             return false;
         };
-        crate::clipboard::request_text(selection.text());
+        crate::clipboard::copy_selection_text(selection.text());
         true
     }
 

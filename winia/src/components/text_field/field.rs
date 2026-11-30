@@ -517,7 +517,7 @@ impl TextField {
                         val.selection.start.max(val.selection.end),
                     );
                     if s != e {
-                        crate::clipboard::request_text(&val.text[s..e]);
+                        crate::clipboard::copy_selection_text(&val.text[s..e]);
                     }
                     return true;
                 }
@@ -608,7 +608,7 @@ impl TextField {
                         val.selection.start.max(val.selection.end),
                     );
                     if s != e {
-                        crate::clipboard::request_text(&val.text[s..e]);
+                        crate::clipboard::copy_selection_text(&val.text[s..e]);
                         val.text.replace_range(s..e, "");
                         val.selection = s..s;
                         commit!(val.clone());
@@ -622,7 +622,7 @@ impl TextField {
                 if ctrl
                     && matches!(key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("v"))
                 {
-                    let Some(clip) = clipboard_get_text() else {
+                    let Some(clip) = crate::clipboard::get_text() else {
                         return true;
                     };
                     let clip = if single_line {

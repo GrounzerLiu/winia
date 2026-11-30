@@ -26,14 +26,12 @@ thread_local! {
     static PENDING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Ask for `text` to become the clipboard contents. Also returned by `copy`/`cut` in a text field.
+/// Put `text` on the clipboard.
 ///
-/// Empty text is ignored: copying an empty selection must not wipe what the user had on the
+/// The request is applied by the app on the next event dispatch (see the module header), so this
+/// returns before the clipboard actually changes. An empty string is a valid request: it clears the
 /// clipboard.
-pub(crate) fn request_text(text: &str) {
-    if text.is_empty() {
-        return;
-    }
+pub fn set_text(text: &str) {
     PENDING.with(|pending| {
         let mut pending = pending.borrow_mut();
         if pending.len() == MAX_PENDING {
@@ -41,6 +39,27 @@ pub(crate) fn request_text(text: &str) {
         }
         pending.push(text.to_owned());
     });
+}
+
+/// Copy a text selection: an empty selection must not wipe what the user already had.
+pub(crate) fn copy_selection_text(text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    set_text(text);
+}
+
+/// Read the clipboard synchronously.
+///
+/// A paste inserts inside a key handler and cannot suspend, so this blocks through `arboard` instead
+/// of using winit's asynchronous data transfer. `None` means the clipboard is empty, holds something
+/// that is not text, or the platform has no backend (Android has none yet).
+pub fn get_text() -> Option<String> {
+    #[cfg(not(target_os = "android"))]
+    let text = arboard::Clipboard::new().ok()?.get_text().ok();
+    #[cfg(target_os = "android")]
+    let text = None;
+    text
 }
 
 /// Take everything requested since the last call, oldest first.
@@ -109,8 +128,8 @@ mod tests {
     #[test]
     fn a_copy_request_reaches_the_sink_once() {
         take_pending();
-        request_text("first");
-        request_text("second");
+        copy_selection_text("first");
+        copy_selection_text("second");
         let mut seen: Vec<String> = Vec::new();
         let applied = drain_with(|text| {
             seen.push(text.to_owned());
@@ -134,15 +153,26 @@ mod tests {
     #[test]
     fn an_empty_copy_is_not_requested() {
         take_pending();
-        request_text("");
+        copy_selection_text("");
         assert_eq!(drain_with(|_| true), 0);
+    }
+
+    /// The public setter is not a selection: clearing the clipboard is a legitimate request, while an
+    /// empty selection copy stays ignored.
+    #[test]
+    fn set_text_accepts_an_empty_string() {
+        take_pending();
+        copy_selection_text("");
+        assert_eq!(take_pending().len(), 0, "an empty selection is ignored");
+        set_text("");
+        assert_eq!(take_pending().len(), 1, "an explicit set may clear the clipboard");
     }
 
     /// A refused write is counted as not applied, so a caller can tell the two apart.
     #[test]
     fn a_refused_write_is_not_counted() {
         take_pending();
-        request_text("text");
+        copy_selection_text("text");
         assert_eq!(drain_with(|_| false), 0);
     }
 
@@ -151,7 +181,7 @@ mod tests {
     fn the_queue_keeps_the_most_recent_requests() {
         take_pending();
         for i in 0..(MAX_PENDING + 3) {
-            request_text(&format!("t{i}"));
+            copy_selection_text(&format!("t{i}"));
         }
         let queued = take_pending();
         assert_eq!(queued.len(), MAX_PENDING);

@@ -65,7 +65,7 @@ pub use material_shapes::RoundedPolygon;
 
 pub mod animation;
 /// Clipboard access: reads through `arboard`, writes through winit. See the module header for why.
-mod clipboard;
+pub mod clipboard;
 pub mod components;
 pub mod focus;
 pub mod graphics;
