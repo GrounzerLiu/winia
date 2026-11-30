@@ -804,3 +804,82 @@ fn a_visual_write_bumps_the_paint_epoch() {
         "a draw-layer write must invalidate the item exit-picture cache"
     );
 }
+
+/// A write that stores an equal value is not a change: no version stamp, no notification — inside a
+/// batch as much as outside one. This is what makes `set` "a batch of one" rather than a pure notify.
+#[test]
+fn an_equal_write_inside_a_batch_neither_stamps_nor_notifies() {
+    struct Counter(Arc<std::sync::atomic::AtomicUsize>);
+    impl StateObserver for Counter {
+        fn on_change(&self, _id: StateId) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let state = State::new(1i32);
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observer: Arc<dyn StateObserver> = Arc::new(Counter(seen.clone()));
+    state.raw.inner.signal.subscribe_observer(&observer);
+    let before = global_version();
+
+    write_batch(|| {
+        state.set(2);
+        state.set(2); // equal to what is already stored
+    });
+
+    assert_eq!(state.peek(), 2);
+    assert_eq!(seen.load(Ordering::Relaxed), 1, "one real change, one notification");
+    assert_eq!(
+        global_version(),
+        before + 1,
+        "the equal write must not stamp a version of its own"
+    );
+}
+
+/// The batch is thread-scoped, and this is the documented boundary: a write from another thread while
+/// the batch is open is published on its own, not folded into it.
+#[test]
+fn a_foreign_thread_write_is_not_folded_into_an_open_batch() {
+    struct Counter(Arc<std::sync::atomic::AtomicUsize>);
+    impl StateObserver for Counter {
+        fn on_change(&self, _id: StateId) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let batched = State::new(0i32);
+    let foreign = State::new(0i32);
+    let batched_seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let foreign_seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let batched_observer: Arc<dyn StateObserver> = Arc::new(Counter(batched_seen.clone()));
+    batched
+        .raw
+        .inner
+        .signal
+        .subscribe_observer(&batched_observer);
+    let foreign_observer: Arc<dyn StateObserver> = Arc::new(Counter(foreign_seen.clone()));
+    foreign
+        .raw
+        .inner
+        .signal
+        .subscribe_observer(&foreign_observer);
+
+    let writer = foreign.clone();
+    let seen_by_writer = foreign_seen.clone();
+    write_batch(|| {
+        batched.set(1);
+        let handle = std::thread::spawn(move || {
+            writer.set(1);
+            // Published immediately: this thread is not inside the batch.
+            seen_by_writer.load(Ordering::Relaxed)
+        });
+        let seen_immediately = handle.join().unwrap();
+        assert_eq!(
+            seen_immediately, 1,
+            "a write from another thread does not wait for this thread's batch"
+        );
+    });
+
+    assert_eq!(batched_seen.load(Ordering::Relaxed), 1, "the batch published once");
+    assert_eq!(foreign_seen.load(Ordering::Relaxed), 1, "and only once in total");
+}

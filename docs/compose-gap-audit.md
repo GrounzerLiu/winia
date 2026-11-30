@@ -18,19 +18,27 @@ The largest remaining gaps are:
 
 ## P0: core semantic gaps
 
-### 1. Snapshot isolation and transactions are absent
+### 1. Snapshot isolation and transactions: a documented approximation, not Compose's layer
 
 Compose provides `Snapshot`, mutable snapshots, a global snapshot version, thread-local read snapshots, apply observers, and atomic multi-state publication.
 
-winia's `State<T>` reads and writes an `RwLock<T>` directly, so writes are immediately visible. `write_batch` coalesces notifications but does not provide a reader-visible atomic snapshot. Evidence: [`winia/src/runtime/state.rs:440-484`](../winia/src/runtime/state.rs#L440-L484).
+winia has the cheap half of that and documents exactly where it stops:
+
+- A global version bumped once per applied write, before the value is stored.
+- `write_batch`, which applies writes eagerly and publishes them once, with one notification per touched state — atomic publication, thread-scoped, not reader isolation.
+- `Animating` / `Visual` / `Backchannel` handles that separate the notification semantics a component actually needs.
+- A debug-build torn-pass instrument: a read that observes a foreign write made after its pass began is counted and reported.
+- `remember_derived_state` as a bounded seqlock, and `DerivedValue` with a per-dependency revision cache.
+
+What remains absent, deliberately: per-snapshot records, read isolation (a reader on another thread can still see half of a pair mid-batch), rollback, conflict detection, and apply observers. The cost and the measurements behind that decision are in [`snapshot-feasibility.md`](snapshot-feasibility.md); what a component author may rely on is [`state-consistency.md`](state-consistency.md), withevery rule pinned by a named test.
 
 Impact:
 
-- One composition can observe several shared states at different moments.
-- There is no public transaction that publishes multiple state changes as one consistent world.
-- `snapshot_flow`, `StateList`, and `StateMap` rely on winia-specific approximations rather than Compose's snapshot consistency model.
+- One composition can still observe several shared states at different moments if a foreign thread writes mid-pass. The instrument exists to find that, and has not fired in the framework's own suite.
+- Multi-state publication is atomic; multi-state *visibility* across threads is not.
+- `snapshot_flow`, `StateList`, and `StateMap` use winia-specific approximations rather than Compose's snapshot model, and each documents its own consistency.
 
-Classification: complete omission, currently a deliberate simplification. It remains a real semantic gap under Compose alignment.
+Classification: partial implementation with the deviation recorded. Under strict Compose alignment it remains a semantic gap; the options and their measured payoffs are already written down, so reopening it is a decision, not a research task.
 
 ### 2. `#[composable]` does not generate automatic restart/skip groups - deliberate, measured
 
@@ -152,7 +160,7 @@ The audit does not recommend rebuilding these:
 
 ## Recommended order
 
-1. **Runtime correctness:** a documented snapshot-consistency model, then transactional removal cleanup / `observe_watch` timing. Automatic restart/skip is deliberately not planned; see section 2 for the measurement behind that decision.
+1. **Runtime correctness:** transactional removal cleanup / `observe_watch` timing. The snapshot-consistency model is now documented in [`state-consistency.md`](state-consistency.md) and automatic restart/skip is deliberately not planned (section 2); neither is outstanding work.
 2. **Lifecycle + Configuration/Resources:** the application-layer foundation for Android and lifecycle-safe navigation.
 3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
 4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.
