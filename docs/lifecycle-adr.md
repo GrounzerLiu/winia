@@ -3,6 +3,19 @@
 Status: proposed, not implemented. This record exists so the choice is made once, deliberately, instead
 of being discovered halfway through an implementation.
 
+## Correction to the first draft
+
+The first version of this record argued that half of Android's lifecycle states have no cause on
+desktop and proposed shrinking the state set to three. That reasoning was wrong for this project:
+winia targets Android, and a desktop-shaped enum baked into a cross-platform framework would make the
+Android path a permanently special case. Every Android state has a desktop cause — the mapping is just
+less obvious, and it belongs in a table rather than in a smaller enum.
+
+The second correction: my draft listed `PAUSED` and `STOPPED` as states. They are **events**. Compose
+(`androidx.lifecycle.Lifecycle.State`) has five ordered states — `DESTROYED < INITIALIZED < CREATED <
+STARTED < RESUMED` — and six events `ON_CREATE`, `ON_START`, `ON_RESUME`, `ON_PAUSE`, `ON_STOP`,
+`ON_DESTROY`. Aligning means using that shape, not an approximation of it.
+
 ## Context
 
 Every Compose application can ask "is this screen still in front of the user?" and can keep state that
@@ -10,97 +23,118 @@ outlives a single composition. winia cannot:
 
 - **Effects are slot-scoped, not lifecycle-scoped.** `LaunchedEffect` / `DisposableEffect` /
   `produce_state` stop when the composable leaves the tree. Nothing stops them when the window is
-  hidden, minimised, or the app is in the background — the composition is still alive, so a polling
-  effect keeps polling behind a minimised window.
-- **No observer surface.** There is no owner, no observer, no event stream. A component that wants to
-  pause a camera or a sensor has nothing to subscribe to.
+  hidden or minimised, or when the Android Activity is paused — the composition is still alive, so a
+  polling effect keeps polling behind a minimised window.
+- **No observer surface.** There is no owner, no observer, no event stream.
 - **No state that survives its composable.** `remember` dies with the slot; `saveable` survives process
   restarts but is keyed to the tree, not to a stable identity.
 - **Android has no Activity lifecycle bridge.** `winia/src/platform/android` has JNI bridges for back
-  gestures and permissions only; nothing observes `onResume` / `onPause` / `onDestroy`.
+  gestures and permissions only. The Activity host itself is outside this crate (the Android template),
+  so forwarding `onStart`/`onResume`/… needs a template change as well as a JNI entry point.
 - **Desktop signals exist but are not surfaced.** `winit` delivers `WindowEvent::Focused` (handled
-  internally at `app_state/handlers.rs:943`) and `WindowEvent::Occluded` (no window-event handling today; only the wgpu
-  surface reports its own occlusion). Neither
-  becomes a lifecycle state a composable can read.
+  internally at `app_state/handlers.rs:943`) and `WindowEvent::Occluded` (no window-event handling
+  today; only the wgpu surface reports its own occlusion). Window placement already distinguishes
+  `WindowPlacement::Minimized`, and `is_visible` / `is_minimized` are already used by the popup host.
 
 `runtime/lifecycle.rs` is **not** this: it holds per-Composer bookkeeping for declarative `Window`
-nodes (which declarations were rebuilt, which asked to close). The name is a trap and should probably
-be renamed to `window_declarations` when this work lands.
+nodes (which declarations were rebuilt, which asked to close). The name is a trap; rename it to
+`window_declarations` when this work lands.
 
-## Decision to make
+## Platform mapping
 
-Four things have to be chosen before any code is worth writing:
+One state machine, two sources. A platform that cannot distinguish a transition must **collapse it at
+the same instant** (e.g. no occlusion signal: hide means `ON_STOP` directly) and must never invent a
+state it cannot justify.
 
-1. **Source of truth.** Window-level (`winit` focus/occlusion/minimise) or application-level (a single
-   `AppLifecycle` for the process)? Android's model is Activity-level, which on desktop maps better to
-   a window than to the process.
-2. **State set.** Android has CREATED / STARTED / RESUMED / PAUSED / STOPPED / DESTROYED. winia has no
-   Android Activity recreation, so the middle states would have no distinct cause on desktop.
-3. **How a component observes it.** As a `State` it recomposes (simple, consistent with everything else);
-   as an observer list it does not (needed for "run this once on resume"). Compose uses an observer
-   plus `LocalLifecycleOwner`.
-4. **What stands in for `ViewModel`.** A store keyed by type and owner, surviving recomposition and
-   backgrounding, cleared when the owner is destroyed.
+| State | Android source | Desktop (`winit`) source |
+| --- | --- | --- |
+| `INITIALIZED` | owner constructed, no callback yet | window declaration composed, no native window |
+| `CREATED` | `onCreate` | native window created |
+| `STARTED` | `onStart` (visible) | shown and not minimised (`is_visible`, `!is_minimized`) |
+| `RESUMED` | `onResume` (interactive) | `Focused(true)` and not `Occluded(true)` |
+| `STARTED` (down) | `onPause` | `Focused(false)` or `Occluded(true)` |
+| `CREATED` (down) | `onStop` | minimised or hidden |
+| `DESTROYED` | `onDestroy` | window closed / declaration removed |
+
+Consequences worth stating, because they surprise people coming from Android:
+
+- On desktop, `ON_PAUSE` fires whenever the user clicks another window. That is the honest cause, and
+  it is what makes "pause the game loop when the window is not focused" work.
+- Android `onDestroy` also fires for configuration changes, where the state really is destroyed; the
+  composition that follows needs a `ViewModel` to survive. That is the Android reason the store exists,
+  and on desktop it is still useful for state that must outlive a window's tree.
+- One window = one owner (Android: one Activity = one owner). A multi-window desktop app has several
+  owners at different states at once, which is correct and matches Android's multi-Activity case.
+
+## Surface (what a component touches)
+
+- `LifecycleState` — the five ordered states, with `is_at_least(state)`.
+- `LifecycleEvent` — the six events, delivered to observers in order.
+- `LifecycleOwner` — one per window, held by the platform layer; `add_observer` / `remove_observer`,
+  and `current_state()`.
+- `LocalLifecycle` — a `CompositionLocal<Option<LifecycleOwner>>`, so a composable can read the state
+  (and recompose when it changes) or register an observer without threading a parameter.
+- `lifecycle_effect(at_least = LifecycleState::STARTED, run = { .. })` — runs the body when the owner is
+  at or above the state, tears it down when it drops below. This is the primitive `LaunchedEffect`
+  cannot express, and it is what a camera, sensor, or poll wants.
+- `remember_view_model(ctx, || Value)` plus `ViewModelStore` keyed by type and cleared on `DESTROYED`.
 
 ## Options
 
-### A. Compose/Android parity
+### A. Full parity
 
-`LifecycleOwner` + `LifecycleObserver` + the six events + `LocalLifecycleOwner` + `ViewModelStore` +
-`ViewModelProvider` + `LocalViewModelStoreOwner`, with an Android Activity bridge and a desktop source.
+The surface above **plus** Android Activity forwarding in the template, `LocalViewModelStoreOwner`,
+`ViewModelProvider` factories, saved-state handle, and `LifecycleRegistry`-style manual state setting
+for hosts that are not winit/Android.
 
-Cost: roughly 600-900 lines plus tests, and a public surface that has to be right the first time. It also
-needs the Android side to actually deliver Activity callbacks (today the Activity is a JNI global
-reference; nothing forwards lifecycle).
+Cost: 600-900 lines plus a template change and an Android device test. Worth it only if a real Android
+app is imminent.
 
-### B. Minimal, honest subset (recommended)
+### B. The surface above, desktop source first (recommended)
 
-- `LifecycleState` — a small enum with what winia can actually distinguish: `Active`, `Inactive`
-  (window hidden/minimised/occluded), `Destroyed`. Three states, three real causes on every desktop
-  platform; Android maps `onResume`→Active, `onPause`→Inactive, `onDestroy`→Destroyed once the bridge
-  exists.
-- A per-window `LifecycleOwner` exposed as a composition local (`LocalLifecycle`), so a component reads
-  the current state and recomposes when it changes.
-- One effect, `lifecycle_effect(on = [Active], ...)`: runs its body when the owner enters a listed
-  state and its cleanup when it leaves. That single primitive covers pause/resume, and it is the piece
-  `LaunchedEffect` cannot express.
-- `ViewModelStore` keyed by owner and type, with `remember_view_model(ctx, || ...)`; cleared on
-  `Destroyed`. No annotations, no factory graph.
+Everything in "Surface", driven by `winit` on desktop, with the Android mapping documented but not yet
+forwarded. The state machine, events, owner, local, effect, and store are all built; only the Android
+source is missing, and it is additive because the owner already accepts manual transitions.
 
-Cost: roughly 250-350 lines plus tests. Desktop-only source (winit) in the first pass.
+Cost: 350-450 lines plus tests, then ~150 for the store. No template change, no device test.
 
 ### C. Defer
 
 Document today's truth — effects are slot-scoped — and let components poll a visibility flag they
 maintain themselves. Zero cost, and it is what the framework does implicitly already.
 
-Cost: every application reinvents it, and the first Android app will hit the `onPause` problem with a
+Cost: every application reinvents it, and the Android path will hit the `onPause` problem with a
 camera or sensor running.
 
 ## Recommendation
 
-**B**, in two commits: (1) owner + local + `lifecycle_effect` driven by `winit` events; (2) the view-model
-store on top. Defer A, because parity's extra states have no cause on desktop and the Android bridge is
-a separate piece of work with its own risks.
+**B**, in three commits: (1) state machine, events, owner, and the desktop source; (2) `LocalLifecycle`
+and `lifecycle_effect`; (3) the view-model store. Keep the Android translation table in the module docs
+so the follow-up is mechanical, not a redesign.
 
 ## Test strategy (for B)
 
-- Owner transitions driven by synthetic `Focused`/`Occluded` events, not by a real window.
-- `lifecycle_effect` runs on entering a listed state, cleans up on leaving, and does not re-run when the
-  state changes to one not listed.
-- A store entry survives a recomposition and a state change, and is cleared exactly once on `Destroyed`.
-- Negative control for each: remove the transition and the test must fail.
+- The state machine as a pure unit: every legal transition, rejection of illegal ones (no jumping
+  `DESTROYED` back to `RESUMED`), and observers notified in event order.
+- Desktop source driven by synthetic `Focused` / `Occluded` / minimise events, not a real window.
+- `lifecycle_effect` runs on entering the threshold, tears down on leaving, and does not re-run for a
+  transition that stays above it (focus change while already `STARTED`).
+- A store entry survives recomposition and a pause, and is cleared exactly once on `DESTROYED`.
+- Negative controls: remove each transition and the corresponding test must fail.
 
 ## Non-goals
 
-- Process-death restoration: `saveable` already covers its slice; Android `onSaveInstanceState` is a
-  separate bridge.
-- Configuration changes with Activity recreation: winia has no Activity recreation to survive.
-- A DI graph for view models: a constructor closure is enough.
+- Process-death restoration: `saveable` covers its slice; Android `onSaveInstanceState` is a separate
+  bridge.
+- Saved-state handles and factory graphs: a constructor closure and a type-keyed store are enough.
+- `LifecycleRegistry` for arbitrary hosts: add it when a host needs it, not before.
 
-## Open questions for the decision
+## Open questions
 
-1. Window-level or app-level owner? (Recommendation: per window, because that is where the cause lives.)
-2. Is `Inactive` on occlusion/ minimise the right trigger, or should a paused effect also stop when the
-   window merely loses focus?
-3. Should the view-model store be opt-in per component or automatic for every `#[composable]`?
+1. Should `Occluded(true)` alone be enough for `ON_PAUSE` on Windows, where a covered window can still
+   be focused? (Recommendation: yes — treat occlusion as pause, matching "not interactive".)
+2. Is a per-window owner enough for an Android app with several Activities, or does the store need an
+   application-scoped tier from the start?
+3. `lifecycle_effect` threshold: `STARTED` (paused only when hidden) or `RESUMED` (paused when unfocused)
+   as the default? (Recommendation: `STARTED` as default, `RESUMED` opt-in, because focus loss is too
+   aggressive for a default.)
