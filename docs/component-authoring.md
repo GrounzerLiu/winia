@@ -448,9 +448,12 @@ shapes and when each applies are in `docs/state-handles.md` (section 7.4):
 | `ctx.remember_animating(|| v)` | recompose, no wake | animation ticks |
 | `ctx.remember_visual(|| v)` | draw layer only | values consumed at draw time |
 | `ctx.remember_backchannel(|| v)` | none | measurement write-back, per-frame sync |
+| `ctx.remember_value(|| h)` -> `T` | none (not reactive) | handle-shaped objects: `SheetState`, `LazyListState`, a coroutine scope |
 
-A handle type that is none of these (`LazyListState`, `SheetState`) keeps
-`ctx.remember(|| Handle::new()).get()` and is correct that way - see the same section.
+A handle type that is none of these (`LazyListState`, `SheetState`) is remembered with
+`ctx.remember_value(|| Handle::new())`, which returns the handle itself. It is dropped with its slot,
+so put cleanup in the handle's `Drop` or pair it with `ctx.remember_on_forget`. Older code that writes
+`ctx.remember(|| Handle::new()).get()` still works - see `docs/state-handles.md` section 7.4.
 
 ### 4.2 Hoisted state
 

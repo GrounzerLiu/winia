@@ -270,14 +270,14 @@ height, the data signature, and the two write-back slots) and three under
 measure-write-back slot wanted the Backchannel scheduling all along and the outer
 `State` was never what it was asking for.
 
-**A fifth shape, and why it stays.** A handle that is none of the four —
+**A fifth shape, now spelled directly.** A handle that is none of the four —
 `LazyListState`, `ScrollState`, `MutableInteractionSource`, `DatePickerState` —
-has no direct spelling today: `remember_handle` exists on `SlotTable`
-(`composer.rs:953`) and `Composer` (`composer.rs:1487`) but is not exposed on
-`ComposeCtx`. Those sites keep `ctx.remember(|| Handle::new()).get()`, and that
-is correct rather than pending: `ctx.remember(|| Handle::new())` returns
-`State<Handle>`, not `Handle`. Do not tidy them. Whether `ComposeCtx` should
-expose a public `remember_handle` is an open decision — see §7.5.
+had no direct spelling: `remember_handle` existed on `SlotTable` and `Composer`
+but not on `ComposeCtx`, so those sites wrote `ctx.remember(|| Handle::new()).get()`
+and paid for a `State` wrapper nothing could write. `ComposeCtx::remember_value`
+now returns the handle itself, so new code uses `ctx.remember_value(|| Handle::new())`.
+Existing `.get()` spellings are still correct; converting them is a cleanup, not a
+requirement. See §7.5 for the decision.
 
 ### 7.5 Remaining (step 3 + deferred)
 
@@ -306,14 +306,11 @@ Still open:
   it is its own piece of work.
 - `DerivedValue`: extend `impl_derived_arith` to `Dp / Offset / Size` and
   re-key operators from `&State<f32>` to `&Reactive<f32>`.
-- Decide whether `ComposeCtx` exposes a public `remember_handle`, which would let
-  the handle-shaped sites in §7.4 drop their `.get()`. Not urgent — the layer is
-  inert and costs one `StateInner` per instance — but it is the only reason those
-  spellings are unavoidable. A crate-private `ComposeCtx::remember_handle` exists
-  now (`composer.rs`) and the effect subsystem stores its bookkeeping with it: an
-  effect's `CoroutineScope` and its key/task cell hold no value anything can write,
-  so the `State` wrapper was two allocations and a lock per instance that no reader
-  could ever wake. Making it public is still the open decision.
+- Decided (2026-11-30): `ComposeCtx` exposes the handle shape as
+  `remember_value` (plus `remember_value_at_key`). The effect subsystem, the flow
+  derive, and saveable registration now use it; a handle is slot-owned and dropped
+  with the slot, which is the cleanup contract those sites want. The `.get()`
+  spellings in §7.4 still work and can be converted opportunistically.
 - Reconsider what step 3 called "remove the `State` alias". There is no alias:
   `State<T>` (`state.rs:687`) and `Reactive<T>` (`state.rs:457`) are two
   newtypes over the same `RawState<T>`, and `ctx.remember` hands out `State<T>`.

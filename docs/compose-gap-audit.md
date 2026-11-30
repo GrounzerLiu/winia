@@ -82,13 +82,13 @@ Classification at baseline: semantic deviation. Current status: resolved for set
 | SubcomposeLayout | Stateful keyed subcompose slots | Measure-time subcompose exists, but the public model is narrow | Complex measure-time content and reusable slot caches are difficult |
 | Generic lazy layout and prefetch | `LazyLayout`, prefetch state/handles | List/grid/staggered layouts exist; prefetch is a fixed `beyond_bounds` window | Custom lazy layouts cannot reuse the anchor/recycling model; prefetch lacks cancel/priority/budget control |
 | SaveableStateHolder and Saver | Scoped holder/provider and `Saver<T>` | Registry and fixed `SavedValue` exist; navigation has a separate pool | Arbitrary subtrees and custom save/restore types lack a common public model |
-| Public remember API | `remember { arbitrary T }`, keyed `remember` | Public `remember` returns `State<T>`; arbitrary handles are crate-private and key reset is manual | Remembering non-Clone handles or ordinary objects is awkward and easy to misuse |
-| RememberObserver | `onRemembered` / `onForgotten` | Only `remember_on_forget` exists | Lifecycle-aware remembered objects and post-apply setup are harder to implement correctly |
+| Public remember API | `remember { arbitrary T }`, keyed `remember` | `remember_value` returns the value itself and `remember_value_at_key` is the keyed form; `remember` still returns `State<T>` | Resolved: a handle-shaped object (`ScrollState`, `MutableInteractionSource`, a coroutine scope) is remembered directly instead of being wrapped in a `State` nobody can write |
+| RememberObserver | `onRemembered` / `onForgotten` | Only `remember_on_forget` exists; a `remember_value` slot is dropped with its slot | Cleanup is covered, but there is no "remembered" notification and no post-apply setup hook, so an object cannot run work once it is live |
 | Desktop insets | Platform insets source and IME insets | Model, consumption, and Android JNI exist; desktop sources are mostly manual | Custom title bars and system safe areas cannot automatically follow Windows/macOS/Linux |
 | Accessibility bridges | Semantics publication on Android, macOS, Linux, and Windows | Semantics model and Windows UIA exist | Android AccessibilityNodeProvider, macOS AX, and Linux AT-SPI are missing; text/progress actions are incomplete |
 | Public testing API | Compose test rule, semantics matchers/actions, idling, image capture | Internal fixture harness, semantics JSON, input injection, screenshots, and animation tracing exist | Consumers lack a public test API, idling registry, and stable screenshot contract |
 
-Important nuance: `remember_derived_state` already caches its result and deduplicates unchanged outputs. The inconsistency is that `DerivedValue<T>` recomputes on every `get()`; see [`winia/src/runtime/state/derived.rs:13-24`](../winia/src/runtime/state/derived.rs#L13-L24) and [`winia/src/runtime/flow.rs:156-193`](../winia/src/runtime/flow.rs#L156-L193). It would be inaccurate to report `derivedStateOf` as wholly absent.
+Nuance, now resolved: `DerivedValue<T>` caches its result and recomputes only when a state the expression read has a new revision, matching `derivedStateOf`'s reuse; a cache hit still re-subscribes the reader to those states. `remember_derived_state` remains the shape for a value that must be observed as a `State` and deduplicate unchanged outputs. Residual constraint: a `DerivedValue` constructed fresh in each composition starts with an empty cache, so the arithmetic spelling `&alpha * 200.0 + 50.0` gains nothing from the cache. See [`winia/src/runtime/state/derived.rs`](../winia/src/runtime/state/derived.rs) and [`winia/src/runtime/flow.rs:156-193`](../winia/src/runtime/flow.rs#L156-L193).
 
 ## Navigation 3 gaps
 
@@ -108,7 +108,7 @@ Remaining gaps:
 
 ## P2: platform and product capabilities
 
-- Public Clipboard API: the implementation is private and currently serves text selection only. Evidence: [`winia/src/lib.rs:67-68`](../winia/src/lib.rs#L67-L68), [`winia/src/clipboard.rs`](../winia/src/clipboard.rs).
+- Public Clipboard API: resolved for text. `winia::clipboard::get_text` reads synchronously and `set_text` queues a write applied on the next event dispatch (winit owns the payload, so a copy survives process exit). Android reads return `None` until a JNI `ClipboardManager` bridge exists. Evidence: [`winia/src/clipboard.rs`](../winia/src/clipboard.rs).
 - File selection: research only; no OpenDocument/CreateDocument API.
 - Native view interop: no AndroidView/UIKitView equivalent.
 - Android multi-window/Activity Embedding: desktop multi-window exists, but Android windows composite into one Activity.
@@ -157,7 +157,7 @@ The audit does not recommend rebuilding these:
 3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
 4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.
 5. **One non-Windows accessibility bridge + public testing API/idling:** prove the model through a real consumer.
-6. **Deep links, navigation persistence, Clipboard, native interop, and file selection:** prioritize by actual application needs.
+6. **Deep links, navigation persistence, native interop, and file selection:** prioritize by actual application needs.
 
 If strict Compose parity is the governing goal, items 1 and 2 are core semantics rather than optional optimizations. For a desktop-first product, lifecycle/resources, accessibility, and a public test API can be pulled forward.
 
