@@ -19,6 +19,11 @@ use super::*;
 /// ever invalidate it.
 ///
 /// Cheap to clone: clones share one cache.
+///
+/// Two contract points to keep in mind. `get()` hands back a copy, so `T: Clone` is required (Compose
+/// returns the stored instance instead). And the cache holds a value, so `DerivedValue<T>` is `Send`/
+/// `Sync` only when `T` is - a non-`Send` value now makes the handle non-`Send` too, where the bare
+/// closure type did not care about `T`.
 pub struct DerivedValue<T> {
     inner: Arc<DerivedInner<T>>,
 }
@@ -225,42 +230,6 @@ mod tests {
         assert_eq!(outer.get(), 20.0);
         source.set(2.0);
         assert_eq!(outer.get(), 30.0);
-    }
-
-    #[test]
-    fn a_composition_reading_the_derived_value_is_invalidated_by_its_source() {
-        thread_local! {
-            static RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-        }
-
-        #[crate::composable]
-        fn host(ctx: &mut crate::runtime::composer::ComposeCtx, value: &DerivedValue<f32>) {
-            RUNS.with(|runs| runs.set(runs.get() + 1));
-            let seen = value.get();
-            crate::components::text::Text::new(format!("{seen}")).build(ctx);
-        }
-
-        RUNS.with(|runs| runs.set(0));
-        let source = State::new(1.0f32);
-        let derived = DerivedValue::new({
-            let source = source.clone();
-            move || source.get() * 2.0
-        });
-        let mut composer = crate::runtime::composer::Composer::new();
-        let constraints = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
-
-        composer.compose(|ctx| host(ctx, &derived));
-        composer.layout(constraints);
-        assert_eq!(RUNS.with(|runs| runs.get()), 1);
-
-        source.set(2.0);
-        composer.compose(|ctx| host(ctx, &derived));
-        composer.layout(constraints);
-        assert_eq!(
-            RUNS.with(|runs| runs.get()),
-            2,
-            "a cached derived value still subscribes its reader to the sources"
-        );
     }
 
     /// A closure that reads only `peek()` tracks nothing, so its result can never be validated. It must be

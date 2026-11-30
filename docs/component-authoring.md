@@ -439,8 +439,8 @@ semantics, which `param_eq` compares by value (`param_eq.rs:229`); `icon_toggle_
 ### 4.1 Internal state
 
 `ctx.remember(|| value)` returns a `State<value>`. **MUST NOT** write
-`ctx.remember(|| State::new(x))` - that nests a `State` inside a `State` for no reader. The four
-shapes and when each applies are in `docs/state-handles.md` (section 7.4):
+`ctx.remember(|| State::new(x))` - that nests a `State` inside a `State` for no reader. The shape
+for each kind of state, and when it applies, is in `docs/state-handles.md` (section 7.4):
 
 | Shape | Notification | Use for |
 | --- | --- | --- |

@@ -236,7 +236,7 @@ re-key operators from `&State<f32>` to `&Reactive<f32>`.
   warnings) and `cargo run` (exit 0). Zero `Runtime::new` and zero
   value-style `{ clone!(x); x }` remain under `winia/examples/`.
 
-### 7.4 The four `remember` shapes (`bfc1c17` + `f029a33`)
+### 7.4 The `remember` shapes (`bfc1c17` + `f029a33`)
 
 `ctx.remember` hands back a `State<T>` — it wraps the init closure itself
 (`composer.rs:306`, delegating to `Slot::remember` at `composer.rs:938`). So

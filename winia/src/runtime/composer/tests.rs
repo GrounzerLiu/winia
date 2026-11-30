@@ -5622,3 +5622,39 @@ fn sibling_remember_value_calls_in_one_statement_stay_distinct() {
         "each call site keeps its own value"
     );
 }
+
+/// A cache hit does not run the closure, so the reads it made earlier have to be re-registered by hand.
+/// Without that, a composition reading a cached `DerivedValue` would never be invalidated again.
+#[test]
+fn a_derived_value_cache_hit_still_registers_the_read() {
+    use crate::components::text::Text;
+    use crate::composable;
+    use crate::runtime::state::{DerivedValue, State};
+
+    #[composable]
+    fn host(ctx: &mut ComposeCtx, value: &DerivedValue<f32>) {
+        Text::new(format!("{}", value.get())).build(ctx);
+    }
+
+    let source = State::new(1.0f32);
+    let derived = DerivedValue::new({
+        let source = source.clone();
+        move || source.get() * 2.0
+    });
+    // Warm the cache outside any composition, so the pass below is a pure hit.
+    assert_eq!(derived.get(), 2.0);
+
+    let mut composer = Composer::new();
+    let constraints = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
+    composer.compose(|ctx| host(ctx, &derived));
+    composer.layout(constraints);
+
+    let expected = source.state_id();
+    assert!(
+        composer
+            .compose_slot_reads
+            .values()
+            .any(|ids| ids.contains(&expected)),
+        "a cache hit must re-register the states the computation read"
+    );
+}
