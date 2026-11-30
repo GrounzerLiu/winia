@@ -608,7 +608,10 @@ impl Composer {
     /// ⚠ release 下宏外调用会触发稳定 key panic（next_group_key 快速失败）——
     /// 生产代码应使用 `#[composable]`/`app_root!` 注入的 start_scope_keyed。
     /// Attach (or clear) the window's lifecycle owner for the next composition.
-    pub fn set_lifecycle_owner(&mut self, owner: Option<crate::runtime::lifecycle::LifecycleOwner>) {
+    pub fn set_lifecycle_owner(
+        &mut self,
+        owner: Option<crate::runtime::lifecycle::LifecycleOwner>,
+    ) {
         self.lifecycle_owner = owner;
     }
 

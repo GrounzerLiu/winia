@@ -1325,8 +1325,9 @@ fn a_bottom_sheet_scaffold_styling_leaves_the_slots_it_does_not_set_alone() {
     let plain = bottom_sheet_scaffold_colors_with_styles(&theme);
 
     let styled = with_component_styles(
-        ComponentStyles::new()
-            .with(BottomSheetScaffoldStyling::new(|scope| scope.sheet_content(purple()))),
+        ComponentStyles::new().with(BottomSheetScaffoldStyling::new(|scope| {
+            scope.sheet_content(purple())
+        })),
         || bottom_sheet_scaffold_colors_with_styles(&theme),
     );
     assert_eq!(styled.sheet_content, purple());
@@ -1435,8 +1436,9 @@ fn an_explicit_sheet_colour_beats_the_class_styling() {
     let explicit = Color::from_argb(255, 0, 0, 255);
 
     let backgrounds = with_component_styles(
-        ComponentStyles::new()
-            .with(BottomSheetScaffoldStyling::new(|scope| scope.sheet_container(green()))),
+        ComponentStyles::new().with(BottomSheetScaffoldStyling::new(|scope| {
+            scope.sheet_container(green())
+        })),
         || {
             let mut c = Composer::new();
             c.compose(move |ctx| {
@@ -1484,8 +1486,9 @@ fn a_bottom_sheet_scaffold_styling_ends_with_its_block() {
     let plain = bottom_sheet_scaffold_colors_with_styles(&theme);
 
     with_component_styles(
-        ComponentStyles::new()
-            .with(BottomSheetScaffoldStyling::new(|scope| scope.sheet_container(green()))),
+        ComponentStyles::new().with(BottomSheetScaffoldStyling::new(|scope| {
+            scope.sheet_container(green())
+        })),
         || {
             assert_eq!(
                 bottom_sheet_scaffold_colors_with_styles(&theme).sheet_container,

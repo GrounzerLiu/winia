@@ -403,14 +403,13 @@ impl<T: Clone + 'static> CompositionLocal<T> {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             default,
             same,
-            same_erased: Arc::new(move |a: &dyn Any, b: &dyn Any| match (
-                a.downcast_ref::<T>(),
-                b.downcast_ref::<T>(),
-            ) {
-                (Some(previous), Some(next)) => same(previous, next),
-                // A type mismatch is a CHANGE, not "unchanged": this provide site now holds a
-                // different type than last frame, which no reader of the old value can ignore.
-                _ => false,
+            same_erased: Arc::new(move |a: &dyn Any, b: &dyn Any| {
+                match (a.downcast_ref::<T>(), b.downcast_ref::<T>()) {
+                    (Some(previous), Some(next)) => same(previous, next),
+                    // A type mismatch is a CHANGE, not "unchanged": this provide site now holds a
+                    // different type than last frame, which no reader of the old value can ignore.
+                    _ => false,
+                }
             }),
             notifies,
         }
@@ -739,7 +738,11 @@ mod tests {
             move |ctx: &mut ComposeCtx| {
                 OUTER.provide(1, ctx, |ctx| {
                     INNER.provide(2, ctx, |ctx| {
-                        assert_eq!(OUTER.current(), 1, "the outer value still reaches the reader");
+                        assert_eq!(
+                            OUTER.current(),
+                            1,
+                            "the outer value still reaches the reader"
+                        );
                         assert_eq!(INNER.current(), 2, "the inner one shadows nothing");
                         counting_row(ctx, &INNER, runs.clone());
                     });
@@ -945,27 +948,29 @@ mod tests {
         // the second pass and replay the first one's value.
         let wide = Arc::new(AtomicBool::new(false));
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let make_scene = |wide: Arc<AtomicBool>,
-                          seen: Arc<std::sync::Mutex<Vec<(i32, String)>>>| {
-            move |ctx: &mut ComposeCtx| {
-                // Both arrays are built every pass and one is selected, so the borrow outlives the
-                // call — the LENGTH is what varies, which is the case that used to assert.
-                let narrow = [NUMBER.provided(7)];
-                let broad = [NUMBER.provided(7), LABEL.provided("wide".to_string())];
-                let values = if wide.load(Ordering::SeqCst) {
-                    &broad[..]
-                } else {
-                    &narrow[..]
-                };
-                let seen = seen.clone();
-                ctx.provide(values, move |ctx| {
-                    seen.lock().unwrap().push((NUMBER.current(), LABEL.current()));
-                    let k = ctx.next_key();
-                    ctx.start_leaf(k, crate::modifier::Modifier::new().size(10.0, 10.0));
-                    ctx.end_node();
-                });
-            }
-        };
+        let make_scene =
+            |wide: Arc<AtomicBool>, seen: Arc<std::sync::Mutex<Vec<(i32, String)>>>| {
+                move |ctx: &mut ComposeCtx| {
+                    // Both arrays are built every pass and one is selected, so the borrow outlives the
+                    // call — the LENGTH is what varies, which is the case that used to assert.
+                    let narrow = [NUMBER.provided(7)];
+                    let broad = [NUMBER.provided(7), LABEL.provided("wide".to_string())];
+                    let values = if wide.load(Ordering::SeqCst) {
+                        &broad[..]
+                    } else {
+                        &narrow[..]
+                    };
+                    let seen = seen.clone();
+                    ctx.provide(values, move |ctx| {
+                        seen.lock()
+                            .unwrap()
+                            .push((NUMBER.current(), LABEL.current()));
+                        let k = ctx.next_key();
+                        ctx.start_leaf(k, crate::modifier::Modifier::new().size(10.0, 10.0));
+                        ctx.end_node();
+                    });
+                }
+            };
         let mut composer = crate::runtime::composer::Composer::new();
         composer.compose(make_scene(wide.clone(), seen.clone()));
         assert_eq!(
@@ -1021,7 +1026,10 @@ mod tests {
         };
         let mut composer = crate::runtime::composer::Composer::new();
         composer.compose(make_scene(flipped.clone()));
-        assert!(!composer.has_pending_states(), "the first pass queues nothing");
+        assert!(
+            !composer.has_pending_states(),
+            "the first pass queues nothing"
+        );
 
         flipped.store(true, Ordering::SeqCst);
         composer.compose(make_scene(flipped.clone()));

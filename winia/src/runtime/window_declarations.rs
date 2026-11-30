@@ -19,7 +19,10 @@ pub(crate) struct LifecycleState {
 
 impl LifecycleState {
     pub(crate) fn reset_for_compose(&self) {
-        self.rebuilt.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.rebuilt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.pending_remove
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -43,7 +46,10 @@ impl LifecycleState {
     }
 
     pub(crate) fn active_ids(&self) -> HashSet<u64> {
-        self.rebuilt.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.rebuilt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub(crate) fn set_pending_remove(&self, id: u64) {
@@ -57,7 +63,10 @@ impl LifecycleState {
 
     pub(crate) fn pending_close_ids(&self) -> Vec<u64> {
         let rebuilt = self.rebuilt.lock().unwrap_or_else(|e| e.into_inner());
-        let pending = self.pending_remove.lock().unwrap_or_else(|e| e.into_inner());
+        let pending = self
+            .pending_remove
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut ids: Vec<u64> = pending
             .iter()
             .copied()

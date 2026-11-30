@@ -197,10 +197,7 @@ pub struct CardVisual {
 /// This is the ONE place the precedence (explicit parameter > styling > theme) is decided, so
 /// `Card::build` must resolve through it — calling `CardColors::from_theme` directly would silently
 /// ignore every styling.
-pub fn card_visual_with_styles(
-    theme: &crate::theme::ThemeColors,
-    style: CardStyle,
-) -> CardVisual {
+pub fn card_visual_with_styles(theme: &crate::theme::ThemeColors, style: CardStyle) -> CardVisual {
     let mut visual = CardVisual {
         colors: CardColors::from_theme(theme, style),
         border: CardBorder::outlined(theme, true).color,
@@ -710,13 +707,12 @@ impl Card {
             // of nested nodes. winia asks the DIRECT child's modifier instead, which is why a
             // weighted clickable card measured 48 dp rather than sharing its row (measured).
             let (parent_data, visual) = modifier.split_parent_data();
-            let wrapper = parent_data.then(
-                Modifier::new().minimum_interactive_component_size().border(
+            let wrapper =
+                parent_data.then(Modifier::new().minimum_interactive_component_size().border(
                     0.0,
                     crate::graphics::Color::from_argb(0, 0, 0, 0),
                     shape,
-                ),
-            );
+                ));
             crate::layout::components::build_container(
                 ctx,
                 wrapper,
@@ -825,9 +821,14 @@ mod tests {
         let expected = (600.0 - 24.0) / 3.0;
         let shares = |clickable: bool| -> usize {
             let widths = widths(clickable);
-            let n = widths.iter().filter(|w| (**w - expected).abs() < 0.5).count();
+            let n = widths
+                .iter()
+                .filter(|w| (**w - expected).abs() < 0.5)
+                .count();
             assert!(
-                widths.iter().all(|w| (*w - 48.0).abs() > 0.5 || expected <= 48.0),
+                widths
+                    .iter()
+                    .all(|w| (*w - 48.0).abs() > 0.5 || expected <= 48.0),
                 "no card may fall back to its 48 dp touch target when it has a weight \
                  (clickable: {clickable}, all widths: {widths:?})"
             );
@@ -836,11 +837,13 @@ mod tests {
         // A plain card contributes one node at its share; a clickable one contributes two — the
         // wrapper and the surface inside it, which `propagate_min_constraints` widens to match.
         assert_eq!(
-            shares(false), 3,
+            shares(false),
+            3,
             "a plain weighted card is one node, at its share"
         );
         assert_eq!(
-            shares(true), 6,
+            shares(true),
+            6,
             "a clickable weighted card is the wrapper AND the surface inside it, both at its share \
              — one node here means the wrapper took the weight and the surface kept its own width"
         );
@@ -1370,22 +1373,25 @@ mod tests {
             "the default is still the role colour"
         );
 
-        let styled =
-            crate::components::component_styles::with_component_styles(
-                crate::components::component_styles::ComponentStyles::new()
-                    .with(CardStyling::new(|scope| {
-                        scope.container(green());
-                        scope.content(purple());
-                    })),
-                || card_visual_with_styles(&theme, CardStyle::Filled),
-            );
+        let styled = crate::components::component_styles::with_component_styles(
+            crate::components::component_styles::ComponentStyles::new().with(CardStyling::new(
+                |scope| {
+                    scope.container(green());
+                    scope.content(purple());
+                },
+            )),
+            || card_visual_with_styles(&theme, CardStyle::Filled),
+        );
         assert_eq!(styled.colors.container, green());
         assert_eq!(styled.colors.content, purple());
         assert_eq!(
             styled.colors.disabled_container, plain.colors.disabled_container,
             "only what the styling set changed"
         );
-        assert_eq!(styled.colors.disabled_content, plain.colors.disabled_content);
+        assert_eq!(
+            styled.colors.disabled_content,
+            plain.colors.disabled_content
+        );
     }
 
     /// §6.1's MUST NOT: the scope starts from the theme's answer, so a styling that sets one field
@@ -1395,12 +1401,11 @@ mod tests {
         let theme = crate::theme::ThemeColors::default_light();
         let plain = card_visual_with_styles(&theme, CardStyle::Elevated);
 
-        let styled =
-            crate::components::component_styles::with_component_styles(
-                crate::components::component_styles::ComponentStyles::new()
-                    .with(CardStyling::new(|scope| scope.disabled(green(), purple()))),
-                || card_visual_with_styles(&theme, CardStyle::Elevated),
-            );
+        let styled = crate::components::component_styles::with_component_styles(
+            crate::components::component_styles::ComponentStyles::new()
+                .with(CardStyling::new(|scope| scope.disabled(green(), purple()))),
+            || card_visual_with_styles(&theme, CardStyle::Elevated),
+        );
         assert_eq!(styled.colors.disabled_container, green());
         assert_eq!(styled.colors.disabled_content, purple());
         assert_eq!(styled.colors.container, plain.colors.container);
@@ -1438,11 +1443,12 @@ mod tests {
 
         let styled = |enabled: bool| -> Option<(f32, Color)> {
             crate::components::component_styles::with_component_styles(
-                crate::components::component_styles::ComponentStyles::new()
-                    .with(CardStyling::new(|scope| {
+                crate::components::component_styles::ComponentStyles::new().with(CardStyling::new(
+                    |scope| {
                         scope.border(purple());
                         scope.disabled_border(green());
-                    })),
+                    },
+                )),
                 || read(enabled),
             )
         };
@@ -1458,7 +1464,13 @@ mod tests {
             "and the disabled one has its own slot"
         );
         // The control: with no styling in scope the theme's role is back.
-        assert_eq!(read(true), Some((1.0, crate::theme::ThemeColors::default_light().outline_variant)));
+        assert_eq!(
+            read(true),
+            Some((
+                1.0,
+                crate::theme::ThemeColors::default_light().outline_variant
+            ))
+        );
     }
 
     /// An explicit `colors(..)` still wins: explicit parameter > class styling > theme.
@@ -1535,7 +1547,11 @@ mod tests {
         let theme = crate::theme::ThemeColors::default_light();
         for style in [CardStyle::Filled, CardStyle::Elevated, CardStyle::Outlined] {
             let visual = card_visual_with_styles(&theme, style);
-            assert_eq!(visual.colors, CardColors::from_theme(&theme, style), "{style:?}");
+            assert_eq!(
+                visual.colors,
+                CardColors::from_theme(&theme, style),
+                "{style:?}"
+            );
             assert_eq!(
                 visual.border,
                 crate::theme::ThemeColors::default_light().outline_variant,

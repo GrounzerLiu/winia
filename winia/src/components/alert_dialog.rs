@@ -771,7 +771,9 @@ fn alert_dialog_content(
                 } else {
                     Alignment::Start
                 };
-                slot(ctx, DIALOG_TITLE_PADDING_BOTTOM, align, None, |ctx| title(ctx));
+                slot(ctx, DIALOG_TITLE_PADDING_BOTTOM, align, None, |ctx| {
+                    title(ctx)
+                });
             },
         );
     }

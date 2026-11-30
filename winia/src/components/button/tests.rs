@@ -376,7 +376,10 @@ fn a_button_honours_a_row_weight() {
         .iter()
         .map(|n| n.measured_size.width)
         .collect();
-    let shares = widths.iter().filter(|w| (*w - expected).abs() < 0.5).count();
+    let shares = widths
+        .iter()
+        .filter(|w| (*w - expected).abs() < 0.5)
+        .count();
     assert_eq!(
         shares, 4,
         "each weighted button must measure {expected}, in both its 48 dp wrapper and the visual box \
@@ -1223,7 +1226,9 @@ fn a_button_repaints_its_label_when_the_content_colour_changes() {
             Button::filled()
                 .colors(colours)
                 .on_click(|| {})
-                .build(ctx, |ctx| crate::components::text::Text::new("Day").build(ctx));
+                .build(ctx, |ctx| {
+                    crate::components::text::Text::new("Day").build(ctx)
+                });
         });
     };
     composer.compose(scene);

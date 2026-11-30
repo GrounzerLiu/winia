@@ -799,7 +799,10 @@ fn unchecking_fades_and_shrinks_the_glyph_visibly() {
     let c = holder.borrow().clone().expect("the checkbox state");
     let (at_rest, scale_rest) = glyphs(&composer);
     assert_eq!(at_rest, vec![255, 255], "On paints both glyphs opaque");
-    assert!((scale_rest - 1.0).abs() < 1e-4, "and the check at full size");
+    assert!(
+        (scale_rest - 1.0).abs() < 1e-4,
+        "and the check at full size"
+    );
     let contrast_rest = contrast(&composer);
 
     c.set(false);
@@ -874,64 +877,69 @@ fn a_derived_parent_follows_its_children() {
 
     let mut composer = crate::runtime::composer::Composer::new();
     let handles = std::cell::RefCell::new(None::<(State<bool>, State<bool>, State<bool>)>);
-    let scene = |ctx: &mut ComposeCtx| {
-        WiniaTheme::light(ctx, |ctx| {
-            let first = ctx.remember(|| true);
-            let second = ctx.remember(|| true);
-            let third = ctx.remember(|| false);
-            handles.replace(Some((first.clone(), second.clone(), third.clone())));
-            Column::new().spacing(2.0).build(ctx, |ctx| {
-                // The derivation, in the closure that has to re-run — as the demo does it.
-                let all = first.get() && second.get() && third.get();
-                let none = !first.get() && !second.get() && !third.get();
-                let parent = if all {
-                    ToggleableState::On
-                } else if none {
-                    ToggleableState::Off
-                } else {
-                    ToggleableState::Indeterminate
-                };
-                // The line the whole test is about: the derived value is a parameter of the ROW that
-                // holds the checkbox. Without it the Row sees unchanged parameters and Skips.
-                ctx.changed(&parent);
-                Row::new().spacing(8.0).build(ctx, |ctx| {
-                    TriStateCheckbox::new(parent)
-                        .on_click(|| {})
-                        .modifier(Modifier::new().semantics(
-                            SemanticsConfig::new().content_description("All"),
-                        ))
-                        .build(ctx);
-                    Text::new("All").font_size(14.0).build(ctx);
-                });
-                for (label, value) in [
-                    ("First", first.clone()),
-                    ("Second", second.clone()),
-                    ("Third", third.clone()),
-                ] {
-                    ctx.key(label, |ctx| {
-                        Row::new().spacing(8.0).build(ctx, |ctx| {
-                            TriStateCheckbox::new(ToggleableState::from_bool(value.get()))
-                                .on_click({
-                                    let value = value.clone();
-                                    move || value.set(!value.get())
-                                })
-                                .modifier(Modifier::new().semantics(
-                                    SemanticsConfig::new().content_description(label),
-                                ))
-                                .build(ctx);
-                            Text::new(label).font_size(14.0).build(ctx);
-                        });
+    let scene =
+        |ctx: &mut ComposeCtx| {
+            WiniaTheme::light(ctx, |ctx| {
+                let first = ctx.remember(|| true);
+                let second = ctx.remember(|| true);
+                let third = ctx.remember(|| false);
+                handles.replace(Some((first.clone(), second.clone(), third.clone())));
+                Column::new().spacing(2.0).build(ctx, |ctx| {
+                    // The derivation, in the closure that has to re-run — as the demo does it.
+                    let all = first.get() && second.get() && third.get();
+                    let none = !first.get() && !second.get() && !third.get();
+                    let parent = if all {
+                        ToggleableState::On
+                    } else if none {
+                        ToggleableState::Off
+                    } else {
+                        ToggleableState::Indeterminate
+                    };
+                    // The line the whole test is about: the derived value is a parameter of the ROW that
+                    // holds the checkbox. Without it the Row sees unchanged parameters and Skips.
+                    ctx.changed(&parent);
+                    Row::new().spacing(8.0).build(ctx, |ctx| {
+                        TriStateCheckbox::new(parent)
+                            .on_click(|| {})
+                            .modifier(
+                                Modifier::new()
+                                    .semantics(SemanticsConfig::new().content_description("All")),
+                            )
+                            .build(ctx);
+                        Text::new("All").font_size(14.0).build(ctx);
                     });
-                }
+                    for (label, value) in [
+                        ("First", first.clone()),
+                        ("Second", second.clone()),
+                        ("Third", third.clone()),
+                    ] {
+                        ctx.key(label, |ctx| {
+                            Row::new().spacing(8.0).build(ctx, |ctx| {
+                                TriStateCheckbox::new(ToggleableState::from_bool(value.get()))
+                                    .on_click({
+                                        let value = value.clone();
+                                        move || value.set(!value.get())
+                                    })
+                                    .modifier(Modifier::new().semantics(
+                                        SemanticsConfig::new().content_description(label),
+                                    ))
+                                    .build(ctx);
+                                Text::new(label).font_size(14.0).build(ctx);
+                            });
+                        });
+                    }
+                });
             });
-        });
-    };
+        };
     let parent_state = |composer: &crate::runtime::composer::Composer| -> ToggleableState {
         let root = composer.layout_root_idx().expect("layout root");
         let tree = semantics_tree(composer.arena_nodes(), root);
         for node in &tree {
             if let Some(hit) = node.find_by_name("All") {
-                return hit.state.checked.expect("the parent publishes its tri-state value");
+                return hit
+                    .state
+                    .checked
+                    .expect("the parent publishes its tri-state value");
             }
         }
         panic!("no semantics element named \"All\"");

@@ -390,8 +390,7 @@ impl AppState {
         let density = crate::runtime::density::density_with_system_font_scale(sf as f32);
         crate::runtime::density::with_density(density, || {
             pw.composer.set_adaptive_window_size(pw.width, pw.height);
-            pw.composer
-                .set_lifecycle_owner(Some(pw.lifecycle.clone()));
+            pw.composer.set_lifecycle_owner(Some(pw.lifecycle.clone()));
             let slot = &pw.window_size_state;
             let (w0, h0) = (pw.width, pw.height);
             pw.composer.compose(|ctx| {

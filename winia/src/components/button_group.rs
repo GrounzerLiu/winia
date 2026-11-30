@@ -134,10 +134,7 @@ impl ButtonGroupColors {
     /// The four-field set one item paints in, for the `checked` it is in — material3's
     /// `containerColor(enabled, checked)` / `contentColor(enabled, checked)` (`:1446-1452`)
     /// resolved into the pair a `Button` takes. The two disabled slots are shared by both states.
-    pub fn to_button_colors(
-        &self,
-        checked: bool,
-    ) -> crate::components::button::ButtonColors {
+    pub fn to_button_colors(&self, checked: bool) -> crate::components::button::ButtonColors {
         let (container, content) = if checked {
             (self.checked_container, self.checked_content)
         } else {

@@ -591,7 +591,6 @@ impl ChipDefaults {
             ..Self::selectable_chip_colors(theme)
         }
     }
-
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1010,8 +1009,14 @@ impl Chip {
         // §6.1: resolving through anything else would silently ignore every styling. The nesting is the
         // documented precedence, explicit parameter > styling > theme, with the explicit
         // `.colors(..)` / `.selectable_colors(..)` on the outside.
-        let (container, label_color, leading_icon_color, trailing_icon_color, border_w, border_color) =
-            match self.variant {
+        let (
+            container,
+            label_color,
+            leading_icon_color,
+            trailing_icon_color,
+            border_w,
+            border_color,
+        ) = match self.variant {
             ChipVariant::Assist
             | ChipVariant::ElevatedAssist
             | ChipVariant::Suggestion

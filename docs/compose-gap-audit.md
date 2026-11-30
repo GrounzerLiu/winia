@@ -78,7 +78,7 @@ Classification at baseline: semantic deviation. Current status: resolved for set
 
 | Area | Compose equivalent | Current state | Impact |
 | --- | --- | --- | --- |
-| Lifecycle and ViewModel | `LocalLifecycleOwner`, `ViewModelStore`, lifecycle-aware effects | No application-level RESUMED/PAUSED/STOPPED lifecycle, LifecycleOwner, or ViewModelStore | Subscriptions, sensors, cameras, navigation resources, and background work cannot be lifecycle-safe |
+| Lifecycle and ViewModel | `LocalLifecycleOwner`, `ViewModelStore`, lifecycle-aware effects | The five Compose states, six events, a per-window owner, `lifecycle_effect`, and a type-keyed store exist and are driven from `winit`; the Android Activity source and a composition-local owner are missing | Desktop is lifecycle-safe now (a sensor or poll can stop when the window is hidden); an Android app still cannot observe `onResume` until the template forwards it |
 | Configuration and resources | `LocalConfiguration`, `stringResource`, `pluralsResource`, `painterResource`, `fontResource` | `AssetManifest` provides raw bytes, paths, and density only | Locale/qualifier changes, localization, resource IDs, and full font-scale/configuration restoration are missing |
 | Unified ModifierNode lifecycle | `ModifierNode`, attach/detach/update, observer nodes | Draw/pointer/key/layout node traits exist, but `Modifier` stores `elements` and `nodes` in separate vectors | No unified chain order or lifecycle; semantics remains a closed enum element |
 | Pointer-input DSL | `PointerInputScope`, `awaitPointerEventScope` | Raw pointer events, pre/bubble dispatch, and built-in tap/drag/long-press exist | Complex multi-pointer gestures and cross-node cooperation lack a public foundation API |

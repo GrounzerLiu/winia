@@ -718,17 +718,15 @@ impl BottomSheetScaffold {
                                     .arrangement(crate::layout::Arrangement::Center)
                                     .build(ctx, |ctx| {
                                         crate::layout::components::Stack::new()
-                                            .modifier(
-                                                Modifier::new().size(32.0, 4.0).background(
-                                                    // `SheetBottomTokens.DockedDragHandleColor` = `OnSurfaceVariant`
-                                                    // (winia painted it with `outline_variant`, a dimmer token).
-                                                    // Resolved with the rest of the colours, so a class styling
-                                                    // reaches the handle — Compose's `SheetDefaults.DragHandle`
-                                                    // takes a `color` for the same reason (`SheetDefaults.kt:576`).
-                                                    drag_handle_colour,
-                                                    Shape::RoundedRect { corner_radius: 2.0 },
-                                                ),
-                                            )
+                                            .modifier(Modifier::new().size(32.0, 4.0).background(
+                                                // `SheetBottomTokens.DockedDragHandleColor` = `OnSurfaceVariant`
+                                                // (winia painted it with `outline_variant`, a dimmer token).
+                                                // Resolved with the rest of the colours, so a class styling
+                                                // reaches the handle — Compose's `SheetDefaults.DragHandle`
+                                                // takes a `color` for the same reason (`SheetDefaults.kt:576`).
+                                                drag_handle_colour,
+                                                Shape::RoundedRect { corner_radius: 2.0 },
+                                            ))
                                             .build(ctx, |_| {});
                                     });
                             }

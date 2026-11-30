@@ -828,7 +828,11 @@ fn an_equal_write_inside_a_batch_neither_stamps_nor_notifies() {
     });
 
     assert_eq!(state.peek(), 2);
-    assert_eq!(seen.load(Ordering::Relaxed), 1, "one real change, one notification");
+    assert_eq!(
+        seen.load(Ordering::Relaxed),
+        1,
+        "one real change, one notification"
+    );
     assert_eq!(
         global_version(),
         before + 1,
@@ -880,6 +884,14 @@ fn a_foreign_thread_write_is_not_folded_into_an_open_batch() {
         );
     });
 
-    assert_eq!(batched_seen.load(Ordering::Relaxed), 1, "the batch published once");
-    assert_eq!(foreign_seen.load(Ordering::Relaxed), 1, "and only once in total");
+    assert_eq!(
+        batched_seen.load(Ordering::Relaxed),
+        1,
+        "the batch published once"
+    );
+    assert_eq!(
+        foreign_seen.load(Ordering::Relaxed),
+        1,
+        "and only once in total"
+    );
 }

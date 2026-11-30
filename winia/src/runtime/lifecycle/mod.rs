@@ -28,9 +28,11 @@
 //! composition) cannot deadlock the owner.
 
 mod effect;
+mod store;
 mod tests;
 
 pub use effect::{lifecycle_effect, lifecycle_owner, lifecycle_state};
+pub use store::{ViewModelStore, remember_view_model};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -138,6 +140,8 @@ struct LifecycleOwnerInner {
     state: State<LifecycleState>,
     observers: Mutex<Vec<(LifecycleObserverId, Arc<dyn LifecycleObserver>)>>,
     next_observer: AtomicU64,
+    /// Values that outlive the composition; cleared when the owner is destroyed.
+    store: ViewModelStore,
 }
 
 impl LifecycleOwner {
@@ -148,6 +152,7 @@ impl LifecycleOwner {
                 state: State::new(LifecycleState::Initialized),
                 observers: Mutex::new(Vec::new()),
                 next_observer: AtomicU64::new(1),
+                store: ViewModelStore::default(),
             }),
         }
     }
@@ -242,6 +247,10 @@ impl LifecycleOwner {
                 observer.on_event(event);
             }
         }
+        if self.current_state() == LifecycleState::Destroyed {
+            // After the observers, so a cleanup that reads a stored value still finds it.
+            self.inner.store.clear();
+        }
         true
     }
 
@@ -268,6 +277,9 @@ impl LifecycleOwner {
             .collect();
         for observer in &observers {
             observer.on_event(event);
+        }
+        if target == LifecycleState::Destroyed {
+            self.inner.store.clear();
         }
         true
     }

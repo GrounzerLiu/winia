@@ -195,11 +195,14 @@ pub(crate) static LOCAL_SHARED_SCOPE: LazyLock<CompositionLocal<Option<SharedTra
     LazyLock::new(|| {
         // A scope is identified by the id it was created with; two scopes with equal contents are
         // different flights' targets.
-        CompositionLocal::new_by(|| None, |a, b| match (a, b) {
-            (None, None) => true,
-            (Some(a), Some(b)) => a.scope_id == b.scope_id,
-            _ => false,
-        })
+        CompositionLocal::new_by(
+            || None,
+            |a, b| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.scope_id == b.scope_id,
+                _ => false,
+            },
+        )
     });
 
 /// One scene published by a scene host: an id that is stable for that scene across frames, plus a

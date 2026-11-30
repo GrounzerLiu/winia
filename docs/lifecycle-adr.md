@@ -1,7 +1,9 @@
 # ADR: application lifecycle and a ViewModel equivalent
 
-Status: proposed, not implemented. This record exists so the choice is made once, deliberately, instead
-of being discovered halfway through an implementation.
+Status: implemented for desktop (option B). `runtime::lifecycle` has the state machine, the per-window
+owner, `lifecycle_effect`, and the view-model store; the window event loop drives it from `winit` facts.
+The Android source is the remaining piece and is additive: the owner already accepts manual transitions,
+so a template hook only has to call `move_to`.
 
 ## Correction to the first draft
 

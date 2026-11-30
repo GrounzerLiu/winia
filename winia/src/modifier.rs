@@ -108,8 +108,10 @@ impl Modifier {
     /// the inner node as well would apply `AlignSelf` twice (once by the `Row`, once by the wrapper's
     /// own `Box`).
     pub(crate) fn split_parent_data(self) -> (Modifier, Modifier) {
-        let (layout, rest): (Vec<_>, Vec<_>) =
-            self.elements.into_iter().partition(|el| el.is_parent_data());
+        let (layout, rest): (Vec<_>, Vec<_>) = self
+            .elements
+            .into_iter()
+            .partition(|el| el.is_parent_data());
         (
             Modifier {
                 elements: layout,

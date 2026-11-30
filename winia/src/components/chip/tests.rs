@@ -961,7 +961,10 @@ fn the_disabled_icons_default_to_the_on_surface_role() {
         "and so is the trailing one"
     );
     let sel = ChipDefaults::selectable_chip_colors(&theme);
-    assert!(sel.disabled_leading_icon.a > 0, "the selectable set has one too");
+    assert!(
+        sel.disabled_leading_icon.a > 0,
+        "the selectable set has one too"
+    );
     assert_eq!(sel.disabled_trailing_icon, sel.disabled_leading_icon);
 }
 
@@ -1027,17 +1030,15 @@ fn a_callers_border_overrides_the_variants_own() {
     let (w0, _) = outline_of(&base, b_idx).expect("an assist chip outlines by default");
     assert_eq!(w0, 1.0, "the variant's own border is 1 dp");
 
-    let (over, o_idx) = chip_container(
-        Chip::assist(label("A"), || {}).border(ChipBorder::new(2.0, red)),
-    );
+    let (over, o_idx) =
+        chip_container(Chip::assist(label("A"), || {}).border(ChipBorder::new(2.0, red)));
     assert_eq!(
         outline_of(&over, o_idx),
         Some((2.0, red)),
         "the caller's width and colour win"
     );
 
-    let (none, n_idx) =
-        chip_container(Chip::assist(label("A"), || {}).border(ChipBorder::none()));
+    let (none, n_idx) = chip_container(Chip::assist(label("A"), || {}).border(ChipBorder::none()));
     assert_eq!(
         outline_of(&none, n_idx),
         None,
@@ -1055,9 +1056,8 @@ fn a_border_can_be_added_to_a_variant_that_has_none() {
         None,
         "an elevated chip carries no outline by default"
     );
-    let (with, w_idx) = chip_container(
-        Chip::elevated_assist(label("A"), || {}).border(ChipBorder::new(3.0, red)),
-    );
+    let (with, w_idx) =
+        chip_container(Chip::elevated_assist(label("A"), || {}).border(ChipBorder::new(3.0, red)));
     assert_eq!(outline_of(&with, w_idx), Some((3.0, red)));
 }
 
@@ -1226,13 +1226,12 @@ fn an_explicit_colour_beats_the_chip_styling() {
     let (composer, idx) = with_component_styles(
         ComponentStyles::new().with(ChipStyling::new(|scope| scope.container(green()))),
         || {
-            let themed = ChipDefaults::elevated_assist_chip_colors(&crate::theme::WiniaTheme::colors());
-            chip_container(
-                Chip::elevated_assist(label("E"), || {}).colors(ChipColors {
-                    container: explicit,
-                    ..themed
-                }),
-            )
+            let themed =
+                ChipDefaults::elevated_assist_chip_colors(&crate::theme::WiniaTheme::colors());
+            chip_container(Chip::elevated_assist(label("E"), || {}).colors(ChipColors {
+                container: explicit,
+                ..themed
+            }))
         },
     );
     assert_eq!(
@@ -1290,7 +1289,9 @@ fn a_chip_styling_ends_with_its_block() {
         ComponentStyles::new().with(ChipStyling::new(|scope| scope.container(green()))),
         || {
             assert_eq!(
-                chip_visual_with_styles(&theme, ChipVariant::Assist).colors.container,
+                chip_visual_with_styles(&theme, ChipVariant::Assist)
+                    .colors
+                    .container,
                 green()
             )
         },
@@ -1317,7 +1318,9 @@ fn no_chip_styling_means_the_old_derivation() {
     ] {
         let expected = match variant {
             ChipVariant::ElevatedAssist => ChipDefaults::elevated_assist_chip_colors(&theme),
-            ChipVariant::ElevatedSuggestion => ChipDefaults::elevated_suggestion_chip_colors(&theme),
+            ChipVariant::ElevatedSuggestion => {
+                ChipDefaults::elevated_suggestion_chip_colors(&theme)
+            }
             ChipVariant::Suggestion => ChipDefaults::suggestion_chip_colors(&theme),
             _ => ChipDefaults::assist_chip_colors(&theme),
         };

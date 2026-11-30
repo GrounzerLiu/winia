@@ -278,3 +278,103 @@ fn a_composer_without_an_owner_runs_nothing() {
         "a bare composer has no window lifecycle to honor"
     );
 }
+
+#[test]
+fn a_view_model_survives_recomposition_and_hiding() {
+    #[derive(Clone)]
+    struct Counter(u32);
+
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    let store = owner.view_model_store();
+    let first = store.get_or_insert(|| Counter(1));
+    assert_eq!(first.0, 1);
+
+    let run_count = Arc::new(Mutex::new(0u32));
+    let counted = run_count.clone();
+    let again = store.get_or_insert(|| {
+        *counted.lock().unwrap() += 1;
+        Counter(99)
+    });
+    assert_eq!(again.0, 1, "the stored value wins over a new init");
+    assert_eq!(*run_count.lock().unwrap(), 0, "and init is not even called");
+
+    owner.move_to(LifecycleState::Created);
+    assert_eq!(
+        store.get::<Counter>().map(|c| c.0),
+        Some(1),
+        "hiding does not clear it"
+    );
+    owner.move_to(LifecycleState::Resumed);
+    assert_eq!(store.get::<Counter>().map(|c| c.0), Some(1));
+}
+
+#[test]
+fn destroying_the_owner_clears_the_store() {
+    #[derive(Clone)]
+    struct Marker(u32);
+
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    let store = owner.view_model_store();
+    store.get_or_insert(|| Marker(7));
+    assert_eq!(store.len(), 1);
+
+    owner.move_to(LifecycleState::Destroyed);
+    assert!(
+        store.is_empty(),
+        "a destroyed window takes its view models with it"
+    );
+}
+
+#[test]
+fn observers_see_the_store_still_populated_when_destroy_fires() {
+    #[derive(Clone)]
+    struct Marker(u32);
+
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    let store = owner.view_model_store();
+    store.get_or_insert(|| Marker(7));
+
+    let seen = Arc::new(Mutex::new(None));
+    let record = seen.clone();
+    let store_reader = store.clone();
+    owner.add_observer(move |event: LifecycleEvent| {
+        if event == LifecycleEvent::Destroy {
+            *record.lock().unwrap() = store_reader.get::<Marker>().map(|m| m.0);
+        }
+    });
+
+    owner.move_to(LifecycleState::Destroyed);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(7),
+        "cleanup during ON_DESTROY can still read the value it is releasing"
+    );
+    assert!(store.is_empty(), "and it is dropped afterwards");
+}
+
+#[test]
+fn remember_view_model_falls_back_to_remember_without_a_window() {
+    #[crate::composable]
+    fn host(ctx: &mut crate::runtime::composer::ComposeCtx, runs: &Arc<Mutex<u32>>) {
+        let counted = runs.clone();
+        let value: u32 = super::remember_view_model(ctx, || {
+            *counted.lock().unwrap() += 1;
+            5
+        });
+        assert_eq!(value, 5);
+    }
+
+    let runs = Arc::new(Mutex::new(0u32));
+    let mut composer = crate::runtime::composer::Composer::new();
+    for _ in 0..2 {
+        composer.compose(|ctx| host(ctx, &runs));
+    }
+    assert_eq!(
+        *runs.lock().unwrap(),
+        1,
+        "without an owner it behaves like remember_value: once per slot"
+    );
+}

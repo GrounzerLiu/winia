@@ -163,7 +163,9 @@ impl<'a> ComposeCtx<'a> {
         self.composer.lifecycle_owner.clone()
     }
 
-    pub(crate) fn window_declarations(&self) -> crate::runtime::window_declarations::LifecycleState {
+    pub(crate) fn window_declarations(
+        &self,
+    ) -> crate::runtime::window_declarations::LifecycleState {
         self.composer.lifecycle.clone()
     }
 

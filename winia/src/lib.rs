@@ -119,6 +119,7 @@ pub use runtime::composer::AndroidUi;
 pub use runtime::composer::{ComposeCtx, Composer};
 pub use runtime::lifecycle::{
     LifecycleEvent, LifecycleObserver, LifecycleObserverId, LifecycleOwner, LifecycleState,
+    ViewModelStore, lifecycle_effect, lifecycle_state, remember_view_model,
 };
 pub use runtime::movable::MovableContent;
 pub use runtime::state::{

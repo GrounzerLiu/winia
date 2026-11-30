@@ -1570,8 +1570,9 @@ fn a_button_group_styling_leaves_the_slots_it_does_not_set_alone() {
     let plain = button_group_colors_with_styles(&theme);
 
     let styled = with_component_styles(
-        ComponentStyles::new()
-            .with(ButtonGroupStyling::new(|scope| scope.disabled(green(), purple()))),
+        ComponentStyles::new().with(ButtonGroupStyling::new(|scope| {
+            scope.disabled(green(), purple())
+        })),
         || button_group_colors_with_styles(&theme),
     );
     assert_eq!(styled.disabled_container, green());
@@ -1591,8 +1592,9 @@ fn the_checked_and_unchecked_pairs_are_separate_slots() {
     let theme = crate::theme::ThemeColors::default_light();
 
     let only_checked = with_component_styles(
-        ComponentStyles::new()
-            .with(ButtonGroupStyling::new(|scope| scope.checked(green(), purple()))),
+        ComponentStyles::new().with(ButtonGroupStyling::new(|scope| {
+            scope.checked(green(), purple())
+        })),
         || button_group_colors_with_styles(&theme),
     );
     assert_eq!(only_checked.checked_container, green());
@@ -1762,7 +1764,9 @@ fn a_button_group_styling_ends_with_its_block() {
     let plain = button_group_colors_with_styles(&theme);
 
     with_component_styles(
-        ComponentStyles::new().with(ButtonGroupStyling::new(|scope| scope.checked(green(), green()))),
+        ComponentStyles::new().with(ButtonGroupStyling::new(|scope| {
+            scope.checked(green(), green())
+        })),
         || {
             assert_eq!(
                 button_group_colors_with_styles(&theme).checked_container,
