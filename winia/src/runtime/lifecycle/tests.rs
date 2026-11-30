@@ -378,3 +378,63 @@ fn remember_view_model_falls_back_to_remember_without_a_window() {
         "without an owner it behaves like remember_value: once per slot"
     );
 }
+
+#[test]
+fn each_step_emits_only_the_events_it_actually_crosses() {
+    let cases = [
+        (
+            LifecycleState::Initialized,
+            LifecycleState::Created,
+            vec![LifecycleEvent::Create],
+        ),
+        (
+            LifecycleState::Created,
+            LifecycleState::Started,
+            vec![LifecycleEvent::Start],
+        ),
+        (
+            LifecycleState::Started,
+            LifecycleState::Resumed,
+            vec![LifecycleEvent::Resume],
+        ),
+        (
+            LifecycleState::Created,
+            LifecycleState::Resumed,
+            vec![LifecycleEvent::Start, LifecycleEvent::Resume],
+        ),
+        (
+            LifecycleState::Resumed,
+            LifecycleState::Started,
+            vec![LifecycleEvent::Pause],
+        ),
+        (
+            LifecycleState::Started,
+            LifecycleState::Created,
+            vec![LifecycleEvent::Stop],
+        ),
+        (
+            LifecycleState::Resumed,
+            LifecycleState::Created,
+            vec![LifecycleEvent::Pause, LifecycleEvent::Stop],
+        ),
+    ];
+    for (from, to, expected) in cases {
+        let owner = LifecycleOwner::new();
+        owner.move_to(from);
+        let (log, observer) = recorder();
+        owner.add_observer(observer);
+        assert!(owner.move_to(to), "{from:?} -> {to:?} must move");
+        assert_eq!(*log.lock().unwrap(), expected, "{from:?} -> {to:?}");
+    }
+}
+
+#[test]
+fn nothing_returns_to_initialized() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Started);
+    let (log, observer) = recorder();
+    owner.add_observer(observer);
+    assert!(!owner.move_to(LifecycleState::Initialized));
+    assert_eq!(owner.current_state(), LifecycleState::Started);
+    assert!(log.lock().unwrap().is_empty());
+}

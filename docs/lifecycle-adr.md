@@ -114,6 +114,19 @@ camera or sensor running.
 and `lifecycle_effect`; (3) the view-model store. Keep the Android translation table in the module docs
 so the follow-up is mechanical, not a redesign.
 
+## Debugging
+
+`WINIA_LIFECYCLE_TRACE=1` prints every transition, with the events it emitted:
+
+```text
+[lifecycle] Initialized -> Started via [Create, Start]
+[lifecycle] Started -> Resumed via [Resume]
+[lifecycle] Resumed -> Destroyed via [Pause, Stop, Destroy]
+```
+
+Those three lines are what a real `window_api_demo` produced on start and close; they are the
+end-to-end check that the wiring, not only the state machine, works.
+
 ## Test strategy (for B)
 
 - The state machine as a pure unit: every legal transition, rejection of illegal ones (no jumping

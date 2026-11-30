@@ -198,39 +198,47 @@ impl LifecycleOwner {
     pub fn move_to(&self, target: LifecycleState) -> bool {
         let events = {
             let mut current = self.inner.state.peek();
+            let before = current;
             if current == target || current == LifecycleState::Destroyed {
                 return false;
             }
+            // `Initialized` describes "not created yet"; nothing moves back into it, and claiming to
+            // would emit events in the wrong direction.
+            if target == LifecycleState::Initialized {
+                return false;
+            }
             let mut events = Vec::new();
-            if target > current {
-                for (from, event) in [
-                    (LifecycleState::Initialized, LifecycleEvent::Create),
-                    (LifecycleState::Created, LifecycleEvent::Start),
-                    (LifecycleState::Started, LifecycleEvent::Resume),
-                ] {
-                    if target > from {
-                        current = event.target();
-                        events.push(event);
-                    }
-                }
-            } else {
-                for (from, event) in [
-                    (LifecycleState::Resumed, LifecycleEvent::Pause),
-                    (LifecycleState::Started, LifecycleEvent::Stop),
-                ] {
-                    if current >= from && target < from {
-                        current = event.target();
-                        events.push(event);
-                    }
-                }
-                if target == LifecycleState::Destroyed {
-                    events.push(LifecycleEvent::Destroy);
-                }
+            // One rung at a time. Walking the whole ladder while comparing only the TARGET emits
+            // events the owner already passed (Started -> Resumed must be `Resume` alone, not
+            // `Create, Start, Resume`).
+            while current < target {
+                let event = match current {
+                    LifecycleState::Initialized => LifecycleEvent::Create,
+                    LifecycleState::Created => LifecycleEvent::Start,
+                    LifecycleState::Started => LifecycleEvent::Resume,
+                    LifecycleState::Resumed | LifecycleState::Destroyed => break,
+                };
+                current = event.target();
+                events.push(event);
+            }
+            while current > target {
+                let event = match current {
+                    LifecycleState::Resumed => LifecycleEvent::Pause,
+                    LifecycleState::Started => LifecycleEvent::Stop,
+                    LifecycleState::Created => LifecycleEvent::Destroy,
+                    LifecycleState::Initialized | LifecycleState::Destroyed => break,
+                };
+                current = event.target();
+                events.push(event);
             }
             if events.is_empty() {
                 return false;
             }
             self.inner.state.set(target);
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WINIA_LIFECYCLE_TRACE").is_some() {
+                eprintln!("[lifecycle] {:?} -> {:?} via {:?}", before, target, events);
+            }
             events
         };
         // Notified outside the state write: an observer may write state, which would otherwise
@@ -247,6 +255,7 @@ impl LifecycleOwner {
                 observer.on_event(event);
             }
         }
+
         if self.current_state() == LifecycleState::Destroyed {
             // After the observers, so a cleanup that reads a stored value still finds it.
             self.inner.store.clear();
