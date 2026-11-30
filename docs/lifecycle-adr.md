@@ -54,8 +54,8 @@ state it cannot justify.
 | `CREATED` | `onCreate` | native window created |
 | `STARTED` | `onStart` (visible) | shown and not minimised (`is_visible`, `!is_minimized`) |
 | `RESUMED` | `onResume` (interactive) | `Focused(true)` and not `Occluded(true)` |
-| `STARTED` (down) | `onPause` | `Focused(false)` or `Occluded(true)` |
-| `CREATED` (down) | `onStop` | minimised or hidden |
+| `STARTED` (down) | `onPause` | `Focused(false)` |
+| `CREATED` (down) | `onStop` | `Occluded(true)`, minimised, or hidden |
 | `DESTROYED` | `onDestroy` | window closed / declaration removed |
 
 Consequences worth stating, because they surprise people coming from Android:
@@ -144,12 +144,15 @@ end-to-end check that the wiring, not only the state machine, works.
 - Saved-state handles and factory graphs: a constructor closure and a type-keyed store are enough.
 - `LifecycleRegistry` for arbitrary hosts: add it when a host needs it, not before.
 
-## Open questions
+## Decisions taken
 
-1. Should `Occluded(true)` alone be enough for `ON_PAUSE` on Windows, where a covered window can still
-   be focused? (Recommendation: yes — treat occlusion as pause, matching "not interactive".)
-2. Is a per-window owner enough for an Android app with several Activities, or does the store need an
-   application-scoped tier from the start?
-3. `lifecycle_effect` threshold: `STARTED` (paused only when hidden) or `RESUMED` (paused when unfocused)
-   as the default? (Recommendation: `STARTED` as default, `RESUMED` opt-in, because focus loss is too
-   aggressive for a default.)
+1. **Occlusion means `ON_STOP`, not `ON_PAUSE`.** A fully occluded window is not visible, which is what
+   Android's `onStop` describes; `onPause` is "visible but not interactive". `winit` only reports full
+   occlusion, so there is no partially-visible case to split. Focus loss alone is `ON_PAUSE`.
+2. **Per-window owner.** It matches Android's per-Activity model. An application-scoped tier for the
+   view-model store is not needed yet; a multi-Activity app is the trigger to add one.
+3. **No default threshold.** `lifecycle_effect` takes `at_least` explicitly rather than hiding a choice;
+   `STARTED` is the documented usual value (pause only when hidden), and `RESUMED` is for work that must
+   stop whenever the window is not focused.
+4. **`send` is strict.** It applies exactly one legal rung and rejects anything else; a host that
+   collapsed a transition calls `move_to`, which fills in the intermediate events itself.

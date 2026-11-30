@@ -438,3 +438,42 @@ fn nothing_returns_to_initialized() {
     assert_eq!(owner.current_state(), LifecycleState::Started);
     assert!(log.lock().unwrap().is_empty());
 }
+
+#[test]
+fn send_rejects_an_event_that_is_not_the_next_rung() {
+    let owner = LifecycleOwner::new();
+
+    // From Initialized only Create is legal.
+    assert!(!owner.send(LifecycleEvent::Start), "Start skips Created");
+    assert!(!owner.send(LifecycleEvent::Resume));
+    assert!(!owner.send(LifecycleEvent::Pause));
+    assert_eq!(owner.current_state(), LifecycleState::Initialized);
+
+    owner.move_to(LifecycleState::Created);
+    assert!(!owner.send(LifecycleEvent::Create), "Create is behind us");
+    assert!(!owner.send(LifecycleEvent::Resume), "Resume skips Started");
+    assert_eq!(owner.current_state(), LifecycleState::Created);
+
+    owner.move_to(LifecycleState::Resumed);
+    assert!(
+        !owner.send(LifecycleEvent::Stop),
+        "Stop from Resumed skips Pause"
+    );
+    assert!(!owner.send(LifecycleEvent::Create));
+    assert!(owner.send(LifecycleEvent::Pause));
+    assert_eq!(owner.current_state(), LifecycleState::Started);
+
+    // Destroy is legal from anything still alive, at any depth.
+    assert!(owner.send(LifecycleEvent::Destroy));
+    assert_eq!(owner.current_state(), LifecycleState::Destroyed);
+}
+
+#[test]
+fn move_to_walks_only_the_rungs_it_needs() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Created);
+    let (log, observer) = recorder();
+    owner.add_observer(observer);
+    owner.move_to(LifecycleState::Destroyed);
+    assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Destroy]);
+}

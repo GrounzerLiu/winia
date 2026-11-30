@@ -7,6 +7,11 @@
 //!
 //! The store is keyed by type, per owner: two components asking for `FooState` share one, which is the
 //! contract a view model has. There is no factory graph — pass a constructor.
+//!
+//! Access is `Send + Sync` and the map is locked, so a value can be reached from a worker thread. The
+//! constructor is not deduplicated across threads: two threads racing on the first `get_or_insert` can
+//! both run `init` and one result is dropped. Owners are driven from the window event loop, so this is
+//! only reachable if a component composes on another thread, which the framework does not do.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;

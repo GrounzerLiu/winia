@@ -353,6 +353,10 @@ impl ApplicationHandler for AppState {
         // Overlay handlers queue a host close request; run it before the frame renders.
         for pw in self.windows.values_mut() {
             pw.flush_back_close_requests();
+            // `Occluded` is not delivered for every way a window becomes invisible (Windows sends
+            // nothing for a minimise), so the platform's own answer is polled once per pass. This runs
+            // even when no frame is produced, which a per-frame poll would not.
+            pw.sync_lifecycle();
         }
         // Wait + request_redraw drives the animation itself (avoids dropping frames when racing between Poll and Wait).
         event_loop.set_control_flow(ControlFlow::Wait);

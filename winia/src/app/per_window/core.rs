@@ -203,9 +203,17 @@ impl PerWindow {
     /// interactive (`Started`), and only a focused, unoccluded window is `Resumed`. A host with finer
     /// information may call `move_to` on the owner itself instead of this.
     pub(crate) fn sync_lifecycle(&mut self) {
+        // `Occluded` is not delivered for every way a window can stop being visible (Windows does not
+        // send it for a minimise), so the platform's own answer is consulted as well. Polling it here
+        // keeps the mapping in one place instead of growing a second set of event arms.
+        let minimized = self
+            .skia_window
+            .as_ref()
+            .and_then(|window| window.window().is_minimized())
+            .unwrap_or(false);
         let target = crate::runtime::lifecycle::desktop_state(
             self.created_id.is_some(),
-            self.occluded,
+            self.occluded || minimized,
             self.window_focused,
         );
         self.lifecycle.move_to(target);

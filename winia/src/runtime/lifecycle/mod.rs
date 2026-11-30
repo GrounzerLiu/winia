@@ -194,88 +194,75 @@ impl LifecycleOwner {
     ///
     /// Going up from `CREATED` to `RESUMED` emits `Start` then `Resume`; going down from `RESUMED` to
     /// `CREATED` emits `Pause` then `Stop`. A host therefore only has to say where the thing is, not
-    /// which events to synthesize. `Destroyed` is terminal: any request to leave it is ignored.
+    /// which events to synthesize. `Destroyed` is terminal and `Initialized` is not a destination.
     pub fn move_to(&self, target: LifecycleState) -> bool {
-        let events = {
-            let mut current = self.inner.state.peek();
-            let before = current;
-            if current == target || current == LifecycleState::Destroyed {
-                return false;
-            }
-            // `Initialized` describes "not created yet"; nothing moves back into it, and claiming to
-            // would emit events in the wrong direction.
-            if target == LifecycleState::Initialized {
-                return false;
-            }
-            let mut events = Vec::new();
-            // One rung at a time. Walking the whole ladder while comparing only the TARGET emits
-            // events the owner already passed (Started -> Resumed must be `Resume` alone, not
-            // `Create, Start, Resume`).
-            while current < target {
-                let event = match current {
-                    LifecycleState::Initialized => LifecycleEvent::Create,
-                    LifecycleState::Created => LifecycleEvent::Start,
-                    LifecycleState::Started => LifecycleEvent::Resume,
-                    LifecycleState::Resumed | LifecycleState::Destroyed => break,
-                };
-                current = event.target();
-                events.push(event);
-            }
-            while current > target {
-                let event = match current {
-                    LifecycleState::Resumed => LifecycleEvent::Pause,
-                    LifecycleState::Started => LifecycleEvent::Stop,
-                    LifecycleState::Created => LifecycleEvent::Destroy,
-                    LifecycleState::Initialized | LifecycleState::Destroyed => break,
-                };
-                current = event.target();
-                events.push(event);
-            }
-            if events.is_empty() {
-                return false;
-            }
-            self.inner.state.set(target);
-            #[cfg(debug_assertions)]
-            if std::env::var_os("WINIA_LIFECYCLE_TRACE").is_some() {
-                eprintln!("[lifecycle] {:?} -> {:?} via {:?}", before, target, events);
-            }
-            events
-        };
-        // Notified outside the state write: an observer may write state, which would otherwise
-        // re-enter this owner while it is publishing.
-        let observers: Vec<Arc<dyn LifecycleObserver>> = self
-            .inner
-            .observers
-            .lock()
-            .iter()
-            .map(|(_, observer)| observer.clone())
-            .collect();
-        for event in events {
-            for observer in &observers {
-                observer.on_event(event);
-            }
+        let from = self.current_state();
+        if from == target || from == LifecycleState::Destroyed {
+            return false;
         }
-
-        if self.current_state() == LifecycleState::Destroyed {
-            // After the observers, so a cleanup that reads a stored value still finds it.
-            self.inner.store.clear();
+        if target == LifecycleState::Initialized {
+            return false;
+        }
+        let mut events = Vec::new();
+        let mut cursor = from;
+        while cursor < target {
+            let event = match cursor {
+                LifecycleState::Initialized => LifecycleEvent::Create,
+                LifecycleState::Created => LifecycleEvent::Start,
+                LifecycleState::Started => LifecycleEvent::Resume,
+                LifecycleState::Resumed | LifecycleState::Destroyed => break,
+            };
+            cursor = event.target();
+            events.push(event);
+        }
+        while cursor > target {
+            let event = match cursor {
+                LifecycleState::Resumed => LifecycleEvent::Pause,
+                LifecycleState::Started => LifecycleEvent::Stop,
+                LifecycleState::Created => LifecycleEvent::Destroy,
+                LifecycleState::Initialized | LifecycleState::Destroyed => break,
+            };
+            cursor = event.target();
+            events.push(event);
+        }
+        if events.is_empty() {
+            return false;
+        }
+        for event in &events {
+            let moved = self.send(*event);
+            debug_assert!(
+                moved,
+                "move_to produced an illegal rung: {event:?} from {from:?}"
+            );
+        }
+        #[cfg(debug_assertions)]
+        if std::env::var_os("WINIA_LIFECYCLE_TRACE").is_some() {
+            eprintln!("[lifecycle] {:?} -> {:?} via {:?}", from, target, events);
         }
         true
     }
 
-    /// Emit exactly one event, without filling in the intermediate states.
+    /// Emit exactly one event, if it is the event this state is actually at.
     ///
-    /// For hosts that already collapsed a transition themselves, and for tests. The event is ignored
-    /// when it would move the state the wrong way or out of `Destroyed`.
+    /// The table is the state machine: `Create` only from `Initialized`, `Start` only from `Created`,
+    /// `Resume` only from `Started`, `Pause` only from `Resumed`, `Stop` only from `Started`, and
+    /// `Destroy` from anything still alive. Anything else is rejected rather than applied — a host that
+    /// collapsed a transition must say where it IS, through [`Self::move_to`], instead of inventing an
+    /// event that skips a rung observers might need.
     pub fn send(&self, event: LifecycleEvent) -> bool {
         let current = self.current_state();
-        if current == LifecycleState::Destroyed {
+        let legal = match event {
+            LifecycleEvent::Create => current == LifecycleState::Initialized,
+            LifecycleEvent::Start => current == LifecycleState::Created,
+            LifecycleEvent::Resume => current == LifecycleState::Started,
+            LifecycleEvent::Pause => current == LifecycleState::Resumed,
+            LifecycleEvent::Stop => current == LifecycleState::Started,
+            LifecycleEvent::Destroy => current != LifecycleState::Destroyed,
+        };
+        if !legal {
             return false;
         }
         let target = event.target();
-        if target == current {
-            return false;
-        }
         self.inner.state.set(target);
         let observers: Vec<Arc<dyn LifecycleObserver>> = self
             .inner
@@ -288,6 +275,7 @@ impl LifecycleOwner {
             observer.on_event(event);
         }
         if target == LifecycleState::Destroyed {
+            // After the observers, so a cleanup running on ON_DESTROY still finds what it releases.
             self.inner.store.clear();
         }
         true
