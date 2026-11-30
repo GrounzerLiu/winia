@@ -255,6 +255,12 @@ impl StateSignal {
         self.id
     }
 
+    /// Monotonic write counter. `notify` bumps it for every write, subscribed or not, so a cached
+    /// computation can tell whether a source it read has changed since it read it.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
     pub(crate) fn new(id: StateId) -> Arc<Self> {
         Arc::new(Self {
             id,

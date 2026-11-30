@@ -244,10 +244,54 @@ pub(crate) fn wake_loop() {
 
 // ── 实例化依赖记录（替代全局 RECORDED_DEPS + DEP_REGISTRAR）──
 
+// ── Dependency capture for cached derivations ──
+//
+// `DerivedValue` caches its result, so it has to re-subscribe each reader to exactly the sources the
+// computation read. The capture records the same `(signal, revision)` pairs the dependency frame
+// records, which lets a later read both validate the cache and re-register the reader.
+
+thread_local! {
+    static CAPTURE: std::cell::RefCell<Vec<Vec<(Arc<StateSignal>, u64)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static CAPTURE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn note_capture(signal: &Arc<StateSignal>) {
+    if CAPTURE_DEPTH.with(std::cell::Cell::get) == 0 {
+        return;
+    }
+    // Every open frame, not just the innermost: an outer derivation depends on what an inner one
+    // read, transitively.
+    CAPTURE.with(|frames| {
+        let mut frames = frames.borrow_mut();
+        for frame in frames.iter_mut() {
+            frame.push((signal.clone(), signal.revision()));
+        }
+    });
+}
+
+/// Run `f`, returning its value and every state it read with the revision observed at the read.
+pub(crate) fn capture_deps<T>(
+    f: impl FnOnce() -> T,
+) -> (T, Vec<(Arc<StateSignal>, u64)>) {
+    CAPTURE.with(|frames| frames.borrow_mut().push(Vec::new()));
+    CAPTURE_DEPTH.with(|depth| depth.set(depth.get() + 1));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    CAPTURE_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    let reads = CAPTURE
+        .with(|frames| frames.borrow_mut().pop())
+        .unwrap_or_default();
+    match outcome {
+        Ok(value) => (value, reads),
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
 /// State::get 中调用：若在 compose 上下文中，记录依赖
 pub(crate) fn register_dependency(
     signal: Arc<StateSignal>,
 ) -> Option<(Arc<ComposerSubscription>, u64)> {
+    note_capture(&signal);
     // 依赖注册目标：scope 栈非空 → 最内层 scope（组合 scope 内、组件外的读取）；
     // 否则 → 当前 slot key（组件内 build 的读取）
     let mut registration = None;
