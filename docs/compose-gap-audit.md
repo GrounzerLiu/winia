@@ -32,9 +32,9 @@ Impact:
 
 Classification: complete omission, currently a deliberate simplification. It remains a real semantic gap under Compose alignment.
 
-### 2. `#[composable]` does not generate automatic restart/skip groups
+### 2. `#[composable]` does not generate automatic restart/skip groups - deliberate, measured
 
-The Compose compiler generates restart groups and parameter comparisons for composable functions. winia's macro primarily injects scope and statement keys; the working skip logic lives in manually declared restartable containers. Evidence: [`winia-macros/src/lib.rs:470-489`](../winia-macros/src/lib.rs#L470-L489), [`winia/src/runtime/composer/engine.rs:728-780`](../winia/src/runtime/composer/engine.rs#L728-L780).
+The Compose compiler generates restart groups and parameter comparisons for composable functions. winia's macro injects scope and statement keys only; the working skip logic lives in manually declared restartable containers. Evidence: [`winia-macros/src/lib.rs:470-489`](../winia-macros/src/lib.rs#L470-L489), [`winia/src/runtime/composer/engine.rs:728-780`](../winia/src/runtime/composer/engine.rs#L728-L780).
 
 Impact:
 
@@ -42,7 +42,21 @@ Impact:
 - Fine-grained skipping is weaker than Compose.
 - Component authors must manually declare every skip-relevant parameter; omissions silently execute the new body instead of skipping.
 
-Classification: partial implementation and semantic deviation.
+#### Decision (2026-11-30): not implemented, deliberately
+
+One implementation was attempted and reverted. Review found three faults that all came from the mechanism rather than from Skip itself: call-site identity collided when two different composables occupied one statement, the parameter buffer was shared between function scopes and container groups (so a child compared against its parent's parameters), and teardown/panic ordering could replay a stale Skip. Repairing them required compile-time expression analysis (a call-salt stack) whose coverage is impossible to keep complete, and that injection was itself the source of further regressions.
+
+Before rebuilding it, the payoff was measured with a debug-only profiler that counted composable bodies run, clean bodies (Skip candidates), and their exclusive time:
+
+| Case | Bodies | Clean | Compose phase | Body share |
+| --- | --- | --- | --- | --- |
+| Synthetic tree, 50 widget scopes, one leaf state change | 51 | 50 | ~0.25 ms | 66-72% |
+| `lazy_layout` fixture, idle | 8 | 3 | 0.45-0.65 ms | 72-76% |
+| `lazy_layout` fixture, scrolling | 8 | 3 | 0.55-0.70 ms | 72% |
+
+The ratio is large; the absolute cost is not. A parameter-gated Skip saves roughly 0.15-0.25 ms on an active frame - 1-2% of a 16.6 ms budget. winia's composition phase is already cheap (an 800-row list composes in about 110 us), so the optimization targets the smallest part of the frame while adding two failure classes: call-site identity and parameter comparison. It also cannot reach Compose's semantics: composition runs top-down from the root and `mark_dirty` deliberately marks the ancestor chain so a clean group's body can be skipped without stranding an invalidated descendant. A Skip built on that model restarts the nearest dirty ancestor, not the invalid scope, so claiming automatic restart/skip would advertise a guarantee the runtime cannot honour.
+
+Classification: deliberate simplification, kept as a documented deviation. The measured numbers are the reason; re-open only with evidence that composition (not layout or paint) dominates a real frame.
 
 ### 3. Post-apply effect setup — resolved after the baseline
 
@@ -138,7 +152,7 @@ The audit does not recommend rebuilding these:
 
 ## Recommended order
 
-1. **Runtime correctness:** automatic restart/skip, a documented snapshot-consistency model, then transactional removal cleanup / `observe_watch` timing.
+1. **Runtime correctness:** a documented snapshot-consistency model, then transactional removal cleanup / `observe_watch` timing. Automatic restart/skip is deliberately not planned; see section 2 for the measurement behind that decision.
 2. **Lifecycle + Configuration/Resources:** the application-layer foundation for Android and lifecycle-safe navigation.
 3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
 4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.
