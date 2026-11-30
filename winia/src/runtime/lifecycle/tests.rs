@@ -183,3 +183,98 @@ fn losing_focus_and_regaining_it_walks_the_owner_down_and_back() {
     owner.move_to(desktop_state(true, false, true));
     assert_eq!(owner.current_state(), LifecycleState::Resumed);
 }
+
+fn effect_host(
+    ctx: &mut crate::runtime::composer::ComposeCtx<'_>,
+    log: &Arc<Mutex<Vec<&'static str>>>,
+) {
+    let enter = log.clone();
+    let exit = log.clone();
+    super::lifecycle_effect(
+        ctx,
+        LifecycleState::Started,
+        move || enter.lock().unwrap().push("enter"),
+        move || exit.lock().unwrap().push("exit"),
+    );
+}
+
+#[test]
+fn the_effect_enters_at_the_threshold_and_exits_below_it() {
+    let owner = LifecycleOwner::new();
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    let mut frame = |composer: &mut crate::runtime::composer::Composer,
+                     log: &Arc<Mutex<Vec<&'static str>>>| {
+        composer.compose(|ctx| effect_host(ctx, log));
+    };
+
+    // Initialized is below the threshold: nothing runs.
+    frame(&mut composer, &log);
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "a hidden window has no active work"
+    );
+
+    owner.move_to(LifecycleState::Started);
+    frame(&mut composer, &log);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter"],
+        "becoming visible starts the work"
+    );
+
+    // A transition that stays above the threshold must not restart it.
+    owner.move_to(LifecycleState::Resumed);
+    frame(&mut composer, &log);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter"],
+        "focus alone does not re-enter"
+    );
+
+    owner.move_to(LifecycleState::Created);
+    frame(&mut composer, &log);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter", "exit"],
+        "hiding stops it"
+    );
+
+    owner.move_to(LifecycleState::Resumed);
+    frame(&mut composer, &log);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter", "exit", "enter"],
+        "and restoring restarts it"
+    );
+}
+
+#[test]
+fn leaving_the_composition_while_active_runs_the_exit() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    composer.compose(|ctx| effect_host(ctx, &log));
+    assert_eq!(*log.lock().unwrap(), vec!["enter"]);
+
+    drop(composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter", "exit"],
+        "the slot's cleanup releases what the effect opened"
+    );
+}
+
+#[test]
+fn a_composer_without_an_owner_runs_nothing() {
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.compose(|ctx| effect_host(ctx, &log));
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "a bare composer has no window lifecycle to honor"
+    );
+}

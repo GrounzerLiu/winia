@@ -27,7 +27,10 @@
 //! notified after the state lock is released, so an observer that writes state (and therefore wakes a
 //! composition) cannot deadlock the owner.
 
+mod effect;
 mod tests;
+
+pub use effect::{lifecycle_effect, lifecycle_owner, lifecycle_state};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
