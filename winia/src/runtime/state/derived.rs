@@ -159,11 +159,19 @@ mod tests {
 
         assert_eq!(derived.get(), 4.0);
         assert_eq!(derived.get(), 4.0);
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "the second read reuses the cache");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the second read reuses the cache"
+        );
 
         source.set(3.0);
         assert_eq!(derived.get(), 6.0);
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "a write to a source invalidates the cache");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "a write to a source invalidates the cache"
+        );
     }
 
     #[test]
@@ -176,7 +184,11 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2, "peek never caches");
 
         assert_eq!(derived.get(), 4.0);
-        assert_eq!(calls.load(Ordering::SeqCst), 3, "the first get still had to compute");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            3,
+            "the first get still had to compute"
+        );
         assert_eq!(derived.get(), 4.0);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
     }

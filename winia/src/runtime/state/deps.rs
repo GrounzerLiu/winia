@@ -271,9 +271,7 @@ fn note_capture(signal: &Arc<StateSignal>) {
 }
 
 /// Run `f`, returning its value and every state it read with the revision observed at the read.
-pub(crate) fn capture_deps<T>(
-    f: impl FnOnce() -> T,
-) -> (T, Vec<(Arc<StateSignal>, u64)>) {
+pub(crate) fn capture_deps<T>(f: impl FnOnce() -> T) -> (T, Vec<(Arc<StateSignal>, u64)>) {
     CAPTURE.with(|frames| frames.borrow_mut().push(Vec::new()));
     CAPTURE_DEPTH.with(|depth| depth.set(depth.get() + 1));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));

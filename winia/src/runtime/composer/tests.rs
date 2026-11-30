@@ -5535,7 +5535,11 @@ fn remember_value_keeps_the_same_handle_and_initializes_once() {
         composer.layout(constraints);
     }
 
-    assert_eq!(INITS.with(|count| count.get()), 1, "init runs once per slot");
+    assert_eq!(
+        INITS.with(|count| count.get()),
+        1,
+        "init runs once per slot"
+    );
     assert_eq!(
         SEEN.with(|seen| seen.borrow().clone()),
         vec![1, 2, 3],
@@ -5559,7 +5563,10 @@ fn remember_value_at_key_reinitializes_when_the_key_changes() {
             INITS.with(|count| count.set(count.get() + 1));
             key
         });
-        assert_eq!(value, key, "the stored value follows the key it was built for");
+        assert_eq!(
+            value, key,
+            "the stored value follows the key it was built for"
+        );
     }
 
     INITS.with(|count| count.set(0));
@@ -5570,11 +5577,19 @@ fn remember_value_at_key_reinitializes_when_the_key_changes() {
     composer.layout(constraints);
     composer.compose(|ctx| host(ctx, 10));
     composer.layout(constraints);
-    assert_eq!(INITS.with(|count| count.get()), 1, "an unchanged key keeps the value");
+    assert_eq!(
+        INITS.with(|count| count.get()),
+        1,
+        "an unchanged key keeps the value"
+    );
 
     composer.compose(|ctx| host(ctx, 11));
     composer.layout(constraints);
-    assert_eq!(INITS.with(|count| count.get()), 2, "a new key initializes again");
+    assert_eq!(
+        INITS.with(|count| count.get()),
+        2,
+        "a new key initializes again"
+    );
 }
 
 /// Two `remember_value` calls in one statement must not share a slot (the ordinal disambiguates them).

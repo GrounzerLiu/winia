@@ -165,7 +165,11 @@ mod tests {
         copy_selection_text("");
         assert_eq!(take_pending().len(), 0, "an empty selection is ignored");
         set_text("");
-        assert_eq!(take_pending().len(), 1, "an explicit set may clear the clipboard");
+        assert_eq!(
+            take_pending().len(),
+            1,
+            "an explicit set may clear the clipboard"
+        );
     }
 
     /// A refused write is counted as not applied, so a caller can tell the two apart.
