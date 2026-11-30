@@ -941,6 +941,7 @@ impl AppState {
             // stale down/tracker/drag_scroll survives the focus switch, and the next click can be read
             // as the tail of the old gesture (a fling lands the scroll at the end of the content).
             WindowEvent::Focused(focused) => {
+                pw.set_window_focused(focused);
                 if let Some(raw) = pw.created_id {
                     crate::app::window_state::observed_focus(
                         crate::app::window_state::WindowId::new(raw),
@@ -950,6 +951,11 @@ impl AppState {
                 if !focused {
                     gesture::cancel_pointer_gesture(pw);
                 }
+            }
+            // A window that is hidden, minimised or on another virtual desktop cannot show a running
+            // animation or serve a paused-but-polling effect, so it leaves the visible lifecycle states.
+            WindowEvent::Occluded(occluded) => {
+                pw.set_occluded(occluded);
             }
             // Moving across screens: Moved fires at a high rate while dragging — debounced inside with 300 ms.
             WindowEvent::Moved(position) => {

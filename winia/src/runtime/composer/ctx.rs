@@ -158,7 +158,7 @@ impl<'a> ComposeCtx<'a> {
     }
 
     /// Return the Window lifecycle context owned by this Composer.
-    pub(crate) fn window_lifecycle(&self) -> crate::runtime::lifecycle::LifecycleState {
+    pub(crate) fn window_declarations(&self) -> crate::runtime::window_declarations::LifecycleState {
         self.composer.lifecycle.clone()
     }
 

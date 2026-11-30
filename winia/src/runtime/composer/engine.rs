@@ -161,7 +161,10 @@ pub struct Composer {
     /// a second window merely laying out took A's table from 11 runs to 0).
     pub(crate) known_registrars: Vec<crate::text::selection::SelectionRegistrar>,
     /// Window lifecycle flags are scoped to this Composer, not the thread.
-    pub(crate) lifecycle: crate::runtime::lifecycle::LifecycleState,
+    pub(crate) lifecycle: crate::runtime::window_declarations::LifecycleState,
+    /// The window this Composer composes for, when the host has one. `LocalLifecycle` reads it; a bare
+    /// `Composer` (tests, subcompositions) has none, and effects that need a lifecycle do nothing.
+    pub(crate) lifecycle_owner: Option<crate::runtime::lifecycle::LifecycleOwner>,
     /// The winit window this composer belongs to; 0 when unwired (a test, an overlay composer).
     /// `ComposeCtx::frame_clock` hands out this window's clock.
     pub(crate) window_id: u64,
@@ -310,7 +313,8 @@ impl Composer {
             live_residue: 0,
             selection_registrar: None,
             known_registrars: Vec::new(),
-            lifecycle: crate::runtime::lifecycle::LifecycleState::default(),
+            lifecycle: crate::runtime::window_declarations::LifecycleState::default(),
+            lifecycle_owner: None,
             window_id: 0,
             created_id: 0,
             #[cfg(target_os = "android")]
@@ -603,6 +607,16 @@ impl Composer {
     /// 的 Some 区分——end_scope 严格配对，不破坏外层宏注入的 source。
     /// ⚠ release 下宏外调用会触发稳定 key panic（next_group_key 快速失败）——
     /// 生产代码应使用 `#[composable]`/`app_root!` 注入的 start_scope_keyed。
+    /// Attach (or clear) the window's lifecycle owner for the next composition.
+    pub fn set_lifecycle_owner(&mut self, owner: Option<crate::runtime::lifecycle::LifecycleOwner>) {
+        self.lifecycle_owner = owner;
+    }
+
+    /// The attached lifecycle owner, if this Composer belongs to a host window.
+    pub fn lifecycle_owner(&self) -> Option<&crate::runtime::lifecycle::LifecycleOwner> {
+        self.lifecycle_owner.as_ref()
+    }
+
     pub fn start_scope(&mut self) -> u64 {
         self.scope_source_stack.push(None);
         let key = self.next_group_key();

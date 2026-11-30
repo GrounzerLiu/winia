@@ -117,6 +117,9 @@ pub use platform::android::AndroidJni;
 #[cfg(target_os = "android")]
 pub use runtime::composer::AndroidUi;
 pub use runtime::composer::{ComposeCtx, Composer};
+pub use runtime::lifecycle::{
+    LifecycleEvent, LifecycleObserver, LifecycleObserverId, LifecycleOwner, LifecycleState,
+};
 pub use runtime::movable::MovableContent;
 pub use runtime::state::{
     Animating, Backchannel, DerivedFloat, DerivedValue, Reactive, State, StateId, Visual,

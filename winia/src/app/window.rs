@@ -458,7 +458,7 @@ impl Window {
         // callback now lives in the slot itself (`effect::on_forget`), so nothing is materialized.
         // The salted key above is still needed for `created_id`, but the callback no longer shares it.
         let cid = created_id.clone();
-        let lifecycle = ctx.window_lifecycle();
+        let lifecycle = ctx.window_declarations();
         let remove_lifecycle = lifecycle.clone();
         crate::effect::on_forget(ctx, move || {
             let wid = cid.get();

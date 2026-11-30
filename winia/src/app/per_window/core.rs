@@ -47,6 +47,15 @@ pub(crate) struct PerWindow {
         std::cell::RefCell<Option<crate::runtime::state::Backchannel<(f32, f32)>>>,
     pub(crate) on_close: Option<Box<dyn FnMut() + Send>>,
     pub(crate) created_id: Option<u64>,
+    /// This window's lifecycle owner (the five Compose states). Cloned into the Composer before each
+    /// pass so a composable can read the state through `LocalLifecycle`.
+    pub(crate) lifecycle: crate::runtime::lifecycle::LifecycleOwner,
+    /// Whether the platform reports this window as occluded: hidden behind another window, minimised,
+    /// or on another virtual desktop. Combined with `window_focused` to derive the lifecycle state.
+    pub(crate) occluded: bool,
+    /// Whether the platform reports this window as focused. Not the same as `focused_id`, which is the
+    /// focused *node* inside the window.
+    pub(crate) window_focused: bool,
     /// Stable key this window saves its saveable state under (see `PendingWindow::saveable_key`).
     pub(crate) saveable_key: Option<u64>,
     /// Key for state written to disk: only set when the window declared `.key(..)`.
@@ -157,6 +166,10 @@ impl PerWindow {
         }
         // Read the registration before `on_close`: its wrapper unregisters the id, so checking after
         // the callback would always say "not created" and leave `destroy()` without a tombstone.
+        // The window is going away: observers get Pause/Stop/Destroy before anything below tears the
+        // platform state they might read.
+        self.lifecycle
+            .move_to(crate::runtime::lifecycle::LifecycleState::Destroyed);
         let created_id = self.created_id;
         let was_created =
             created_id.is_some_and(|id| crate::app::window::CREATED.lock().unwrap().remove(&id));
@@ -181,6 +194,33 @@ impl PerWindow {
         crate::app::overlay_host::retain_back_close_requests(|w| w != raw);
         crate::effect::forget_window(raw);
         crate::debug::remove_tree(raw);
+    }
+
+    /// Derive the lifecycle target from the platform facts this host has and move there.
+    ///
+    /// The mapping is the desktop column of the table in `runtime::lifecycle`: no native window is
+    /// `Initialized`, an occluded window is not visible (`Created`), an unfocused one is visible but not
+    /// interactive (`Started`), and only a focused, unoccluded window is `Resumed`. A host with finer
+    /// information may call `move_to` on the owner itself instead of this.
+    pub(crate) fn sync_lifecycle(&mut self) {
+        let target = crate::runtime::lifecycle::desktop_state(
+            self.created_id.is_some(),
+            self.occluded,
+            self.window_focused,
+        );
+        self.lifecycle.move_to(target);
+    }
+
+    /// Record platform focus and move the lifecycle state accordingly.
+    pub(crate) fn set_window_focused(&mut self, focused: bool) {
+        self.window_focused = focused;
+        self.sync_lifecycle();
+    }
+
+    /// Record platform occlusion (hidden, minimised, off-desktop) and move accordingly.
+    pub(crate) fn set_occluded(&mut self, occluded: bool) {
+        self.occluded = occluded;
+        self.sync_lifecycle();
     }
 
     pub(crate) fn new(
@@ -211,6 +251,9 @@ impl PerWindow {
             window_size_backchannel: std::cell::RefCell::new(None),
             on_close: None,
             created_id: None,
+            lifecycle: crate::runtime::lifecycle::LifecycleOwner::default(),
+            occluded: false,
+            window_focused: false,
             saveable_key: None,
             persist_key: None,
             owner: None,
