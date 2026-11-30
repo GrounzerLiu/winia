@@ -14,6 +14,10 @@ use super::*;
 /// Two cases gain nothing: a value constructed fresh in each composition (the common
 /// `&alpha * 200.0 + 50.0` spelling) starts with an empty cache, and `peek()` never caches.
 ///
+/// A computation that reads no tracked state — one built only from `peek()` or from values captured
+/// when it was constructed — is evaluated every time rather than cached, because no revision could
+/// ever invalidate it.
+///
 /// Cheap to clone: clones share one cache.
 pub struct DerivedValue<T> {
     inner: Arc<DerivedInner<T>>,
@@ -54,15 +58,20 @@ impl<T> DerivedValue<T> {
     }
 }
 
-impl<T: Clone> DerivedValue<T> {
-    /// Evaluate, reusing the cached result while every state it read is unchanged.
-    pub fn get(&self) -> T {
-        self.inner.get()
-    }
-
+impl<T> DerivedValue<T> {
     /// Evaluate unconditionally, without touching the cache or registering dependencies.
     pub fn peek(&self) -> T {
         (self.inner.compute)()
+    }
+}
+
+impl<T: Clone> DerivedValue<T> {
+    /// Evaluate, reusing the cached result while every state it read is unchanged.
+    ///
+    /// Requires `T: Clone` because a hit returns a copy of the stored value. The bound is new with the
+    /// cache: without it there was nothing to return.
+    pub fn get(&self) -> T {
+        self.inner.get()
     }
 }
 
@@ -86,10 +95,17 @@ impl<T: Clone> DerivedInner<T> {
         }
         // Computed without holding the lock: the closure is user code and may read other states.
         let (value, reads) = super::deps::capture_deps(|| (self.compute)());
-        *self.cache.lock() = Some(DerivedCache {
-            value: value.clone(),
-            reads,
-        });
+        // A computation that tracked nothing cannot be validated later — every comparison would be
+        // vacuously true and the value would never refresh. A closure that reads only `peek()`, or only
+        // values captured from outside, lands here; it must stay uncached, which is what it was before.
+        *self.cache.lock() = if reads.is_empty() {
+            None
+        } else {
+            Some(DerivedCache {
+                value: value.clone(),
+                reads,
+            })
+        };
         value
     }
 }
@@ -245,5 +261,31 @@ mod tests {
             2,
             "a cached derived value still subscribes its reader to the sources"
         );
+    }
+
+    /// A closure that reads only `peek()` tracks nothing, so its result can never be validated. It must be
+    /// recomputed on every `get()` instead of being cached forever.
+    #[test]
+    fn a_derivation_without_tracked_reads_is_never_cached() {
+        let source = State::new(1.0f32);
+        let peeked = source.clone();
+        let derived = DerivedValue::new(move || peeked.peek() * 2.0);
+
+        assert_eq!(derived.get(), 2.0);
+        source.set(5.0);
+        assert_eq!(
+            derived.get(),
+            10.0,
+            "an untracked read cannot be validated, so it must re-evaluate"
+        );
+    }
+
+    /// `peek` does not clone the stored value, so it must work for a type that is not `Clone`.
+    #[test]
+    fn peek_accepts_a_value_that_is_not_clone() {
+        struct NotClone(u32);
+
+        let derived = DerivedValue::new(|| NotClone(7));
+        assert_eq!(derived.peek().0, 7);
     }
 }

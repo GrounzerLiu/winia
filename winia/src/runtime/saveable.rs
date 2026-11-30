@@ -267,7 +267,7 @@ pub fn remember_saveable<T: Saveable>(
     let state: State<T> = ctx.remember(move || restored.unwrap_or_else(init));
     if let Some(registry) = registry {
         // The registration is kept in a slot so a CHANGED key can replace it. Registering on every
-        // pass would churn (remember_handle only runs its init once, so the extra registration is
+        // pass would churn (remember_value only runs its init once, so the extra registration is
         // dropped again) and, worse, a key that changed after the first pass would never be the one
         // saved: the old key would keep writing the old state forever.
         type RegistrationCell = Arc<std::sync::Mutex<Option<(String, Arc<SaveableRegistration>)>>>;

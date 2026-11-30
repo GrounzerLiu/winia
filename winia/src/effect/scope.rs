@@ -120,7 +120,7 @@ impl CoroutineScope {
 /// `#[composable]`: its internal `remember` takes a stable base from the call site's statement.
 #[composable]
 pub fn remember_coroutine_scope(ctx: &mut ComposeCtx) -> CoroutineScope {
-    // `remember_handle`: the slot holds the scope itself, not a `State` wrapping it. There is
+    // `remember_value`: the slot holds the scope itself, not a `State` wrapping it. There is
     // nothing to invalidate here, and a `State` would cost a `StateInner` plus a `StateSignal`
     // per effect instance for a value that is never written.
     let scope = ctx.remember_value(CoroutineScope::from_runtime);

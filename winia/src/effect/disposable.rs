@@ -28,7 +28,7 @@ impl<T: PartialEq + Clone + Send + 'static> DisposableEffect<T> {
         ctx: &mut ComposeCtx,
         effect: impl Fn(T) -> F + Send + 'static,
     ) {
-        // `remember_handle` for the same reason as `LaunchedEffect`: bookkeeping, never written.
+        // `remember_value` for the same reason as `LaunchedEffect`: bookkeeping, never written.
         let state: Arc<Mutex<DisposableState<T>>> = ctx.remember_value(|| {
             Arc::new(Mutex::new(DisposableState {
                 prev_key: None,
