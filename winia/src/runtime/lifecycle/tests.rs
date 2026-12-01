@@ -560,3 +560,67 @@ fn an_unwound_pass_does_not_lose_the_enter() {
         "the transition is retried on the next committed pass"
     );
 }
+
+fn keyed_host(
+    ctx: &mut crate::runtime::composer::ComposeCtx<'_>,
+    key: &u64,
+    log: &Arc<Mutex<Vec<String>>>,
+) {
+    let enter = log.clone();
+    let exit = log.clone();
+    let tag = *key;
+    super::lifecycle_effect_keyed(
+        ctx,
+        LifecycleState::Started,
+        key,
+        move || enter.lock().unwrap().push(format!("enter {tag}")),
+        move || exit.lock().unwrap().push(format!("exit {tag}")),
+    );
+}
+
+#[test]
+fn a_changed_key_restarts_the_effect_after_tearing_it_down() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+
+    composer.compose(|ctx| keyed_host(ctx, &1u64, &log));
+    assert_eq!(*log.lock().unwrap(), vec!["enter 1"]);
+
+    composer.compose(|ctx| keyed_host(ctx, &1u64, &log));
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter 1"],
+        "a stable key does not restart"
+    );
+
+    composer.compose(|ctx| keyed_host(ctx, &2u64, &log));
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter 1", "exit 1", "enter 2"],
+        "a changed key tears down first, then starts the new body"
+    );
+}
+
+#[test]
+fn a_key_change_while_inactive_waits_for_the_next_activation() {
+    let owner = LifecycleOwner::new();
+    let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+
+    // Initialized: below the threshold, so nothing runs whatever the key is.
+    composer.compose(|ctx| keyed_host(ctx, &1u64, &log));
+    composer.compose(|ctx| keyed_host(ctx, &2u64, &log));
+    assert!(log.lock().unwrap().is_empty());
+
+    owner.move_to(LifecycleState::Started);
+    composer.compose(|ctx| keyed_host(ctx, &2u64, &log));
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter 2"],
+        "activation uses the key that is current, not the one it started with"
+    );
+}

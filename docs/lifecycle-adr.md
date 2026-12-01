@@ -76,9 +76,12 @@ Consequences worth stating, because they surprise people coming from Android:
   and `current_state()`.
 - `LocalLifecycle` — a `CompositionLocal<Option<LifecycleOwner>>`, so a composable can read the state
   (and recompose when it changes) or register an observer without threading a parameter.
-- `lifecycle_effect(at_least = LifecycleState::STARTED, run = { .. })` — runs the body when the owner is
-  at or above the state, tears it down when it drops below. This is the primitive `LaunchedEffect`
-  cannot express, and it is what a camera, sensor, or poll wants.
+- `lifecycle_effect(at_least, on_enter, on_exit)` — runs the body when the owner is at or above the
+  state, tears it down when it drops below. This is the primitive `LaunchedEffect` cannot express, and
+  it is what a camera, sensor, or poll wants.
+- `lifecycle_effect_keyed(at_least, keys, on_enter, on_exit)` — same, but a changed key tears the body
+  down and starts it again (Compose's `LifecycleStartEffect(key1, key2, ...)`). The teardown runs the
+  `on_exit` that belonged to the body being replaced, not the one for the new keys.
 - `remember_view_model(ctx, || Value)` plus `ViewModelStore` keyed by type and cleared on `DESTROYED`.
 
 ## Options

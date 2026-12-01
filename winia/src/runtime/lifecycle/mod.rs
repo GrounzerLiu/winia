@@ -31,7 +31,7 @@ mod effect;
 mod store;
 mod tests;
 
-pub use effect::{lifecycle_effect, lifecycle_owner, lifecycle_state};
+pub use effect::{lifecycle_effect, lifecycle_effect_keyed, lifecycle_owner, lifecycle_state};
 pub use store::{ViewModelStore, remember_view_model};
 
 use std::sync::Arc;
