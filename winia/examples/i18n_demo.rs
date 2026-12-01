@@ -9,6 +9,10 @@
 //! the count keeps climbing across switches.
 //!
 //! Run with: `cargo run -p winia --example i18n_demo`.
+//!
+//! `WINIA_I18N_DEMO_ASSETS=1` (plus `WINIA_ASSET_ROOT` pointing at a directory with
+//! `assets.manifest.json` and `values-*/strings.ftl`) takes the translations from the asset bundle
+//! instead of the embedded ones. `WINIA_I18N_DEMO_CYCLE=1` rotates the language every three seconds.
 
 use winia::i18n::{self, plural_resource, string_resource};
 use winia::prelude::*;
@@ -42,11 +46,16 @@ action = Eins hinzufügen
 pub fn main() {
     // Embedded translations: no asset bundle, no build step. A file-backed application would ship
     // `values-<qualifier>/strings.ftl` instead and install nothing.
-    for (tag, source) in [("en", ENGLISH), ("zh", CHINESE), ("de", GERMAN)] {
-        assert!(
-            i18n::install_messages(tag, source),
-            "the {tag} bundle parses"
-        );
+    // Two ways to feed the store, both supported. `WINIA_I18N_DEMO_ASSETS=1` takes the translations
+    // from `values-<qualifier>/strings.ftl` under `WINIA_ASSET_ROOT`; without it they are embedded,
+    // so the demo runs with nothing on disk.
+    if std::env::var_os("WINIA_I18N_DEMO_ASSETS").is_none() {
+        for (tag, source) in [("en", ENGLISH), ("zh", CHINESE), ("de", GERMAN)] {
+            assert!(
+                i18n::install_messages(tag, source),
+                "the {tag} bundle parses"
+            );
+        }
     }
     i18n::set_locales(vec![i18n::parse_locale("en").expect("en is a locale")]);
 
