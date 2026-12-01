@@ -116,6 +116,21 @@ Window::new().build(ctx, |ctx| {
 });
 ```
 
+## Deviation: a destroyed window can be revived
+
+Android destroys and recreates the Activity, while the desktop window and its composers outlive it. A
+window owner that reached `DESTROYED` would therefore stay dead for the rest of the process: every
+effect on that window silent, `lifecycle_state` answering `DESTROYED` forever, and nothing to re-enter
+with. `LifecycleOwner::restart` is the one exit from that state. It clears the view-model store — a new
+Activity instance must not inherit the previous instance's state — and returns the owner to
+`INITIALIZED`. `PerWindow::apply_lifecycle_event` calls it when a `Create` arrives, which is exactly the
+recreated Activity's first callback, and only then, so a window that never died is untouched.
+
+Compose has no counterpart because it has no counterpart problem: its `LifecycleRegistry` belongs to one
+Activity instance, and a recreate builds a new one. winia's owner belongs to the window, so the state
+machine has to admit a second life. Everything else about `DESTROYED` stays terminal — `move_to` and
+`send` still reject every transition out of it, and only `restart` may leave.
+
 ## Compose effect API coverage
 
 `androidx.lifecycle:lifecycle-runtime-compose` has three effect entry points; winia maps each one:
@@ -256,3 +271,8 @@ end-to-end check that the wiring, not only the state machine, works.
    observer now records the edges and the effect replays them at the next commit. Measured: before the
    change a `Started -> Created -> Started` cycle produced `["start"]`, after it `["start", "stop",
    "start"]`.
+7. **Only a `Create` may revive a destroyed window.** The alternative — replacing the owner object — was
+   rejected because call sites remember closures against one owner and would keep watching the dead one:
+   effects would need an owner-change key to re-register. Keeping the object and resetting its state
+   leaves observers and effects intact, and the recorded edges then replay the exit and the new entry on
+   their own.

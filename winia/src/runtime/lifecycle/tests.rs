@@ -971,3 +971,69 @@ fn a_cycle_that_both_land_before_the_next_frame_still_stops_and_restarts() {
         "a full cycle must be visible to the effect"
     );
 }
+
+#[test]
+fn a_destroyed_owner_accepts_a_new_activity_creating_it() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    owner.move_to(LifecycleState::Destroyed);
+    assert_eq!(owner.current_state(), LifecycleState::Destroyed);
+
+    // A recreated Activity starts a fresh lifecycle on the same window.
+    owner.restart();
+    assert_eq!(owner.current_state(), LifecycleState::Initialized);
+    owner.move_to(LifecycleState::Resumed);
+    assert_eq!(
+        owner.current_state(),
+        LifecycleState::Resumed,
+        "the window must be usable again"
+    );
+}
+
+#[test]
+fn restart_drops_the_view_models_of_the_destroyed_instance() {
+    #[derive(Clone)]
+    struct Counter(u32);
+
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    assert!(owner.view_model_store().get_or_insert(|| Counter(7)).0 == 7);
+    owner.move_to(LifecycleState::Destroyed);
+    owner.restart();
+    assert!(
+        owner.view_model_store().get::<Counter>().is_none(),
+        "a new Activity instance must not inherit the old state"
+    );
+}
+
+#[test]
+fn restart_leaves_a_live_owner_alone() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    assert!(!owner.restart());
+    assert_eq!(owner.current_state(), LifecycleState::Resumed);
+}
+
+#[test]
+fn an_effect_runs_again_after_the_window_is_recreated() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Resumed);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    composer.compose(|ctx| effect_host(ctx, &log));
+    assert_eq!(snapshot(&log), vec!["enter"]);
+
+    owner.move_to(LifecycleState::Destroyed);
+    composer.compose(|ctx| effect_host(ctx, &log));
+    assert_eq!(snapshot(&log), vec!["enter", "exit"]);
+
+    owner.restart();
+    owner.move_to(LifecycleState::Resumed);
+    composer.compose(|ctx| effect_host(ctx, &log));
+    assert_eq!(
+        snapshot(&log),
+        vec!["enter", "exit", "enter"],
+        "the recreated window must start the work again"
+    );
+}

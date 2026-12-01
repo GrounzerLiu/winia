@@ -293,6 +293,24 @@ impl LifecycleOwner {
         }
         true
     }
+
+    /// Return a destroyed owner to [`LifecycleState::Initialized`] so a recreated host can use it again.
+    ///
+    /// Android destroys and recreates the Activity, but the window and its composers outlive it. Without
+    /// this the owner would stay in the terminal `Destroyed` state forever and every effect on that
+    /// window would be dead for the rest of the process. The stored view models are dropped first,
+    /// because a new Activity instance must not see the previous instance's state.
+    ///
+    /// Returns whether anything changed. A live owner is left alone: this is the only exit from a state
+    /// that otherwise has none.
+    pub fn restart(&self) -> bool {
+        if self.current_state() != LifecycleState::Destroyed {
+            return false;
+        }
+        self.inner.store.clear();
+        self.inner.state.set(LifecycleState::Initialized);
+        true
+    }
 }
 
 impl Default for LifecycleOwner {

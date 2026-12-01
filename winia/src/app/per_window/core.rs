@@ -241,6 +241,11 @@ impl PerWindow {
         event: crate::runtime::lifecycle::LifecycleEvent,
     ) {
         use crate::runtime::lifecycle::LifecycleEvent;
+        // A recreated Activity starts a new lifecycle on the same window. `Destroyed` is otherwise
+        // terminal, so without this the window would never regain working effects.
+        if event == LifecycleEvent::Create {
+            self.lifecycle.restart();
+        }
         match event {
             LifecycleEvent::Start | LifecycleEvent::Resume => self.revealed = true,
             LifecycleEvent::Stop | LifecycleEvent::Destroy => self.revealed = false,
