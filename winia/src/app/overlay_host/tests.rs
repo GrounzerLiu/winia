@@ -464,3 +464,27 @@ fn native_popup_descs_are_routed_to_app_state_instead_of_the_parent_layers() {
         "the binding keeps the original descriptor available for renderer-failure fallback"
     );
 }
+
+/// An overlay is its own composer but the same window, so its content has to see that window's
+/// lifecycle. This is what makes `lifecycle_state` answer inside a dialog at all.
+#[test]
+fn an_overlay_composer_inherits_its_windows_lifecycle_owner() {
+    use super::sync_overlay_desc;
+    use crate::runtime::lifecycle::LifecycleState;
+
+    let light = ThemeColors::default_light();
+    let mut pw = PerWindow::new(Box::new(|_| {}), 100.0, 100.0, light);
+    pw.lifecycle.move_to(LifecycleState::Resumed);
+    sync_overlay_desc(&mut pw, back_close_desc());
+
+    let owner = pw.overlay.layers[0]
+        .composer
+        .lifecycle_owner()
+        .expect("the overlay belongs to the window that hosts it")
+        .clone();
+    assert_eq!(owner.current_state(), LifecycleState::Resumed);
+
+    // The same owner, not a snapshot: later transitions reach the overlay's content too.
+    pw.lifecycle.move_to(LifecycleState::Created);
+    assert_eq!(owner.current_state(), LifecycleState::Created);
+}

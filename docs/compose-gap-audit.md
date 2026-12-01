@@ -105,7 +105,7 @@ Already present: typed keys, back stack, metadata, scene strategies, SinglePane/
 Remaining gaps:
 
 - **Deep links:** only manual `set_stack`; no URI parser, matcher registry, or Android intent entry point. Evidence: [`winia/src/nav/back_stack.rs:79-81`](../winia/src/nav/back_stack.rs#L79-L81).
-- **Navigation lifecycle and ViewModelStore:** resolved. `BackStackAwareDecorator` gives every rendered entry its own owner, clamped by the back stack (`RESUMED` on stack, `CREATED` once popped, never above the window), and the owner also scopes the entry's view models. Dialog entries still render through a separate overlay composer and do not carry one yet. Evidence: [`winia/src/nav/decorator.rs`](../winia/src/nav/decorator.rs).
+- **Navigation lifecycle and ViewModelStore:** resolved. `BackStackAwareDecorator` gives every rendered entry its own owner, clamped by the back stack (`RESUMED` on stack, `CREATED` once popped, never above the window), and the owner also scopes the entry's view models. Dialog entries render through the overlay host's own composer, which now carries the window owner, so their content sees the same entry lifecycle. Evidence: [`winia/src/nav/decorator.rs`](../winia/src/nav/decorator.rs).
 - **Serializable back stack:** deliberately deferred; process death and configuration recreation can lose navigation state.
 - **Composite multi-back-stack display:** multiple stacks can exist, but `NavDisplay` accepts one stack.
 - **Result semantics:** one bus per display; one-shot event state and persistent state are not as clearly separated as Compose's APIs.

@@ -184,9 +184,12 @@ Mechanics worth knowing:
 - An entry that is only draining out of a transition is capped too: `NavEntryDecorator::wraps_draining`
   lets exactly the decorators that do not need a composition key or the state pool run on that layer.
 
-Known limit: a dialog entry renders through a separate overlay composer that has no window owner, so
-entries opened as dialogs do not yet carry an entry lifecycle. That is unchanged from before this work
-and is the next step if dialog content needs lifecycle-aware effects.
+Dialogs render through the overlay host's own composer rather than the page's. That composer is given
+the window owner when it is created (`sync_overlay_desc`), so `lifecycle_state` inside a dialog answers
+instead of returning `None`, and the dialog entry is wrapped by the same `BackStackAwareDecorator`: it
+is still a back-stack entry, and as the top of the stack it is capped by the window like any other.
+Only the lifecycle decorator applies there — the overlay composer has no shared state-holder slot, and
+the state holder never applied to dialogs anyway.
 
 ## Surface (what a component touches)
 

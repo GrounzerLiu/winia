@@ -1881,3 +1881,36 @@ fn popping_an_entry_stops_its_effects_before_it_unmounts() {
     frame(&mut composer, true);
     assert_eq!(*log.lock().unwrap(), vec!["enter", "exit", "enter"]);
 }
+
+#[test]
+fn a_draining_entry_is_still_capped_by_the_back_stack() {
+    use crate::runtime::lifecycle::{LifecycleOwner, LifecycleState};
+
+    let window = LifecycleOwner::new();
+    window.move_to(LifecycleState::Resumed);
+    let seen: std::sync::Arc<std::sync::Mutex<Option<LifecycleState>>> = Default::default();
+    let sink = seen.clone();
+    let entry = NavEntry::new(TestRoute::Home, move |ctx, _| {
+        *sink.lock().unwrap() = crate::runtime::lifecycle::lifecycle_state(ctx);
+    });
+
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(window.clone()));
+
+    let decorators: Vec<Box<dyn super::decorator::NavEntryDecorator<TestRoute>>> = vec![
+        Box::new(super::decorator::RememberStateDecorator),
+        Box::new(super::decorator::BackStackAwareDecorator),
+    ];
+    composer.compose(|ctx| {
+        // Empty stack: the entry is only draining out of the transition.
+        super::key::NAV_BACK_STACK_SCOPE.provides(std::sync::Arc::new(Vec::new()), || {
+            super::decorator::wrap_entry(ctx, &entry, &decorators, true);
+        });
+    });
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(LifecycleState::Created),
+        "the exit layer is a popped entry, so it must be capped even while it still renders"
+    );
+}

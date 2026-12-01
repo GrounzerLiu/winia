@@ -1,4 +1,4 @@
-use super::decorator::wrap_entry;
+use super::decorator::{NavEntryDecorator, wrap_entry};
 use super::key::{DRAINING_SCOPE, NAV_BACK_STACK_SCOPE, RESULT_EVENT_BUS_SCOPE, next_nav_host_id};
 use super::*;
 
@@ -1156,6 +1156,10 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
             .iter()
             .map(|k| (self.entry_provider)(ctx, k))
             .collect();
+        // Content keys on the back stack this frame — what lets a decorator tell an entry that is still
+        // on the stack from one that is only draining out of it. Both the page and dialog paths need it.
+        let stack_keys: std::sync::Arc<Vec<u64>> =
+            std::sync::Arc::new(entries.iter().map(|e| e.content_key()).collect());
         // route hash → entry 元信息映射（跨帧 remember——被移除 key 不在当前
         // entries 里：on_pop 的 contentKey、pop 方向的过渡覆盖均取上一帧映射）
         let route_meta = ctx.remember_backchannel(HashMap::new);
@@ -1329,10 +1333,7 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
             let decorators = &self.entry_decorators;
             let entry_pool = entry_pool.clone();
             let result_bus = result_bus.clone();
-            // Content keys on the back stack this frame — what lets a decorator tell an entry that is
-            // still on the stack from one that is only draining out of it.
-            let stack_keys: std::sync::Arc<Vec<u64>> =
-                std::sync::Arc::new(entries.iter().map(|e| e.content_key()).collect());
+
             let render_entry = |ctx: &mut ComposeCtx, entry: &NavEntry<K>, draining: bool| {
                 let counter = ctx.remember_backchannel(|| 0u32);
                 counter.set(0); // 每帧重置——seq 按 entry 内调用顺序分配（槽 key 稳定）
@@ -1418,6 +1419,7 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
             .map(|p| p.dismiss_on_click_outside)
             .unwrap_or(true);
         let dialog_content: Option<(u64, NavEntry<K>)> = dialog_top.map(|t| (t.content_key(), t));
+        let dialog_stack = stack_keys.clone();
         let mut dialog = crate::overlay::Dialog::new(dialog_visible);
         if !dialog_dismiss_outside {
             dialog = dialog.dismiss_on_outside(false);
@@ -1447,9 +1449,22 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                         counter,
                         draining: false,
                     };
-                    ENTRY_STATE_SCOPE.provides(scope, || {
-                        RESULT_EVENT_BUS_SCOPE.provides(result_bus.clone(), || {
-                            DRAINING_SCOPE.provides(false, || entry.build(ctx));
+                    NAV_BACK_STACK_SCOPE.provides(dialog_stack.clone(), || {
+                        ENTRY_STATE_SCOPE.provides(scope, || {
+                            RESULT_EVENT_BUS_SCOPE.provides(result_bus.clone(), || {
+                                DRAINING_SCOPE.provides(false, || {
+                                    // A dialog entry is still a back-stack entry, so it gets the same
+                                    // entry lifecycle the page entries get. Only the lifecycle
+                                    // decorator runs here: the overlay's own composer has no shared
+                                    // state-holder slot, and the state holder never applied to
+                                    // dialogs anyway.
+                                    super::decorator::BackStackAwareDecorator.wrap(
+                                        ctx,
+                                        entry,
+                                        &|ctx| entry.build(ctx),
+                                    );
+                                });
+                            });
                         });
                     });
                 }

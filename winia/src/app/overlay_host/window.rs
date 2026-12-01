@@ -247,6 +247,10 @@ pub(crate) fn sync_overlay_desc(pw: &mut PerWindow, desc: crate::overlay::Overla
         // The overlay is its own composer, but it belongs to the same window: frame_clock()
         // inside it has to wait on THIS window's frames rather than on window 0's.
         composer.set_window_id(pw.composer.window_id());
+        // The overlay is its own composer but the same window, so its content must see that window's
+        // lifecycle. Without this `lifecycle_state` inside a dialog answered `None`, and every effect
+        // there was dead. The owner object is stable, so later transitions reach it on their own.
+        composer.set_lifecycle_owner(Some(pw.lifecycle.clone()));
         // And it saves into the same place: overlay content that calls remember_saveable has to
         // be snapshotted with the page it belongs to.
         if let Some(registry) = pw.composer.saveable_registry() {
