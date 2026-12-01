@@ -477,3 +477,66 @@ fn move_to_walks_only_the_rungs_it_needs() {
     owner.move_to(LifecycleState::Destroyed);
     assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Destroy]);
 }
+
+#[test]
+fn a_racing_first_insert_stores_exactly_one_value() {
+    #[derive(Clone, Debug)]
+    struct Marker(u32);
+
+    let store = ViewModelStore::default();
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let mut handles = Vec::new();
+    for n in 0..8u32 {
+        let store = store.clone();
+        let barrier = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            store.get_or_insert(|| Marker(n))
+        }));
+    }
+    let returned: Vec<u32> = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap().0)
+        .collect();
+
+    assert_eq!(store.len(), 1, "one slot, no matter how many racers");
+    let stored = store.get::<Marker>().expect("a value is stored").0;
+    assert!(
+        returned.iter().all(|value| *value == stored),
+        "every caller must receive the stored instance, not its own discarded one: {returned:?} vs {stored}"
+    );
+}
+
+#[test]
+fn an_unwound_pass_does_not_lose_the_enter() {
+    let owner = LifecycleOwner::new();
+    // Already active, so the FIRST pass is the one that detects the crossing — and that is the pass
+    // that unwinds, which is exactly the case a flag flipped during composition would lose.
+    owner.move_to(LifecycleState::Resumed);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+
+    let panicked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = panicked.clone();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        composer.compose(|ctx| {
+            effect_host(ctx, &log);
+            if !flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                panic!("composition unwinds before commit");
+            }
+        });
+    }));
+    assert!(outcome.is_err(), "the panic propagates out of compose");
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "an uncommitted pass must not run its side effects"
+    );
+
+    composer.compose(|ctx| effect_host(ctx, &log));
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter"],
+        "the transition is retried on the next committed pass"
+    );
+}

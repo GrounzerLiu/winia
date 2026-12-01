@@ -8,10 +8,11 @@
 //! The store is keyed by type, per owner: two components asking for `FooState` share one, which is the
 //! contract a view model has. There is no factory graph — pass a constructor.
 //!
-//! Access is `Send + Sync` and the map is locked, so a value can be reached from a worker thread. The
-//! constructor is not deduplicated across threads: two threads racing on the first `get_or_insert` can
-//! both run `init` and one result is dropped. Owners are driven from the window event loop, so this is
-//! only reachable if a component composes on another thread, which the framework does not do.
+//! Access is `Send + Sync` and the map is locked, so a value can be reached from a worker thread. One
+//! value is stored even under a race — the insert re-checks under the lock — but `init` may run twice,
+//! because it is user code and cannot run while the map is locked. Owners are driven from the window
+//! event loop, so this is only reachable if a component composes on another thread, which the framework
+//! does not do.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -37,15 +38,24 @@ impl ViewModelStore {
             .and_then(|value| value.downcast_ref::<T>().cloned())
     }
 
-    /// The stored value, or the result of running `init` once and keeping it.
+    /// The stored value, or the result of running `init` and keeping it.
+    ///
+    /// Exactly one value is ever stored: the insert re-checks under the lock, so a racing caller gets
+    /// the winner instead of overwriting it. `init` can still run more than once across threads — it is
+    /// user code, so it cannot run while the map is locked — but the loser's result is never observable.
     pub fn get_or_insert<T: Clone + Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> T {
         if let Some(value) = self.get::<T>() {
             return value;
         }
         let value = init();
-        self.entries
-            .lock()
-            .insert(TypeId::of::<T>(), Arc::new(value.clone()));
+        let mut entries = self.entries.lock();
+        if let Some(existing) = entries.get(&TypeId::of::<T>()) {
+            return existing
+                .downcast_ref::<T>()
+                .expect("the map is keyed by TypeId")
+                .clone();
+        }
+        entries.insert(TypeId::of::<T>(), Arc::new(value.clone()));
         value
     }
 

@@ -52,13 +52,26 @@ pub fn lifecycle_effect(
     // first pass, which is the only reading that cannot silently skip work.
     let was_active = ctx.remember_value(|| Arc::new(AtomicBool::new(false)));
 
-    if was_active.swap(active, Ordering::SeqCst) != active {
+    // The flag moves inside the committed callback, not here: a pass that unwinds must retry the
+    // transition, and a flag flipped during composition would make the next pass believe it already
+    // happened.
+    if was_active.load(Ordering::SeqCst) != active {
         if active {
             let enter = on_enter.clone();
-            ctx.side_effect(move || enter());
+            let flag = was_active.clone();
+            ctx.side_effect(move || {
+                if !flag.swap(true, Ordering::SeqCst) {
+                    enter();
+                }
+            });
         } else {
             let exit = on_exit.clone();
-            ctx.side_effect(move || exit());
+            let flag = was_active.clone();
+            ctx.side_effect(move || {
+                if flag.swap(false, Ordering::SeqCst) {
+                    exit();
+                }
+            });
         }
     }
 
