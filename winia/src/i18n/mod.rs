@@ -77,6 +77,20 @@ pub fn set_locales(locales: Vec<LanguageIdentifier>) {
     GLOBAL.set(Arc::new(Configuration { locales }));
 }
 
+/// Install FTL `source` as the messages for `tag`, replacing anything installed before.
+///
+/// Returns whether the source parses, so a build step that generates FTL can fail loudly instead of
+/// rendering raw keys. This is the path for translations embedded in the binary; `values-*/strings.ftl`
+/// in the asset bundle is the alternative, and both feed the same store.
+pub fn install_messages(tag: &str, source: &str) -> bool {
+    store::install(tag, source)
+}
+
+/// Parse a tag such as `"zh-Hans-CN"` into the locale type [`set_locales`] takes.
+pub fn parse_locale(tag: &str) -> Option<LanguageIdentifier> {
+    locale::parse_tag(tag)
+}
+
 /// Parse a platform-reported tag into the locale type the public API uses.
 ///
 /// Exposed for the platform layer, which reads its own configuration; applications use

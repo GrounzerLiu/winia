@@ -4,6 +4,7 @@
 //! present, and a lookup walks the application bundles before falling back to the framework one.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use parking_lot::Mutex;
@@ -13,6 +14,35 @@ use super::locale::{self, DEFAULT_TAG};
 
 const FRAMEWORK_FTL: &str = include_str!("framework.ftl");
 const FRAMEWORK_LOCALE: &str = "en";
+
+/// FTL installed at runtime by the application, keyed by qualifier (`""` is the default locale).
+///
+/// Global and `Sync` because installation happens once, on whatever thread starts the app, while the
+/// parsed bundles stay thread-local. `EPOCH` lets each thread notice an installation it has not seen.
+static MESSAGES: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Install `source` as the FTL for `tag`, replacing anything installed before.
+///
+/// Returns whether the source parses. A caller that ships translations inside the binary uses this
+/// instead of the asset bundle; the two share the same cache, so a later lookup picks either up.
+pub(crate) fn install(tag: &str, source: &str) -> bool {
+    if FluentResource::try_new(source.to_owned()).is_err() {
+        return false;
+    }
+    MESSAGES.lock().insert(tag.to_owned(), source.to_owned());
+    EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+    true
+}
+
+fn installed(tag: &str) -> Option<String> {
+    MESSAGES.lock().get(tag).cloned()
+}
+
+fn epoch() -> u64 {
+    EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
 
 thread_local! {
     /// One store per thread, because `FluentBundle` is not `Send`: it carries the resolver's
@@ -36,6 +66,8 @@ struct Inner {
     bundles: HashMap<String, Option<FluentBundle<FluentResource>>>,
     framework: FluentBundle<FluentResource>,
     warned: HashSet<String>,
+    /// The installation epoch the cache was built against; a newer one drops the cached bundles.
+    epoch: u64,
 }
 
 impl MessageStore {
@@ -63,6 +95,7 @@ impl MessageStore {
                 bundles: HashMap::new(),
                 framework,
                 warned: HashSet::new(),
+                epoch: epoch(),
             }),
         }
     }
@@ -75,6 +108,13 @@ impl MessageStore {
         args: Option<&FluentArgs>,
     ) -> Option<String> {
         let mut inner = self.inner.lock();
+        // An application installed or replaced messages since this thread last looked; the parsed
+        // bundles it cached are stale.
+        let current = epoch();
+        if inner.epoch != current {
+            inner.bundles.clear();
+            inner.epoch = current;
+        }
         for locale in locales {
             for tag in locale::candidates(locale) {
                 if let Some(text) = Self::lookup(&mut inner, &tag, key, args) {
@@ -146,12 +186,19 @@ fn format_key(
 }
 
 fn load_bundle(tag: &str) -> Option<FluentBundle<FluentResource>> {
+    if let Some(source) = installed(tag) {
+        return parse_bundle(tag, source);
+    }
     let path = if tag == DEFAULT_TAG {
         "values/strings.ftl".to_owned()
     } else {
         format!("values-{tag}/strings.ftl")
     };
     let source = String::from_utf8(crate::assets::load(&path)?).ok()?;
+    parse_bundle(tag, source)
+}
+
+fn parse_bundle(tag: &str, source: String) -> Option<FluentBundle<FluentResource>> {
     let resource = FluentResource::try_new(source).ok()?;
     let locale: LanguageIdentifier = if tag == DEFAULT_TAG {
         "und".parse().ok()?

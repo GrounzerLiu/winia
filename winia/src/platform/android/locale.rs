@@ -16,5 +16,5 @@ pub(crate) fn current(app: &AndroidApp) -> Option<LanguageIdentifier> {
         Some(country) => format!("{language}-{country}"),
         None => language,
     };
-    crate::i18n::parse_tag_for_platform(&tag)
+    crate::i18n::parse_locale(&tag)
 }
