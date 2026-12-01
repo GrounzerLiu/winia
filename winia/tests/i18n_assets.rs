@@ -21,10 +21,16 @@ fn asset_root() -> PathBuf {
     write(&root, "values-zh/strings.ftl", "greeting = 你好\n");
     write(
         &root,
+        "values-night/strings.ftl",
+        "night-only = Good evening\n",
+    );
+    write(
+        &root,
         "assets.manifest.json",
         r#"{ "files": [
             { "path": "values/strings.ftl", "packaged": "values/strings.ftl" },
-            { "path": "values-zh/strings.ftl", "packaged": "values-zh/strings.ftl" }
+            { "path": "values-zh/strings.ftl", "packaged": "values-zh/strings.ftl" },
+            { "path": "values-night/strings.ftl", "packaged": "values-night/strings.ftl" }
         ] }"#,
     );
     root
@@ -77,6 +83,28 @@ fn asset_backed_messages_reach_the_store() {
     assert_eq!(
         framework, "OK",
         "the framework bundle is the last step of the same chain"
+    );
+
+    // A non-locale qualifier goes through the same matcher: `values-night/` applies only after
+    // `set_night(true)`, and it outranks `values/`.
+    i18n::set_night(true);
+    let mut night = String::new();
+    composer.compose(|ctx| {
+        night = i18n::string_resource(ctx, "night-only");
+    });
+    assert_eq!(
+        night, "Good evening",
+        "values-night supplies a key the locale files lack"
+    );
+
+    let mut day_again = String::new();
+    i18n::set_night(false);
+    composer.compose(|ctx| {
+        day_again = i18n::string_resource(ctx, "greeting");
+    });
+    assert_eq!(
+        day_again, "你好",
+        "turning night off keeps the locale answer intact"
     );
 
     let _ = std::fs::remove_dir_all(&root);

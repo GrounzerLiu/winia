@@ -104,6 +104,7 @@ impl MessageStore {
     pub(crate) fn text(
         &self,
         locales: &[LanguageIdentifier],
+        night: bool,
         key: &str,
         args: Option<&FluentArgs>,
     ) -> Option<String> {
@@ -116,11 +117,16 @@ impl MessageStore {
             inner.epoch = current;
         }
         for locale in locales {
-            for tag in locale::candidates(locale) {
+            for tag in locale::qualifiers(locale, night) {
                 if let Some(text) = Self::lookup(&mut inner, &tag, key, args) {
                     return Some(text);
                 }
             }
+        }
+        // Night-qualified defaults outrank plain defaults, and a locale-less chain still has both:
+        // this is what makes `values-night/` work for an application that never set a locale.
+        if night && let Some(text) = Self::lookup(&mut inner, "night", key, args) {
+            return Some(text);
         }
         if let Some(text) = Self::lookup(&mut inner, DEFAULT_TAG, key, args) {
             return Some(text);
@@ -200,11 +206,7 @@ fn load_bundle(tag: &str) -> Option<FluentBundle<FluentResource>> {
 
 fn parse_bundle(tag: &str, source: String) -> Option<FluentBundle<FluentResource>> {
     let resource = FluentResource::try_new(source).ok()?;
-    let locale: LanguageIdentifier = if tag == DEFAULT_TAG {
-        "und".parse().ok()?
-    } else {
-        locale::parse_tag(tag)?
-    };
+    let locale = locale::language_of_qualifier(tag)?;
     let mut bundle = FluentBundle::new(vec![locale]);
     bundle.set_use_isolating(false);
     bundle.add_resource(resource).ok()?;

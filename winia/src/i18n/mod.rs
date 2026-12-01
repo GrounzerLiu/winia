@@ -28,6 +28,12 @@ pub use unic_langid::LanguageIdentifier;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Configuration {
     pub locales: Vec<LanguageIdentifier>,
+    /// Whether `-night` qualified resources apply.
+    ///
+    /// Explicit rather than derived from the theme: the theme resolves per window, while this store is
+    /// process-wide, so deriving one from the other would leave two windows with different themes
+    /// sharing one answer. An application that follows its theme sets this where it sets the theme.
+    pub night: bool,
 }
 
 impl Configuration {
@@ -72,9 +78,21 @@ pub fn with_configuration<R>(
     LOCAL.provides(Some(state), content)
 }
 
+/// Switch the process-wide night qualifier; every reader recomposes.
+pub fn set_night(night: bool) {
+    if GLOBAL.get().night == night {
+        return;
+    }
+    let mut next = (*GLOBAL.get()).clone();
+    next.night = night;
+    GLOBAL.set(Arc::new(next));
+}
+
 /// Replace the process-wide locales; every reader recomposes.
 pub fn set_locales(locales: Vec<LanguageIdentifier>) {
-    GLOBAL.set(Arc::new(Configuration { locales }));
+    let mut next = (*GLOBAL.get()).clone();
+    next.locales = locales;
+    GLOBAL.set(Arc::new(next));
 }
 
 /// Install FTL `source` as the messages for `tag`, replacing anything installed before.
@@ -132,7 +150,7 @@ pub fn plural_resource(ctx: &ComposeCtx, key: &str, count: u64) -> String {
 
 fn resolve(ctx: &ComposeCtx, key: &str, args: Option<&FluentArgs>) -> String {
     let configuration = configuration(ctx);
-    match store::with(|store| store.text(&configuration.locales, key, args)) {
+    match store::with(|store| store.text(&configuration.locales, configuration.night, key, args)) {
         Some(text) => text,
         None => {
             if cfg!(debug_assertions) {
@@ -151,7 +169,10 @@ fn detect() -> Configuration {
             .and_then(|tag| locale::parse_tag(&tag))
             .into_iter()
             .collect();
-        Configuration { locales }
+        Configuration {
+            locales,
+            night: false,
+        }
     }
     #[cfg(target_os = "android")]
     {

@@ -43,7 +43,7 @@ fn direction_follows_the_language() {
 /// framework ships a bundle: built-in components must be localizable out of the box.
 #[test]
 fn framework_strings_resolve_without_application_resources() {
-    let text = store::with(|store| store.text(&[], "winia-date-picker-cancel", None));
+    let text = store::with(|store| store.text(&[], false, "winia-date-picker-cancel", None));
     assert_eq!(text.as_deref(), Some("Cancel"));
 }
 
@@ -53,7 +53,7 @@ fn an_application_bundle_overrides_a_framework_string() {
     store::with(|store| {
         store.install_for_test(DEFAULT_TAG, "winia-date-picker-cancel = Abbrechen\n");
     });
-    let text = store::with(|store| store.text(&[], "winia-date-picker-cancel", None));
+    let text = store::with(|store| store.text(&[], false, "winia-date-picker-cancel", None));
     assert_eq!(text.as_deref(), Some("Abbrechen"));
 }
 
@@ -68,9 +68,9 @@ fn the_chain_falls_through_per_key() {
         store.install_for_test("zh", "shared = 共享\n");
     });
     let locales = vec![locale::parse_tag("zh-CN").expect("tag parses")];
-    let shared = store::with(|store| store.text(&locales, "shared", None));
+    let shared = store::with(|store| store.text(&locales, false, "shared", None));
     assert_eq!(shared.as_deref(), Some("共享"), "the language bundle wins");
-    let only_default = store::with(|store| store.text(&locales, "only-default", None));
+    let only_default = store::with(|store| store.text(&locales, false, "only-default", None));
     assert_eq!(
         only_default.as_deref(),
         Some("Default"),
@@ -90,7 +90,7 @@ fn plurals_select_the_language_specific_category() {
     let text = |count: u64| {
         let mut args = fluent_bundle::FluentArgs::new();
         args.set("count", count as i64);
-        store::with(|store| store.text(&[], "items", Some(&args)))
+        store::with(|store| store.text(&[], false, "items", Some(&args)))
     };
     assert_eq!(text(1).as_deref(), Some("one item"));
     assert_eq!(text(5).as_deref(), Some("5 items"));
@@ -102,6 +102,7 @@ fn a_scoped_configuration_shadows_the_global_one() {
     let seen: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
     let scoped = Arc::new(State::new(Arc::new(Configuration {
         locales: vec![locale::parse_tag("zh-CN").expect("tag parses")],
+        night: false,
     })));
     let mut composer = crate::runtime::composer::Composer::new();
 
@@ -121,6 +122,7 @@ fn a_scoped_configuration_shadows_the_global_one() {
     with_configuration(scoped.clone(), || frame(&mut composer));
     scoped.set(Arc::new(Configuration {
         locales: vec![locale::parse_tag("ja-JP").expect("tag parses")],
+        night: false,
     }));
     with_configuration(scoped.clone(), || frame(&mut composer));
 
@@ -134,7 +136,7 @@ fn a_scoped_configuration_shadows_the_global_one() {
 /// A key nothing defines renders as itself, so the omission is visible in the UI.
 #[test]
 fn a_missing_key_renders_as_the_key() {
-    let text = store::with(|store| store.text(&[], "no-such-key", None));
+    let text = store::with(|store| store.text(&[], false, "no-such-key", None));
     assert_eq!(text, None);
 }
 
@@ -148,6 +150,7 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
     let parse = |tag: &str| locale::parse_tag(tag).expect("tag parses");
     let scoped = Arc::new(State::new(Arc::new(Configuration {
         locales: vec![parse("de")],
+        night: false,
     })));
     let mut composer = crate::runtime::composer::Composer::new();
     let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, u32)>>> = Default::default();
@@ -165,6 +168,7 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
     with_configuration(scoped.clone(), || frame(&mut composer));
     scoped.set(Arc::new(Configuration {
         locales: vec![parse("en")],
+        night: false,
     }));
     with_configuration(scoped.clone(), || frame(&mut composer));
 
@@ -177,5 +181,65 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
     assert!(
         seen[1].1 > seen[0].1,
         "the remembered counter keeps advancing: the composition was not rebuilt"
+    );
+}
+
+/// Locale outranks the night qualifier: Android prefers `values-zh` over `values-night` for a Chinese
+/// device in dark mode, and `values-zh-night` over both.
+#[test]
+fn night_interleaves_with_the_locale_chain() {
+    let zh = locale::parse_tag("zh-CN").expect("tag parses");
+
+    assert_eq!(
+        locale::qualifiers(&zh, false),
+        vec!["zh-CN", "zh"],
+        "no night qualifier means no -night candidates"
+    );
+    assert_eq!(
+        locale::qualifiers(&zh, true),
+        vec!["zh-CN-night", "zh-CN", "zh-night", "zh"],
+        "each locale step also tries its night form"
+    );
+}
+
+/// A qualifier directory name carries a language plus an optional `-night`; `night` alone carries none.
+#[test]
+fn a_qualifier_names_its_language() {
+    assert_eq!(
+        locale::language_of_qualifier("zh-night")
+            .expect("zh is a language")
+            .to_string(),
+        "zh"
+    );
+    assert_eq!(
+        locale::language_of_qualifier("night")
+            .expect("the default locale")
+            .to_string(),
+        "und"
+    );
+    assert_eq!(
+        locale::language_of_qualifier("")
+            .expect("the default locale")
+            .to_string(),
+        "und"
+    );
+}
+
+/// A night-qualified bundle wins at night and is invisible by day.
+#[test]
+fn a_night_bundle_applies_only_in_night_mode() {
+    store::with(|store| {
+        store.install_for_test(DEFAULT_TAG, "greeting = Hello\n");
+        store.install_for_test("night", "greeting = Good evening\n");
+    });
+
+    let day = store::with(|store| store.text(&[], false, "greeting", None));
+    assert_eq!(day.as_deref(), Some("Hello"));
+
+    let night = store::with(|store| store.text(&[], true, "greeting", None));
+    assert_eq!(
+        night.as_deref(),
+        Some("Good evening"),
+        "the night bundle outranks the default one after dark"
     );
 }
