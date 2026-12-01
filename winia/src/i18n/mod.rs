@@ -55,12 +55,19 @@ static GLOBAL: LazyLock<State<Arc<Configuration>>> =
 static LOCAL: LazyLock<CompositionLocal<Option<Arc<State<Arc<Configuration>>>>>> =
     LazyLock::new(|| CompositionLocal::new_static(|| None));
 
+/// Bumped by [`reload`]. Every reader subscribes to it, so a reload repaints the text it changed
+/// instead of waiting for the next unrelated recomposition.
+static REVISION: LazyLock<State<u64>> = LazyLock::new(|| State::new(0));
+
 /// The configuration visible to this composition.
 ///
 /// Reactive: reading this subscribes the caller, and [`set_locales`] (or a change to a scoped state)
 /// re-runs it. Deliberately not a static local — the desktop has no Activity recreate to force a
 /// repaint, so the value has to invalidate its readers itself.
 pub fn configuration(_ctx: &ComposeCtx) -> Arc<Configuration> {
+    // The subscription that makes `reload` visible: the value never changes, but reading it re-runs
+    // this composable when a reload bumps it.
+    let _ = REVISION.get();
     match LOCAL.try_current().flatten() {
         Some(scoped) => scoped.get(),
         None => GLOBAL.get(),
@@ -76,6 +83,16 @@ pub fn with_configuration<R>(
     content: impl FnOnce() -> R,
 ) -> R {
     LOCAL.provides(Some(state), content)
+}
+
+/// Re-read every message source on its next lookup.
+///
+/// Called after editing a `.ftl` file: the parsed bundles are dropped per thread, and the asset
+/// bundle is read from disk again. Nothing recomposes on its own — a live reload hook calls this and
+/// then invalidates what shows the text, which for a debug build is the frame it is about to draw.
+pub fn reload() {
+    store::reload();
+    REVISION.set(REVISION.get().wrapping_add(1));
 }
 
 /// Switch the process-wide night qualifier; every reader recomposes.

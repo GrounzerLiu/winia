@@ -36,6 +36,15 @@ pub(crate) fn install(tag: &str, source: &str) -> bool {
     true
 }
 
+/// Drop every thread's parsed bundles so the next lookup re-reads its source.
+///
+/// This is what makes editing a `.ftl` file take effect without a restart: the asset bundle reads
+/// from disk on every load, so an epoch bump is enough. Installed sources are re-parsed from the text
+/// they were installed with, which is the same answer unless the caller re-installed.
+pub(crate) fn reload() {
+    EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
 fn installed(tag: &str) -> Option<String> {
     MESSAGES.lock().get(tag).cloned()
 }

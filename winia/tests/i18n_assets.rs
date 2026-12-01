@@ -107,5 +107,19 @@ fn asset_backed_messages_reach_the_store() {
         "turning night off keeps the locale answer intact"
     );
 
+    // Editing the file and calling `reload` is the whole hot-reload contract: the next lookup
+    // re-reads the asset root instead of answering from the parsed bundle.
+    write(
+        &root,
+        "values/strings.ftl",
+        "greeting = Hello\ndefault-only = Fallback\nlate = Late\n",
+    );
+    i18n::reload();
+    let mut late = String::new();
+    composer.compose(|ctx| {
+        late = i18n::string_resource(ctx, "late");
+    });
+    assert_eq!(late, "Late", "a reload picks up an edited file");
+
     let _ = std::fs::remove_dir_all(&root);
 }

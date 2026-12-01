@@ -243,3 +243,24 @@ fn a_night_bundle_applies_only_in_night_mode() {
         "the night bundle outranks the default one after dark"
     );
 }
+
+/// `reload` has to reach the screen, not just the cache: a composable that read a message is woken by
+/// the revision bump, so the edited text appears without waiting for an unrelated recomposition.
+#[test]
+fn reload_wakes_the_composables_that_read_a_message() {
+    store::with(|store| store.install_for_test(DEFAULT_TAG, "greeting = Hello\n"));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.compose(|ctx| {
+        let _ = string_resource(ctx, "greeting");
+    });
+    assert!(
+        !composer.has_pending_states(),
+        "nothing is pending right after a clean pass"
+    );
+
+    reload();
+    assert!(
+        composer.has_pending_states(),
+        "a reload must mark its readers, or the new text would never be drawn"
+    );
+}
