@@ -34,3 +34,9 @@ thiserror = "2"
 letclone = "0.3.0"
 # The local UTC offset, for the date picker's "today" — Compose takes the LOCAL calendar date.
 time = { version = "0.3", features = ["local-offset"] }
+# Internationalization: FTL messages with CLDR plural rules, and the language tag type both sides
+# of the API share.
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+# The OS UI locale on desktop. Android has its own answer (the NDK configuration).
+sys-locale = "0.3"

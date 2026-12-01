@@ -533,7 +533,10 @@ pub(crate) fn docked_action_row(
                 Button::text()
                     .on_click(move || on_dismiss())
                     .build(ctx, |ctx| {
-                        Text::new("Cancel").build(ctx);
+                        // A framework string: an application can override the id, and the framework
+                        // bundle supplies the English default.
+                        let label = crate::i18n::string_resource(ctx, "winia-date-picker-cancel");
+                        Text::new(label).build(ctx);
                     });
             }
             if both_present {
@@ -543,7 +546,8 @@ pub(crate) fn docked_action_row(
                 Button::text()
                     .on_click(move || on_confirm())
                     .build(ctx, |ctx| {
-                        Text::new("OK").build(ctx);
+                        let label = crate::i18n::string_resource(ctx, "winia-date-picker-ok");
+                        Text::new(label).build(ctx);
                     });
             }
         });

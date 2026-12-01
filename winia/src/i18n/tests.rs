@@ -1,0 +1,181 @@
+//! Tests for the i18n layer: the qualifier order, the fallback chain, and the public lookup.
+
+use std::sync::Arc;
+
+use super::locale::DEFAULT_TAG;
+use super::*;
+
+/// The qualifier order is the contract the resource layout documents; a different order silently
+/// prefers the wrong file whenever two of them exist.
+#[test]
+fn qualifier_candidates_go_from_most_to_least_specific() {
+    let parse = |tag: &str| locale::parse_tag(tag).expect("tag parses");
+
+    assert_eq!(
+        locale::candidates(&parse("zh-Hans-CN")),
+        vec!["zh-Hans-CN", "zh-Hans", "zh"]
+    );
+    assert_eq!(locale::candidates(&parse("pt-BR")), vec!["pt-BR", "pt"]);
+    assert_eq!(locale::candidates(&parse("sr-Latn")), vec!["sr-Latn", "sr"]);
+    assert_eq!(locale::candidates(&parse("ja")), vec!["ja"]);
+}
+
+/// A tag outside the supported subset is narrowed, not rejected: the design says variants and
+/// extensions are ignored.
+#[test]
+fn an_extended_tag_narrows_to_language_script_region() {
+    let parsed = locale::parse_tag("zh-Hans-CN-x-private").expect("tag parses");
+    assert_eq!(
+        locale::candidates(&parsed),
+        vec!["zh-Hans-CN", "zh-Hans", "zh"]
+    );
+}
+
+#[test]
+fn direction_follows_the_language() {
+    let parse = |tag: &str| locale::parse_tag(tag).expect("tag parses");
+    assert_eq!(locale::direction_of(&parse("en-US")), LayoutDirection::Ltr);
+    assert_eq!(locale::direction_of(&parse("ar-EG")), LayoutDirection::Rtl);
+    assert_eq!(locale::direction_of(&parse("he")), LayoutDirection::Rtl);
+}
+
+/// A key the framework bundle defines resolves with no application resources at all — the reason the
+/// framework ships a bundle: built-in components must be localizable out of the box.
+#[test]
+fn framework_strings_resolve_without_application_resources() {
+    let text = store::with(|store| store.text(&[], "winia-date-picker-cancel", None));
+    assert_eq!(text.as_deref(), Some("Cancel"));
+}
+
+/// An application bundle wins over the framework bundle for the same id.
+#[test]
+fn an_application_bundle_overrides_a_framework_string() {
+    store::with(|store| {
+        store.install_for_test(DEFAULT_TAG, "winia-date-picker-cancel = Abbrechen\n");
+    });
+    let text = store::with(|store| store.text(&[], "winia-date-picker-cancel", None));
+    assert_eq!(text.as_deref(), Some("Abbrechen"));
+}
+
+/// A locale-specific bundle is preferred over the default one, and a missing key falls through.
+#[test]
+fn the_chain_falls_through_per_key() {
+    store::with(|store| {
+        store.install_for_test(
+            DEFAULT_TAG,
+            "only-default = Default\nshared = Shared default\n",
+        );
+        store.install_for_test("zh", "shared = 共享\n");
+    });
+    let locales = vec![locale::parse_tag("zh-CN").expect("tag parses")];
+    let shared = store::with(|store| store.text(&locales, "shared", None));
+    assert_eq!(shared.as_deref(), Some("共享"), "the language bundle wins");
+    let only_default = store::with(|store| store.text(&locales, "only-default", None));
+    assert_eq!(
+        only_default.as_deref(),
+        Some("Default"),
+        "a key the language bundle lacks falls through to the default bundle"
+    );
+}
+
+/// FTL plurals use the CLDR categories for the message's locale.
+#[test]
+fn plurals_select_the_language_specific_category() {
+    store::with(|store| {
+        store.install_for_test(
+            DEFAULT_TAG,
+            "items = { $count ->\n    [one] one item\n   *[other] { $count } items\n }\n",
+        );
+    });
+    let text = |count: u64| {
+        let mut args = fluent_bundle::FluentArgs::new();
+        args.set("count", count as i64);
+        store::with(|store| store.text(&[], "items", Some(&args)))
+    };
+    assert_eq!(text(1).as_deref(), Some("one item"));
+    assert_eq!(text(5).as_deref(), Some("5 items"));
+}
+
+/// A scoped configuration shadows the global one, and changing its state is what re-runs readers.
+#[test]
+fn a_scoped_configuration_shadows_the_global_one() {
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
+    let scoped = Arc::new(State::new(Arc::new(Configuration {
+        locales: vec![locale::parse_tag("zh-CN").expect("tag parses")],
+    })));
+    let mut composer = crate::runtime::composer::Composer::new();
+
+    let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+        let seen = seen.clone();
+        composer.compose(|ctx| {
+            let configuration = configuration(ctx);
+            let tags = configuration
+                .locales
+                .iter()
+                .map(|locale| locale.to_string())
+                .collect();
+            seen.lock().unwrap().push(tags);
+        });
+    };
+
+    with_configuration(scoped.clone(), || frame(&mut composer));
+    scoped.set(Arc::new(Configuration {
+        locales: vec![locale::parse_tag("ja-JP").expect("tag parses")],
+    }));
+    with_configuration(scoped.clone(), || frame(&mut composer));
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![vec!["zh-CN".to_owned()], vec!["ja-JP".to_owned()]],
+        "the scoped state is what the composition reads, and it follows a write"
+    );
+}
+
+/// A key nothing defines renders as itself, so the omission is visible in the UI.
+#[test]
+fn a_missing_key_renders_as_the_key() {
+    let text = store::with(|store| store.text(&[], "no-such-key", None));
+    assert_eq!(text, None);
+}
+
+/// The acceptance case for P0: switching the locale changes the text a component renders, and the
+/// composition is not rebuilt — remembered state survives the switch.
+#[test]
+fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
+    store::with(|store| {
+        store.install_for_test("de", "winia-date-picker-cancel = Abbrechen\n");
+    });
+    let parse = |tag: &str| locale::parse_tag(tag).expect("tag parses");
+    let scoped = Arc::new(State::new(Arc::new(Configuration {
+        locales: vec![parse("de")],
+    })));
+    let mut composer = crate::runtime::composer::Composer::new();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, u32)>>> = Default::default();
+
+    let mut frame = |composer: &mut crate::runtime::composer::Composer| {
+        let seen = seen.clone();
+        composer.compose(|ctx| {
+            let counter = ctx.remember(|| 0u32);
+            counter.set(counter.get() + 1);
+            let label = string_resource(ctx, "winia-date-picker-cancel");
+            seen.lock().unwrap().push((label, counter.get()));
+        });
+    };
+
+    with_configuration(scoped.clone(), || frame(&mut composer));
+    scoped.set(Arc::new(Configuration {
+        locales: vec![parse("en")],
+    }));
+    with_configuration(scoped.clone(), || frame(&mut composer));
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].0, "Abbrechen", "the de bundle supplies the label");
+    assert_eq!(
+        seen[1].0, "Cancel",
+        "switching to en falls back to the framework bundle"
+    );
+    assert!(
+        seen[1].1 > seen[0].1,
+        "the remembered counter keeps advancing: the composition was not rebuilt"
+    );
+}

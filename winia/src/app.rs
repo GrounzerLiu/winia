@@ -622,6 +622,12 @@ pub fn run_app_android(
     // event, and dark-light has no Android backend, so without this the first frame would always
     // resolve to light.
     crate::theme::note_platform_theme(crate::platform::android::theme::is_dark(&ui_android_app));
+    // The NDK configuration is Android's answer to "which locale is this app in". It reports the
+    // language and region as two-character codes and no script subtag, which the i18n design records
+    // as a limitation; an application that needs `zh-Hans` vs `zh-Hant` sets the locales itself.
+    if let Some(locale) = crate::platform::android::locale::current(&ui_android_app) {
+        crate::i18n::set_locales(vec![locale]);
+    }
     crate::assets::init_android(android_app.asset_manager());
     crate::platform::android::back::attach(&ui_android_app);
     let event_loop = EventLoop::builder()

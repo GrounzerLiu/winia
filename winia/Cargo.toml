@@ -38,6 +38,9 @@ winia-material-symbols-rounded = { path = "../winia-material-symbols-rounded", v
 winia-material-symbols-sharp = { path = "../winia-material-symbols-sharp", version = "0.1.0", optional = true }
 winit = { workspace = true }
 parking_lot = { workspace = true }
+fluent-bundle = { workspace = true }
+unic-langid = { workspace = true }
+sys-locale = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 material-shapes = { workspace = true }

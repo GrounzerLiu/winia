@@ -69,6 +69,7 @@ pub mod clipboard;
 pub mod components;
 pub mod focus;
 pub mod graphics;
+pub mod i18n;
 pub mod icon;
 pub mod layout;
 pub mod modifier;
