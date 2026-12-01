@@ -206,14 +206,19 @@ impl PerWindow {
         // `Occluded` is not delivered for every way a window can stop being visible (Windows does not
         // send it for a minimise), so the platform's own answer is consulted as well. Polling it here
         // keeps the mapping in one place instead of growing a second set of event arms.
-        let minimized = self
-            .skia_window
-            .as_ref()
-            .and_then(|window| window.window().is_minimized())
-            .unwrap_or(false);
+        let (visible, minimized) = match self.skia_window.as_ref() {
+            Some(window) => {
+                let native = window.window();
+                (
+                    native.is_visible().unwrap_or(true),
+                    native.is_minimized().unwrap_or(false),
+                )
+            }
+            None => (true, false),
+        };
         let target = crate::runtime::lifecycle::desktop_state(
             self.created_id.is_some(),
-            self.occluded || minimized,
+            visible && !minimized && !self.occluded,
             self.window_focused,
         );
         self.lifecycle.move_to(target);

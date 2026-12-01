@@ -153,35 +153,55 @@ fn the_state_is_readable_reactively() {
 fn the_desktop_mapping_covers_every_combination() {
     use LifecycleState as S;
     assert_eq!(desktop_state(false, false, false), S::Initialized);
-    assert_eq!(desktop_state(false, false, true), S::Initialized);
     assert_eq!(
-        desktop_state(true, true, false),
+        desktop_state(false, true, true),
+        S::Initialized,
+        "no window yet"
+    );
+    assert_eq!(desktop_state(true, false, false), S::Created, "hidden");
+    assert_eq!(
+        desktop_state(true, false, true),
         S::Created,
         "hidden beats focus"
     );
     assert_eq!(
-        desktop_state(true, true, true),
-        S::Created,
-        "an occluded window is not interactive"
+        desktop_state(true, true, false),
+        S::Started,
+        "visible, unfocused"
     );
-    assert_eq!(desktop_state(true, false, false), S::Started);
-    assert_eq!(desktop_state(true, false, true), S::Resumed);
+    assert_eq!(desktop_state(true, true, true), S::Resumed);
 }
 
 #[test]
 fn losing_focus_and_regaining_it_walks_the_owner_down_and_back() {
     let owner = LifecycleOwner::new();
-    owner.move_to(desktop_state(true, false, true));
+    owner.move_to(desktop_state(true, true, true));
     assert_eq!(owner.current_state(), LifecycleState::Resumed);
-
-    owner.move_to(desktop_state(true, false, false));
-    assert_eq!(owner.current_state(), LifecycleState::Started);
 
     owner.move_to(desktop_state(true, true, false));
+    assert_eq!(owner.current_state(), LifecycleState::Started);
+
+    owner.move_to(desktop_state(true, false, false));
     assert_eq!(owner.current_state(), LifecycleState::Created);
 
-    owner.move_to(desktop_state(true, false, true));
+    owner.move_to(desktop_state(true, true, true));
     assert_eq!(owner.current_state(), LifecycleState::Resumed);
+}
+
+/// A window created with `visible=false` is not "started": nothing may begin work for a surface the
+/// user cannot see yet.
+#[test]
+fn a_hidden_window_never_reaches_started() {
+    let owner = LifecycleOwner::new();
+    let (log, observer) = recorder();
+    owner.add_observer(observer);
+
+    owner.move_to(desktop_state(true, false, false));
+    assert_eq!(owner.current_state(), LifecycleState::Created);
+    assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Create]);
+
+    owner.move_to(desktop_state(true, true, false));
+    assert_eq!(owner.current_state(), LifecycleState::Started);
 }
 
 fn effect_host(

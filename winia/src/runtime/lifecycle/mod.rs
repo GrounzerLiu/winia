@@ -93,14 +93,15 @@ impl LifecycleEvent {
 
 /// The state a desktop host derives from the three facts `winit` reports.
 ///
-/// `created`: the native window exists. `occluded`: hidden behind another window, minimised, or on
-/// another virtual desktop. `focused`: the platform considers this the key window. A host that knows
-/// more (an explicit hide, a suspended animation loop) should call [`LifecycleOwner::move_to`] itself;
-/// this is the mapping for the common case.
-pub fn desktop_state(created: bool, occluded: bool, focused: bool) -> LifecycleState {
+/// `created`: the native window exists. `visible`: shown and not hidden, minimised, or occluded — a
+/// window created with `visible=false` is `CREATED`, not `STARTED`, until it is actually shown.
+/// `focused`: the platform considers this the key window. A host that knows more (a suspended animation
+/// loop, a detached surface) should call [`LifecycleOwner::move_to`] itself; this is the mapping for the
+/// common case.
+pub fn desktop_state(created: bool, visible: bool, focused: bool) -> LifecycleState {
     if !created {
         LifecycleState::Initialized
-    } else if occluded {
+    } else if !visible {
         LifecycleState::Created
     } else if focused {
         LifecycleState::Resumed
