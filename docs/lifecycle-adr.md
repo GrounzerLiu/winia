@@ -107,10 +107,10 @@ On Android the Activity is the authority, and winia only sees what the host forw
 1. **Coarse, no host change.** `winit`'s `resumed` / `suspended` callbacks are wired to `Start` +
    `Resume` and `Stop`, so an app that forwards nothing still stops work in the background and resumes
    it on return.
-2. **Exact, by extending one class.** [`winia/android/java/com/winia/WiniaActivity.java`](../winia/android/java/com/winia/WiniaActivity.java)
-   extends `com.google.androidgamesdk.GameActivity` (the base winit's `android-game-activity` feature
-   requires) and forwards all five Activity callbacks, attaches the back bridge, and keeps the legacy
-   `onBackPressed` path. An application's own activity is then:
+2. **Exact, by extending one class.** `winia-cli` ships `com/winia/WiniaActivity.java` into every
+   generated Android project. It extends `com.google.androidgamesdk.GameActivity` (the base winit's
+   `android-game-activity` feature requires), forwards all five Activity callbacks, attaches the back
+   bridge, and keeps the legacy `onBackPressed` path. An application's own activity is then:
 
 ```java
 public class MainActivity extends com.winia.WiniaActivity {
