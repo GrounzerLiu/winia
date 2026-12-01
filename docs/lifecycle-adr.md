@@ -139,6 +139,17 @@ Two deviations:
 The paired effects are the named form of `lifecycle_effect_keyed` at `STARTED` / `RESUMED`, so the key
 restart and the dispose path are the ones the state-machine tests already cover.
 
+**Crossings are replayed, not sampled.** Each call site registers one observer that turns every event
+into an *edge* (crossed above or below the threshold) and queues it; the side effect at the next commit
+drains the queue in order. Sampling the current state instead would collapse a hide-and-show that both
+land between two passes — which is exactly what one event-loop pass does when `take_pending` drains
+several queued Activity callbacks at once — into "still active", and the cleanup would never run.
+`a_cycle_that_both_land_before_the_next_frame_still_stops_and_restarts` pins that shape.
+
+Callbacks therefore run at the next commit rather than inside the event, which is the one remaining
+difference from Compose (its observers run the body synchronously). Keeping user code off the event
+path is what lets a JNI callback stay a queue append.
+
 ## Surface (what a component touches)
 
 - `LifecycleState` — the five ordered states, with `is_at_least(state)`.
@@ -240,3 +251,8 @@ end-to-end check that the wiring, not only the state machine, works.
    the composition is gone before the owner is destroyed, so the callback could never run; silently
    accepting it would look like a working observer that never fires. A panic names the mistake at the
    call site instead, and the paired effects are the documented place to release work.
+6. **Effects replay crossings instead of sampling state.** The first version read the state at
+   composition time; a stop and start inside one pass were then invisible, so `on_exit` never ran. An
+   observer now records the edges and the effect replays them at the next commit. Measured: before the
+   change a `Started -> Created -> Started` cycle produced `["start"]`, after it `["start", "stop",
+   "start"]`.

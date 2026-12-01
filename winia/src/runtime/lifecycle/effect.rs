@@ -52,7 +52,14 @@ pub fn lifecycle_state(ctx: &ComposeCtx<'_>) -> Option<LifecycleState> {
 }
 
 /// What one `lifecycle_effect` call site remembers between passes.
-#[derive(Default)]
+///
+/// One crossing of the `at_least` threshold, recorded by the observer and replayed by the effect.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Above,
+    Below,
+}
+
 struct EffectState {
     active: AtomicBool,
     /// Fingerprint of the keys the running body was started with; `None` while inactive.
@@ -60,6 +67,25 @@ struct EffectState {
     /// The `on_exit` that belongs to the running body. A restart must tear down with the closure that
     /// opened the resource, not with the one for the keys it is switching to.
     on_exit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Crossings the window passed through since the last pass, oldest first.
+    edges: Mutex<Vec<Edge>>,
+    /// The state the observer last saw; an event is turned into an edge by comparing against it.
+    watched: Mutex<LifecycleState>,
+    /// Whether the first pass has already planted its initial edge.
+    seeded: AtomicBool,
+}
+
+impl Default for EffectState {
+    fn default() -> Self {
+        Self {
+            active: AtomicBool::new(false),
+            fingerprint: Mutex::new(None),
+            on_exit: Mutex::new(None),
+            edges: Mutex::new(Vec::new()),
+            watched: Mutex::new(LifecycleState::Initialized),
+            seeded: AtomicBool::new(false),
+        }
+    }
 }
 
 impl EffectState {
@@ -84,6 +110,17 @@ impl EffectState {
             .unwrap_or_else(|error| error.into_inner()) = value;
     }
 
+    fn push_edge(&self, edge: Edge) {
+        self.edges
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(edge);
+    }
+
+    fn take_edges(&self) -> Vec<Edge> {
+        std::mem::take(&mut *self.edges.lock().unwrap_or_else(|error| error.into_inner()))
+    }
+
     fn take_on_exit(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
         self.on_exit
             .lock()
@@ -104,6 +141,10 @@ fn fingerprint_of(keys: &impl Hash) -> u64 {
 /// the same contract as Compose's `LifecycleStartEffect`, and it is what a camera or a poll wants.
 /// `on_exit` also runs when the composable leaves the composition while active, so a resource opened
 /// here is released on both paths.
+///
+/// Crossings are recorded as they happen and replayed at the next commit, so a hide and a show that
+/// both land before the next pass still run `on_exit` and then `on_enter`. Reading the current state
+/// alone would collapse that pair into "still active" and never release anything.
 ///
 /// The callbacks run after the composition commits (they are side effects, never part of composition).
 ///
@@ -136,10 +177,9 @@ pub fn lifecycle_effect_keyed(
     on_enter: impl Fn() + Send + Sync + 'static,
     on_exit: impl Fn() + Send + Sync + 'static,
 ) {
-    let Some(state) = lifecycle_state(ctx) else {
+    let Some(owner) = lifecycle_owner(ctx) else {
         return;
     };
-    let active = state.is_at_least(at_least);
     let on_enter: Arc<dyn Fn() + Send + Sync> = Arc::new(on_enter);
     let on_exit: Arc<dyn Fn() + Send + Sync> = Arc::new(on_exit);
     let fingerprint = fingerprint_of(keys);
@@ -148,59 +188,100 @@ pub fn lifecycle_effect_keyed(
     // first pass, which is the only reading that cannot silently skip work.
     let slot: Arc<EffectState> = ctx.remember_value(|| Arc::new(EffectState::default()));
 
-    let was_active = slot.active.load(Ordering::SeqCst);
-    let restarted = was_active && slot.fingerprint() != Some(fingerprint);
-
-    // Every edge is queued as a side effect and the flags move inside it: a pass that unwinds clears
-    // its queue, and a flag flipped during composition would make the next pass believe the
-    // transition had already run.
-    if active && (restarted || !was_active) {
-        if restarted {
-            let fallback = on_exit.clone();
+    // One observer per call site records the crossings between two passes. Replaying them keeps a
+    // stop/start cycle that both land before the next frame from being collapsed into "still active",
+    // which is what reading the current state alone would do.
+    let watching = {
+        let slot = slot.clone();
+        let owner = owner.clone();
+        ctx.remember_value(move || {
+            *slot
+                .watched
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = owner.current_state();
             let slot = slot.clone();
-            ctx.side_effect(move || {
-                if slot.active.swap(false, Ordering::SeqCst) {
-                    slot.set_fingerprint(None);
-                    let exit = slot.take_on_exit().unwrap_or(fallback);
-                    exit();
+            owner.add_observer(move |event: LifecycleEvent| {
+                let now = event.target();
+                let was = {
+                    let watched = slot
+                        .watched
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    watched.is_at_least(at_least)
+                };
+                let is = now.is_at_least(at_least);
+                if was != is {
+                    slot.push_edge(if is { Edge::Above } else { Edge::Below });
                 }
-            });
+                *slot
+                    .watched
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()) = now;
+            })
+        })
+    };
+
+    let entering = on_enter.clone();
+    let leaving = on_exit.clone();
+    let planted = slot.clone();
+    ctx.side_effect(move || {
+        let mut edges = planted.take_edges();
+        if !planted.seeded.swap(true, Ordering::SeqCst) {
+            // A call site that appears while the window is already above the threshold sees no event:
+            // the observer was registered after the crossing. The initial state is that first edge.
+            let active = planted
+                .watched
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_at_least(at_least);
+            edges = vec![if active { Edge::Above } else { Edge::Below }];
         }
-        let enter = on_enter.clone();
-        let exit = on_exit.clone();
-        let slot = slot.clone();
-        ctx.side_effect(move || {
-            if !slot.active.swap(true, Ordering::SeqCst) {
-                slot.set_fingerprint(Some(fingerprint));
-                slot.set_on_exit(Some(exit.clone()));
-                enter();
+
+        for edge in edges {
+            match edge {
+                Edge::Above => {
+                    if !planted.active.swap(true, Ordering::SeqCst) {
+                        planted.set_fingerprint(Some(fingerprint));
+                        planted.set_on_exit(Some(leaving.clone()));
+                        entering();
+                    }
+                }
+                Edge::Below => {
+                    if planted.active.swap(false, Ordering::SeqCst) {
+                        planted.set_fingerprint(None);
+                        let exit = planted.take_on_exit().unwrap_or_else(|| leaving.clone());
+                        exit();
+                    }
+                }
             }
-        });
-    } else if !active && was_active {
-        let fallback = on_exit.clone();
-        let slot = slot.clone();
-        ctx.side_effect(move || {
-            if slot.active.swap(false, Ordering::SeqCst) {
-                slot.set_fingerprint(None);
-                let exit = slot.take_on_exit().unwrap_or(fallback);
-                exit();
-            }
-        });
-    }
+        }
+
+        // A key change while running tears the old body down and starts the new one immediately, which
+        // is what Compose's remembered scope does when `key1` changes.
+        if planted.active.load(Ordering::SeqCst) && planted.fingerprint() != Some(fingerprint) {
+            planted.active.store(false, Ordering::SeqCst);
+            planted.set_fingerprint(None);
+            let previous = planted.take_on_exit().unwrap_or_else(|| leaving.clone());
+            previous();
+            planted.active.store(true, Ordering::SeqCst);
+            planted.set_fingerprint(Some(fingerprint));
+            planted.set_on_exit(Some(leaving.clone()));
+            entering();
+        }
+    });
 
     // Re-registered every pass on purpose: `remember_on_forget` REPLACES the callback at the same key,
-    // so the slot always holds the current closures and this never stacks.
-    {
-        let fallback = on_exit.clone();
-        let slot = slot.clone();
-        ctx.remember_on_forget(move || {
-            if slot.active.swap(false, Ordering::SeqCst) {
-                slot.set_fingerprint(None);
-                let exit = slot.take_on_exit().unwrap_or(fallback);
-                exit();
-            }
-        });
-    }
+    // so this never stacks and the observer is removed exactly once.
+    let removing = owner.clone();
+    let final_exit = on_exit.clone();
+    ctx.remember_on_forget(move || {
+        removing.remove_observer(watching);
+        if slot.active.swap(false, Ordering::SeqCst) {
+            slot.set_fingerprint(None);
+            let exit = slot.take_on_exit().unwrap_or_else(|| final_exit.clone());
+            exit();
+        }
+    });
 }
 /// Run `on_event` every time the window emits `event`.
 ///

@@ -30,7 +30,7 @@ fn moving_up_emits_every_intermediate_event_in_order() {
     assert!(owner.move_to(LifecycleState::Resumed));
     assert_eq!(owner.current_state(), LifecycleState::Resumed);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec![
             LifecycleEvent::Create,
             LifecycleEvent::Start,
@@ -48,7 +48,7 @@ fn moving_down_emits_pause_then_stop() {
 
     assert!(owner.move_to(LifecycleState::Created));
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec![LifecycleEvent::Pause, LifecycleEvent::Stop]
     );
 }
@@ -62,7 +62,7 @@ fn destroying_from_resumed_walks_down_through_every_state() {
 
     assert!(owner.move_to(LifecycleState::Destroyed));
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec![
             LifecycleEvent::Pause,
             LifecycleEvent::Stop,
@@ -86,10 +86,7 @@ fn destroyed_is_terminal() {
     );
     assert!(!owner.send(LifecycleEvent::Create));
     assert_eq!(owner.current_state(), LifecycleState::Destroyed);
-    assert!(
-        log.lock().unwrap().is_empty(),
-        "and no event is emitted either"
-    );
+    assert!(snapshot(&log).is_empty(), "and no event is emitted either");
 }
 
 #[test]
@@ -100,7 +97,7 @@ fn moving_to_the_current_state_is_a_no_op() {
     owner.add_observer(observer);
 
     assert!(!owner.move_to(LifecycleState::Started));
-    assert!(log.lock().unwrap().is_empty());
+    assert!(snapshot(&log).is_empty());
 }
 
 #[test]
@@ -115,7 +112,7 @@ fn a_removed_observer_stops_receiving_events() {
     assert_eq!(owner.observer_count(), 0);
     owner.move_to(LifecycleState::Started);
 
-    assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Create]);
+    assert_eq!(snapshot(&log), vec![LifecycleEvent::Create]);
 }
 
 #[test]
@@ -134,11 +131,11 @@ fn send_emits_exactly_one_event_and_ignores_a_wrong_direction() {
         LifecycleState::Started,
         "Pause from Started is a no-op"
     );
-    assert!(log.lock().unwrap().is_empty());
+    assert!(snapshot(&log).is_empty());
 
     assert!(owner.send(LifecycleEvent::Stop));
     assert_eq!(owner.current_state(), LifecycleState::Created);
-    assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Stop]);
+    assert_eq!(snapshot(&log), vec![LifecycleEvent::Stop]);
 }
 
 #[test]
@@ -198,10 +195,17 @@ fn a_hidden_window_never_reaches_started() {
 
     owner.move_to(desktop_state(true, false, false));
     assert_eq!(owner.current_state(), LifecycleState::Created);
-    assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Create]);
+    assert_eq!(snapshot(&log), vec![LifecycleEvent::Create]);
 
     owner.move_to(desktop_state(true, true, false));
     assert_eq!(owner.current_state(), LifecycleState::Started);
+}
+
+/// A copy of the recorded events. Copying before asserting keeps the mutex out of the panic path:
+/// a guard held by a failing `assert_eq!` would poison it, and the next `unwrap` would abort the
+/// process, hiding the real failure.
+fn snapshot<T: Clone>(log: &Arc<Mutex<Vec<T>>>) -> Vec<T> {
+    log.lock().unwrap().clone()
 }
 
 fn effect_host(
@@ -232,14 +236,14 @@ fn the_effect_enters_at_the_threshold_and_exits_below_it() {
     // Initialized is below the threshold: nothing runs.
     frame(&mut composer, &log);
     assert!(
-        log.lock().unwrap().is_empty(),
+        snapshot(&log).is_empty(),
         "a hidden window has no active work"
     );
 
     owner.move_to(LifecycleState::Started);
     frame(&mut composer, &log);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter"],
         "becoming visible starts the work"
     );
@@ -248,23 +252,19 @@ fn the_effect_enters_at_the_threshold_and_exits_below_it() {
     owner.move_to(LifecycleState::Resumed);
     frame(&mut composer, &log);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter"],
         "focus alone does not re-enter"
     );
 
     owner.move_to(LifecycleState::Created);
     frame(&mut composer, &log);
-    assert_eq!(
-        *log.lock().unwrap(),
-        vec!["enter", "exit"],
-        "hiding stops it"
-    );
+    assert_eq!(snapshot(&log), vec!["enter", "exit"], "hiding stops it");
 
     owner.move_to(LifecycleState::Resumed);
     frame(&mut composer, &log);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter", "exit", "enter"],
         "and restoring restarts it"
     );
@@ -278,11 +278,11 @@ fn leaving_the_composition_while_active_runs_the_exit() {
     let mut composer = crate::runtime::composer::Composer::new();
     composer.set_lifecycle_owner(Some(owner.clone()));
     composer.compose(|ctx| effect_host(ctx, &log));
-    assert_eq!(*log.lock().unwrap(), vec!["enter"]);
+    assert_eq!(snapshot(&log), vec!["enter"]);
 
     drop(composer);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter", "exit"],
         "the slot's cleanup releases what the effect opened"
     );
@@ -294,7 +294,7 @@ fn a_composer_without_an_owner_runs_nothing() {
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| effect_host(ctx, &log));
     assert!(
-        log.lock().unwrap().is_empty(),
+        snapshot(&log).is_empty(),
         "a bare composer has no window lifecycle to honor"
     );
 }
@@ -444,7 +444,7 @@ fn each_step_emits_only_the_events_it_actually_crosses() {
         let (log, observer) = recorder();
         owner.add_observer(observer);
         assert!(owner.move_to(to), "{from:?} -> {to:?} must move");
-        assert_eq!(*log.lock().unwrap(), expected, "{from:?} -> {to:?}");
+        assert_eq!(snapshot(&log), expected, "{from:?} -> {to:?}");
     }
 }
 
@@ -456,7 +456,7 @@ fn nothing_returns_to_initialized() {
     owner.add_observer(observer);
     assert!(!owner.move_to(LifecycleState::Initialized));
     assert_eq!(owner.current_state(), LifecycleState::Started);
-    assert!(log.lock().unwrap().is_empty());
+    assert!(snapshot(&log).is_empty());
 }
 
 #[test]
@@ -495,7 +495,7 @@ fn move_to_walks_only_the_rungs_it_needs() {
     let (log, observer) = recorder();
     owner.add_observer(observer);
     owner.move_to(LifecycleState::Destroyed);
-    assert_eq!(*log.lock().unwrap(), vec![LifecycleEvent::Destroy]);
+    assert_eq!(snapshot(&log), vec![LifecycleEvent::Destroy]);
 }
 
 #[test]
@@ -549,13 +549,13 @@ fn an_unwound_pass_does_not_lose_the_enter() {
     }));
     assert!(outcome.is_err(), "the panic propagates out of compose");
     assert!(
-        log.lock().unwrap().is_empty(),
+        snapshot(&log).is_empty(),
         "an uncommitted pass must not run its side effects"
     );
 
     composer.compose(|ctx| effect_host(ctx, &log));
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter"],
         "the transition is retried on the next committed pass"
     );
@@ -587,18 +587,18 @@ fn a_changed_key_restarts_the_effect_after_tearing_it_down() {
     composer.set_lifecycle_owner(Some(owner.clone()));
 
     composer.compose(|ctx| keyed_host(ctx, &1u64, &log));
-    assert_eq!(*log.lock().unwrap(), vec!["enter 1"]);
+    assert_eq!(snapshot(&log), vec!["enter 1"]);
 
     composer.compose(|ctx| keyed_host(ctx, &1u64, &log));
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter 1"],
         "a stable key does not restart"
     );
 
     composer.compose(|ctx| keyed_host(ctx, &2u64, &log));
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter 1", "exit 1", "enter 2"],
         "a changed key tears down first, then starts the new body"
     );
@@ -614,12 +614,12 @@ fn a_key_change_while_inactive_waits_for_the_next_activation() {
     // Initialized: below the threshold, so nothing runs whatever the key is.
     composer.compose(|ctx| keyed_host(ctx, &1u64, &log));
     composer.compose(|ctx| keyed_host(ctx, &2u64, &log));
-    assert!(log.lock().unwrap().is_empty());
+    assert!(snapshot(&log).is_empty());
 
     owner.move_to(LifecycleState::Started);
     composer.compose(|ctx| keyed_host(ctx, &2u64, &log));
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["enter 2"],
         "activation uses the key that is current, not the one it started with"
     );
@@ -686,7 +686,7 @@ fn a_duplicate_activity_callback_does_not_move_the_owner_twice() {
     apply(&owner, LifecycleEvent::Start);
     apply(&owner, LifecycleEvent::Start);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec![LifecycleEvent::Create, LifecycleEvent::Start],
         "a repeated onStart is the same target, so nothing extra is emitted"
     );
@@ -752,23 +752,23 @@ fn an_event_effect_fires_once_per_matching_event() {
     composer.set_lifecycle_owner(Some(owner.clone()));
     composer.compose(|ctx| event_host(ctx, &log));
     assert!(
-        log.lock().unwrap().is_empty(),
+        snapshot(&log).is_empty(),
         "registering the observer is not itself an event"
     );
 
     owner.move_to(LifecycleState::Started);
     assert!(
-        log.lock().unwrap().is_empty(),
+        snapshot(&log).is_empty(),
         "Create and Start are not the observed event"
     );
 
     owner.move_to(LifecycleState::Resumed);
-    assert_eq!(*log.lock().unwrap(), vec!["resume"]);
+    assert_eq!(snapshot(&log), vec!["resume"]);
 
     owner.move_to(LifecycleState::Started);
     owner.move_to(LifecycleState::Resumed);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["resume", "resume"],
         "every later Resume fires again"
     );
@@ -804,7 +804,7 @@ fn an_event_effect_follows_the_latest_closure_without_stacking_observers() {
 
     owner.move_to(LifecycleState::Resumed);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["second"],
         "the closure from the latest pass is the one that runs"
     );
@@ -827,10 +827,7 @@ fn an_event_effect_is_removed_when_the_composition_leaves() {
         "disposing removes the observer it registered"
     );
     owner.move_to(LifecycleState::Resumed);
-    assert!(
-        log.lock().unwrap().is_empty(),
-        "a disposed effect cannot fire"
-    );
+    assert!(snapshot(&log).is_empty(), "a disposed effect cannot fire");
 }
 
 #[test]
@@ -867,34 +864,31 @@ fn a_start_effect_pairs_start_with_stop_or_dispose() {
     };
 
     frame(&mut composer);
-    assert!(
-        log.lock().unwrap().is_empty(),
-        "Initialized is below Started"
-    );
+    assert!(snapshot(&log).is_empty(), "Initialized is below Started");
 
     owner.move_to(LifecycleState::Started);
     frame(&mut composer);
-    assert_eq!(*log.lock().unwrap(), vec!["start"]);
+    assert_eq!(snapshot(&log), vec!["start"]);
 
     owner.move_to(LifecycleState::Resumed);
     frame(&mut composer);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["start"],
         "focus alone does not restart the pair"
     );
 
     owner.move_to(LifecycleState::Created);
     frame(&mut composer);
-    assert_eq!(*log.lock().unwrap(), vec!["start", "stop"]);
+    assert_eq!(snapshot(&log), vec!["start", "stop"]);
 
     owner.move_to(LifecycleState::Started);
     frame(&mut composer);
-    assert_eq!(*log.lock().unwrap(), vec!["start", "stop", "start"]);
+    assert_eq!(snapshot(&log), vec!["start", "stop", "start"]);
 
     drop(composer);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["start", "stop", "start", "stop"],
         "leaving while active runs the stop half"
     );
@@ -924,20 +918,56 @@ fn a_resume_effect_pairs_resume_with_pause_or_dispose() {
     };
 
     frame(&mut composer);
-    assert!(log.lock().unwrap().is_empty(), "Started is below Resumed");
+    assert!(snapshot(&log).is_empty(), "Started is below Resumed");
 
     owner.move_to(LifecycleState::Resumed);
     frame(&mut composer);
-    assert_eq!(*log.lock().unwrap(), vec!["resume"]);
+    assert_eq!(snapshot(&log), vec!["resume"]);
 
     owner.move_to(LifecycleState::Started);
     frame(&mut composer);
-    assert_eq!(*log.lock().unwrap(), vec!["resume", "pause"]);
+    assert_eq!(snapshot(&log), vec!["resume", "pause"]);
 
     drop(composer);
     assert_eq!(
-        *log.lock().unwrap(),
+        snapshot(&log),
         vec!["resume", "pause"],
         "paused already ran, so dispose adds nothing"
+    );
+}
+
+#[test]
+fn a_cycle_that_both_land_before_the_next_frame_still_stops_and_restarts() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Started);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    let started = log.clone();
+    let stopped = log.clone();
+    let mut frame = move |composer: &mut crate::runtime::composer::Composer| {
+        let started = started.clone();
+        let stopped = stopped.clone();
+        composer.compose(|ctx| {
+            super::lifecycle_start_effect(
+                ctx,
+                &(),
+                move || started.lock().unwrap().push("start"),
+                move || stopped.lock().unwrap().push("stop"),
+            );
+        });
+    };
+    frame(&mut composer);
+    assert_eq!(snapshot(&log), vec!["start"]);
+
+    // Hide and show again with no composition in between, which is what one event-loop pass does
+    // when it drains several queued Activity callbacks at once.
+    owner.move_to(LifecycleState::Created);
+    owner.move_to(LifecycleState::Started);
+    frame(&mut composer);
+    assert_eq!(
+        snapshot(&log),
+        vec!["start", "stop", "start"],
+        "a full cycle must be visible to the effect"
     );
 }
