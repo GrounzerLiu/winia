@@ -8,19 +8,17 @@ pub(crate) const PYTHON3_REQUIREMENT: &str = "Skia's GN build invokes `python3`;
 
 /// Probe the exact command Skia's generated Ninja rules invoke. On Windows this goes through
 /// `cmd.exe`, so a `python3.cmd` shim works and a broken WindowsApps alias is reported as a failure.
-pub(crate) fn python3_version() -> std::result::Result<String, String> {
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("cmd");
-        command.args(["/c", "python3", "--version"]);
-        command
+/// Ask a Python interpreter for its version banner.
+fn python_version_of(program: &str, args: &[&str]) -> std::result::Result<String, String> {
+    let output = if cfg!(windows) {
+        Command::new("cmd")
+            .args(["/c", program])
+            .args(args)
+            .output()
     } else {
-        let mut command = Command::new("python3");
-        command.arg("--version");
-        command
-    };
-    let output = command
-        .output()
-        .map_err(|error| format!("running `python3 --version`: {error}"))?;
+        Command::new(program).args(args).output()
+    }
+    .map_err(|error| format!("running `{program} {}`: {error}", args.join(" ")))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let line = stdout
@@ -28,17 +26,43 @@ pub(crate) fn python3_version() -> std::result::Result<String, String> {
         .chain(stderr.lines())
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .ok_or_else(|| "`python3 --version` produced no output".to_owned())?;
+        .ok_or_else(|| format!("`{program} {}` produced no output", args.join(" ")))?;
     if !output.status.success() {
         return Err(format!(
-            "{line} (`python3 --version` exited with {})",
+            "{line} (`{program} {}` exited with {})",
+            args.join(" "),
             output.status
         ));
     }
     if !is_python3_version(line) {
-        return Err(format!("python3 did not report Python 3: {line}"));
+        return Err(format!("{program} did not report Python 3: {line}"));
     }
     Ok(line.to_owned())
+}
+
+/// The version of a Python 3 interpreter Skia's GN build can be driven with.
+///
+/// `python3` first, then the names Windows actually uses. The Microsoft Store alias installs a
+/// `python3.exe` that exits without printing anything, which looks exactly like "no Python" even when
+/// a real interpreter is on PATH under `python` or the launcher `py -3`.
+pub(crate) fn python3_version() -> std::result::Result<String, String> {
+    let candidates: &[(&str, &[&str])] = if cfg!(windows) {
+        &[
+            ("python3", &["--version"]),
+            ("python", &["--version"]),
+            ("py", &["-3", "--version"]),
+        ]
+    } else {
+        &[("python3", &["--version"]), ("python", &["--version"])]
+    };
+    let mut failures = Vec::new();
+    for (program, args) in candidates {
+        match python_version_of(program, args) {
+            Ok(version) => return Ok(version),
+            Err(error) => failures.push(error),
+        }
+    }
+    Err(failures.join("; "))
 }
 
 fn is_python3_version(line: &str) -> bool {

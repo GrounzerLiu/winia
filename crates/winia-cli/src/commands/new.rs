@@ -44,6 +44,9 @@ const ANDROID_PERMISSIONS: &str = include_str!(
 );
 const ANDROID_BACK: &str =
     include_str!("../../templates/blank/android/app/src/main/java/com/winia/back/WiniaBack.java");
+const ANDROID_WINIA_ACTIVITY: &str = include_str!(
+    "../../templates/blank/android/app/src/main/java/com/winia/WiniaActivity.java"
+);
 
 const ANDROID_GRADLEW: &[u8] = include_bytes!("../../templates/blank/android/gradlew");
 const ANDROID_GRADLEW_BAT: &[u8] = include_bytes!("../../templates/blank/android/gradlew.bat");
@@ -126,6 +129,10 @@ const ANDROID_FILES: &[TemplateFile] = &[
     TemplateFile {
         template: ANDROID_BACK,
         destination: "android/app/src/main/java/com/winia/back/WiniaBack.java",
+    },
+    TemplateFile {
+        template: ANDROID_WINIA_ACTIVITY,
+        destination: "android/app/src/main/java/com/winia/WiniaActivity.java",
     },
 ];
 
