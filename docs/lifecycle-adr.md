@@ -68,6 +68,38 @@ Consequences worth stating, because they surprise people coming from Android:
 - One window = one owner (Android: one Activity = one owner). A multi-window desktop app has several
   owners at different states at once, which is correct and matches Android's multi-Activity case.
 
+## Android forwarding
+
+On Android the Activity is the authority, and winia only receives what the host forwards. Two layers:
+
+1. **Coarse, no host change.** `winit`'s `resumed` / `suspended` application callbacks are wired to
+   `Start` + `Resume` and `Stop`. An app that forwards nothing still stops work when it goes to the
+   background and resumes when it returns.
+2. **Exact, one line per callback in the Activity.** The host queues the event from its own JNI method:
+
+```java
+@Override protected void onStart()    { super.onStart();     WiniaLifecycle.send(2); }
+@Override protected void onResume()   { super.onResume();    WiniaLifecycle.send(3); }
+@Override protected void onPause()    { WiniaLifecycle.send(4); super.onPause(); }
+@Override protected void onStop()     { WiniaLifecycle.send(5); super.onStop(); }
+@Override protected void onDestroy()  { WiniaLifecycle.send(6); super.onDestroy(); }
+```
+
+`send` is the host's own `private static native void nativeSend(int)`, whose Rust side is one call:
+
+```rust
+winia::runtime::lifecycle::notify(match event {
+    1 => LifecycleEvent::Create, 2 => LifecycleEvent::Start, 3 => LifecycleEvent::Resume,
+    4 => LifecycleEvent::Pause,  5 => LifecycleEvent::Stop,  6 => LifecycleEvent::Destroy,
+    _ => return,
+});
+```
+
+`notify` only queues and wakes the loop; the events are applied at the top of the next event-loop pass,
+so a JNI callback never touches a composition. Duplicates are harmless — a repeated `onStart` targets
+the state it is already in. On Android `sync_lifecycle` is a no-op on purpose: deriving from desktop
+facts would push a paused window back to `STARTED` on the next pass.
+
 ## Surface (what a component touches)
 
 - `LifecycleState` — the five ordered states, with `is_at_least(state)`.

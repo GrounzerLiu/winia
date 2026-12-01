@@ -624,3 +624,70 @@ fn a_key_change_while_inactive_waits_for_the_next_activation() {
         "activation uses the key that is current, not the one it started with"
     );
 }
+
+#[test]
+fn activity_callbacks_map_to_the_documented_states() {
+    use super::android::{apply, target_for};
+    use LifecycleState as S;
+    assert_eq!(target_for(LifecycleEvent::Create), S::Created);
+    assert_eq!(target_for(LifecycleEvent::Start), S::Started);
+    assert_eq!(target_for(LifecycleEvent::Resume), S::Resumed);
+    assert_eq!(target_for(LifecycleEvent::Pause), S::Started);
+    assert_eq!(target_for(LifecycleEvent::Stop), S::Created);
+    assert_eq!(target_for(LifecycleEvent::Destroy), S::Destroyed);
+
+    let owner = LifecycleOwner::new();
+    for event in [
+        LifecycleEvent::Create,
+        LifecycleEvent::Start,
+        LifecycleEvent::Resume,
+    ] {
+        apply(&owner, event);
+    }
+    assert_eq!(
+        owner.current_state(),
+        S::Resumed,
+        "the usual foreground sequence"
+    );
+
+    apply(&owner, LifecycleEvent::Pause);
+    assert_eq!(owner.current_state(), S::Started);
+    apply(&owner, LifecycleEvent::Stop);
+    assert_eq!(owner.current_state(), S::Created);
+    apply(&owner, LifecycleEvent::Destroy);
+    assert_eq!(owner.current_state(), S::Destroyed);
+}
+
+#[test]
+fn queued_activity_callbacks_are_taken_once_in_order() {
+    use super::android::{notify, take_pending};
+
+    // Drain anything another test left behind: the queue is process-global.
+    take_pending();
+    notify(LifecycleEvent::Start);
+    notify(LifecycleEvent::Resume);
+    assert_eq!(
+        take_pending(),
+        vec![LifecycleEvent::Start, LifecycleEvent::Resume]
+    );
+    assert!(
+        take_pending().is_empty(),
+        "the queue is empty after a drain"
+    );
+}
+
+#[test]
+fn a_duplicate_activity_callback_does_not_move_the_owner_twice() {
+    use super::android::apply;
+    let owner = LifecycleOwner::new();
+    let (log, observer) = recorder();
+    owner.add_observer(observer);
+
+    apply(&owner, LifecycleEvent::Start);
+    apply(&owner, LifecycleEvent::Start);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec![LifecycleEvent::Create, LifecycleEvent::Start],
+        "a repeated onStart is the same target, so nothing extra is emitted"
+    );
+}

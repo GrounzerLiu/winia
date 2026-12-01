@@ -358,8 +358,14 @@ impl ApplicationHandler for AppState {
         self.pump_back_events();
         // Window-state writes queued by the previous frame's composition.
         self.apply_window_commands(event_loop);
+        // Activity lifecycle callbacks queued from JNI since the last pass. Applied here, on the
+        // event-loop thread, never in the callback.
+        let lifecycle_events = crate::runtime::lifecycle::android::take_pending();
         // Overlay handlers queue a host close request; run it before the frame renders.
         for pw in self.windows.values_mut() {
+            for event in &lifecycle_events {
+                pw.apply_lifecycle_event(*event);
+            }
             pw.flush_back_close_requests();
             // `Occluded` is not delivered for every way a window becomes invisible (Windows sends
             // nothing for a minimise), so the platform's own answer is polled once per pass. This runs
@@ -565,6 +571,11 @@ impl ApplicationHandler for AppState {
     fn resumed(&mut self, _event_loop: &dyn ActiveEventLoop) {
         #[cfg(target_os = "android")]
         {
+            // Coarse fallback for a host that forwards nothing: winit's own resumed means the
+            // Activity is in the foreground again. A host that does forward produces the same
+            // target, which the state machine ignores.
+            crate::runtime::lifecycle::notify(crate::runtime::lifecycle::LifecycleEvent::Start);
+            crate::runtime::lifecycle::notify(crate::runtime::lifecycle::LifecycleEvent::Resume);
             self.sync_android_theme();
             // Settings pages (special app access) do not produce a permission callback. Re-query
             // every visible status when the activity comes back to the foreground.
@@ -576,6 +587,14 @@ impl ApplicationHandler for AppState {
                 }
             }
         }
+    }
+
+    /// The Activity is no longer visible: on Android this covers both `onPause` and `onStop`,
+    /// because winit reports one event for the pair. `STOPPED` is the safer of the two — work that
+    /// must stop when the app is in the background stops here.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        crate::runtime::lifecycle::notify(crate::runtime::lifecycle::LifecycleEvent::Stop);
     }
 
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {

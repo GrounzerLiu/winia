@@ -207,6 +207,7 @@ impl PerWindow {
     /// `Initialized`, an occluded window is not visible (`Created`), an unfocused one is visible but not
     /// interactive (`Started`), and only a focused, unoccluded window is `Resumed`. A host with finer
     /// information may call `move_to` on the owner itself instead of this.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn sync_lifecycle(&mut self) {
         // `Occluded` is not delivered for every way a window can stop being visible (Windows does not
         // send it for a minimise), so the platform's own answer is consulted as well. Polling it here
@@ -222,6 +223,30 @@ impl PerWindow {
             self.window_focused,
         );
         self.lifecycle.move_to(target);
+    }
+
+    /// Android's backend delivers none of the desktop facts, so the owner is driven only by the
+    /// Activity callbacks (`apply_lifecycle_event`). Deriving here would move a paused window back to
+    /// `STARTED` on the next pass.
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_lifecycle(&mut self) {}
+
+    /// Apply one Activity lifecycle callback to this window.
+    ///
+    /// On Android the Activity is the authority, so this is the only path that moves the owner there;
+    /// `sync_lifecycle` deliberately does nothing on that platform (the desktop facts it reads are not
+    /// delivered by Android's window backend, and deriving from them would fight this).
+    pub(crate) fn apply_lifecycle_event(
+        &mut self,
+        event: crate::runtime::lifecycle::LifecycleEvent,
+    ) {
+        use crate::runtime::lifecycle::LifecycleEvent;
+        match event {
+            LifecycleEvent::Start | LifecycleEvent::Resume => self.revealed = true,
+            LifecycleEvent::Stop | LifecycleEvent::Destroy => self.revealed = false,
+            LifecycleEvent::Create | LifecycleEvent::Pause => {}
+        }
+        crate::runtime::lifecycle::android::apply(&self.lifecycle, event);
     }
 
     /// Record platform focus and move the lifecycle state accordingly.

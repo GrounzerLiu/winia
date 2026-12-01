@@ -27,10 +27,12 @@
 //! notified after the state lock is released, so an observer that writes state (and therefore wakes a
 //! composition) cannot deadlock the owner.
 
+pub mod android;
 mod effect;
 mod store;
 mod tests;
 
+pub use android::{notify, target_for};
 pub use effect::{lifecycle_effect, lifecycle_effect_keyed, lifecycle_owner, lifecycle_state};
 pub use store::{ViewModelStore, remember_view_model};
 
