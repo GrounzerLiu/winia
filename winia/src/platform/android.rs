@@ -8,6 +8,7 @@ use crate::runtime::composer::AndroidUi;
 pub(crate) mod back;
 pub(crate) mod insets;
 pub mod jni;
+pub(crate) mod lifecycle;
 pub(crate) mod permissions;
 pub(crate) mod theme;
 pub use jni::AndroidJni;

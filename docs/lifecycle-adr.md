@@ -100,6 +100,35 @@ so a JNI callback never touches a composition. Duplicates are harmless — a rep
 the state it is already in. On Android `sync_lifecycle` is a no-op on purpose: deriving from desktop
 facts would push a paused window back to `STARTED` on the next pass.
 
+## Android forwarding
+
+On Android the Activity is the authority, and winia only sees what the host forwards. Two layers:
+
+1. **Coarse, no host change.** `winit`'s `resumed` / `suspended` callbacks are wired to `Start` +
+   `Resume` and `Stop`, so an app that forwards nothing still stops work in the background and resumes
+   it on return.
+2. **Exact, by extending one class.** [`winia/android/java/com/winia/WiniaActivity.java`](../winia/android/java/com/winia/WiniaActivity.java)
+   extends `com.google.androidgamesdk.GameActivity` (the base winit's `android-game-activity` feature
+   requires) and forwards all five Activity callbacks, attaches the back bridge, and keeps the legacy
+   `onBackPressed` path. An application's own activity is then:
+
+```java
+public class MainActivity extends com.winia.WiniaActivity {
+}
+```
+
+The Java class declares one `native` method, whose Rust side is
+[`winia/src/platform/android/lifecycle.rs`](../winia/src/platform/android/lifecycle.rs): it decodes the
+integer and calls `runtime::lifecycle::notify`, which only queues and wakes the loop. The events are
+applied at the top of the next event-loop pass, so a JNI callback never touches a composition.
+Duplicates are harmless — a repeated `onStart` targets the state it is already in.
+
+Codes: `1` Create, `2` Start, `3` Resume, `4` Pause, `5` Stop, `6` Destroy, decoded by
+`runtime::lifecycle::android::event_from_code` (unit-tested on every platform).
+
+On Android `sync_lifecycle` is a no-op on purpose: deriving from desktop facts would push a paused
+window back to `STARTED` on the next pass.
+
 ## Surface (what a component touches)
 
 - `LifecycleState` — the five ordered states, with `is_at_least(state)`.

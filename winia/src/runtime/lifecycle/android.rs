@@ -42,6 +42,22 @@ pub(crate) fn take_pending() -> Vec<LifecycleEvent> {
     std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|error| error.into_inner()))
 }
 
+/// Decode the integer a Java callback sends.
+///
+/// The codes are the protocol between `com.winia.WiniaActivity` and this crate; they are fixed rather
+/// than an enum on the Java side so the class stays a single file with no dependencies.
+pub fn event_from_code(code: i32) -> Option<LifecycleEvent> {
+    Some(match code {
+        1 => LifecycleEvent::Create,
+        2 => LifecycleEvent::Start,
+        3 => LifecycleEvent::Resume,
+        4 => LifecycleEvent::Pause,
+        5 => LifecycleEvent::Stop,
+        6 => LifecycleEvent::Destroy,
+        _ => return None,
+    })
+}
+
 /// Where an Activity callback puts an owner.
 ///
 /// `Create` and `Stop` both mean "created but not visible" on Android, and `Start`/`Pause` both mean

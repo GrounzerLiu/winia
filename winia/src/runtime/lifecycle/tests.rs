@@ -691,3 +691,16 @@ fn a_duplicate_activity_callback_does_not_move_the_owner_twice() {
         "a repeated onStart is the same target, so nothing extra is emitted"
     );
 }
+
+#[test]
+fn activity_codes_decode_to_their_events() {
+    use super::android::event_from_code;
+    assert_eq!(event_from_code(1), Some(LifecycleEvent::Create));
+    assert_eq!(event_from_code(2), Some(LifecycleEvent::Start));
+    assert_eq!(event_from_code(3), Some(LifecycleEvent::Resume));
+    assert_eq!(event_from_code(4), Some(LifecycleEvent::Pause));
+    assert_eq!(event_from_code(5), Some(LifecycleEvent::Stop));
+    assert_eq!(event_from_code(6), Some(LifecycleEvent::Destroy));
+    assert_eq!(event_from_code(0), None, "0 is not a callback");
+    assert_eq!(event_from_code(7), None);
+}
