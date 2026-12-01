@@ -8,8 +8,8 @@
 //! callback:
 //!
 //! ```java
-//! @Override protected void onResume() { super.onResume(); nativeOnLifecycle(2); }
-//! @Override protected void onPause() { nativeOnLifecycle(6); super.onPause(); }
+//! @Override protected void onResume() { super.onResume(); nativeOnLifecycle(3); }
+//! @Override protected void onPause() { nativeOnLifecycle(4); super.onPause(); }
 //! private static native void nativeOnLifecycle(int event);
 //! ```
 //!
