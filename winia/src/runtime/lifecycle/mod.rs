@@ -40,7 +40,10 @@ mod store;
 mod tests;
 
 pub use android::{notify, target_for};
-pub use effect::{lifecycle_effect, lifecycle_effect_keyed, lifecycle_owner, lifecycle_state};
+pub use effect::{
+    lifecycle_effect, lifecycle_effect_keyed, lifecycle_event_effect, lifecycle_owner,
+    lifecycle_resume_effect, lifecycle_start_effect, lifecycle_state,
+};
 pub use store::{ViewModelStore, remember_view_model};
 
 use std::sync::Arc;

@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{LifecycleOwner, LifecycleState};
+use super::{LifecycleEvent, LifecycleOwner, LifecycleState};
 use crate::runtime::composer::ComposeCtx;
 
 /// The window's lifecycle owner, if this composition belongs to one.
@@ -201,4 +201,107 @@ pub fn lifecycle_effect_keyed(
             }
         });
     }
+}
+/// Run `on_event` every time the window emits `event`.
+///
+/// This is Compose's `LifecycleEventEffect`: one observer for the life of the composable and a single
+/// callback per matching transition. The closure is re-read on every pass, so a recomposition that
+/// captures new values takes effect without removing and re-adding the observer.
+///
+/// **`LifecycleEvent::Destroy` panics.** Compose refuses `ON_DESTROY` for the same reason here: a
+/// composition is torn down before its owner reaches `Destroyed`, so the observer is already gone and the
+/// callback could never run. Release the work where it was opened instead — in the dispose half of
+/// [`lifecycle_start_effect`], or in `remember_on_forget`.
+///
+/// This does nothing outside a window, like the other helpers in this module.
+pub fn lifecycle_event_effect(
+    ctx: &mut ComposeCtx<'_>,
+    event: LifecycleEvent,
+    on_event: impl Fn() + Send + Sync + 'static,
+) {
+    assert!(
+        event != LifecycleEvent::Destroy,
+        "lifecycle_event_effect cannot observe Destroy: the composition is disposed before the owner \
+ reaches Destroyed, so the callback would never run. Release the work where it was opened, for \
+ example in the dispose half of lifecycle_start_effect."
+    );
+
+    let Some(owner) = lifecycle_owner(ctx) else {
+        return;
+    };
+
+    // The newest closure, read by the observer when the event arrives. Storing it here rather than in the
+    // registration keeps one observer while still following a recomposition's new captures.
+    let callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> =
+        ctx.remember_value(|| Arc::new(Mutex::new(None)));
+    *callback.lock().unwrap_or_else(|error| error.into_inner()) = Some(Arc::new(on_event));
+
+    let registering = owner.clone();
+    let registered = {
+        let callback: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>> = callback.clone();
+        ctx.remember_value(move || {
+            let callback = callback.clone();
+            registering.add_observer(move |candidate: LifecycleEvent| {
+                if candidate != event {
+                    return;
+                }
+                let current = callback
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
+                if let Some(current) = current {
+                    current();
+                }
+            })
+        })
+    };
+
+    // Re-registered every pass on purpose, like `lifecycle_effect_keyed`: the key is replaced rather than
+    // stacked, so the observer is removed exactly once.
+    let removing = owner.clone();
+    ctx.remember_on_forget(move || removing.remove_observer(registered));
+}
+
+/// Run `on_start` when the window reaches [`LifecycleState::Started`], and `on_stop_or_dispose` when it
+/// drops below that or this composable leaves the composition.
+///
+/// This is Compose's `LifecycleStartEffect`. The Kotlin version returns a scope whose mandatory final
+/// statement is `onStopOrDispose { }`; here the two halves are the two closures, so the cleanup half
+/// cannot be left out.
+///
+/// Reuse a resource across a minimise/restore with it; `keys` restarts the pair when the parameters of
+/// that resource change.
+pub fn lifecycle_start_effect(
+    ctx: &mut ComposeCtx<'_>,
+    keys: &impl Hash,
+    on_start: impl Fn() + Send + Sync + 'static,
+    on_stop_or_dispose: impl Fn() + Send + Sync + 'static,
+) {
+    lifecycle_effect_keyed(
+        ctx,
+        LifecycleState::Started,
+        keys,
+        on_start,
+        on_stop_or_dispose,
+    );
+}
+
+/// Run `on_resume` when the window reaches [`LifecycleState::Resumed`], and `on_pause_or_dispose` when it
+/// drops below that or this composable leaves the composition.
+///
+/// This is Compose's `LifecycleResumeEffect`: the pair for work that must stop whenever the window loses
+/// focus, such as a camera preview or a cursor blink.
+pub fn lifecycle_resume_effect(
+    ctx: &mut ComposeCtx<'_>,
+    keys: &impl Hash,
+    on_resume: impl Fn() + Send + Sync + 'static,
+    on_pause_or_dispose: impl Fn() + Send + Sync + 'static,
+) {
+    lifecycle_effect_keyed(
+        ctx,
+        LifecycleState::Resumed,
+        keys,
+        on_resume,
+        on_pause_or_dispose,
+    );
 }

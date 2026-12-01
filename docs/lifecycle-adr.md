@@ -70,38 +70,6 @@ Consequences worth stating, because they surprise people coming from Android:
 
 ## Android forwarding
 
-On Android the Activity is the authority, and winia only receives what the host forwards. Two layers:
-
-1. **Coarse, no host change.** `winit`'s `resumed` / `suspended` application callbacks are wired to
-   `Start` + `Resume` and `Stop`. An app that forwards nothing still stops work when it goes to the
-   background and resumes when it returns.
-2. **Exact, one line per callback in the Activity.** The host queues the event from its own JNI method:
-
-```java
-@Override protected void onStart()    { super.onStart();     WiniaLifecycle.send(2); }
-@Override protected void onResume()   { super.onResume();    WiniaLifecycle.send(3); }
-@Override protected void onPause()    { WiniaLifecycle.send(4); super.onPause(); }
-@Override protected void onStop()     { WiniaLifecycle.send(5); super.onStop(); }
-@Override protected void onDestroy()  { WiniaLifecycle.send(6); super.onDestroy(); }
-```
-
-`send` is the host's own `private static native void nativeSend(int)`, whose Rust side is one call:
-
-```rust
-winia::runtime::lifecycle::notify(match event {
-    1 => LifecycleEvent::Create, 2 => LifecycleEvent::Start, 3 => LifecycleEvent::Resume,
-    4 => LifecycleEvent::Pause,  5 => LifecycleEvent::Stop,  6 => LifecycleEvent::Destroy,
-    _ => return,
-});
-```
-
-`notify` only queues and wakes the loop; the events are applied at the top of the next event-loop pass,
-so a JNI callback never touches a composition. Duplicates are harmless — a repeated `onStart` targets
-the state it is already in. On Android `sync_lifecycle` is a no-op on purpose: deriving from desktop
-facts would push a paused window back to `STARTED` on the next pass.
-
-## Android forwarding
-
 On Android the Activity is the authority, and winia only sees what the host forwards. Two layers:
 
 1. **Coarse, no host change.** `winit`'s `resumed` / `suspended` callbacks are wired to `Start` +
@@ -147,6 +115,29 @@ Window::new().build(ctx, |ctx| {
     lifecycle_effect(ctx, LifecycleState::Started, on_enter, on_exit);
 });
 ```
+
+## Compose effect API coverage
+
+`androidx.lifecycle:lifecycle-runtime-compose` has three effect entry points; winia maps each one:
+
+| Compose | winia | Note |
+|---|---|---|
+| `LifecycleEventEffect(event) { }` | `lifecycle_event_effect(ctx, event, callback)` | Panics on `LifecycleEvent::Destroy`, as Compose throws `IllegalArgumentException` for `ON_DESTROY`. |
+| `LifecycleStartEffect(key1) { onStopOrDispose { } }` | `lifecycle_start_effect(ctx, &keys, on_start, on_stop_or_dispose)` | Two closures; the cleanup half cannot be left out. |
+| `LifecycleResumeEffect(key1) { onPauseOrDispose { } }` | `lifecycle_resume_effect(ctx, &keys, on_resume, on_pause_or_dispose)` | Same shape, at `RESUMED`. |
+
+Two deviations:
+
+1. **No scope object.** Compose returns a `LifecycleStartStopEffectScope` whose mandatory final statement
+   is `onStopOrDispose { }`, so a missing cleanup clause is a Kotlin compile error. Rust passes the
+   cleanup as a parameter: the same guarantee with one fewer concept.
+2. **No `rememberUpdatedState`.** Compose uses it to keep one observer while following a newer
+   `onEvent` closure. winia's slot holds an `Arc<Mutex<Option<Arc<dyn Fn()>>>>` that every pass
+   overwrites, which keeps the observer single for the same reason — and is asserted directly by
+   `an_event_effect_follows_the_latest_closure_without_stacking_observers`.
+
+The paired effects are the named form of `lifecycle_effect_keyed` at `STARTED` / `RESUMED`, so the key
+restart and the dispose path are the ones the state-machine tests already cover.
 
 ## Surface (what a component touches)
 
@@ -245,3 +236,7 @@ end-to-end check that the wiring, not only the state machine, works.
    stop whenever the window is not focused.
 4. **`send` is strict.** It applies exactly one legal rung and rejects anything else; a host that
    collapsed a transition calls `move_to`, which fills in the intermediate events itself.
+5. **`lifecycle_event_effect` refuses `Destroy` by panicking.** Compose rejects `ON_DESTROY` because
+   the composition is gone before the owner is destroyed, so the callback could never run; silently
+   accepting it would look like a working observer that never fires. A panic names the mistake at the
+   call site instead, and the paired effects are the documented place to release work.

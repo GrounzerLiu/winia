@@ -733,3 +733,211 @@ fn a_composer_without_an_owner_runs_no_effect() {
         "neither enter nor exit may run without an owner"
     );
 }
+
+fn event_host(
+    ctx: &mut crate::runtime::composer::ComposeCtx<'_>,
+    log: &Arc<Mutex<Vec<&'static str>>>,
+) {
+    let fired = log.clone();
+    super::lifecycle_event_effect(ctx, LifecycleEvent::Resume, move || {
+        fired.lock().unwrap().push("resume");
+    });
+}
+
+#[test]
+fn an_event_effect_fires_once_per_matching_event() {
+    let owner = LifecycleOwner::new();
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    composer.compose(|ctx| event_host(ctx, &log));
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "registering the observer is not itself an event"
+    );
+
+    owner.move_to(LifecycleState::Started);
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "Create and Start are not the observed event"
+    );
+
+    owner.move_to(LifecycleState::Resumed);
+    assert_eq!(*log.lock().unwrap(), vec!["resume"]);
+
+    owner.move_to(LifecycleState::Started);
+    owner.move_to(LifecycleState::Resumed);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["resume", "resume"],
+        "every later Resume fires again"
+    );
+}
+
+#[test]
+fn an_event_effect_follows_the_latest_closure_without_stacking_observers() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Started);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+
+    let first = log.clone();
+    composer.compose(|ctx| {
+        let first = first.clone();
+        super::lifecycle_event_effect(ctx, LifecycleEvent::Resume, move || {
+            first.lock().unwrap().push("first");
+        });
+    });
+    let second = log.clone();
+    composer.compose(|ctx| {
+        let second = second.clone();
+        super::lifecycle_event_effect(ctx, LifecycleEvent::Resume, move || {
+            second.lock().unwrap().push("second");
+        });
+    });
+    assert_eq!(
+        owner.observer_count(),
+        1,
+        "a recomposition must not add a second observer"
+    );
+
+    owner.move_to(LifecycleState::Resumed);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["second"],
+        "the closure from the latest pass is the one that runs"
+    );
+}
+
+#[test]
+fn an_event_effect_is_removed_when_the_composition_leaves() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Started);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    composer.compose(|ctx| event_host(ctx, &log));
+    assert_eq!(owner.observer_count(), 1);
+
+    drop(composer);
+    assert_eq!(
+        owner.observer_count(),
+        0,
+        "disposing removes the observer it registered"
+    );
+    owner.move_to(LifecycleState::Resumed);
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "a disposed effect cannot fire"
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot observe Destroy")]
+fn an_event_effect_refuses_destroy() {
+    let owner = LifecycleOwner::new();
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+    composer.compose(|ctx| {
+        super::lifecycle_event_effect(ctx, LifecycleEvent::Destroy, || {});
+    });
+}
+
+#[test]
+fn a_start_effect_pairs_start_with_stop_or_dispose() {
+    let owner = LifecycleOwner::new();
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+
+    let started = log.clone();
+    let stopped = log.clone();
+    let mut frame = move |composer: &mut crate::runtime::composer::Composer| {
+        let started = started.clone();
+        let stopped = stopped.clone();
+        composer.compose(|ctx| {
+            super::lifecycle_start_effect(
+                ctx,
+                &(),
+                move || started.lock().unwrap().push("start"),
+                move || stopped.lock().unwrap().push("stop"),
+            );
+        });
+    };
+
+    frame(&mut composer);
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "Initialized is below Started"
+    );
+
+    owner.move_to(LifecycleState::Started);
+    frame(&mut composer);
+    assert_eq!(*log.lock().unwrap(), vec!["start"]);
+
+    owner.move_to(LifecycleState::Resumed);
+    frame(&mut composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["start"],
+        "focus alone does not restart the pair"
+    );
+
+    owner.move_to(LifecycleState::Created);
+    frame(&mut composer);
+    assert_eq!(*log.lock().unwrap(), vec!["start", "stop"]);
+
+    owner.move_to(LifecycleState::Started);
+    frame(&mut composer);
+    assert_eq!(*log.lock().unwrap(), vec!["start", "stop", "start"]);
+
+    drop(composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["start", "stop", "start", "stop"],
+        "leaving while active runs the stop half"
+    );
+}
+
+#[test]
+fn a_resume_effect_pairs_resume_with_pause_or_dispose() {
+    let owner = LifecycleOwner::new();
+    owner.move_to(LifecycleState::Started);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(owner.clone()));
+
+    let resumed = log.clone();
+    let paused = log.clone();
+    let mut frame = move |composer: &mut crate::runtime::composer::Composer| {
+        let resumed = resumed.clone();
+        let paused = paused.clone();
+        composer.compose(|ctx| {
+            super::lifecycle_resume_effect(
+                ctx,
+                &(),
+                move || resumed.lock().unwrap().push("resume"),
+                move || paused.lock().unwrap().push("pause"),
+            );
+        });
+    };
+
+    frame(&mut composer);
+    assert!(log.lock().unwrap().is_empty(), "Started is below Resumed");
+
+    owner.move_to(LifecycleState::Resumed);
+    frame(&mut composer);
+    assert_eq!(*log.lock().unwrap(), vec!["resume"]);
+
+    owner.move_to(LifecycleState::Started);
+    frame(&mut composer);
+    assert_eq!(*log.lock().unwrap(), vec!["resume", "pause"]);
+
+    drop(composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["resume", "pause"],
+        "paused already ran, so dispose adds nothing"
+    );
+}
