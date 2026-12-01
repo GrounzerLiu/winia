@@ -5658,3 +5658,105 @@ fn a_derived_value_cache_hit_still_registers_the_read() {
         "a cache hit must re-register the states the computation read"
     );
 }
+
+mod cleanup_tests {
+    use super::*;
+    use crate::runtime::state::State;
+    use std::sync::{Arc, Mutex};
+
+    /// Compose runs forgotten callbacks in reverse order of registration: the thing set up last is
+    /// torn down first. The slot used to keep them in a `HashMap`, whose iteration order made the
+    /// relative order of two dependent cleanups effectively random.
+    #[test]
+    fn forgotten_callbacks_run_in_reverse_registration_order() {
+        let log: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let show = State::new(true);
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            if show.get() {
+                // A real container, so the removal pass truncates its slot subtree instead of
+                // leaving the callbacks on the root slot until the whole composer is dropped.
+                crate::layout::Column::new().build(ctx, |ctx| {
+                    let first = log.clone();
+                    ctx.remember_on_forget(move || first.lock().unwrap().push("first"));
+                    let second = log.clone();
+                    ctx.remember_on_forget(move || second.lock().unwrap().push("second"));
+                });
+            }
+        });
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "nothing is forgotten while the branch lives"
+        );
+
+        show.set(false);
+        composer.compose(|_ctx| {});
+        assert_eq!(*log.lock().unwrap(), vec!["second", "first"]);
+    }
+
+    /// A cleanup is user code. Running it mid-pass let a write it made feed the very pass that was
+    /// tearing it down; queued for the commit drain, the write is next-pass input.
+    #[test]
+    fn a_cleanup_write_is_only_visible_to_the_next_pass() {
+        let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let show = State::new(true);
+        let published = State::new(false);
+        let mut composer = Composer::new();
+
+        composer.compose(|ctx| {
+            seen.lock().unwrap().push(published.get());
+            if show.get() {
+                crate::layout::Column::new().build(ctx, |ctx| {
+                    let published = published.clone();
+                    ctx.remember_on_forget(move || published.set(true));
+                });
+            }
+        });
+        show.set(false);
+        composer.compose(|ctx| {
+            seen.lock().unwrap().push(published.get());
+        });
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![false, false],
+            "the removal pass must not observe its own cleanup"
+        );
+
+        composer.compose(|ctx| {
+            seen.lock().unwrap().push(published.get());
+        });
+        assert_eq!(*seen.lock().unwrap(), vec![false, false, true]);
+    }
+
+    /// One panicking cleanup must not strand the rest: they were already taken out of the queue, so
+    /// a plain loop would drop them unrun. The panic still reaches the caller, after every other
+    /// cleanup has had its turn.
+    #[test]
+    fn a_panicking_cleanup_does_not_strand_the_others() {
+        let ran: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let show = State::new(true);
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            if show.get() {
+                crate::layout::Column::new().build(ctx, |ctx| {
+                    let third = ran.clone();
+                    ctx.remember_on_forget(move || third.lock().unwrap().push("third"));
+                    let second = ran.clone();
+                    ctx.remember_on_forget(move || second.lock().unwrap().push("second"));
+                    ctx.remember_on_forget(|| panic!("cleanup exploded"));
+                });
+            }
+        });
+
+        show.set(false);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            composer.compose(|_ctx| {});
+        }));
+        assert!(outcome.is_err(), "the panic is still reported");
+        assert_eq!(
+            *ran.lock().unwrap(),
+            vec!["second", "third"],
+            "the panicking cleanup runs first (LIFO) and the other two still run"
+        );
+    }
+}

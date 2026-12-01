@@ -243,6 +243,25 @@ pub struct Composer {
     pub(crate) screen_origin: (f32, f32),
 }
 
+/// Run cleanup callbacks, then rethrow the first panic.
+///
+/// One panicking cleanup must not strand the rest: they were already taken out of their queues, so a
+/// plain `for` loop would drop them unrun. Compose surfaces an apply-phase exception too; this just
+/// gives every other cleanup its turn first.
+fn run_cleanups(cleanups: Vec<Box<dyn FnOnce() + Send>>) {
+    let mut first_panic = None;
+    for cleanup in cleanups {
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup))
+            && first_panic.is_none()
+        {
+            first_panic = Some(payload);
+        }
+    }
+    if let Some(payload) = first_panic {
+        std::panic::resume_unwind(payload);
+    }
+}
+
 impl Composer {
     /// This composer's process-unique identity; see the `uid` field.
     pub(crate) fn uid(&self) -> u64 {
@@ -888,9 +907,7 @@ impl Composer {
                 }
             }
             slot.children = kept;
-            for f in orphaned {
-                f();
-            }
+            self.slot_table.push_forgets(orphaned);
         }
         // Skip：content 未执行——slot 树保留（上帧 children 结构）——物化时
         // 整棵子树按 key 从 prev_node_by_key 恢复（stub 机制已由物化替代）
@@ -1435,9 +1452,11 @@ impl Composer {
         // pass (a subcomposition), committing the inner frame restores the outer LAYOUT frame, and a
         // read in a side effect would be filed as that composer's layout dependency.
         let _no_deps = crate::runtime::state::begin_no_deps_frame();
-        for effect in std::mem::take(&mut self.post_cleanup) {
-            effect();
-        }
+        // Forgets first: a slot that went away this pass is cleaned up before anything set up this
+        // pass starts. Then the effect cleanups, which land in the same phase in Compose.
+        let mut cleanups = self.slot_table.take_forgets();
+        cleanups.extend(std::mem::take(&mut self.post_cleanup));
+        run_cleanups(cleanups);
         for effect in std::mem::take(&mut self.post_setup) {
             effect();
         }

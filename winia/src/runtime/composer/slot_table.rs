@@ -82,9 +82,15 @@ pub(super) struct Slot {
     /// invokes it, while its slots (and so its state) live in the store.
     pub(super) movable_ref: Option<u64>,
     /// Lifecycle callbacks owned by this slot, keyed like `remembered` so a recomposition
-    /// REPLACES rather than stacks. Drained — and run — when the slot is dropped. This is what
-    /// lets an effect clean up without materializing a layout node to carry the callback.
-    pub(super) forget: HashMap<u64, Box<dyn FnOnce() + Send>>,
+    /// REPLACES rather than stacks. Collected when the slot goes away and run at the pass's commit
+    /// drain (a wholesale `Drop` runs them directly — the queue is gone by then). This is what lets an
+    /// effect clean up without materializing a layout node to carry the callback.
+    ///
+    /// A `Vec` and not a `HashMap`: the order these run in is part of the contract. Compose runs
+    /// `onForgotten` in reverse order of registration, so a callback that was set up last is torn
+    /// down first; a hash map answered in bucket order, which meant the relative order of two
+    /// dependent effects was effectively random.
+    pub(super) forget: Vec<(u64, Box<dyn FnOnce() + Send>)>,
 }
 
 impl Drop for Slot {
@@ -98,7 +104,7 @@ impl Drop for Slot {
     /// The explicit sites drain `forget` before dropping, so this fires only for the paths they do
     /// not cover, and never twice.
     fn drop(&mut self) {
-        for (_, f) in self.forget.drain() {
+        for (_, f) in self.forget.drain(..).rev() {
             f();
         }
     }
@@ -120,7 +126,7 @@ impl Slot {
             skip_policy: None,
             movable_store: None,
             movable_ref: None,
-            forget: HashMap::new(),
+            forget: Vec::new(),
             direction: crate::layout::LayoutDirection::Ltr,
         }
     }
@@ -201,6 +207,20 @@ pub(crate) struct SlotTable {
     pub(super) active_slot_key: u64,
     /// 被 State 变化标记为 dirty 的 slot key 集合
     dirty_keys: crate::layout::node::SlotKeySet,
+    /// Cleanup callbacks whose slots went away during this pass. They run when the pass commits,
+    /// not in the middle of it: a callback is user code, and a user write during composition would
+    /// feed the very pass that is tearing it down.
+    deferred_forgets: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for SlotTable {
+    /// A composer that is dropped — or unwound from a panicking pass — still owes the cleanups it
+    /// queued; the queue is the only path to them at that point.
+    fn drop(&mut self) {
+        for forget in self.deferred_forgets.drain(..) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(forget));
+        }
+    }
 }
 
 pub(super) struct SlotTableRuntimeSnapshot {
@@ -260,6 +280,7 @@ impl SlotTable {
             root_slot: Slot::new(0),
             child_counters: vec![0],
             movable_store: std::collections::HashMap::new(),
+            deferred_forgets: Vec::new(),
             movable_composing: None,
             movable_saved_path: Vec::new(),
             movable_saved_counters: Vec::new(),
@@ -741,12 +762,9 @@ impl SlotTable {
             *last += 1;
         }
         self.child_counters.push(0);
-        // Last, not first: `parent.children` and `self.path` are already in their new shape, so a
-        // panicking cleanup unwinds from a consistent composer instead of one missing the slot it
-        // was about to create.
-        for f in orphaned {
-            f();
-        }
+        // Queued, not run: `parent.children` and `self.path` are already in their new shape, and the
+        // callbacks run at the commit drain once the pass is consistent.
+        self.push_forgets(orphaned);
         SlotStatus::Dirty
     }
 
@@ -766,21 +784,32 @@ impl SlotTable {
     /// Register a lifecycle callback on the CURRENT slot, replacing any earlier one at the same
     /// key. It runs when the slot is dropped, never on a plain recomposition.
     pub(super) fn remember_on_forget(&mut self, slot_key: u64, f: Box<dyn FnOnce() + Send>) {
-        self.current_slot().forget.insert(
-            slot_key,
-            Box::new(move || {
-                // Teardown can run while the next composition's dependency frame is active. A
-                // cleanup read must not subscribe the surviving tree to that State.
-                let _no_deps = crate::runtime::state::begin_no_deps_frame();
-                f();
-            }),
-        );
+        let wrapped: Box<dyn FnOnce() + Send> = Box::new(move || {
+            // Teardown runs after the pass, while the next composition's dependency frame may be
+            // active. A cleanup read must not subscribe the surviving tree to that State.
+            let _no_deps = crate::runtime::state::begin_no_deps_frame();
+            f();
+        });
+        // Replace in place, so a recomposition swaps the callback without moving it later in the
+        // teardown order.
+        let slot = self.current_slot();
+        if let Some(existing) = slot.forget.iter_mut().find(|(key, _)| *key == slot_key) {
+            existing.1 = wrapped;
+            return;
+        }
+        slot.forget.push((slot_key, wrapped));
     }
 
     /// Drain a whole removed subtree's callbacks into `out`. Moves out of the slot rather than
     /// borrowing, because the caller drops the slot straight after.
     pub(super) fn collect_forgets(mut slot: Slot, out: &mut Vec<Box<dyn FnOnce() + Send>>) {
-        out.extend(std::mem::take(&mut slot.forget).into_values());
+        // Reverse registration order: the last thing set up is the first torn down.
+        out.extend(
+            std::mem::take(&mut slot.forget)
+                .into_iter()
+                .rev()
+                .map(|(_, f)| f),
+        );
         for child in std::mem::take(&mut slot.children) {
             SlotTable::collect_forgets(child, out);
         }
@@ -816,6 +845,18 @@ impl SlotTable {
         self.current_slot().remember_handle(slot_key, init)
     }
 
+    /// Accept cleanup callbacks whose slots just went away. They run at the commit drain, together
+    /// with the `DisposableEffect` cleanups, so every forgotten callback runs before any remembered
+    /// one.
+    pub(super) fn push_forgets(&mut self, forgets: Vec<Box<dyn FnOnce() + Send>>) {
+        self.deferred_forgets.extend(forgets);
+    }
+
+    /// Take everything queued for the commit drain.
+    pub(super) fn take_forgets(&mut self) -> Vec<Box<dyn FnOnce() + Send>> {
+        std::mem::take(&mut self.deferred_forgets)
+    }
+
     pub(super) fn reset(&mut self) {
         self.path.clear();
         self.child_counters = vec![0];
@@ -842,9 +883,7 @@ impl SlotTable {
     pub(super) fn truncate(&mut self) {
         if let Some(&idx) = self.child_counters.first() {
             let orphaned = SlotTable::truncate_children(&mut self.root_slot.children, idx);
-            for f in orphaned {
-                f();
-            }
+            self.push_forgets(orphaned);
         }
     }
 
@@ -888,9 +927,7 @@ impl SlotTable {
                 SlotTable::collect_forgets(std::mem::replace(store, Slot::new(0)), &mut orphaned);
             }
         }
-        for f in orphaned {
-            f();
-        }
+        self.push_forgets(orphaned);
         self.movable_store.retain(|id, _| live.contains(id));
         self.movable_frame.retain(|id, _| live.contains(id));
     }
@@ -1042,9 +1079,7 @@ impl SlotTable {
             let slot = self.current_slot();
             SlotTable::truncate_children(&mut slot.children, count)
         };
-        for f in orphaned {
-            f();
-        }
+        self.push_forgets(orphaned);
         self.movable_composing = None;
         self.path = std::mem::take(&mut self.movable_saved_path);
         self.child_counters = std::mem::take(&mut self.movable_saved_counters);

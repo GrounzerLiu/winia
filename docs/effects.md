@@ -30,6 +30,7 @@ conditional `remember_infinite_transition`, say — is only handled correctly by
 ### Guarantees
 
 - Runs **once**, when the slot is dropped. Never on a plain recomposition.
+- Sibling callbacks run in **reverse registration order** (LIFO), at the pass's commit drain.
 - Registering again at the same call site **replaces** the previous callback instead of stacking
   them, so a component that composes every frame does not accumulate cleanups.
 - Runs for **every** way a slot can go away. Two mechanisms cover it: the collection sites that
@@ -45,11 +46,18 @@ conditional `remember_infinite_transition`, say — is only handled correctly by
 
 ### When it runs
 
-During the composition pass, at the moment the slot is dropped — not after the frame is applied.
-A removal cleanup that reads layout or another branch's `State` can therefore see a half-built tree.
-Setup and key-change callbacks are post-commit and do not have this caveat. Removal callbacks run
-under a no-dependency frame, so their `State` reads do not subscribe the surviving tree. See
-`winia/src/effect.rs` module docs.
+At the commit drain of the pass that dropped the slot: the queue is taken after composition, run
+before any callback set up by that pass, and under a no-dependency frame so a cleanup's `State` read
+does not subscribe the surviving tree. A removal cleanup therefore sees a committed tree, not a
+half-built one, and a `State` it writes becomes the next pass's input.
+
+Order is reverse registration (LIFO) within a slot — the last thing set up is the first torn down,
+which is what Compose does. One panicking cleanup does not strand the rest: the queue is drained
+with each callback isolated, and the first panic is rethrown once the batch is done.
+
+The one exception is `Slot`'s `Drop`: a slot dropped without going through a collection site (a
+whole `Composer` going away, a `movable_store` entry removed) runs its callbacks there, since the
+queue is gone by then.
 
 ## 2. Why it is not a leaf node
 
@@ -112,8 +120,9 @@ DisposableEffect::new(key).build(ctx, |k| {
   is held — a panic in them cannot poison the effect, and re-entering the same state cannot
   deadlock. A post-commit cleanup/setup panic drops the remaining callbacks in that phase and later
   phases; the next composition retries the same key because no new cleanup was installed.
-- Cleanup when the composition point is removed still runs from `on_forget` during slot teardown,
-  under a no-dependency frame.
+- Cleanup when the composition point is removed runs from `on_forget` at the pass's commit drain,
+  after every slot is collected and before any setup from that pass — the same phase Compose uses for
+  `onForgotten`, and under a no-dependency frame.
 
 ### `side_effect(ctx, f)`
 
