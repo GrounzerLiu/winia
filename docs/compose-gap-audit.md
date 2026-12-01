@@ -1,6 +1,6 @@
 # Compose gap audit
 
-Audit date: 2026-11-29. Lifecycle rows re-checked 2026-12-01 against `v2 @ 9352545`.
+Audit date: 2026-11-29. Lifecycle and navigation rows re-checked 2026-12-01 against `v2 @ abc1d90`.
 Baseline: `v2 @ 64155b0`.
 Scope: Jetpack Compose runtime, UI, foundation, Navigation 3, and the surrounding application/platform layer. Material and winia component coverage are deliberately excluded.
 
@@ -109,7 +109,7 @@ Remaining gaps:
 - **Serializable back stack:** deliberately deferred; process death and configuration recreation can lose navigation state.
 - **Composite multi-back-stack display:** multiple stacks can exist, but `NavDisplay` accepts one stack.
 - **Result semantics:** one bus per display; one-shot event state and persistent state are not as clearly separated as Compose's APIs.
-- **Dialog navigation:** single overlay, no exit animation, and ordinary overlay `remember` does not survive across frames.
+- **Dialog navigation:** single overlay (only the top dialog renders) and ordinary overlay `remember` does not survive across frames. Exit animation is not missing — `Dialog` defaults to an exit spec; navigation dialogs simply do not pass a custom one. Evidence: [`winia/src/overlay/dialog.rs:31`](../winia/src/overlay/dialog.rs#L31).
 - **Shared-element `sizeTransform`:** not implemented.
 - **Independent predictive transition spec:** predictive back is implemented, but it reuses the normal transition spec rather than exposing Compose's separate predictive-pop specification.
 - **Documentation drift:** predictive back is implemented, while the older navigation gap document still marks it as not done. [`docs/back-navigation.md`](back-navigation.md) is the current design/status record.
@@ -161,7 +161,7 @@ The audit does not recommend rebuilding these:
 ## Recommended order
 
 1. **Runtime correctness:** transactional removal cleanup / `observe_watch` timing. The snapshot-consistency model is now documented in [`state-consistency.md`](state-consistency.md) and automatic restart/skip is deliberately not planned (section 2); neither is outstanding work.
-2. **Configuration/Resources:** the remaining half of the application foundation. Lifecycle itself landed (see the row above): the Android Activity source, the four effect entry points, and the `DESTROYED` revival are done; configuration/qualifiers, localized resources, and the lifecycle-aware navigation decorator are still open.
+2. **Configuration/Resources:** the remaining half of the application foundation. Lifecycle itself landed (see the row above): the Android Activity source, the four effect entry points, the `DESTROYED` revival, and the lifecycle-aware navigation decorator are all done; configuration/qualifiers and localized resources are what remain.
 3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
 4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.
 5. **One non-Windows accessibility bridge + public testing API/idling:** prove the model through a real consumer.
