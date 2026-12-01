@@ -157,9 +157,23 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// Return the Window lifecycle context owned by this Composer.
-    /// The window's lifecycle owner, when this composer belongs to a host window.
+    /// The lifecycle owner visible to this composition: the nearest scoped owner, else the window's.
+    ///
+    /// A navigation entry provides its own owner for its subtree, so an effect that reads this inside
+    /// an entry reports the entry's state rather than the window's. Outside any scope this is the
+    /// window owner, and outside a window it is `None`.
     pub fn lifecycle_owner(&self) -> Option<crate::runtime::lifecycle::LifecycleOwner> {
+        match crate::runtime::lifecycle::LIFECYCLE_OWNER_LOCAL.try_current() {
+            Some(scoped) => scoped,
+            None => self.composer.lifecycle_owner.clone(),
+        }
+    }
+
+    /// The window's own owner, bypassing any scoped override.
+    ///
+    /// A scope that clamps its entries to the window state needs the uncapped value; effects should
+    /// prefer [`Self::lifecycle_owner`].
+    pub fn window_lifecycle_owner(&self) -> Option<crate::runtime::lifecycle::LifecycleOwner> {
         self.composer.lifecycle_owner.clone()
     }
 

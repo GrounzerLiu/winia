@@ -165,6 +165,29 @@ Callbacks therefore run at the next commit rather than inside the event, which i
 difference from Compose (its observers run the body synchronously). Keeping user code off the event
 path is what lets a JNI callback stay a queue append.
 
+## Navigation entries own their lifecycle
+
+A window owner answers "is this window interactive". A navigation entry needs a different question
+answered — "is this entry still on the back stack" — and Nav3 answers it by giving every entry its own
+`LifecycleOwner`: `RESUMED` while the content key is in the back stack, `CREATED` once it has left it,
+and never above the window's own state. `BackStackAwareDecorator` implements that here.
+
+Mechanics worth knowing:
+
+- The cap is `min(window_state, cap)` through `LifecycleState::clamped_to`, floored at `CREATED` because
+  `INITIALIZED` is not a state an owner can be moved to.
+- The owner is remembered in the entry's composition slot, so it is per content key and disappears with
+  the entry; effects keep their dispose halves as the cleanup path.
+- The subtree sees it through `LIFECYCLE_OWNER_LOCAL`, which `ComposeCtx::lifecycle_owner` consults
+  before the window owner. `window_lifecycle_owner` skips the scope, which is what the decorator itself
+  needs to read the uncapped parent.
+- An entry that is only draining out of a transition is capped too: `NavEntryDecorator::wraps_draining`
+  lets exactly the decorators that do not need a composition key or the state pool run on that layer.
+
+Known limit: a dialog entry renders through a separate overlay composer that has no window owner, so
+entries opened as dialogs do not yet carry an entry lifecycle. That is unchanged from before this work
+and is the next step if dialog content needs lifecycle-aware effects.
+
 ## Surface (what a component touches)
 
 - `LifecycleState` — the five ordered states, with `is_at_least(state)`.

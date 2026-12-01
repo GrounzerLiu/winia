@@ -391,7 +391,7 @@ fn nav_display_renders_top_entry() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -471,7 +471,7 @@ fn list_detail_scene_renders_both_entries() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let build = |composer: &mut Composer, bs: &NavBackStack<TestRoute>| {
         composer.compose(|ctx| {
             NavDisplay::new(&bs, |ctx, key| match key {
@@ -588,7 +588,7 @@ fn remember_state_decorator_preserves_entry_state() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -686,7 +686,7 @@ fn transition_midframe_renders_both_pages() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let (push_spec, pop_spec) = NavTransitionSpec::horizontal_slide();
 
     let mut build = |composer: &mut Composer| {
@@ -789,7 +789,7 @@ fn dialog_entry_renders_as_overlay() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<DialogRoute>::with_initial(DialogRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
             NavDisplay::new(&bs, |ctx, key| match key {
@@ -864,7 +864,7 @@ fn dialog_on_empty_stack_close_records_inactive() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<DialogRoute>::new(); // 空栈开始
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
             NavDisplay::new(&bs, |ctx, key| match key {
@@ -928,7 +928,7 @@ fn pop_slideout_does_not_repollute_entry_state_pool() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -1004,7 +1004,7 @@ fn content_key_shares_state_across_routes() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -1126,7 +1126,7 @@ fn transition_spec_fade_and_none() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let build_with = |composer: &mut Composer, spec: NavTransitionSpec| {
         composer.compose(|ctx| {
@@ -1219,7 +1219,7 @@ fn scene_strategy_switch_converges() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let list_detail = |composer: &mut Composer| {
         composer.compose(|ctx| {
             NavDisplay::new(&bs, |ctx, key| match key {
@@ -1355,7 +1355,7 @@ fn scene_strategy_chain_priority_and_fallback() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -1430,7 +1430,7 @@ fn entry_transition_override_wins_over_display_default() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
 
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -1530,7 +1530,7 @@ fn transition_shared_axis_midframe() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let (push_spec, pop_spec) = NavTransitionSpec::shared_axis();
 
     let mut build = |composer: &mut Composer| {
@@ -1603,7 +1603,7 @@ fn transition_specs_selected_per_direction() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let (slide_push, _slide_pop_unused) = NavTransitionSpec::horizontal_slide();
 
     let mut build = |composer: &mut Composer| {
@@ -1709,7 +1709,7 @@ fn scene_decorator_wraps_content() {
     }
 
     let bs = NavBackStack::<TestRoute>::with_initial(TestRoute::Home);
-    let mut composer = Composer::new();
+    let mut composer = crate::runtime::composer::Composer::new();
     let _g = crate::animation::tests::TEST_SERIAL
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -1759,4 +1759,125 @@ fn scene_decorator_wraps_content() {
     let t = texts(&mut composer);
     assert!(t.iter().any(|x| x.contains("[nav]")));
     assert!(t.iter().any(|x| x.contains("Detail3")));
+}
+
+#[test]
+fn a_nav_entry_owner_is_capped_by_the_back_stack() {
+    use super::decorator::NavEntryDecorator as _;
+    use crate::runtime::lifecycle::{LifecycleOwner, LifecycleState};
+
+    let window = LifecycleOwner::new();
+    window.move_to(LifecycleState::Resumed);
+    let entry = NavEntry::new(TestRoute::Home, |_, _| {});
+    let content_key = entry.content_key();
+
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(window.clone()));
+
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<LifecycleState>>> = Default::default();
+    let mut frame = {
+        let seen = seen.clone();
+        let entry = entry.clone();
+        move |composer: &mut crate::runtime::composer::Composer, in_stack: bool| {
+            let stack = std::sync::Arc::new(if in_stack {
+                vec![content_key]
+            } else {
+                Vec::new()
+            });
+            let seen = seen.clone();
+            let entry = entry.clone();
+            composer.compose(|ctx| {
+                super::key::NAV_BACK_STACK_SCOPE.provides(stack.clone(), || {
+                    super::decorator::BackStackAwareDecorator.wrap(ctx, &entry, &|ctx| {
+                        let state = crate::runtime::lifecycle::lifecycle_state(ctx)
+                            .expect("the entry owns a lifecycle");
+                        seen.lock().unwrap().push(state);
+                    });
+                });
+            });
+        }
+    };
+
+    frame(&mut composer, true);
+    frame(&mut composer, false);
+    frame(&mut composer, true);
+    window.move_to(LifecycleState::Created);
+    frame(&mut composer, true);
+    window.move_to(LifecycleState::Resumed);
+    frame(&mut composer, true);
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            LifecycleState::Resumed,
+            LifecycleState::Created,
+            LifecycleState::Resumed,
+            LifecycleState::Created,
+            LifecycleState::Resumed,
+        ],
+        "on the stack the entry follows the window; off it, CREATED caps it"
+    );
+}
+
+#[test]
+fn popping_an_entry_stops_its_effects_before_it_unmounts() {
+    use super::decorator::NavEntryDecorator as _;
+    use crate::runtime::lifecycle::{LifecycleOwner, LifecycleState};
+
+    let window = LifecycleOwner::new();
+    window.move_to(LifecycleState::Resumed);
+    let entry = NavEntry::new(TestRoute::Home, |_, _| {});
+    let content_key = entry.content_key();
+
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(window.clone()));
+
+    let log: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>> = Default::default();
+    let mut frame = {
+        let log = log.clone();
+        let entry = entry.clone();
+        move |composer: &mut crate::runtime::composer::Composer, in_stack: bool| {
+            let stack = std::sync::Arc::new(if in_stack {
+                vec![content_key]
+            } else {
+                Vec::new()
+            });
+            let entered_for_frame = log.clone();
+            let exited_for_frame = log.clone();
+            let entry = entry.clone();
+            composer.compose(|ctx| {
+                // One clone per pass: the effect closures own theirs, so the frame closure stays `Fn`.
+                let entered = entered_for_frame.clone();
+                let exited = exited_for_frame.clone();
+                super::key::NAV_BACK_STACK_SCOPE.provides(stack.clone(), || {
+                    super::decorator::BackStackAwareDecorator.wrap(ctx, &entry, &|ctx| {
+                        // The decorator calls this once per pass and it is a `Fn`, so each pass gets
+                        // its own handle to hand to the effect closures.
+                        let entered = entered.clone();
+                        let exited = exited.clone();
+                        crate::runtime::lifecycle::lifecycle_start_effect(
+                            ctx,
+                            &(),
+                            move || entered.lock().unwrap().push("enter"),
+                            move || exited.lock().unwrap().push("exit"),
+                        );
+                    });
+                });
+            });
+        }
+    };
+
+    frame(&mut composer, true);
+    assert_eq!(*log.lock().unwrap(), vec!["enter"]);
+
+    // The entry left the stack but is still rendered for its exit animation.
+    frame(&mut composer, false);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["enter", "exit"],
+        "popping releases the work before the entry unmounts"
+    );
+
+    frame(&mut composer, true);
+    assert_eq!(*log.lock().unwrap(), vec!["enter", "exit", "enter"]);
 }

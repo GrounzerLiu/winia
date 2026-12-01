@@ -1,5 +1,5 @@
 use super::decorator::wrap_entry;
-use super::key::{DRAINING_SCOPE, RESULT_EVENT_BUS_SCOPE, next_nav_host_id};
+use super::key::{DRAINING_SCOPE, NAV_BACK_STACK_SCOPE, RESULT_EVENT_BUS_SCOPE, next_nav_host_id};
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
@@ -1064,8 +1064,14 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
             scene_strategies: Vec::new(),
             // 默认无 scene 装饰策略（对标 Nav3 sceneDecoratorStrategies 默认空）
             scene_decorator_strategies: Vec::new(),
-            // 默认状态保持装饰器（对标 Nav3 默认 rememberSaveableStateHolderNavEntryDecorator）
-            entry_decorators: vec![Box::new(RememberStateDecorator)],
+            // Default state holder (Nav3's default rememberSaveableStateHolderNavEntryDecorator),
+            // then the entry lifecycle decorator (Nav3's internal
+            // rememberBackStackAwareLifecycleNavEntryDecorator). The order matters: the key has to be
+            // established first, or the entry owner's slot would not be stable per content key.
+            entry_decorators: vec![
+                Box::new(RememberStateDecorator),
+                Box::new(super::decorator::BackStackAwareDecorator),
+            ],
             // 默认过渡 = fade（对标 Nav3 NavDisplay 默认——fadeIn togetherWith fadeOut；
             // 水平滑动由使用方显式给出，见 NavTransitionSpec::horizontal_slide）
             transition_spec: NavTransitionSpec::fade(),
@@ -1323,6 +1329,10 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
             let decorators = &self.entry_decorators;
             let entry_pool = entry_pool.clone();
             let result_bus = result_bus.clone();
+            // Content keys on the back stack this frame — what lets a decorator tell an entry that is
+            // still on the stack from one that is only draining out of it.
+            let stack_keys: std::sync::Arc<Vec<u64>> =
+                std::sync::Arc::new(entries.iter().map(|e| e.content_key()).collect());
             let render_entry = |ctx: &mut ComposeCtx, entry: &NavEntry<K>, draining: bool| {
                 let counter = ctx.remember_backchannel(|| 0u32);
                 counter.set(0); // 每帧重置——seq 按 entry 内调用顺序分配（槽 key 稳定）
@@ -1336,18 +1346,18 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                 // draining 内容**裸渲染**：跳过 ctx.key（同 contentKey 已在别处渲染时
                 // 会 dup-key）且状态池只读（draining 作用域——remember_entry_state
                 // miss 不入池），对标 Nav3 contentKey 去重 + movableContent 语义
-                ENTRY_STATE_SCOPE.provides(scope, || {
-                    // 结果总线作用域（对标 Nav3 ResultEventBusNavEntryDecorator 的
-                    // LocalResultEventBus provides——entry 内容经 result_event_bus() 读取）
-                    RESULT_EVENT_BUS_SCOPE.provides(result_bus.clone(), || {
-                        // draining 标记作用域（entry 内容经 nav_is_draining() 查询——
-                        // 一次性副作用跳过退场帧）
-                        DRAINING_SCOPE.provides(draining, || {
-                            if draining {
-                                entry.build(ctx);
-                            } else {
-                                wrap_entry(ctx, entry, decorators);
-                            }
+                NAV_BACK_STACK_SCOPE.provides(stack_keys.clone(), || {
+                    ENTRY_STATE_SCOPE.provides(scope, || {
+                        // Result bus scope (Nav3's ResultEventBusNavEntryDecorator provides
+                        // LocalResultEventBus; entry content reads it through result_event_bus()).
+                        RESULT_EVENT_BUS_SCOPE.provides(result_bus.clone(), || {
+                            // Draining scope, so one-shot effects can skip the exit frames.
+                            DRAINING_SCOPE.provides(draining, || {
+                                // The exit layer goes through the decorator chain too, but only
+                                // decorators that opt in with `wraps_draining()` run: the state holder
+                                // must stay out (no key, read-only pool).
+                                wrap_entry(ctx, entry, decorators, draining);
+                            });
                         });
                     });
                 });

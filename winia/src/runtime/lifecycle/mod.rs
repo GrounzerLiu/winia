@@ -76,7 +76,37 @@ impl LifecycleState {
     pub fn is_at_least(self, other: LifecycleState) -> bool {
         self >= other
     }
+
+    /// This state capped by `cap`: a scoped owner may never climb past what its scope allows.
+    ///
+    /// The floor is [`LifecycleState::Created`], because `Initialized` is not a destination an owner can
+    /// be moved to and a rendered subtree is never unresumed only. `Destroyed` never comes out of this.
+    /// Nav3's `rememberLifecycleOwner(maxLifecycle)` clamps the same way.
+    pub fn clamped_to(self, cap: LifecycleState) -> LifecycleState {
+        let capped = if self < cap { self } else { cap };
+        if capped < LifecycleState::Created {
+            LifecycleState::Created
+        } else {
+            capped
+        }
+    }
 }
+
+/// The lifecycle owner visible to the composition being built, when a subtree scopes its own.
+///
+/// A nav entry is the motivating case: it is not a window, so it must not report the window's state
+/// as its own. [`crate::runtime::composer::ComposeCtx::lifecycle_owner`] reads this local first and
+/// falls back to the window owner, so an effect written against "the current owner" keeps working
+/// anywhere it is placed.
+///
+/// `None` provided explicitly hides the owner for that subtree; nothing provided means "ask the
+/// window". This is a static local on purpose: the owner's own `State<LifecycleState>` is what
+/// notifies readers, and a second invalidating signal here would only duplicate it.
+pub static LIFECYCLE_OWNER_LOCAL: std::sync::LazyLock<
+    crate::runtime::composition_local::CompositionLocal<Option<LifecycleOwner>>,
+> = std::sync::LazyLock::new(|| {
+    crate::runtime::composition_local::CompositionLocal::new_static(|| None)
+});
 
 /// The six transitions between [`LifecycleState`]s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

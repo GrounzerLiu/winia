@@ -1037,3 +1037,72 @@ fn an_effect_runs_again_after_the_window_is_recreated() {
         "the recreated window must start the work again"
     );
 }
+
+#[test]
+fn clamped_to_caps_at_the_given_state() {
+    use LifecycleState::{Created, Destroyed, Initialized, Resumed, Started};
+
+    assert_eq!(Resumed.clamped_to(Resumed), Resumed);
+    assert_eq!(
+        Resumed.clamped_to(Created),
+        Created,
+        "a cap wins over the parent"
+    );
+    assert_eq!(
+        Started.clamped_to(Resumed),
+        Started,
+        "the parent still bounds it"
+    );
+    assert_eq!(Created.clamped_to(Resumed), Created);
+    assert_eq!(
+        Initialized.clamped_to(Resumed),
+        Created,
+        "Initialized is not a state an owner can be moved to"
+    );
+    assert_eq!(
+        Destroyed.clamped_to(Resumed),
+        Created,
+        "a clamped state is never Destroyed"
+    );
+}
+
+#[test]
+fn a_scoped_owner_shadows_the_window_owner() {
+    use crate::runtime::lifecycle::LIFECYCLE_OWNER_LOCAL;
+
+    let window = LifecycleOwner::new();
+    window.move_to(LifecycleState::Resumed);
+    let entry = LifecycleOwner::new();
+    entry.move_to(LifecycleState::Created);
+
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.set_lifecycle_owner(Some(window.clone()));
+
+    let seen: Arc<Mutex<Vec<(&'static str, LifecycleState)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    composer.compose(|ctx| {
+        let mut seen = sink.lock().unwrap();
+        seen.clear();
+        let outside = super::lifecycle_state(ctx).expect("the window owner is in scope");
+        seen.push(("outside", outside));
+        let inside = LIFECYCLE_OWNER_LOCAL.provides(Some(entry.clone()), || {
+            super::lifecycle_state(ctx).expect("the scoped owner is in scope")
+        });
+        seen.push(("inside", inside));
+        let window_seen = ctx
+            .window_lifecycle_owner()
+            .expect("window owner")
+            .current_state();
+        seen.push(("window", window_seen));
+    });
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            ("outside", LifecycleState::Resumed),
+            ("inside", LifecycleState::Created),
+            ("window", LifecycleState::Resumed),
+        ],
+        "a subtree may report its own owner without hiding the window's"
+    );
+}

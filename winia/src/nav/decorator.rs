@@ -22,6 +22,16 @@ pub trait NavEntryDecorator<K: NavKey>: Send + Sync + 'static {
     fn wrap(&self, ctx: &mut ComposeCtx, _entry: &NavEntry<K>, inner: &dyn Fn(&mut ComposeCtx)) {
         inner(ctx);
     }
+
+    /// Whether this decorator also wraps an entry that is only draining out of a transition.
+    ///
+    /// A draining entry is rendered without a composition key and with a read-only state pool, so a
+    /// decorator that relies on either must leave this `false`. One that only provides a scope — the
+    /// lifecycle decorator — can and should wrap it: an entry that has left the back stack is being
+    /// disposed, and its lifecycle has to say so while the exit animation runs.
+    fn wraps_draining(&self) -> bool {
+        false
+    }
 }
 
 /// 按列表顺序链式应用装饰器的 wrap（首个最外层），末层渲染 entry 内容。
@@ -29,22 +39,37 @@ pub(super) fn wrap_entry<K: NavKey>(
     ctx: &mut ComposeCtx,
     entry: &NavEntry<K>,
     decorators: &[Box<dyn NavEntryDecorator<K>>],
+    draining: bool,
 ) {
     fn rec<K: NavKey>(
         ctx: &mut ComposeCtx,
         entry: &NavEntry<K>,
         decorators: &[Box<dyn NavEntryDecorator<K>>],
+        draining: bool,
         i: usize,
     ) {
-        match decorators.get(i) {
+        // Skip decorators that cannot run for a draining entry; they keep the bare-render contract
+        // (no composition key, read-only state pool) that the exit layer depends on.
+        let rest = || {
+            let mut next = i;
+            while let Some(d) = decorators.get(next) {
+                if !draining || d.wraps_draining() {
+                    return next;
+                }
+                next += 1;
+            }
+            decorators.len()
+        };
+        let at = rest();
+        match decorators.get(at) {
             None => entry.build(ctx),
             Some(d) => {
-                let inner = |ctx: &mut ComposeCtx| rec(ctx, entry, decorators, i + 1);
+                let inner = |ctx: &mut ComposeCtx| rec(ctx, entry, decorators, draining, at + 1);
                 d.wrap(ctx, entry, &inner);
             }
         }
     }
-    rec(ctx, entry, decorators, 0);
+    rec(ctx, entry, decorators, draining, 0);
 }
 
 /// 状态保持装饰器——用**固定组合 key** 包裹 entry 内容。
@@ -119,19 +144,56 @@ impl<K: NavKey> NavEntryDecorator<K> for SharedEntryInSceneDecorator {
     }
 }
 
-/// Back-stack-aware decorator: whether an entry is on the back stack decides rendering.
+/// Back-stack-aware lifecycle decorator: every rendered entry gets its own lifecycle owner.
 ///
-/// Nav3's `BackStackAwareLifecycleNavEntryDecorator` caps an in-stack entry at `RESUMED` and an
-/// out-of-stack entry at `CREATED`. winia has lifecycle owners now, but they belong to windows rather
-/// than to navigation entries, so this decorator still only decides rendering: SinglePane renders the
-/// top entry, ListDetail the first two. Giving each entry its own scoped owner — and driving it from
-/// the stack position — is what would make the lifecycle half real.
+/// Nav3's `BackStackAwareLifecycleNavEntryDecorator` gives each entry a `LocalLifecycleOwner` clamped
+/// by the entry's place in the back stack — `RESUMED` while it is on the stack, `CREATED` once it has
+/// left it. This does the same: an entry on the stack follows the window; a popped entry that is still
+/// on screen for its exit animation drops to `CREATED`, which is what runs the exit half of the
+/// effects inside it.
+///
+/// The owner lives in the entry's own composition slot, so it is stable across recomposition and is
+/// dropped with the entry; the effects' dispose halves cover the cleanup.
+///
+/// NavDisplay installs it by default, like Nav3 does. Replacing the decorator list turns it off, and
+/// then an entry simply inherits the window owner.
 pub struct BackStackAwareDecorator;
 
 impl<K: NavKey> NavEntryDecorator<K> for BackStackAwareDecorator {
     fn on_pop(&self, _content_key: u64) {
-        // Placeholder: the hook where an entry's scoped owner would leave the composition and its
-        // effects would stop. Today it only logs.
+        // The owner itself needs no cleanup here: it lives in the entry's composition slot and is
+        // dropped with it, which is what runs the effects' dispose halves.
         debug_log!("[nav] entry popped: content_key={}", _content_key);
+    }
+
+    fn wraps_draining(&self) -> bool {
+        true
+    }
+
+    fn wrap(&self, ctx: &mut ComposeCtx, entry: &NavEntry<K>, inner: &dyn Fn(&mut ComposeCtx)) {
+        use crate::runtime::lifecycle::{LIFECYCLE_OWNER_LOCAL, LifecycleOwner, LifecycleState};
+
+        let Some(window) = ctx.lifecycle_owner() else {
+            // No window to inherit from (a bare composer, a test): leave the entry ownerless.
+            inner(ctx);
+            return;
+        };
+        // Reading the window state here is the subscription that re-runs this entry when the window
+        // goes to the background and back.
+        let window_state = window.state().get();
+        let cap = if super::key::nav_back_stack().contains(&entry.content_key()) {
+            LifecycleState::Resumed
+        } else {
+            // Popped, but still on screen for the exit animation: cap it at CREATED the way Nav3 caps
+            // an entry that has left the back stack.
+            LifecycleState::Created
+        };
+
+        // One owner per entry, remembered in the entry's own composition slot: it survives
+        // recomposition and is dropped when the entry leaves the composition.
+        let owner: LifecycleOwner = ctx.remember_value(LifecycleOwner::new);
+        owner.move_to(window_state.clamped_to(cap));
+
+        LIFECYCLE_OWNER_LOCAL.provides(Some(owner), || inner(ctx));
     }
 }

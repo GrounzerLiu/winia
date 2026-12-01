@@ -228,6 +228,25 @@ pub fn result_event_bus() -> ResultEventBus {
 /// （退场层每帧重跑会抢先消费结果，重进时取不到）；`remember_entry_state`
 /// 写入同理（draining 池只读）。对标 Nav3 中退场内容与主内容共享 movable
 /// 实例（副作用只发生一次）在 winia 槽表模型上的等价判断。
+/// The content keys currently on the back stack — provided by `NavDisplay` around every entry.
+///
+/// This is what lets a decorator answer Nav3's `entries.any { it.contentKey == entry.contentKey }`
+/// without the decorator having to be wired to a particular display.
+pub(super) static NAV_BACK_STACK_SCOPE: std::sync::LazyLock<
+    crate::runtime::composition_local::CompositionLocal<std::sync::Arc<Vec<u64>>>,
+> = std::sync::LazyLock::new(|| {
+    crate::runtime::composition_local::CompositionLocal::new_static(|| {
+        std::sync::Arc::new(Vec::new())
+    })
+});
+
+/// The content keys on the back stack right now; empty when nothing provides one.
+pub(super) fn nav_back_stack() -> std::sync::Arc<Vec<u64>> {
+    NAV_BACK_STACK_SCOPE
+        .try_current()
+        .unwrap_or_else(|| std::sync::Arc::new(Vec::new()))
+}
+
 pub fn nav_is_draining() -> bool {
     DRAINING_SCOPE.try_current().unwrap_or(false)
 }
