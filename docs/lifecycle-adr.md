@@ -129,6 +129,25 @@ Codes: `1` Create, `2` Start, `3` Resume, `4` Pause, `5` Stop, `6` Destroy, deco
 On Android `sync_lifecycle` is a no-op on purpose: deriving from desktop facts would push a paused
 window back to `STARTED` on the next pass.
 
+## Deviation: the application root has no owner
+
+Compose provides `LocalLifecycleOwner` at the Activity, so `LifecycleStartEffect` works anywhere in the
+composition. winia attaches the owner to a **window's** composer instead.
+
+Reason: on desktop one tree may declare several windows, and each has its own state. A root-level owner
+would have to pick one window and report its state as if it were the whole application's — wrong in a way
+that is hard to notice. An ownerless root fails loudly in the only place it can be noticed (nothing runs)
+and is documented at every entry point instead.
+
+Consequence: `lifecycle_effect` / `lifecycle_state` composed at the application root do nothing. The
+effect belongs inside the window content:
+
+```rust
+Window::new().build(ctx, |ctx| {
+    lifecycle_effect(ctx, LifecycleState::Started, on_enter, on_exit);
+});
+```
+
 ## Surface (what a component touches)
 
 - `LifecycleState` — the five ordered states, with `is_at_least(state)`.

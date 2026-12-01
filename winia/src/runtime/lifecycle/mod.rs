@@ -21,6 +21,13 @@
 //! A host that cannot detect a transition must collapse it at the same instant (for example: no
 //! occlusion signal, so hiding means `ON_STOP` directly). It must never invent a state it cannot justify.
 //!
+//! ## One owner per window
+//!
+//! The owner hangs off the window's composer, not off the application: a tree may declare several windows
+//! on desktop, and each gets the state of its own window. The application root is therefore ownerless, and
+//! `lifecycle_effect` composed there does nothing — put it inside the window content. This is the one
+//! deliberate deviation from Compose, where the Activity provides `LocalLifecycleOwner` to everything.
+//!
 //! ## Threading
 //!
 //! Transitions are driven from the window event loop, i.e. the thread that composes. Observers are

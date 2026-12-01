@@ -14,7 +14,7 @@
 //! ```
 //!
 //! with `1..6` = Create, Start, Resume, Pause, Stop, Destroy. The Rust side of that native method is a
-//! one-line call to [`notify`](crate::runtime::lifecycle::notify) with the matching
+//! one-line call to [`notify`] with the matching
 //! [`LifecycleEvent`](crate::runtime::lifecycle::LifecycleEvent). `winit`'s own `resumed`/`suspended`
 //! application callbacks are already wired to the coarse part of this (`Started` / `Created`), so a
 //! host that forwards nothing still gets foreground and background handled.

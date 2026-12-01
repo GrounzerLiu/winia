@@ -704,3 +704,32 @@ fn activity_codes_decode_to_their_events() {
     assert_eq!(event_from_code(0), None, "0 is not a callback");
     assert_eq!(event_from_code(7), None);
 }
+
+/// The owner hangs off a window's composer, so the application root and a bare composer have none. This
+/// pins that contract: an effect composed there must not run.
+#[test]
+fn a_composer_without_an_owner_runs_no_effect() {
+    let mut composer = crate::runtime::composer::Composer::new();
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for _ in 0..2 {
+        let flag = ran.clone();
+        let exit = ran.clone();
+        composer.compose(move |ctx| {
+            assert!(
+                lifecycle_owner(ctx).is_none(),
+                "a bare composer has no window, so no owner"
+            );
+            assert!(lifecycle_state(ctx).is_none());
+            lifecycle_effect(
+                ctx,
+                LifecycleState::Started,
+                move || flag.store(true, std::sync::atomic::Ordering::SeqCst),
+                move || exit.store(true, std::sync::atomic::Ordering::SeqCst),
+            );
+        });
+    }
+    assert!(
+        !ran.load(std::sync::atomic::Ordering::SeqCst),
+        "neither enter nor exit may run without an owner"
+    );
+}

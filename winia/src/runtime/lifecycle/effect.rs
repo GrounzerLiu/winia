@@ -5,6 +5,27 @@
 //! The owner is already reachable from the `Composer` (`set_lifecycle_owner`), so a `CompositionLocal`
 //! would be a second copy of the same fact and would need every host to provide it. A bare `Composer`
 //! (a test, a subcomposition) simply has none, and the helpers below say so by returning `None`.
+//!
+//! ## Where the owner lives, and why the application root has none
+//!
+//! The owner is attached to the composer of a **window**, because that is the thing Android destroys and
+//! recreates. A composition that is not inside a window — the application root that declares `Window`s,
+//! or a bare `Composer` — has no owner, so [`lifecycle_owner`] returns `None`, [`lifecycle_state`]
+//! returns `None`, and both effect helpers do nothing.
+//!
+//! Put the effect inside the window content instead:
+//!
+//! ```ignore
+//! Window::new().build(ctx, |ctx| {
+//!     lifecycle_effect(ctx, LifecycleState::Started, on_enter, on_exit);
+//! });
+//! ```
+//!
+//! Compose differs here: `LocalLifecycleOwner` is provided by the Activity, so an effect anywhere in the
+//! composition finds it. winia has no single Activity on desktop — a tree may declare several windows —
+//! so a root-level owner would have to pick one arbitrarily and would then report that window's state as
+//! if it were the whole application's. Silence only at the root is the cheaper of the two lies; it is
+//! recorded as a deviation in `docs/lifecycle-adr.md`.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -15,6 +36,9 @@ use super::{LifecycleOwner, LifecycleState};
 use crate::runtime::composer::ComposeCtx;
 
 /// The window's lifecycle owner, if this composition belongs to one.
+///
+/// `None` outside a window: at the application root, in a test, or in a subcomposition that was given no
+/// owner. See the module docs for why the root is deliberately ownerless and what to do instead.
 pub fn lifecycle_owner(ctx: &ComposeCtx<'_>) -> Option<LifecycleOwner> {
     ctx.lifecycle_owner()
 }
@@ -82,7 +106,10 @@ fn fingerprint_of(keys: &impl Hash) -> u64 {
 /// here is released on both paths.
 ///
 /// The callbacks run after the composition commits (they are side effects, never part of composition).
-/// With no lifecycle owner a bare `Composer` in a test runs nothing; use an owner-aware harness.
+///
+/// **This does nothing outside a window.** At the application root there is no owner, so neither callback
+/// ever runs and no error is reported; call it from the window's content instead, or from a test whose
+/// composer was given an owner with `Composer::set_lifecycle_owner`.
 ///
 /// This is the keyless form: the body keeps running across recompositions. Use
 /// [`lifecycle_effect_keyed`] when a parameter changing should restart it.
