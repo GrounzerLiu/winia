@@ -387,6 +387,10 @@ impl AppState {
                 crate::runtime::saveable::SaveableStateRegistry::new(restored),
             );
         }
+        // The native window exists but has not been shown yet: composing the first frame now would
+        // otherwise run while the owner still says `Initialized`, and an effect waiting for `Started`
+        // would begin a frame late. `Created` is the honest state here.
+        pw.sync_lifecycle();
         let density = crate::runtime::density::density_with_system_font_scale(sf as f32);
         crate::runtime::density::with_density(density, || {
             pw.composer.set_adaptive_window_size(pw.width, pw.height);
@@ -442,6 +446,10 @@ impl AppState {
                 }
             }
         });
+        // The reveal above either happens now or is deferred by the caller; the flag is what the next
+        // `sync_lifecycle` reads, so a hidden window stays `Created`.
+        pw.revealed = visible;
+        pw.sync_lifecycle();
         self.windows.insert(window_id, pw);
     }
 

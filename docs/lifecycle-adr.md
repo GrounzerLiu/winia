@@ -146,6 +146,12 @@ end-to-end check that the wiring, not only the state machine, works.
 
 ## Decisions taken
 
+0. **Visibility is recorded where the reveal happens, not polled.** winia creates its native window
+   hidden and shows it after the first frame; the platform's `is_visible` reported both states for the
+   same window within one startup, which drove the owner up and back down (an effect would have started
+   and stopped). `PerWindow::revealed` is set where the window is shown — creation, and `Command::Visible`
+   — so `CREATED` means exactly "not shown yet". Minimise is still polled, because Windows sends no event
+   for it.
 1. **Occlusion means `ON_STOP`, not `ON_PAUSE`.** A fully occluded window is not visible, which is what
    Android's `onStop` describes; `onPause` is "visible but not interactive". `winit` only reports full
    occlusion, so there is no partially-visible case to split. Focus loss alone is `ON_PAUSE`.

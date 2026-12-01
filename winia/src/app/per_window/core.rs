@@ -53,6 +53,11 @@ pub(crate) struct PerWindow {
     /// Whether the platform reports this window as occluded: hidden behind another window, minimised,
     /// or on another virtual desktop. Combined with `window_focused` to derive the lifecycle state.
     pub(crate) occluded: bool,
+    /// Whether this window has been shown at least once. winia creates its native window hidden and
+    /// reveals it after the first frame, and the platform's own `is_visible` does not distinguish that
+    /// window from a revealed one reliably enough (it reported both states for the same window), so the
+    /// reveal is recorded where it happens instead of polled.
+    pub(crate) revealed: bool,
     /// Whether the platform reports this window as focused. Not the same as `focused_id`, which is the
     /// focused *node* inside the window.
     pub(crate) window_focused: bool,
@@ -206,19 +211,14 @@ impl PerWindow {
         // `Occluded` is not delivered for every way a window can stop being visible (Windows does not
         // send it for a minimise), so the platform's own answer is consulted as well. Polling it here
         // keeps the mapping in one place instead of growing a second set of event arms.
-        let (visible, minimized) = match self.skia_window.as_ref() {
-            Some(window) => {
-                let native = window.window();
-                (
-                    native.is_visible().unwrap_or(true),
-                    native.is_minimized().unwrap_or(false),
-                )
-            }
-            None => (true, false),
-        };
+        let minimized = self
+            .skia_window
+            .as_ref()
+            .and_then(|window| window.window().is_minimized())
+            .unwrap_or(false);
         let target = crate::runtime::lifecycle::desktop_state(
             self.created_id.is_some(),
-            visible && !minimized && !self.occluded,
+            self.revealed && !minimized && !self.occluded,
             self.window_focused,
         );
         self.lifecycle.move_to(target);
@@ -266,6 +266,7 @@ impl PerWindow {
             created_id: None,
             lifecycle: crate::runtime::lifecycle::LifecycleOwner::default(),
             occluded: false,
+            revealed: false,
             window_focused: false,
             saveable_key: None,
             persist_key: None,

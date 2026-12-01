@@ -216,9 +216,17 @@ impl AppState {
                     let Some(skia) = pw.skia_window.as_ref() else {
                         continue;
                     };
+                    let visibility = match command {
+                        crate::app::window_state::Command::Visible(visible) => Some(visible),
+                        _ => None,
+                    };
                     if let Some(status) = crate::app::window_state::apply_command(&**skia, command)
                     {
                         crate::app::window_state::set_backdrop_status(public_id, status);
+                    }
+                    if let Some(visible) = visibility {
+                        pw.revealed = visible;
+                        pw.sync_lifecycle();
                     }
                     redraw.insert(winit_id);
                 }
