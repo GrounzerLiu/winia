@@ -119,18 +119,19 @@ impl<K: NavKey> NavEntryDecorator<K> for SharedEntryInSceneDecorator {
     }
 }
 
-/// 生命周期装饰器——entry 是否在 back stack 中决定渲染。
+/// Back-stack-aware decorator: whether an entry is on the back stack decides rendering.
 ///
-/// 对标 Nav3 `BackStackAwareLifecycleNavEntryDecorator`（栈内 RESUMED / 栈外
-/// CREATED）：winia 无 Lifecycle 系统，等价语义 = 仅渲染栈内 entry（SinglePane
-/// 天然只渲染栈顶；ListDetail 渲染前两个）。此装饰器目前是占位——真正的
-/// 生命周期作用域（如后台 entry 冻结）后续可扩展。
+/// Nav3's `BackStackAwareLifecycleNavEntryDecorator` caps an in-stack entry at `RESUMED` and an
+/// out-of-stack entry at `CREATED`. winia has lifecycle owners now, but they belong to windows rather
+/// than to navigation entries, so this decorator still only decides rendering: SinglePane renders the
+/// top entry, ListDetail the first two. Giving each entry its own scoped owner — and driving it from
+/// the stack position — is what would make the lifecycle half real.
 pub struct BackStackAwareDecorator;
 
 impl<K: NavKey> NavEntryDecorator<K> for BackStackAwareDecorator {
     fn on_pop(&self, _content_key: u64) {
-        // 占位：entry 移除时清理钩子（后续扩展：取消动画/释放资源；
-        // 对标 Nav3 BackStackAwareLifecycle——离栈 CREATED 封顶，见路线图 P1-8）
+        // Placeholder: the hook where an entry's scoped owner would leave the composition and its
+        // effects would stop. Today it only logs.
         debug_log!("[nav] entry popped: content_key={}", _content_key);
     }
 }

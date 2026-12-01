@@ -1,6 +1,6 @@
 # Compose gap audit
 
-Audit date: 2026-11-29.
+Audit date: 2026-11-29. Lifecycle rows re-checked 2026-12-01 against `v2 @ 9352545`.
 Baseline: `v2 @ 64155b0`.
 Scope: Jetpack Compose runtime, UI, foundation, Navigation 3, and the surrounding application/platform layer. Material and winia component coverage are deliberately excluded.
 
@@ -78,7 +78,7 @@ Classification at baseline: semantic deviation. Current status: resolved for set
 
 | Area | Compose equivalent | Current state | Impact |
 | --- | --- | --- | --- |
-| Lifecycle and ViewModel | `LocalLifecycleOwner`, `ViewModelStore`, lifecycle-aware effects | The five Compose states, six events, a per-window owner, `lifecycle_effect`, and a type-keyed store exist and are driven from `winit`; the Android Activity source and a composition-local owner are missing | Desktop is lifecycle-safe now (a sensor or poll can stop when the window is hidden); an Android app still cannot observe `onResume` until the template forwards it |
+| Lifecycle and ViewModel | `LocalLifecycleOwner`, `ViewModelStore`, lifecycle-aware effects | The five Compose states, six events, a per-window owner, four effect entry points (`lifecycle_effect`, `lifecycle_event_effect`, `lifecycle_start_effect`, `lifecycle_resume_effect`), and a type-keyed store exist and are driven from `winit`. The Android Activity source ships in the `winia-cli` template: `com.winia.WiniaActivity` forwards all five Activity callbacks, codes `1..6` | Desktop and Android are both lifecycle-safe. A composition-local owner is deliberately absent — the owner belongs to a window, not to an Activity — and that deviation, plus the one exit from `DESTROYED` for a recreated Activity, is recorded in [`lifecycle-adr.md`](lifecycle-adr.md) |
 | Configuration and resources | `LocalConfiguration`, `stringResource`, `pluralsResource`, `painterResource`, `fontResource` | `AssetManifest` provides raw bytes, paths, and density only | Locale/qualifier changes, localization, resource IDs, and full font-scale/configuration restoration are missing |
 | Unified ModifierNode lifecycle | `ModifierNode`, attach/detach/update, observer nodes | Draw/pointer/key/layout node traits exist, but `Modifier` stores `elements` and `nodes` in separate vectors | No unified chain order or lifecycle; semantics remains a closed enum element |
 | Pointer-input DSL | `PointerInputScope`, `awaitPointerEventScope` | Raw pointer events, pre/bubble dispatch, and built-in tap/drag/long-press exist | Complex multi-pointer gestures and cross-node cooperation lack a public foundation API |
@@ -161,7 +161,7 @@ The audit does not recommend rebuilding these:
 ## Recommended order
 
 1. **Runtime correctness:** transactional removal cleanup / `observe_watch` timing. The snapshot-consistency model is now documented in [`state-consistency.md`](state-consistency.md) and automatic restart/skip is deliberately not planned (section 2); neither is outstanding work.
-2. **Lifecycle + Configuration/Resources:** the application-layer foundation for Android and lifecycle-safe navigation.
+2. **Configuration/Resources:** the remaining half of the application foundation. Lifecycle itself landed (see the row above): the Android Activity source, the four effect entry points, and the `DESTROYED` revival are done; configuration/qualifiers, localized resources, and the lifecycle-aware navigation decorator are still open.
 3. **Unified ModifierNode + PointerInput + Focus/IME:** the public extension surface for third-party framework behavior.
 4. **LazyLayout/Prefetch + Lookahead + SaveableStateHolder:** deeper layout and state-container parity.
 5. **One non-Windows accessibility bridge + public testing API/idling:** prove the model through a real consumer.
