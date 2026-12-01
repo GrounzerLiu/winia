@@ -46,23 +46,32 @@ fn python_version_of(program: &str, args: &[&str]) -> std::result::Result<String
 /// `python3.exe` that exits without printing anything, which looks exactly like "no Python" even when
 /// a real interpreter is on PATH under `python` or the launcher `py -3`.
 pub(crate) fn python3_version() -> std::result::Result<String, String> {
-    let candidates: &[(&str, &[&str])] = if cfg!(windows) {
-        &[
-            ("python3", &["--version"]),
-            ("python", &["--version"]),
-            ("py", &["-3", "--version"]),
-        ]
-    } else {
-        &[("python3", &["--version"]), ("python", &["--version"])]
-    };
-    let mut failures = Vec::new();
-    for (program, args) in candidates {
-        match python_version_of(program, args) {
-            Ok(version) => return Ok(version),
-            Err(error) => failures.push(error),
+    match python_version_of("python3", &["--version"]) {
+        Ok(version) => Ok(version),
+        Err(primary) => {
+            // Only `python3` satisfies the build: Skia's generated Ninja rules invoke that exact name.
+            // The other interpreters are probed purely to make the failure actionable, because
+            // "python3 produced no output" is what a Microsoft Store placeholder prints.
+            let others: &[(&str, &[&str])] = if cfg!(windows) {
+                &[("python", &["--version"]), ("py", &["-3", "--version"])]
+            } else {
+                &[("python", &["--version"])]
+            };
+            let mut found = Vec::new();
+            for (program, args) in others {
+                if let Ok(version) = python_version_of(program, args) {
+                    found.push(format!("`{program} {}` reports {version}", args.join(" ")));
+                }
+            }
+            if found.is_empty() {
+                return Err(primary);
+            }
+            Err(format!(
+                "{primary}; {} - but Skia's build calls `python3` by name, so `python3` itself has to",
+                found.join("; ")
+            ) + ". Make it resolve to a Python 3 interpreter (on Windows, keep a real `python3.exe` earlier on PATH than the Microsoft Store alias).")
         }
     }
-    Err(failures.join("; "))
 }
 
 fn is_python3_version(line: &str) -> bool {
