@@ -149,6 +149,11 @@ impl Modifier {
     /// the inner node as well would apply `AlignSelf` twice (once by the `Row`, once by the wrapper's
     /// own `Box`).
     pub(crate) fn split_parent_data(mut self) -> (Modifier, Modifier) {
+        debug_assert_eq!(
+            self.chain.len(),
+            self.elements.len() + self.nodes.len(),
+            "the chain must cover every element and node before it is split"
+        );
         // The chain is rebuilt rather than partitioned: the split REDEFINES the order across the two
         // halves (the wrapper's elements first, the inner one's elements then its nodes), so carrying
         // the original indices over would name the wrong element.

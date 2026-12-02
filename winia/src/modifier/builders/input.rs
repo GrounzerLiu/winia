@@ -546,9 +546,13 @@ impl Modifier {
         } else {
             let mut p = GraphicsLayerParams::default();
             f(&mut p);
+            let index = elements.len() as u32;
             elements.push(ModifierElement::GraphicsLayer {
                 params: crate::graphics::Dyn::Static(p),
             });
+            // The chain must learn about the appended element, or the module invariants break
+            // (and `then` noticed first). Written order = appended last.
+            self.chain.push(crate::modifier::ChainEntry::Element(index));
         }
         self.elements = elements;
         self
@@ -618,6 +622,7 @@ impl Modifier {
                 };
             }
         } else {
+            let index = elements.len() as u32;
             elements.push(ModifierElement::GraphicsLayer {
                 params: crate::graphics::Dyn::Dynamic(Arc::new(move || {
                     let mut p = GraphicsLayerParams::default();
@@ -625,6 +630,7 @@ impl Modifier {
                     p
                 })),
             });
+            self.chain.push(crate::modifier::ChainEntry::Element(index));
         }
         self.elements = elements;
         self

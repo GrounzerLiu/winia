@@ -1148,3 +1148,25 @@ fn then_appends_the_other_chain_in_order() {
 fn an_empty_chain_yields_nothing() {
     assert_eq!(Modifier::new().chain().count(), 0);
 }
+
+/// The merge builders (`offset`, `graphicsLayer` fields) append an element themselves instead of going
+/// through `push`; they must append the chain entry too, or the chain stops describing the vectors.
+#[test]
+fn merging_builders_append_into_the_chain() {
+    let modifier = Modifier::new()
+        .draw_node(ChainProbeNode)
+        .offset_x(crate::layout::Dimension::Fixed(4.0))
+        .shadow_shape(crate::graphics::Shape::Rectangle);
+    let kinds: Vec<&str> = modifier
+        .chain()
+        .map(|step| match step {
+            crate::modifier::ChainRef::Element(_) => "element",
+            crate::modifier::ChainRef::Node(_) => "node",
+        })
+        .collect();
+    assert_eq!(kinds, vec!["node", "element", "element"]);
+
+    // `then` asserts that the chain covers every vector entry; a missing entry panicked here.
+    let merged = modifier.then(Modifier::new().padding(1.0));
+    assert_eq!(merged.chain().count(), 4);
+}

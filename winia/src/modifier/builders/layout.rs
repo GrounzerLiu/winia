@@ -338,10 +338,13 @@ impl Modifier {
                 }
             }
         } else {
+            let index = elements.len() as u32;
             elements.push(ModifierElement::Offset {
                 x: x.unwrap_or(Dimension::Fixed(0.0)),
                 y: y.unwrap_or(Dimension::Fixed(0.0)),
             });
+            // Appended last, so its chain entry goes last too.
+            self.chain.push(crate::modifier::ChainEntry::Element(index));
         }
         self.elements = elements;
         self
