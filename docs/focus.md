@@ -93,7 +93,14 @@ Restoring is gated, recording is not. A restore only happens while that arena ow
 has no focus at all — otherwise the page would take focus back behind a modal, or overwrite the node
 the slot-key restore in the same frame had just placed. A held capture also stops restoring, because
 that is the steal a capture exists to prevent. The remembered slots expire after roughly ten seconds
-of frames, so a long navigation session cannot grow the map without bound. Slot keys are
+of frames, so a long navigation session cannot grow the map without bound.
+
+Measured on `examples/focus_demo` (a restorer around the page plus a real dialog, driven through
+the debug server): Tab put the page on A2, opening the dialog reported `A2 is_focused: false` and
+nothing brought it back while the dialog was up; removing the gate makes A2 regain focus between
+`[demo] dialog opened` and `[demo] dialog closed`, which is the steal this rule prevents. After the
+dialog closes, focus goes back to the page's last focused node through the slot-key restore, not
+through the restorer — the restorer only acts when its arena has no focus at all. Slot keys are
 what survive a removal, which is why the modifier and the key must go together: a screen rebuilt at a
 different slot cannot be matched.
 

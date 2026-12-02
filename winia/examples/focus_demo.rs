@@ -1,12 +1,13 @@
 //! Focus demo — Tab order, focus groups, `focusProperties`, and what `FocusState` reports.
 //!
-//! Three rows of focusable cells. Tab walks the document order and re-enters a row at the child that
-//! had focus (`focusGroup`); every state change is printed, so `has_focus` shows up for a container
-//! whose child holds the focus.
+//! Three rows of focusable cells with a `focusRestorer` around them, plus a dialog: the restorer
+//! brings focus back to the cell that had it when a screen returns, but never while a dialog owns the
+//! keyboard. Every state change is printed, so the behaviour is visible in the log.
 //!
 //! Run with: `cargo run -p winia --example focus_demo --features debug-server`
 //! Drive it without the mouse: `echo 'move next' | ./focus_demo`.
 
+use letclone::clone;
 use winia::focus::FocusState;
 use winia::prelude::*;
 
@@ -54,17 +55,59 @@ pub fn main() {
     winia::run_app!(|ctx| {
         WiniaTheme::auto(ctx, |ctx| {
             Window::new()
-                .size(520.0, 320.0)
+                .size(560.0, 400.0)
                 .title("Focus demo")
                 .build(ctx, |ctx| {
+                    let open = ctx.remember(|| State::new(false)).get();
                     Column::new()
                         .spacing(12.0)
-                        .modifier(Modifier::new().padding(16.0))
+                        .modifier(Modifier::new().padding(16.0).focus_restorer())
                         .build(ctx, |ctx| {
                             group_row(ctx, &["A1", "A2", "A3"]);
                             group_row(ctx, &["B1", "B2", "B3"]);
                             group_row(ctx, &["C1", "C2", "C3"]);
+                            Button::new()
+                                .on_click({
+                                    clone!(open);
+                                    move || {
+                                        println!("[demo] dialog opened");
+                                        open.set(true)
+                                    }
+                                })
+                                .build(ctx, |ctx| {
+                                    Text::new("Open dialog").build(ctx);
+                                });
                         });
+
+                    // Composed every frame (the overlay is released by recording `active = false`).
+                    let close = {
+                        clone!(open);
+                        std::sync::Arc::new(move || {
+                            println!("[demo] dialog closed");
+                            open.set(false)
+                        }) as std::sync::Arc<dyn Fn() + Send + Sync>
+                    };
+                    let close_for_request = close.clone();
+                    let close_for_button = close.clone();
+                    AlertDialog::new(open.get())
+                        .dismiss_on_back_press(true)
+                        .on_dismiss_request(move || close_for_request())
+                        .title(|ctx| {
+                            Text::new("Focus is in the dialog").build(ctx);
+                        })
+                        .text(|ctx| {
+                            Text::new("The page behind must not take focus back while this is up.")
+                                .build(ctx);
+                        })
+                        .confirm_button(move |ctx| {
+                            let close = close_for_button.clone();
+                            Button::new()
+                                .on_click(move || close())
+                                .build(ctx, |ctx| {
+                                    Text::new("Close").build(ctx);
+                                });
+                        })
+                        .build(ctx);
                 });
         });
     });
