@@ -42,6 +42,8 @@ public class WiniaActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WiniaBack.attach(this);
+        // Serve the semantics tree to accessibility services (TalkBack, uiautomator, Switch Access).
+        WiniaAccessibility.attach(this);
         nativeOnLifecycle(ON_CREATE);
     }
 
