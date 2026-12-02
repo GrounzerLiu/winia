@@ -651,6 +651,12 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
                         );
                     }
                 }
+            } else {
+                // A failed decode used to paint nothing, which reads as a layout bug rather than a
+                // missing file. Debug builds make it obvious; release stays quiet but keeps the
+                // element's space so the layout still matches the design.
+                #[cfg(debug_assertions)]
+                draw_missing_image_placeholder(canvas, rect, &spec.source);
             }
         }
         #[cfg(any(
@@ -674,6 +680,85 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
     }
     if mirror {
         canvas.restore();
+    }
+}
+
+/// Draw the stand-in for an image whose decode failed.
+///
+/// Debug only: a magenta box with a diagonal cross, the convention Compose and Flutter both use for a
+/// missing bitmap. The point is that a missing file must never look like an empty layout, and it must
+/// not spam the log either — each distinct source warns once per thread.
+#[cfg(debug_assertions)]
+fn draw_missing_image_placeholder(canvas: &Canvas, rect: Rect, source: &IconSource) {
+    thread_local! {
+        static WARNED: std::cell::RefCell<std::collections::HashSet<String>> =
+            std::cell::RefCell::new(std::collections::HashSet::new());
+    }
+    let key = format!("{source:?}");
+    let first = WARNED.with(|warned| warned.borrow_mut().insert(key));
+    if first {
+        log::warn!("[image] could not decode {source:?}; drawing the debug placeholder");
+    }
+
+    // Magenta fill at half alpha plus an opaque border: visible on a light and a dark surface without
+    // depending on the theme, which is the whole reason it is not taken from the palette.
+    let mut fill = Paint::default();
+    fill.set_anti_alias(true);
+    fill.set_color(skia_color(crate::graphics::Color::from_argb(
+        0x80, 0xFF, 0x00, 0xFF,
+    )));
+    canvas.draw_rect(rect, &fill);
+
+    let mut stroke = Paint::default();
+    stroke.set_anti_alias(true);
+    stroke.set_style(skia_safe::PaintStyle::Stroke);
+    stroke.set_stroke_width(1.0);
+    stroke.set_color(skia_color(crate::graphics::Color::from_argb(
+        0xFF, 0xFF, 0x00, 0xFF,
+    )));
+    canvas.draw_rect(rect, &stroke);
+    canvas.draw_line((rect.left, rect.top), (rect.right, rect.bottom), &stroke);
+    canvas.draw_line((rect.right, rect.top), (rect.left, rect.bottom), &stroke);
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    /// The placeholder has to be a real magenta mark on the canvas, not merely "no crash": a blank
+    /// image and a missing image would otherwise look identical, which is the bug this exists for.
+    #[test]
+    fn a_failed_decode_draws_a_magenta_placeholder() {
+        let mut surface =
+            skia_safe::Surface::new_raster_n32_premul((8, 8)).expect("raster surface");
+        surface.canvas().clear(skia_safe::Color::TRANSPARENT);
+        let rect = Rect::new(0.0, 0.0, 8.0, 8.0);
+        let source = IconSource::file("definitely-not-a-real-file.png");
+        draw_missing_image_placeholder(surface.canvas(), rect, &source);
+
+        let image = surface.image_snapshot();
+        let info = skia_safe::ImageInfo::new(
+            (8, 8),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Unpremul,
+            None,
+        );
+        let mut pixels = vec![0u8; 8 * 8 * 4];
+        assert!(image.read_pixels(
+            &info,
+            &mut pixels,
+            8 * 4,
+            (0, 0),
+            skia_safe::image::CachingHint::Allow
+        ));
+
+        // The centre pixel is inside the box and away from the cross.
+        let centre = ((4 * 8) + 4) * 4;
+        let (r, b) = (pixels[centre], pixels[centre + 2]);
+        assert!(
+            r > 100 && b > 100,
+            "the placeholder should be magenta, got {r} and {b}"
+        );
     }
 }
 

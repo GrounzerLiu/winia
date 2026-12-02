@@ -171,6 +171,17 @@ pub fn image(name: impl Into<Arc<str>>) -> crate::components::Image {
     crate::components::Image::from_resource(name)
 }
 
+/// Raw bytes of a resource file: `res/files/<qualifier>/<name>`.
+///
+/// The same resolution as images and fonts, without a loader on top — a caller that wants the bytes
+/// (a `.json`, a `.bin`, anything the framework has no reader for) should not have to spell the
+/// qualifier directory out by hand.
+pub fn bytes(name: &str) -> Option<Vec<u8>> {
+    let path = resource_path(ResourceKind::Files, name);
+    let density = crate::runtime::density::current_density().density;
+    crate::assets::load_at(&path, density)
+}
+
 /// Register a font by resource name: `res/fonts/<qualifier>/<name>`.
 ///
 /// The path is resolved when the font collection is built, so a locale or dark change selects a

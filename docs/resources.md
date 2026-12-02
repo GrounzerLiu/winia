@@ -1,10 +1,10 @@
 # Resources
 
 Status: P0 implemented, P1 partial. `winia/src/res/` holds the configuration, the shared qualifier
-chain and the text/image/font entry points; `winia::i18n` is a re-export kept for one release. Images
-and fonts resolve through the same chain (`tests/i18n_assets.rs` pins that), the message layout is
-`res/strings/`, and `dark` replaced `night` everywhere. P1's remaining pieces are the raw `res/files/`
-access and the debug placeholder for a missing image; P2 (persistence) is untouched.
+chain and the text/image/font entry points; `winia::i18n` is a re-export kept for one release. Images,
+fonts and raw `res/files/` access resolve through the same chain (`tests/i18n_assets.rs` pins that), the
+message layout is `res/strings/`, the debug placeholder for a missing image is in the paint path, and
+`dark` replaced `night` everywhere. P1 is complete; only P2 (persistence) remains.
 
 This is the contract for how winia loads *configuration-selected* files: text, images, fonts, and raw
 data. It exists because three words — asset, resource, configuration — were being used without
@@ -173,9 +173,10 @@ pub mod res {
     pub fn plural(ctx: &ComposeCtx, key: &str, count: u64) -> String;
     pub fn install_messages(tag: &str, source: &str) -> bool;
 
-    // Images and fonts
-    pub fn image(ctx: &ComposeCtx, name: &str) -> Image;
+    // Images, fonts and raw files
+    pub fn image(name: &str) -> Image;
     pub fn register_font(family: &str, name: &str) -> Result<(), FontError>;
+    pub fn bytes(name: &str) -> Option<Vec<u8>>;
 
     // Escape hatches, never qualifier-aware
     pub fn asset_path(name: &str) -> String;   // what a name resolves to right now, for debugging
@@ -212,7 +213,7 @@ watcher — the policy belongs to the application, not to the resource layer.
 | Kind | Behaviour |
 | --- | --- |
 | Text | Renders the key itself, warns once per key in debug |
-| Image | Debug builds draw a visible placeholder and warn once per name; release draws nothing |
+| Image | Debug builds draw a magenta box with a cross over the element's space and warn once per source; release keeps the space and draws nothing (`render/paint.rs::draw_missing_image_placeholder`, pinned by a raster pixel test) |
 | Font | Logs once and falls back to the system font — a missing font must not take the UI down |
 
 Silence would be worse than a wrong-looking screen: a blank image looks like a layout bug, and every

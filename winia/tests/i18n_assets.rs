@@ -28,6 +28,8 @@ fn asset_root() -> PathBuf {
     write(&root, "res/images/logo.png", "default");
     write(&root, "res/images/dark/logo.png", "dark");
     write(&root, "res/fonts/Inter.otf", "font");
+    write(&root, "res/files/notice.txt", "default notice");
+    write(&root, "res/files/zh/notice.txt", "默认公告");
     write(
         &root,
         "assets.manifest.json",
@@ -37,7 +39,9 @@ fn asset_root() -> PathBuf {
             { "path": "res/strings/dark/strings.ftl", "packaged": "res/strings/dark/strings.ftl" },
             { "path": "res/images/logo.png", "packaged": "res/images/logo.png" },
             { "path": "res/images/dark/logo.png", "packaged": "res/images/dark/logo.png" },
-            { "path": "res/fonts/Inter.otf", "packaged": "res/fonts/Inter.otf" }
+            { "path": "res/fonts/Inter.otf", "packaged": "res/fonts/Inter.otf" },
+            { "path": "res/files/notice.txt", "packaged": "res/files/notice.txt" },
+            { "path": "res/files/zh/notice.txt", "packaged": "res/files/zh/notice.txt" }
         ] }"#,
     );
     root
@@ -149,6 +153,11 @@ fn asset_backed_messages_reach_the_store() {
         "missing.png",
         "a name nothing backs comes back unchanged, so the caller's own path still loads"
     );
+
+    // Raw bytes go through the same chain, so an application never spells a qualifier directory out
+    // by hand just to read a data file.
+    let notice = res::bytes("notice.txt").expect("the raw file loads");
+    assert_eq!(String::from_utf8_lossy(&notice), "默认公告");
 
     let _ = std::fs::remove_dir_all(&root);
 }
