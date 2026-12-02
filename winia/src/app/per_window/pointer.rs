@@ -765,9 +765,12 @@ fn drag_targets_at(
     let mut hits = Vec::new();
     for &index in path.iter().rev() {
         if let Some(target) = nodes[index].modifier.drag_target() {
+            let node = &nodes[index];
+            let (x, y) = node_abs_position(nodes, root, node.id);
             hits.push(crate::input::drag_and_drop::TargetHit {
-                id: nodes[index].id,
+                id: node.id,
                 target: target.clone(),
+                bounds: (x, y, node.measured_size.width, node.measured_size.height),
             });
         }
     }

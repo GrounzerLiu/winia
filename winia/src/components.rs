@@ -27,6 +27,7 @@ pub mod icon_button;
 pub mod icon_toggle_button;
 pub mod image;
 pub mod list_item;
+pub mod reorderable_column;
 pub mod loading_indicator;
 pub mod navigation_bar;
 pub mod navigation_drawer;

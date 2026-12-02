@@ -16,6 +16,9 @@ use std::sync::Arc;
 pub struct DragAndDropTransferData {
     payload: Arc<dyn Any + Send + Sync>,
     label: String,
+    /// Called once when the drag ends, dropped or cancelled, so a source can clear the state it set
+    /// when the drag started.
+    ended: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl DragAndDropTransferData {
@@ -23,6 +26,19 @@ impl DragAndDropTransferData {
         Self {
             payload: Arc::new(payload),
             label: label.into(),
+            ended: None,
+        }
+    }
+
+    /// Run `ended` once when the drag finishes, whether it dropped or was cancelled.
+    pub fn on_ended(mut self, ended: impl Fn() + Send + Sync + 'static) -> Self {
+        self.ended = Some(Arc::new(ended));
+        self
+    }
+
+    pub(crate) fn notify_ended(&self) {
+        if let Some(ended) = &self.ended {
+            ended();
         }
     }
 
@@ -54,7 +70,27 @@ impl std::fmt::Debug for DragAndDropTransferData {
 pub struct DragAndDropEvent {
     /// Pointer position in window coordinates.
     pub position: (f32, f32),
+    /// Pointer position inside the target that received this callback (window minus target origin).
+    /// For `on_exit` this is the position as it was when the target was last current.
+    pub local_position: (f32, f32),
+    /// The target's size, so a target can decide "upper or lower half" without knowing the layout.
+    pub target_size: (f32, f32),
     pub data: DragAndDropTransferData,
+}
+
+impl DragAndDropEvent {
+    fn at(
+        position: (f32, f32),
+        data: DragAndDropTransferData,
+        bounds: (f32, f32, f32, f32),
+    ) -> Self {
+        Self {
+            position,
+            local_position: (position.0 - bounds.0, position.1 - bounds.1),
+            target_size: (bounds.2, bounds.3),
+            data,
+        }
+    }
 }
 
 /// What a drop target answers while a drag crosses it.
@@ -108,12 +144,14 @@ impl std::fmt::Debug for DragPreview {
 pub(crate) struct TargetHit {
     pub(crate) id: u64,
     pub(crate) target: Arc<dyn DragAndDropTarget>,
+    /// Window-space origin and size of the target node (x, y, width, height).
+    pub(crate) bounds: (f32, f32, f32, f32),
 }
 
 struct Session {
     source: u64,
     data: DragAndDropTransferData,
-    target: Option<(u64, Arc<dyn DragAndDropTarget>)>,
+    target: Option<(u64, Arc<dyn DragAndDropTarget>, (f32, f32, f32, f32))>,
     preview: Option<DragPreview>,
     size: (f32, f32),
     pointer: (f32, f32),
@@ -192,29 +230,28 @@ impl DragAndDropState {
             return false;
         };
         session.pointer = position;
-        let event = DragAndDropEvent {
-            position,
-            data: session.data.clone(),
-        };
         // The caller supplies every target under the pointer; refusing one falls through to the
         // next, so a small drop zone inside a large one still wins.
         let next = targets
             .into_iter()
             .find(|hit| hit.target.accept(&session.data));
         let same = match (&next, &session.target) {
-            (Some(next), Some((current, _))) => next.id == *current,
+            (Some(next), Some((current, _, _))) => next.id == *current,
             (None, None) => true,
             _ => false,
         };
         if !same {
-            if let Some((_, target)) = session.target.take() {
+            if let Some((_, target, bounds)) = session.target.take() {
+                let event = DragAndDropEvent::at(position, session.data.clone(), bounds);
                 target.on_exit(&event);
             }
             if let Some(next) = &next {
+                let event = DragAndDropEvent::at(position, session.data.clone(), next.bounds);
                 next.target.on_enter(&event);
             }
-            session.target = next.map(|hit| (hit.id, hit.target));
-        } else if let Some((_, target)) = &session.target {
+            session.target = next.map(|hit| (hit.id, hit.target, hit.bounds));
+        } else if let Some((_, target, bounds)) = &session.target {
+            let event = DragAndDropEvent::at(position, session.data.clone(), *bounds);
             target.on_move(&event);
         }
         true
@@ -227,11 +264,9 @@ impl DragAndDropState {
         let Some(session) = self.session.take() else {
             return false;
         };
-        let event = DragAndDropEvent {
-            position,
-            data: session.data,
-        };
-        if let Some((_, target)) = session.target {
+        session.data.notify_ended();
+        if let Some((_, target, bounds)) = session.target {
+            let event = DragAndDropEvent::at(position, session.data, bounds);
             if target.accept(&event.data) {
                 target.on_drop(&event);
             } else {
@@ -253,11 +288,9 @@ impl DragAndDropState {
         let Some(session) = self.session.take() else {
             return had_candidate;
         };
-        if let Some((_, target)) = session.target {
-            let event = DragAndDropEvent {
-                position: (f32::NAN, f32::NAN),
-                data: session.data,
-            };
+        session.data.notify_ended();
+        if let Some((_, target, bounds)) = session.target {
+            let event = DragAndDropEvent::at((f32::NAN, f32::NAN), session.data, bounds);
             target.on_exit(&event);
         }
         true
@@ -348,6 +381,7 @@ mod tests {
             TargetHit {
                 id,
                 target: Arc::new(self.clone()),
+                bounds: (0.0, 0.0, 100.0, 40.0),
             }
         }
     }
@@ -537,6 +571,33 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn ending_the_drag_notifies_the_source() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ended = Arc::new(AtomicUsize::new(0));
+        let exits = Arc::new(Mutex::new(Vec::new()));
+        let target = Recorder::new("t", true, &exits);
+
+        let marker = Arc::clone(&ended);
+        let payload = data().on_ended(move || {
+            marker.fetch_add(1, Ordering::SeqCst);
+        });
+        let mut state = DragAndDropState::default();
+        state.press(1, (0.0, 0.0), payload, None, (40.0, 20.0));
+        state.move_to((20.0, 0.0), vec![target.hit(2)]);
+        state.release((20.0, 0.0));
+        assert_eq!(ended.load(Ordering::SeqCst), 1, "a drop ends the drag once");
+
+        let marker = Arc::clone(&ended);
+        let payload = data().on_ended(move || {
+            marker.fetch_add(1, Ordering::SeqCst);
+        });
+        let mut state = DragAndDropState::default();
+        state.press(1, (0.0, 0.0), payload, None, (40.0, 20.0));
+        state.move_to((20.0, 0.0), vec![target.hit(2)]);
+        state.cancel();
+        assert_eq!(ended.load(Ordering::SeqCst), 2, "a cancel ends it too");
+    }
     fn cancelling_a_candidate_reports_that_it_cancelled() {
         let mut state = DragAndDropState::default();
         state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
