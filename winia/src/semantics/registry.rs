@@ -212,7 +212,13 @@ pub(crate) static PUBLISHED: std::sync::Mutex<
 /// Whether the frame loop should build snapshots at all. Both consumers are optional, and the walk is
 /// pure overhead without one — so it compiles away entirely in a plain build.
 pub const fn publishing_enabled() -> bool {
-    cfg!(feature = "debug-server") || cfg!(feature = "accessibility")
+    // Android always publishes: the accessibility bridge reads the snapshot, and there is no feature
+    // to switch on there (the `accessibility` feature is the Windows UIA provider).
+    cfg!(any(
+        feature = "debug-server",
+        feature = "accessibility",
+        target_os = "android"
+    ))
 }
 
 /// Replace one window's snapshot — called once per rendered frame, so a query answers with what the
@@ -227,6 +233,17 @@ pub fn publish(window_id: u64, snapshot: WindowSemantics) {
 /// The last published snapshot of one window.
 pub fn published(window_id: u64) -> Option<std::sync::Arc<WindowSemantics>> {
     PUBLISHED.lock().ok()?.as_ref()?.get(&window_id).cloned()
+}
+
+/// The last published snapshot of any window — for a platform that has exactly one (Android), where
+/// the caller has no window id to ask with.
+pub fn published_any() -> Option<(u64, std::sync::Arc<WindowSemantics>)> {
+    let store = PUBLISHED.lock().ok()?;
+    let store = store.as_ref()?;
+    store
+        .iter()
+        .next()
+        .map(|(id, snapshot)| (*id, snapshot.clone()))
 }
 
 /// Drop a window's snapshot (its window closed — a stale tree would answer for a window that is gone).

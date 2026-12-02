@@ -25,6 +25,8 @@ use crate::layout::node::{LayoutNode, scroll_offset_for_node};
 use crate::modifier::ModifierElement;
 use crate::selection::ToggleableState;
 
+/// The Android accessibility tree (JSON the Java provider consumes). Host-testable on purpose.
+pub mod android;
 mod json;
 mod registry;
 mod tree;
