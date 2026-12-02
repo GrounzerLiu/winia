@@ -30,6 +30,8 @@ struct State {
     /// Ascent and advance width of the cached blob's font, in device pixels.
     ascent: f32,
     text_width: f32,
+    /// Frame times of the current second, in milliseconds, for the percentile line.
+    frame_times: Vec<f32>,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
@@ -42,8 +44,32 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         blob_key: (String::new(), 0),
         ascent: 0.0,
         text_width: 0.0,
+        frame_times: Vec::new(),
     })
 });
+
+/// Record one frame's wall-clock duration for the per-second percentile line.
+pub(crate) fn note_frame_time(milliseconds: f32) {
+    if !milliseconds.is_finite() || milliseconds <= 0.0 {
+        return;
+    }
+    let mut state = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.frame_times.len() < 4096 {
+        state.frame_times.push(milliseconds);
+    }
+}
+
+/// `p` in 0..=100 over an ascending slice.
+fn percentile(values: &[f32], p: f32) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let last = values.len() - 1;
+    let index = ((p / 100.0) * last as f32).round() as usize;
+    values[index.min(last)]
+}
 
 /// Record one rendered frame and return the label this frame should paint.
 fn sample() -> String {
@@ -64,7 +90,17 @@ fn sample() -> String {
         let fps = state.frames_since_sample as f32 / elapsed.as_secs_f32();
         state.label = format!("{:.0} FPS", fps);
         if std::env::var_os("WINIA_FPS_LOG").is_some() {
-            eprintln!("[fps] second={:.0} frames={}", fps, state.frames_since_sample);
+            let mut times = std::mem::take(&mut state.frame_times);
+            times.sort_by(|a, b| a.total_cmp(b));
+            eprintln!(
+                "[fps] second={:.0} frames={} p50={:.2}ms p95={:.2}ms p99={:.2}ms max={:.2}ms",
+                fps,
+                state.frames_since_sample,
+                percentile(&times, 50.0),
+                percentile(&times, 95.0),
+                percentile(&times, 99.0),
+                times.last().copied().unwrap_or(0.0),
+            );
         }
         state.frames_since_sample = 0;
         state.last_sample = now;

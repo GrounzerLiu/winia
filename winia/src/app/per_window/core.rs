@@ -1735,8 +1735,12 @@ impl PerWindow {
                         crate::debug::screenshot_done(debug_window_id);
                     }
                     #[cfg(feature = "fps")]
+                    let frame_total = frame_started.elapsed();
+                    #[cfg(feature = "fps")]
+                    crate::fps::note_frame_time(frame_total.as_secs_f32() * 1000.0);
+                    #[cfg(feature = "fps")]
                     if std::env::var_os("WINIA_FPS_TRACE").is_some() {
-                        let total = frame_started.elapsed();
+                        let total = frame_total;
                         debug_log!(
                             "[frame] total={:.2}ms compose={:.2}ms layout={:.2}ms draw={:.2}ms",
                             total.as_secs_f64() * 1000.0,
