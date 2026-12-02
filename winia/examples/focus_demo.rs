@@ -101,11 +101,9 @@ pub fn main() {
                         })
                         .confirm_button(move |ctx| {
                             let close = close_for_button.clone();
-                            Button::new()
-                                .on_click(move || close())
-                                .build(ctx, |ctx| {
-                                    Text::new("Close").build(ctx);
-                                });
+                            Button::new().on_click(move || close()).build(ctx, |ctx| {
+                                Text::new("Close").build(ctx);
+                            });
                         })
                         .build(ctx);
                 });
