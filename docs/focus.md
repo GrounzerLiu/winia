@@ -89,10 +89,13 @@ Modifier::new().focus_restorer()
 The window records the focused descendant's `slot_key` under the restorer node's `slot_key`; when the
 subtree comes back with the same slots and nothing focused inside, focus is restored.
 
-Restoring is gated, recording is not. A restore only happens while that arena owns the keyboard and
-has no focus at all — otherwise the page would take focus back behind a modal, or overwrite the node
-the slot-key restore in the same frame had just placed. A held capture also stops restoring, because
-that is the steal a capture exists to prevent. The remembered slots expire after roughly ten seconds
+Restoring is gated, recording is not. A restore belongs to a RE-ENTRY: the restorer subtree has to be
+absent for a frame and come back, which is what a screen returning from navigation looks like. A
+subtree that stayed present must never take focus on its own, or Escape could not clear focus — the
+restorer would put it back on the very next frame (measured: `move next` focuses A1, `k Escape`
+reports `A1 is_focused: false` and nothing brings it back). Two more conditions apply: the arena has
+to own the keyboard, so the page cannot take focus back behind a modal, and a held capture stops
+restoring because that is the steal a capture exists to prevent. The remembered slots expire after roughly ten seconds
 of frames, so a long navigation session cannot grow the map without bound.
 
 Measured on `examples/focus_demo` (a restorer around the page plus a real dialog, driven through

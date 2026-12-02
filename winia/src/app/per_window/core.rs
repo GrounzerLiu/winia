@@ -79,6 +79,10 @@ pub(crate) struct PerWindow {
     /// focus. Survives the subtree being removed, which is the whole point.
     pub(crate) focus_restore: std::collections::HashMap<u64, (u64, u64)>,
     pub(crate) focus_restore_generation: u64,
+    /// Restorer slot_keys present in the previous frame: a restore happens on RE-ENTRY (the subtree
+    /// was gone last frame), not whenever focus happens to be empty — otherwise Escape could never
+    /// clear focus, because the restorer would bring it straight back.
+    pub(crate) focus_restore_present: std::collections::HashSet<u64>,
     /// This window's modifier state (ModifiersChanged is tracked per WindowId).
     pub(crate) modifiers: winit::keyboard::ModifiersState,
     /// Slots of the currently hovered hoverable nodes (**nesting is supported** — a Tooltip
@@ -314,6 +318,7 @@ impl PerWindow {
             captured_focus: None,
             focus_restore: std::collections::HashMap::new(),
             focus_restore_generation: 0,
+            focus_restore_present: std::collections::HashSet::new(),
             input: GestureState::default(),
             wheel: WheelPager::default(),
             overlay: OverlayHost::default(),
@@ -401,6 +406,7 @@ impl PerWindow {
         if self.captured_focus.is_some() {
             return;
         }
+        let mut present_now: std::collections::HashSet<u64> = std::collections::HashSet::new();
         let mut restore = std::mem::take(&mut self.focus_restore);
         self.focus_restore_generation = self.focus_restore_generation.wrapping_add(1);
         let generation = self.focus_restore_generation;
@@ -414,12 +420,15 @@ impl PerWindow {
             // what made the arrow keys stop moving: they read `focused_id` as the starting node).
             let mut focused = self.focused_id;
             let mut slot = self.focused_slot_key;
+            let can_restore = overlay.is_none();
             Self::sync_restorers_in(
                 self.composer.arena_nodes_mut(),
                 root,
                 &mut restore,
                 generation,
-                overlay.is_none() && self.focused_id.is_none(),
+                &self.focus_restore_present,
+                can_restore,
+                &mut present_now,
                 &mut focused,
                 &mut slot,
             );
@@ -432,7 +441,7 @@ impl PerWindow {
         if let Some(i) = overlay {
             let ov = &mut self.overlay.layers[i];
             if let Some(root) = ov.composer.layout_root_idx() {
-                let allow_restore = ov.focused_id.is_none();
+                let can_restore = true;
                 let mut focused = ov.focused_id;
                 let mut slot = ov.focused_slot_key;
                 Self::sync_restorers_in(
@@ -440,7 +449,9 @@ impl PerWindow {
                     root,
                     &mut restore,
                     generation,
-                    allow_restore,
+                    &self.focus_restore_present,
+                    can_restore,
+                    &mut present_now,
                     &mut focused,
                     &mut slot,
                 );
@@ -453,6 +464,7 @@ impl PerWindow {
         let current = self.focus_restore_generation;
         restore.retain(|_, (_, seen)| current.wrapping_sub(*seen) <= 600);
         self.focus_restore = restore;
+        self.focus_restore_present = present_now;
     }
 
     fn sync_restorers_in(
@@ -460,7 +472,9 @@ impl PerWindow {
         root: usize,
         restore: &mut std::collections::HashMap<u64, (u64, u64)>,
         generation: u64,
-        allow_restore: bool,
+        previous: &std::collections::HashSet<u64>,
+        can_restore: bool,
+        present_now: &mut std::collections::HashSet<u64>,
         focused_id: &mut Option<u64>,
         focused_slot_key: &mut Option<u64>,
     ) {
@@ -468,14 +482,17 @@ impl PerWindow {
         crate::layout::node::collect_focus_restorers(nodes, root, &mut restorers);
         for restorer in restorers {
             let key = nodes[restorer].slot_key;
+            present_now.insert(key);
             match crate::layout::node::focused_descendant(nodes, restorer) {
                 Some(focused) => {
                     let slot = nodes[focused].slot_key;
                     restore.insert(key, (slot, generation));
                 }
                 None => {
-                    // Recording happens on every frame; restoring is what the caller gates.
-                    if !allow_restore {
+                    // A restore belongs to a RE-ENTRY: the restorer was absent last frame and is back
+                    // now. A subtree that stayed present must not take focus on its own, or a cleared
+                    // focus (Escape) would be restored on the very next frame.
+                    if !can_restore || previous.contains(&key) {
                         continue;
                     }
                     let Some(&(slot, _)) = restore.get(&key) else {

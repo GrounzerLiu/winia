@@ -153,3 +153,101 @@ fn a_restorer_pass_that_restores_nothing_keeps_the_focus() {
         "nothing was restored, so the existing focus must survive the pass"
     );
 }
+
+/// Escape clears focus, and a restorer whose subtree stayed put must not bring it back on the next
+/// frame — that would make the key look broken.
+#[test]
+fn escape_clears_focus_and_the_restorer_leaves_it_alone() {
+    use winia_macros::composable;
+
+    #[composable]
+    fn tree(ctx: &mut ComposeCtx) {
+        crate::layout::Column::new()
+            .modifier(Modifier::new().focus_restorer())
+            .build(ctx, |ctx| {
+                crate::layout::Row::new()
+                    .modifier(Modifier::new().focusable())
+                    .build(ctx, |_| {});
+            });
+    }
+
+    let mut pw = empty_window();
+    pw.composer.compose(|ctx| tree(ctx));
+    let root = pw.composer.layout_root_idx().expect("the tree composed");
+    let focused = {
+        let mut ids = Vec::new();
+        crate::layout::node::collect_focusable_ids(pw.composer.arena_nodes(), root, &mut ids);
+        ids.first().copied().expect("one focusable node")
+    };
+    {
+        let nodes = pw.composer.arena_nodes_mut();
+        assert!(crate::layout::node::focus_node_by_id(nodes, root, focused));
+    }
+    pw.focused_id = Some(focused);
+    pw.focused_slot_key = Some(focused);
+    pw.sync_focus_restorers();
+    assert!(!pw.focus_restore.is_empty(), "the child was remembered");
+
+    // Escape: the arena loses focus, the slot too.
+    {
+        let nodes = pw.composer.arena_nodes_mut();
+        crate::layout::node::clear_focus(nodes, root);
+    }
+    pw.focused_id = None;
+    pw.focused_slot_key = None;
+    pw.sync_focus_restorers();
+    pw.sync_focus_restorers();
+    assert!(
+        pw.focused_id.is_none(),
+        "a restorer that never left must not restore a focus the user cleared"
+    );
+}
+
+/// The other half: when the restorer subtree comes back (it was absent last frame), the remembered
+/// child gets the focus again.
+#[test]
+fn a_returning_restorer_restores_its_child() {
+    use winia_macros::composable;
+
+    #[composable]
+    fn tree(ctx: &mut ComposeCtx) {
+        crate::layout::Column::new()
+            .modifier(Modifier::new().focus_restorer())
+            .build(ctx, |ctx| {
+                crate::layout::Row::new()
+                    .modifier(Modifier::new().focusable())
+                    .build(ctx, |_| {});
+            });
+    }
+
+    let mut pw = empty_window();
+    pw.composer.compose(|ctx| tree(ctx));
+    let root = pw.composer.layout_root_idx().expect("the tree composed");
+    let focused = {
+        let mut ids = Vec::new();
+        crate::layout::node::collect_focusable_ids(pw.composer.arena_nodes(), root, &mut ids);
+        ids.first().copied().expect("one focusable node")
+    };
+    {
+        let nodes = pw.composer.arena_nodes_mut();
+        assert!(crate::layout::node::focus_node_by_id(nodes, root, focused));
+    }
+    pw.focused_id = Some(focused);
+    pw.focused_slot_key = Some(focused);
+    pw.sync_focus_restorers();
+
+    {
+        let nodes = pw.composer.arena_nodes_mut();
+        crate::layout::node::clear_focus(nodes, root);
+    }
+    pw.focused_id = None;
+    pw.focused_slot_key = None;
+    // The frame in which the subtree was gone: nothing was present to record.
+    pw.focus_restore_present.clear();
+    pw.sync_focus_restorers();
+    assert_eq!(
+        pw.focused_id,
+        Some(focused),
+        "a subtree that returns restores the child it remembered"
+    );
+}
