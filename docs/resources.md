@@ -105,6 +105,53 @@ Android and Flutter agree on this split — `drawable-xxhdpi/` is a qualifier, `
 and neither system expresses the product as one dimension. Folding density into `Configuration` would
 turn selection into a Cartesian product and make the chain unreadable.
 
+### How a density variant is named
+
+The packaging step (`winia-cli`) recognises a density marker in two places and strips it from the
+logical id:
+
+```text
+res/images/logo@2x.png     a file-name suffix
+res/images/2x/logo.png     a directory
+```
+
+The marker is a number followed by `x`; anything else after `@` stays in the id, so `notes@home.txt`
+keeps its name. Each variant becomes one manifest entry — same `id`, different `density`, different
+`packaged` path — and two files with the same id and density are rejected at packaging time rather than
+resolved arbitrarily at runtime.
+
+### How a lookup picks one
+
+`AssetManifest::resolve(logical, density)` is the only matcher, and it answers in four steps:
+
+1. an explicit variant path (one carrying a density, or a path that is not its own id) wins outright;
+2. an exact density match, within 0.01;
+3. otherwise the **smallest density above** the request — over-sharp beats blurred;
+4. with nothing above, the largest available.
+
+Step 3 is the one that matters on a 1.5× display: it gets the 2× image, not the 1× one stretched.
+
+### Where the two selections meet
+
+Qualifier first, density second, always in that order:
+
+```text
+res/images/logo.png
+res/images/logo@2x.png
+res/images/dark/logo.png          ← directory decides which image
+res/images/dark/logo@2x.png       ← manifest entry decides which resolution
+```
+
+A file under `res/images/dark/` is *the same logical name* as one under `res/images/`; only the
+qualified directory is chosen by the configuration, and only the manifest entry is chosen by density.
+
+### Density and the caches
+
+Every cache that keys on a path must key on the **density it resolved to** as well. The decode cache
+already does (`DecodeKey::Asset(path, density × 100)`), which is what makes dragging a window from a 1×
+to a 2× display re-decode instead of upscaling the first bitmap forever. A new cache that stores
+resolution-dependent results without this is a bug waiting for a dual-monitor user.
+
 ## 5. Public API
 
 ```rust
