@@ -341,17 +341,12 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         );
                         continue;
                     }
-                    // 垂直居中于**容器**（M3 specs：Icon alignment = vertically
-                    // centered——容器中心；输入文本区在容器下部（Filled 底 8 /
-                    // Outlined 居中），居中于输入区会偏下）。容器中心（内容区
-                    // 坐标）= (内容区高 + pad_bottom - pad_top)/2；允许负 y
-                    //（Filled 图标跨 16..40 区）。⚠ 滚动容器内约束高 =
-                    // f32::MAX（有限但巨大）——降级见 text_field_content_height
-                    let content_h = text_field_content_height(
-                        &constraints,
-                        self.supporting_h,
-                        input_size.height,
-                    );
+                    // Vertically centred in the CONTAINER (M3's icon alignment), never in the input
+                    // line: filled puts the text lower, which dragged the icon down with it. The
+                    // policy's constraints are deflated by the padding and still carry the supporting
+                    // strip in their minimum, so both are removed before halving.
+                    let content_h =
+                        (constraints.min_height - self.supporting_h).max(input_size.height);
                     let container_center = (content_h + self.pad_bottom - self.pad_top) / 2.0;
                     placements[i].position = crate::unit::Offset::new(
                         0.0,
@@ -367,11 +362,8 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         );
                         continue;
                     }
-                    let content_h = text_field_content_height(
-                        &constraints,
-                        self.supporting_h,
-                        input_size.height,
-                    );
+                    let content_h =
+                        (constraints.min_height - self.supporting_h).max(input_size.height);
                     let container_center = (content_h + self.pad_bottom - self.pad_top) / 2.0;
                     placements[i].position = crate::unit::Offset::new(
                         (width - placements[i].size.width).max(0.0),

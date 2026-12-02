@@ -1157,6 +1157,48 @@ fn an_ime_delete_surrounding_edit_reaches_the_field_value() {
     assert_eq!(value.get().selection, 3..3);
 }
 
+/// The leading/trailing icons centre in the 56 dp container, NOT in the input line: filled padding
+/// starts the text 24 dp down, which used to drag the icons to y=26 in a 56 dp box.
+#[test]
+fn the_leading_icon_is_centred_in_the_container() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        TextField::new(State::new(TextFieldValue::new("")))
+            .supporting_text("support")
+            .leading_icon(|ctx| {
+                crate::components::Icon::new(crate::graphics::IconSource::svg_path(
+                    "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5C21.27,7.61 17,4.5 12,4.5z",
+                ))
+                .build(ctx);
+            })
+            .build(ctx);
+    });
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let root = composer.layout_root_idx().unwrap();
+    let nodes = composer.arena_nodes();
+    let icon = nodes[root]
+        .children
+        .iter()
+        .copied()
+        .find(|&c| {
+            nodes[c].modifier.elements().iter().any(|el| {
+                matches!(el, ModifierElement::TextFieldSlot { role }
+                    if *role == TextFieldSlotRole::Leading)
+            })
+        })
+        .expect("the icon is a child of the container");
+    let (y, h) = (nodes[icon].position.y, nodes[icon].measured_size.height);
+    assert!(
+        (y - (56.0 - h) / 2.0).abs() < 0.5,
+        "icon centred in the 56 dp container: y={y}, h={h}"
+    );
+}
+
 /// The resting label is centred in the painted container: 56 dp box, 24 dp label -> y = 16, for both
 /// variants (filled's 24 dp top padding used to push it to 24).
 #[test]
