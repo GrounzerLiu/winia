@@ -57,7 +57,12 @@ pub fn main() {
             );
         }
     }
-    i18n::set_locales(vec![i18n::parse_locale("en").expect("en is a locale")]);
+    // Keep whatever the platform reported. On Android that is the activity's own locale list,
+    // which is what makes this demo start in the device language; English is only the fallback
+    // for a platform that reported nothing.
+    if i18n::locales().is_empty() {
+        i18n::set_locales(vec![i18n::parse_locale("en").expect("en is a locale")]);
+    }
 
     winia::run_app!(|ctx| {
         WiniaTheme::auto(ctx, |ctx| {
