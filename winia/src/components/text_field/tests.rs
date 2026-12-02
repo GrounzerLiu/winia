@@ -1157,6 +1157,59 @@ fn an_ime_delete_surrounding_edit_reaches_the_field_value() {
     assert_eq!(value.get().selection, 3..3);
 }
 
+/// The resting label is centred in the painted container: 56 dp box, 24 dp label -> y = 16, for both
+/// variants (filled's 24 dp top padding used to push it to 24).
+#[test]
+fn the_resting_label_is_centred_in_the_container() {
+    fn label_y(field: TextField) -> f32 {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            field.build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let child = nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role }
+                        if *role == TextFieldSlotRole::Label)
+                })
+            })
+            .expect("the label is a child of the container");
+        nodes[child].position.y
+    }
+    let build = |variant: Option<TextFieldVariant>| {
+        let mut f = TextField::new(State::new(TextFieldValue::new(""))).label(|ctx| {
+            crate::components::Text::new("Label").build(ctx);
+        });
+        f = match variant {
+            Some(TextFieldVariant::Filled) => f.filled(),
+            Some(TextFieldVariant::Outlined) => f.outlined(),
+            _ => f,
+        };
+        f
+    };
+    assert_eq!(
+        label_y(build(Some(TextFieldVariant::Filled))),
+        16.0,
+        "filled: (56 - 24) / 2"
+    );
+    assert_eq!(
+        label_y(build(Some(TextFieldVariant::Outlined))),
+        16.0,
+        "outlined: (56 - 24) / 2"
+    );
+}
+
 /// M3 keeps prefix/suffix hidden while the label occupies the input position (`$Amount` before the
 /// fix); they appear once the label floats (non-empty content here).
 #[test]

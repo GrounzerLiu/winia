@@ -294,14 +294,16 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     // - Outlined：label 中心跨边框线（顶对齐容器 -8 → 偏移 -24）
                     // ⚠ policy 收到的是扣除 padding 后的约束——内容区顶部即
                     // 容器 padding 边界
-                    // The RESTING label is centred in the CONTAINER (M3's
-                    // `CenterVertically.align(label.height, height)`). The policy's constraints are
-                    // already deflated by the padding, so the container's content height is the
-                    // incoming minimum minus the supporting strip; using the node's full height
-                    // (which includes that strip) put the label at y=26 in a 56 dp box instead of 16.
-                    let container_content_h =
-                        (constraints.min_height - self.supporting_h).max(input_size.height);
-                    let expanded_y = container_content_h / 2.0 - s.height / 2.0;
+                    // The RESTING label is centred in the PAINTED CONTAINER (M3's
+                    // `CenterVertically.align(label.height, height)`), not in the padded content area:
+                    // that area starts 24 dp down in a filled field with a label, which put the label
+                    // 8 dp below the container's centre. The policy's constraints are deflated by the
+                    // padding, so both are added back here: the box being centred is the whole 56 dp.
+                    let container_h = (constraints.min_height - self.supporting_h
+                        + self.pad_top
+                        + self.pad_bottom)
+                        .max(input_size.height + self.pad_top + self.pad_bottom);
+                    let expanded_y = (container_h - s.height) / 2.0 - self.pad_top;
                     let float_y = -(s.height / 2.0)
                         - match self.variant {
                             Some(TextFieldVariant::Filled) => 8.0,
