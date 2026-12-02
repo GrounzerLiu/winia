@@ -4,8 +4,8 @@ Status: implemented — `FocusManager`, `FocusDirection`, `FocusProperties`, `Fo
 `focusRestorer()`. Where this document and the code disagree, the code is stale.
 
 winia's focus model is Compose's: one focus target per window, moved by Tab, by the arrow keys, by a
-`FocusRequester` or by `FocusManager`; groups remember the child that had focus; a node can declare
-where focus goes next.
+`FocusRequester` or by `FocusManager`; a node can declare where focus goes next; a group bounds a region
+and is entered at its first child.
 
 ## 1. One path for every move
 
@@ -85,6 +85,21 @@ The window records the focused descendant's `slot_key` under the restorer node's
 subtree comes back with the same slots and nothing focused inside, focus is restored. Slot keys are
 what survive a removal, which is why the modifier and the key must go together: a screen rebuilt at a
 different slot cannot be matched.
+
+## 6a. Focus groups
+
+```text
+Tab → the whole document in order, wrapping: A1 A2 A3 B1 B2 B3 C1 C2 C3 A1 …
+```
+
+A `focusGroup()` is a navigation boundary, NOT a memory: entering it with Tab always lands on its
+**first** child (Shift+Tab: its last), which is what Compose's default traversal specifies. An
+earlier version restored the group's previously focused child on entry, and that made a full pass
+degenerate into a loop over the last child of every group (A3 → B3 → C3 → A3), so the cells before
+the remembered one became unreachable.
+
+A custom entry target is declared rather than remembered: `focusProperties { enter = … }` on the
+group.
 
 ## 7. Debugging
 

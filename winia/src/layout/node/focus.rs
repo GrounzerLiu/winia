@@ -93,55 +93,6 @@ pub(crate) fn path_to_id(nodes: &[LayoutNode], root: usize, id: u64) -> Option<V
     None
 }
 
-/// The id Tab should land on when it ENTERS a focus group at its boundary.
-///
-/// Compose's `focusGroup()` remembers the active child: a group entered from the first (or last,
-/// when tabbing backwards) focusable restores that memory instead. Moving WITHIN the group is left
-/// alone — only the boundary candidate is substituted.
-pub(crate) fn restore_focus_group_memory(
-    nodes: &[LayoutNode],
-    root: usize,
-    ids: &[u64],
-    candidate: u64,
-    backwards: bool,
-) -> u64 {
-    let Some(path) = path_to_id(nodes, root, candidate) else {
-        return candidate;
-    };
-    // OUTERMOST group first: Compose enters a group through its ACTIVE child, and every ancestor
-    // group records the deepest focused id, so the outer group's memory already points inside any
-    // nested group. Consulting only the NEAREST group loses that memory the moment focus moves
-    // outside the nested group but stays inside the outer one.
-    for &group in path.iter() {
-        if !nodes[group].modifier.is_focus_group() {
-            continue;
-        }
-        let first = ids
-            .iter()
-            .copied()
-            .find(|id| path_to_id(nodes, group, *id).is_some());
-        let last = ids
-            .iter()
-            .rev()
-            .copied()
-            .find(|id| path_to_id(nodes, group, *id).is_some());
-        let at_boundary = if backwards {
-            Some(candidate) == last
-        } else {
-            Some(candidate) == first
-        };
-        if !at_boundary {
-            continue;
-        }
-        if let Some(memory) = nodes[group].focus_group_memory
-            && ids.contains(&memory)
-        {
-            return memory;
-        }
-    }
-    candidate
-}
-
 /// Moves focus to the next focusable node and reports whether it moved.
 pub fn focus_next(nodes: &mut Vec<LayoutNode>, root: usize) -> bool {
     let ids: Vec<u64> = {
@@ -161,9 +112,12 @@ pub fn focus_next(nodes: &mut Vec<LayoutNode>, root: usize) -> bool {
         Some(i) if i + 1 < ids.len() => i + 1,
         _ => 0,
     };
-    let next_id = restore_focus_group_memory(nodes, root, &ids, ids[next], false);
+    // Default traversal enters a group at its FIRST child (Compose: "For one-dimensional (Tab)
+    // navigation, it selects the first child in visual appearance order"). Restoring the group's
+    // previously focused child here is what made a full pass degenerate into a loop over the last
+    // child of every group, so an implicit restore is deliberately absent.
     clear_focus(nodes, root);
-    set_focus_by_id(nodes, root, next_id);
+    set_focus_by_id(nodes, root, ids[next]);
     true
 }
 
@@ -186,9 +140,8 @@ pub fn focus_prev(nodes: &mut Vec<LayoutNode>, root: usize) -> bool {
         Some(0) | None => ids.len() - 1,
         Some(i) => i - 1,
     };
-    let prev_id = restore_focus_group_memory(nodes, root, &ids, ids[prev], true);
     clear_focus(nodes, root);
-    set_focus_by_id(nodes, root, prev_id);
+    set_focus_by_id(nodes, root, ids[prev]);
     true
 }
 
@@ -255,12 +208,8 @@ pub fn set_focus_by_id(nodes: &mut Vec<LayoutNode>, root: usize, target_id: u64)
         return false;
     }
     nodes[target].focused = true;
-    // Record the active child of every focus group on the path, so re-entering restores it.
-    for &idx in &path[..path.len().saturating_sub(1)] {
-        if nodes[idx].modifier.is_focus_group() {
-            nodes[idx].focus_group_memory = Some(target_id);
-        }
-    }
+    // No group memory is recorded: default traversal enters a group at its first child, and a
+    // custom entry goes through `focusProperties { enter }`.
     true
 }
 

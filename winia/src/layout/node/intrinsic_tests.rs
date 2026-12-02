@@ -1313,9 +1313,10 @@ fn a_programmatic_request_to_a_non_focusable_node_keeps_the_old_focus() {
     );
     assert!(!nodes[2].focused);
 }
-
+/// Default traversal enters a focus group at its FIRST child, not at whatever child had focus last:
+/// the old implicit restore made a full pass cycle over the last child of every group.
 #[test]
-fn a_focus_group_restores_its_last_focused_child() {
+fn a_focus_group_is_entered_at_its_first_child() {
     // Focus order: A, B, [group: C, D], E.
     let mut nodes = vec![
         LayoutNode::new(Modifier::new(), Some(0)),
@@ -1332,67 +1333,63 @@ fn a_focus_group_restores_its_last_focused_child() {
         node.id = i as u64;
     }
 
-    // Focus D directly: the group remembers it.
-    assert!(set_focus_by_id(&mut nodes, 0, 5));
-    assert_eq!(nodes[3].focus_group_memory, Some(5));
-
-    // Tab out to E, wrap to A, B, and enter the group at its first child C - the boundary
-    // restores the group's active child D instead.
+    // Visit D first, so a memory-based rule would have something to restore.
+    assert!(focus_node_by_id(&mut nodes, 0, 5));
     assert!(focus_next(&mut nodes, 0));
-    assert_eq!(get_focus_id(&nodes, 0), Some(6));
+    assert_eq!(get_focus_id(&nodes, 0), Some(6), "D -> E leaves the group");
     assert!(focus_next(&mut nodes, 0));
-    assert_eq!(get_focus_id(&nodes, 0), Some(1));
+    assert_eq!(get_focus_id(&nodes, 0), Some(1), "E -> A wraps");
     assert!(focus_next(&mut nodes, 0));
     assert_eq!(get_focus_id(&nodes, 0), Some(2));
     assert!(focus_next(&mut nodes, 0));
     assert_eq!(
         get_focus_id(&nodes, 0),
-        Some(5),
-        "re-entering the group restores its active child"
+        Some(4),
+        "re-entering the group lands on its first child C, not on the remembered D"
     );
 }
 
+/// A three-group layout walks every cell once and wraps, which is the order a Tab user expects.
 #[test]
-fn a_nested_focus_group_restores_the_outer_active_child() {
-    // Tree: root { outer G( inner H(A, B), C ), D }. Focus order: A, B, C, D.
-    let mut nodes = vec![
-        LayoutNode::new(Modifier::new(), Some(0)), // 0 root
-        LayoutNode::new(Modifier::new().focus_group(), Some(1)), // 1 outer G
-        LayoutNode::new(Modifier::new().focus_group(), Some(2)), // 2 inner H
-        LayoutNode::leaf(Modifier::new().focusable()), // 3 A
-        LayoutNode::leaf(Modifier::new().focusable()), // 4 B
-        LayoutNode::leaf(Modifier::new().focusable()), // 5 C
-        LayoutNode::leaf(Modifier::new().focusable()), // 6 D
-    ];
-    nodes[0].children = vec![1, 6];
-    nodes[1].children = vec![2, 5];
-    nodes[2].children = vec![3, 4];
+fn tab_walks_every_cell_of_every_group_and_wraps() {
+    let mut nodes = vec![LayoutNode::new(Modifier::new(), Some(0))];
+    let mut column_children = Vec::new();
+    let mut expected = Vec::new();
+    for _group in 0..3 {
+        let group_index = nodes.len();
+        nodes.push(LayoutNode::new(Modifier::new().focus_group(), Some(1)));
+        column_children.push(group_index);
+        let mut cells = Vec::new();
+        for _cell in 0..3 {
+            cells.push(nodes.len());
+            nodes.push(LayoutNode::leaf(Modifier::new().focusable()));
+        }
+        nodes[group_index].children = cells;
+    }
+    nodes[0].children = column_children;
     for (i, node) in nodes.iter_mut().enumerate() {
         node.id = i as u64;
     }
-
-    // Focus B (inside the inner group), then C (outside it, inside the outer group): the outer
-    // group's active child becomes C while the inner group still remembers B.
-    assert!(focus_node_by_id(&mut nodes, 0, 4));
-    assert!(focus_node_by_id(&mut nodes, 0, 5));
-    assert_eq!(nodes[1].focus_group_memory, Some(5));
-    assert_eq!(nodes[2].focus_group_memory, Some(4));
-
-    // Tab out to D, then wrap to A, the first focusable of the OUTER group. Entering that group
-    // restores ITS active child C; using the nearest (inner) group would wrongly land on B.
-    assert!(focus_node_by_id(&mut nodes, 0, 6));
+    // The ids follow the build order, which is the traversal order.
+    expected.extend(
+        nodes
+            .iter()
+            .filter(|node| !node.modifier.is_focus_group())
+            .skip(1)
+            .map(|node| node.id),
+    );
+    let mut seen = Vec::new();
+    for _ in 0..9 {
+        assert!(focus_next(&mut nodes, 0));
+        seen.push(get_focus_id(&nodes, 0).expect("focus exists"));
+    }
+    assert_eq!(seen, expected, "the first pass visits every cell in order");
     assert!(focus_next(&mut nodes, 0));
     assert_eq!(
         get_focus_id(&nodes, 0),
-        Some(5),
-        "the outer group's memory (C) wins over the inner group's stale B"
+        Some(expected[0]),
+        "after the last cell the order wraps to the first"
     );
-
-    // Backwards: from D, Shift+Tab lands on the outer group's LAST focusable C, and the same
-    // outer-first rule applies.
-    assert!(focus_node_by_id(&mut nodes, 0, 6));
-    assert!(focus_prev(&mut nodes, 0));
-    assert_eq!(get_focus_id(&nodes, 0), Some(5));
 }
 
 #[test]

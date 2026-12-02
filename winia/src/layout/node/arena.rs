@@ -269,7 +269,7 @@ pub struct LayoutNode {
     /// gaining focus fires `true` and only a real change fires `false`.
     pub(crate) focus_reported: Option<crate::focus::FocusState>,
     /// For a focus-group node: the descendant that had focus when the group was last left.
-    pub(crate) focus_group_memory: Option<u64>,
+
     /// Per-item paint channels from a layout's item animation host: placement offset and opacity.
     pub(crate) item_paint: Option<crate::layout::item_animation::ItemPaint>,
     /// Bumped whenever this node is measured, so the item exit-picture cache can tell that content
@@ -494,7 +494,7 @@ impl LayoutNode {
             parent_id: None,
             last_global_position: None,
             focus_reported: Some(crate::focus::FocusState::default()),
-            focus_group_memory: None,
+
             item_paint: None,
             content_epoch: 0,
             registrar: std::cell::RefCell::new(None),
@@ -601,7 +601,7 @@ impl Default for LayoutNode {
             parent_id: None,
             last_global_position: None,
             focus_reported: Some(crate::focus::FocusState::default()),
-            focus_group_memory: None,
+
             item_paint: None,
             content_epoch: 0,
             registrar: std::cell::RefCell::new(None),
