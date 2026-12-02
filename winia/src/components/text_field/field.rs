@@ -429,7 +429,9 @@ impl TextField {
         {
             let v = value.clone();
             let mapping = offset_mapping.clone();
+            let notify = on_change.clone();
             registrar.set_on_change(move |sel: &crate::text::selection::Selection| {
+                let before = v.get().selection.clone();
                 v.update(|val| {
                     // reg 空间 = 显示文本（global_offset=0 单段）——转换回
                     // 编辑偏移写入 value
@@ -438,6 +440,13 @@ impl TextField {
                     let e = mapping.transformed_to_original(sel.end()).min(len);
                     val.selection = s..e;
                 });
+                // A drag that moves the selection is a value change in Compose's model too.
+                let after = v.get();
+                if after.selection != before
+                    && let Ok(cb) = notify.lock()
+                {
+                    cb(after);
+                }
             });
         }
         // 注册本段移到输入 leaf 构建处（须用 leaf 的 slot_key——见输入子
@@ -465,6 +474,17 @@ impl TextField {
                         mapping.original_to_transformed($val.selection.end),
                     );
                     v.set($val);
+                }};
+            }
+            // Selection-only moves (arrows, Home/End, Ctrl+A) change the value exactly as an edit
+            // does, and Compose reports both through onValueChange - a controlled field that keeps
+            // the selection outside the field would otherwise never hear about it.
+            macro_rules! commit_and_notify {
+                ($val:expr) => {{
+                    commit!($val.clone());
+                    if let Ok(cb) = cb.lock() {
+                        cb($val);
+                    }
                 }};
             }
             let read_only = self.read_only;
@@ -504,7 +524,7 @@ impl TextField {
                     undo.lock()
                         .push(&val.text, &val.selection, val.composing_range.clone());
                     val.selection = 0..val.text.len();
-                    commit!(val);
+                    commit_and_notify!(val);
                     return true;
                 }
                 // Ctrl+C 复制（read_only 可复制——Compose COPY editsText=false）
@@ -662,7 +682,7 @@ impl TextField {
                             } else {
                                 val.selection = target..target;
                             }
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowRight => {
@@ -673,7 +693,7 @@ impl TextField {
                             } else {
                                 val.selection = target..target;
                             }
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::Backspace => {
@@ -721,12 +741,12 @@ impl TextField {
                         winit::keyboard::NamedKey::Home => {
                             // Ctrl+Home：文首（对齐 PREV_PARAGRAPH 近似）
                             val.selection = 0..0;
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::End => {
                             val.selection = val.text.len()..val.text.len();
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         _ => {}
@@ -828,7 +848,7 @@ impl TextField {
                                 } else {
                                     val.selection = prev..prev;
                                 }
-                                commit!(val);
+                                commit_and_notify!(val);
                             }
                             return true;
                         }
@@ -847,7 +867,7 @@ impl TextField {
                                 } else {
                                     val.selection = next..next;
                                 }
-                                commit!(val);
+                                commit_and_notify!(val);
                             }
                             return true;
                         }
@@ -860,7 +880,7 @@ impl TextField {
                             } else {
                                 val.selection = target..target;
                             }
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::End => {
@@ -872,7 +892,7 @@ impl TextField {
                             } else {
                                 val.selection = target..target;
                             }
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowUp => {
@@ -888,7 +908,7 @@ impl TextField {
                             } else {
                                 val.selection = target..target;
                             }
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowDown => {
@@ -902,7 +922,7 @@ impl TextField {
                             } else {
                                 val.selection = target..target;
                             }
-                            commit!(val);
+                            commit_and_notify!(val);
                             return true;
                         }
                         winit::keyboard::NamedKey::Tab => {
@@ -1321,8 +1341,11 @@ impl TextField {
             // IME 组合下划线颜色：主题 primary（组合期捕获——Phase 4.2：render 阶段
             // 不能读 CompositionLocal，否则自定义主题下下划线用默认色）
             ctx.set_current_node_composing_color(crate::theme::WiniaTheme::colors().primary);
-            // IME 预输入回调（旧版风格——直接修改 text 内容）
-            {
+            // IME 预输入回调（旧版风格——直接修改 text 内容）。A read-only field registers none:
+            // Compose's readOnly never starts an input session, and the framework enables the IME
+            // from the presence of this callback (`windows.rs`), so skipping it keeps the keyboard
+            // closed as well as the text immutable.
+            if !self.read_only {
                 let v = value.clone();
                 let registrar = registrar.clone();
                 let mapping = offset_mapping.clone();
@@ -1395,7 +1418,8 @@ impl TextField {
             }
             // IME committed edits (Commit and DeleteSurrounding). Preedit is handled above; this
             // callback applies the edit to committed text and keeps the selection/registrar in sync.
-            {
+            // Read-only registers none, for the same reason as the preedit callback above.
+            if !self.read_only {
                 let v = value.clone();
                 let registrar = registrar.clone();
                 let mapping = offset_mapping.clone();

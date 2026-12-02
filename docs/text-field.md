@@ -9,11 +9,11 @@
 ```rust
 // 创建（单参数——仅绑定文本状态；值变化回调默认忽略）
 TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value, onValueChange, ...)
-    .on_value_change(|v: TextFieldValue| {})       // 受控更新（编辑后回调新值）
+    .on_value_change(|v: TextFieldValue| {})       // controlled: fires after an edit OR a selection change
     .modifier(Modifier)
     .font_size(...)                                 // 默认 14.sp()
     .enabled(bool)                                  // false：不可聚焦/编辑/选中
-    .read_only(bool)                                // true：可聚焦可复制、不可编辑
+    .read_only(bool)                                // true: focusable and copyable, never editable (no IME session)
     .placeholder(|ctx| { ... })                     // 空内容时显示（组合闭包）
     .single_line(bool)                              // true：Enter 吞掉、换行替换为空格
     .max_lines(usize) / .min_lines(usize)           // 默认 usize::MAX / 1
@@ -29,8 +29,10 @@ TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value
     .build(ctx);
 ```
 
-- **受控/非受控**：状态由调用方持有（`State<TextFieldValue>`，Arc 共享）；不设
-  `on_value_change` 即纯展示（非受控），设了即受控（编辑后同步外部）。
+- **Controlled vs uncontrolled**: the caller owns the `State<TextFieldValue>` (shared through
+  Arc). Without `on_value_change` it is display-only; with it, every value change is reported -
+  edits, IME commits AND selection-only moves (arrows, Home/End, Ctrl+A, a mouse drag). Compose's
+  `onValueChange` reports the same set.
 - 与 Compose 差异：Compose 要求 onValueChange 的值下一帧回喂（否则光标乱跳）；
   winia 是 `State` 共享——TextField 内部直接读写同一 State，天然满足回喂约束，
   无需用户手动回喂。
@@ -117,7 +119,8 @@ Placeholder/Prefix(输入前) | Input(剩余宽) | Suffix(输入后) | Trailing(
 
 ### 3.4 IME
 
-- **开启**：`node_or_descendant_wants_ime`——焦点容器向下找 `ime_callback` 声明。
+- **开启**: `node_or_descendant_wants_ime` looks for an `ime_callback` descendant. A read-only
+  field registers none, so the IME never opens and no commit/preedit can reach the value.
 - **Preedit 分发**：焦点节点向下找 `ime_callback`（`find_descendant_ime_callback`），
   回调插入组合文本 + 设 `composing_range` + 光标恒单点。
 - **候选框区域**：渲染后 `request_ime_update(cursor_area)`——用输入 leaf 的

@@ -1156,3 +1156,113 @@ fn an_ime_delete_surrounding_edit_reaches_the_field_value() {
     assert_eq!(value.get().text, "helorld");
     assert_eq!(value.get().selection, 3..3);
 }
+
+/// A read-only field must not register IME callbacks: the framework enables the IME from their
+/// presence, and an IME commit used to edit the text anyway (`aXbc`). Compose's `readOnly` never
+/// starts an input session.
+#[test]
+fn a_read_only_field_registers_no_ime_callbacks() {
+    fn ime_callbacks(field: TextField) -> (bool, bool) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            field.build(ctx);
+        });
+        let nodes = composer.arena_nodes();
+        let preedit = nodes
+            .iter()
+            .any(|node| node.ime_callback.borrow().is_some());
+        let commit = nodes
+            .iter()
+            .any(|node| node.ime_edit_callback.borrow().is_some());
+        (preedit, commit)
+    }
+    let build = || TextField::new(State::new(TextFieldValue::new("abc")));
+    assert_eq!(
+        ime_callbacks(build().read_only(true)),
+        (false, false),
+        "read-only registers neither IME callback"
+    );
+    assert_eq!(
+        ime_callbacks(build()),
+        (true, true),
+        "an editable field still registers both, so the case above cannot pass by never registering"
+    );
+}
+
+fn fire_key(modifier: &Modifier, key: winit::keyboard::Key, ctrl: bool, shift: bool) -> bool {
+    let ev = crate::input::KbEvent {
+        key,
+        event_type: crate::input::KbEventType::KeyDown,
+        is_alt_pressed: false,
+        is_ctrl_pressed: ctrl,
+        is_shift_pressed: shift,
+        is_meta_pressed: false,
+        repeat: false,
+    };
+    for el in modifier.elements() {
+        if let ModifierElement::KbEvent {
+            on_key: Some(h), ..
+        } = el
+            && h(&ev)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compose reports selection-only changes through `onValueChange`; a controlled field that owns the
+/// selection outside the component must hear about Ctrl+A and the caret keys.
+#[test]
+fn a_selection_change_reaches_on_value_change() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue {
+        text: "hello".to_owned(),
+        selection: 5..5,
+        composing_range: None,
+    });
+    let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        TextField::new(value.clone())
+            .on_value_change(move |v| sink.lock().push(v.selection.clone()))
+            .build(ctx);
+    });
+    let root = composer.layout_root_idx().unwrap();
+    let modifier = composer.arena_nodes()[root].modifier.clone();
+    assert!(
+        fire_key(
+            &modifier,
+            winit::keyboard::Key::Character("a".into()),
+            true,
+            false
+        ),
+        "Ctrl+A is handled"
+    );
+    assert_eq!(value.get().selection, 0..5);
+    assert!(
+        fire_key(
+            &modifier,
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::End),
+            false,
+            false
+        ),
+        "End is handled"
+    );
+    assert_eq!(value.get().selection, 5..5);
+    assert_eq!(
+        *seen.lock(),
+        vec![0..5, 5..5],
+        "each selection change is reported once"
+    );
+}
