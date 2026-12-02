@@ -114,3 +114,42 @@ fn the_restorer_does_not_move_focus_while_captured() {
         "a capture must keep the restorer from restoring"
     );
 }
+
+/// A frame that restores nothing must not clear the focus that is already there: the pass seeds its
+/// working copy from the current ids, and starting from `None` made the arrow keys stop moving (they
+/// read `focused_id` as the node to move away from).
+#[test]
+fn a_restorer_pass_that_restores_nothing_keeps_the_focus() {
+    use winia_macros::composable;
+
+    #[composable]
+    fn tree(ctx: &mut ComposeCtx) {
+        crate::layout::Column::new()
+            .modifier(Modifier::new().focus_restorer())
+            .build(ctx, |ctx| {
+                crate::layout::Row::new()
+                    .modifier(Modifier::new().focusable())
+                    .build(ctx, |_| {});
+            });
+    }
+
+    let mut pw = empty_window();
+    pw.composer.compose(|ctx| tree(ctx));
+    let root = pw.composer.layout_root_idx().expect("the tree composed");
+    let focused = {
+        let mut ids = Vec::new();
+        crate::layout::node::collect_focusable_ids(pw.composer.arena_nodes(), root, &mut ids);
+        ids.first().copied().expect("one focusable node")
+    };
+    {
+        let nodes = pw.composer.arena_nodes_mut();
+        assert!(crate::layout::node::focus_node_by_id(nodes, root, focused));
+    }
+    pw.focused_id = Some(focused);
+    pw.sync_focus_restorers();
+    assert_eq!(
+        pw.focused_id,
+        Some(focused),
+        "nothing was restored, so the existing focus must survive the pass"
+    );
+}

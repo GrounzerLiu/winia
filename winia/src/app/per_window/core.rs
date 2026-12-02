@@ -409,8 +409,11 @@ impl PerWindow {
         // owning focus means the page is out of reach, and a focused node means the slot-key
         // restore in the frame already placed it deliberately.
         if let Some(root) = self.composer.layout_root_idx() {
-            let mut focused = None;
-            let mut slot = None;
+            // Seed from the CURRENT focus: the pass only writes when it restores, and starting from
+            // `None` would clear the window's focus on every frame that did not restore (which is
+            // what made the arrow keys stop moving: they read `focused_id` as the starting node).
+            let mut focused = self.focused_id;
+            let mut slot = self.focused_slot_key;
             Self::sync_restorers_in(
                 self.composer.arena_nodes_mut(),
                 root,
@@ -430,8 +433,8 @@ impl PerWindow {
             let ov = &mut self.overlay.layers[i];
             if let Some(root) = ov.composer.layout_root_idx() {
                 let allow_restore = ov.focused_id.is_none();
-                let mut focused = None;
-                let mut slot = None;
+                let mut focused = ov.focused_id;
+                let mut slot = ov.focused_slot_key;
                 Self::sync_restorers_in(
                     ov.composer.arena_nodes_mut(),
                     root,
