@@ -28,12 +28,12 @@ pub use unic_langid::LanguageIdentifier;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Configuration {
     pub locales: Vec<LanguageIdentifier>,
-    /// Whether `-night` qualified resources apply.
+    /// Whether `-dark` qualified resources apply.
     ///
     /// Explicit rather than derived from the theme: the theme resolves per window, while this store is
     /// process-wide, so deriving one from the other would leave two windows with different themes
     /// sharing one answer. An application that follows its theme sets this where it sets the theme.
-    pub night: bool,
+    pub dark: bool,
 }
 
 impl Configuration {
@@ -85,6 +85,14 @@ pub fn with_configuration<R>(
     LOCAL.provides(Some(state), content)
 }
 
+/// The configuration revision: bumped by [`reload`] and by a locale or dark change.
+///
+/// Anything caching work derived from the configuration — the font collection, for one — keys on
+/// this instead of rebuilding every frame.
+pub(crate) fn revision() -> u64 {
+    REVISION.get()
+}
+
 /// Re-read every message source on its next lookup.
 ///
 /// Called after editing a `.ftl` file: the parsed bundles are dropped per thread, and the asset
@@ -95,14 +103,92 @@ pub fn reload() {
     REVISION.set(REVISION.get().wrapping_add(1));
 }
 
-/// Switch the process-wide night qualifier; every reader recomposes.
-pub fn set_night(night: bool) {
-    if GLOBAL.get().night == night {
+/// The directory a resource type lives under, by kind.
+///
+/// One qualifier chain serves every kind; only this name differs, which is what keeps a second
+/// ordering from appearing the day images or fonts are added.
+pub(crate) fn type_directory(kind: ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::Strings => "strings",
+        ResourceKind::Images => "images",
+        ResourceKind::Fonts => "fonts",
+        ResourceKind::Files => "files",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceKind {
+    Strings,
+    Images,
+    Fonts,
+    Files,
+}
+
+/// Resolve `name` for `kind` against the active configuration.
+///
+/// `res/images/<qualifier>/logo.png` for each qualifier in turn, then `res/images/logo.png`, then the
+/// name as given — so a caller that passes a real path keeps working and a missing resource fails at
+/// load time with the path the caller wrote.
+pub fn resource_path(kind: ResourceKind, name: &str) -> String {
+    resource_path_for(kind, name, &GLOBAL.get())
+}
+
+pub(crate) fn resource_path_for(
+    kind: ResourceKind,
+    name: &str,
+    configuration: &Configuration,
+) -> String {
+    let directory = type_directory(kind);
+    let try_candidate = |qualifier: &str| {
+        let candidate = if qualifier.is_empty() {
+            format!("res/{directory}/{name}")
+        } else {
+            format!("res/{directory}/{qualifier}/{name}")
+        };
+        crate::assets::exists(&candidate).then_some(candidate)
+    };
+    for locale in &configuration.locales {
+        for qualifier in locale::qualifiers(locale, configuration.dark) {
+            if let Some(found) = try_candidate(&qualifier) {
+                return found;
+            }
+        }
+    }
+    if configuration.dark
+        && let Some(found) = try_candidate("dark")
+    {
+        return found;
+    }
+    try_candidate("").unwrap_or_else(|| name.to_owned())
+}
+
+/// An image resource: `res/images/<qualifier>/<name>`, resolved when the image is built.
+///
+/// This is Compose's `painterResource`: the caller names the image, the configuration decides which
+/// file backs it. A path form exists too — [`crate::components::Image::from_path`] — and it never
+/// resolves qualifiers, so "why did this image change?" has exactly one possible answer.
+pub fn image(name: impl Into<Arc<str>>) -> crate::components::Image {
+    crate::components::Image::from_resource(name)
+}
+
+/// Register a font by resource name: `res/fonts/<qualifier>/<name>`.
+///
+/// The path is resolved when the font collection is built, so a locale or dark change selects a
+/// different file; a name that resolves to nothing falls through to the name as given, which keeps
+/// a caller passing a real asset path working.
+pub fn register_font(family: &str, name: &str) -> Result<(), crate::text::font::FontError> {
+    crate::text::font::register_font_resource(family, name)
+}
+
+/// Switch the process-wide dark qualifier; every reader recomposes.
+pub fn set_dark(dark: bool) {
+    if GLOBAL.get().dark == dark {
         return;
     }
     let mut next = (*GLOBAL.get()).clone();
-    next.night = night;
+    next.dark = dark;
     GLOBAL.set(Arc::new(next));
+    REVISION.set(REVISION.get().wrapping_add(1));
 }
 
 /// Replace the process-wide locales; every reader recomposes.
@@ -110,12 +196,14 @@ pub fn set_locales(locales: Vec<LanguageIdentifier>) {
     let mut next = (*GLOBAL.get()).clone();
     next.locales = locales;
     GLOBAL.set(Arc::new(next));
+    // Anything caching configuration-derived work (the font collection) keys on this.
+    REVISION.set(REVISION.get().wrapping_add(1));
 }
 
 /// Install FTL `source` as the messages for `tag`, replacing anything installed before.
 ///
 /// Returns whether the source parses, so a build step that generates FTL can fail loudly instead of
-/// rendering raw keys. This is the path for translations embedded in the binary; `values-*/strings.ftl`
+/// rendering raw keys. This is the path for translations embedded in the binary; `res/strings/*`
 /// in the asset bundle is the alternative, and both feed the same store.
 pub fn install_messages(tag: &str, source: &str) -> bool {
     store::install(tag, source)
@@ -142,12 +230,12 @@ pub fn locales() -> Vec<LanguageIdentifier> {
 /// The message for `key` in the active configuration.
 ///
 /// A key nothing defines renders as itself, so the omission is visible instead of silent.
-pub fn string_resource(ctx: &ComposeCtx, key: &str) -> String {
+pub fn string(ctx: &ComposeCtx, key: &str) -> String {
     resolve(ctx, key, None)
 }
 
-/// [`string_resource`] with `{ $name }` placeholders filled from `args`.
-pub fn string_resource_args(ctx: &ComposeCtx, key: &str, args: &[(&str, &str)]) -> String {
+/// [`string`] with `{ $name }` placeholders filled from `args`.
+pub fn string_args(ctx: &ComposeCtx, key: &str, args: &[(&str, &str)]) -> String {
     let mut fluent_args = FluentArgs::new();
     for (name, value) in args {
         fluent_args.set(*name, *value);
@@ -159,7 +247,7 @@ pub fn string_resource_args(ctx: &ComposeCtx, key: &str, args: &[(&str, &str)]) 
 ///
 /// The FTL message selects with `{ $count -> [one] … [other] … }`; the categories are CLDR's, per
 /// locale, which is the part worth not hand-rolling.
-pub fn plural_resource(ctx: &ComposeCtx, key: &str, count: u64) -> String {
+pub fn plural(ctx: &ComposeCtx, key: &str, count: u64) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count as i64);
     resolve(ctx, key, Some(&args))
@@ -167,7 +255,7 @@ pub fn plural_resource(ctx: &ComposeCtx, key: &str, count: u64) -> String {
 
 fn resolve(ctx: &ComposeCtx, key: &str, args: Option<&FluentArgs>) -> String {
     let configuration = configuration(ctx);
-    match store::with(|store| store.text(&configuration.locales, configuration.night, key, args)) {
+    match store::with(|store| store.text(&configuration.locales, configuration.dark, key, args)) {
         Some(text) => text,
         None => {
             if cfg!(debug_assertions) {
@@ -188,7 +276,7 @@ fn detect() -> Configuration {
             .collect();
         Configuration {
             locales,
-            night: false,
+            dark: false,
         }
     }
     #[cfg(target_os = "android")]

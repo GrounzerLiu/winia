@@ -14,8 +14,8 @@
 //! `assets.manifest.json` and `values-*/strings.ftl`) takes the translations from the asset bundle
 //! instead of the embedded ones. `WINIA_I18N_DEMO_CYCLE=1` rotates the language every three seconds.
 
-use winia::i18n::{self, plural_resource, string_resource};
 use winia::prelude::*;
+use winia::res::{self, plural, string};
 
 const ENGLISH: &str = "
 greeting = Hello, winia
@@ -52,7 +52,7 @@ pub fn main() {
     if std::env::var_os("WINIA_I18N_DEMO_ASSETS").is_none() {
         for (tag, source) in [("en", ENGLISH), ("zh", CHINESE), ("de", GERMAN)] {
             assert!(
-                i18n::install_messages(tag, source),
+                res::install_messages(tag, source),
                 "the {tag} bundle parses"
             );
         }
@@ -60,8 +60,8 @@ pub fn main() {
     // Keep whatever the platform reported. On Android that is the activity's own locale list,
     // which is what makes this demo start in the device language; English is only the fallback
     // for a platform that reported nothing.
-    if i18n::locales().is_empty() {
-        i18n::set_locales(vec![i18n::parse_locale("en").expect("en is a locale")]);
+    if res::locales().is_empty() {
+        res::set_locales(vec![res::parse_locale("en").expect("en is a locale")]);
     }
 
     winia::run_app!(|ctx| {
@@ -92,8 +92,8 @@ fn demo_body(ctx: &mut ComposeCtx) {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                     index = (index + 1) % tags.len();
-                    if let Some(locale) = i18n::parse_locale(tags[index]) {
-                        i18n::set_locales(vec![locale]);
+                    if let Some(locale) = res::parse_locale(tags[index]) {
+                        res::set_locales(vec![locale]);
                     }
                     // The counter keeps climbing across switches: nothing was rebuilt.
                     counter.set(counter.get() + 1);
@@ -106,16 +106,16 @@ fn demo_body(ctx: &mut ComposeCtx) {
         .spacing(14.0)
         .modifier(Modifier::new().fill_max_size().padding(24.0))
         .build(ctx, |ctx| {
-            Text::new(string_resource(ctx, "greeting"))
+            Text::new(string(ctx, "greeting"))
                 .font_size(26.0)
                 .build(ctx);
-            Text::new(plural_resource(ctx, "items", count.get() as u64)).build(ctx);
+            Text::new(plural(ctx, "items", count.get() as u64)).build(ctx);
 
             // The same key the date picker's confirm button uses, so this line also proves the
             // framework's own bundle is in the chain.
             Text::new(format!(
                 "framework string: {}",
-                string_resource(ctx, "winia-date-picker-ok")
+                string(ctx, "winia-date-picker-ok")
             ))
             .build(ctx);
 
@@ -124,8 +124,8 @@ fn demo_body(ctx: &mut ComposeCtx) {
                     ctx.key(tag, |ctx| {
                         Button::filled()
                             .on_click(move || {
-                                i18n::set_locales(vec![
-                                    i18n::parse_locale(tag).expect("the demo tags are locales"),
+                                res::set_locales(vec![
+                                    res::parse_locale(tag).expect("the demo tags are locales"),
                                 ]);
                             })
                             .build(ctx, |ctx| {
@@ -139,10 +139,10 @@ fn demo_body(ctx: &mut ComposeCtx) {
             Button::outlined()
                 .on_click(move || counter.set(counter.get() + 1))
                 .build(ctx, |ctx| {
-                    Text::new(string_resource(ctx, "action")).build(ctx);
+                    Text::new(string(ctx, "action")).build(ctx);
                 });
 
-            let active = i18n::configuration(ctx)
+            let active = res::configuration(ctx)
                 .locales
                 .iter()
                 .map(|locale| locale.to_string())

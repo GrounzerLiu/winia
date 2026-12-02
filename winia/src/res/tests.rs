@@ -102,7 +102,7 @@ fn a_scoped_configuration_shadows_the_global_one() {
     let seen: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
     let scoped = Arc::new(State::new(Arc::new(Configuration {
         locales: vec![locale::parse_tag("zh-CN").expect("tag parses")],
-        night: false,
+        dark: false,
     })));
     let mut composer = crate::runtime::composer::Composer::new();
 
@@ -122,7 +122,7 @@ fn a_scoped_configuration_shadows_the_global_one() {
     with_configuration(scoped.clone(), || frame(&mut composer));
     scoped.set(Arc::new(Configuration {
         locales: vec![locale::parse_tag("ja-JP").expect("tag parses")],
-        night: false,
+        dark: false,
     }));
     with_configuration(scoped.clone(), || frame(&mut composer));
 
@@ -150,7 +150,7 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
     let parse = |tag: &str| locale::parse_tag(tag).expect("tag parses");
     let scoped = Arc::new(State::new(Arc::new(Configuration {
         locales: vec![parse("de")],
-        night: false,
+        dark: false,
     })));
     let mut composer = crate::runtime::composer::Composer::new();
     let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, u32)>>> = Default::default();
@@ -160,7 +160,7 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
         composer.compose(|ctx| {
             let counter = ctx.remember(|| 0u32);
             counter.set(counter.get() + 1);
-            let label = string_resource(ctx, "winia-date-picker-cancel");
+            let label = string(ctx, "winia-date-picker-cancel");
             seen.lock().unwrap().push((label, counter.get()));
         });
     };
@@ -168,7 +168,7 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
     with_configuration(scoped.clone(), || frame(&mut composer));
     scoped.set(Arc::new(Configuration {
         locales: vec![parse("en")],
-        night: false,
+        dark: false,
     }));
     with_configuration(scoped.clone(), || frame(&mut composer));
 
@@ -184,35 +184,35 @@ fn switching_the_locale_changes_the_text_and_keeps_remembered_state() {
     );
 }
 
-/// Locale outranks the night qualifier: Android prefers `values-zh` over `values-night` for a Chinese
-/// device in dark mode, and `values-zh-night` over both.
+/// Locale outranks the dark qualifier: `res/strings/zh/` beats `res/strings/dark/` for a Chinese device
+/// in dark mode, and `res/strings/zh-dark/` beats both.
 #[test]
-fn night_interleaves_with_the_locale_chain() {
+fn dark_interleaves_with_the_locale_chain() {
     let zh = locale::parse_tag("zh-CN").expect("tag parses");
 
     assert_eq!(
         locale::qualifiers(&zh, false),
         vec!["zh-CN", "zh"],
-        "no night qualifier means no -night candidates"
+        "no dark qualifier means no -dark candidates"
     );
     assert_eq!(
         locale::qualifiers(&zh, true),
-        vec!["zh-CN-night", "zh-CN", "zh-night", "zh"],
-        "each locale step also tries its night form"
+        vec!["zh-CN-dark", "zh-CN", "zh-dark", "zh"],
+        "each locale step also tries its dark form"
     );
 }
 
-/// A qualifier directory name carries a language plus an optional `-night`; `night` alone carries none.
+/// A qualifier directory name carries a language plus an optional `-dark`; `dark` alone carries none.
 #[test]
 fn a_qualifier_names_its_language() {
     assert_eq!(
-        locale::language_of_qualifier("zh-night")
+        locale::language_of_qualifier("zh-dark")
             .expect("zh is a language")
             .to_string(),
         "zh"
     );
     assert_eq!(
-        locale::language_of_qualifier("night")
+        locale::language_of_qualifier("dark")
             .expect("the default locale")
             .to_string(),
         "und"
@@ -225,22 +225,22 @@ fn a_qualifier_names_its_language() {
     );
 }
 
-/// A night-qualified bundle wins at night and is invisible by day.
+/// A dark-qualified bundle wins at dark and is invisible by day.
 #[test]
-fn a_night_bundle_applies_only_in_night_mode() {
+fn a_dark_bundle_applies_only_in_dark_mode() {
     store::with(|store| {
         store.install_for_test(DEFAULT_TAG, "greeting = Hello\n");
-        store.install_for_test("night", "greeting = Good evening\n");
+        store.install_for_test("dark", "greeting = Good evening\n");
     });
 
     let day = store::with(|store| store.text(&[], false, "greeting", None));
     assert_eq!(day.as_deref(), Some("Hello"));
 
-    let night = store::with(|store| store.text(&[], true, "greeting", None));
+    let dark = store::with(|store| store.text(&[], true, "greeting", None));
     assert_eq!(
-        night.as_deref(),
+        dark.as_deref(),
         Some("Good evening"),
-        "the night bundle outranks the default one after dark"
+        "the dark bundle outranks the default one after dark"
     );
 }
 
@@ -251,7 +251,7 @@ fn reload_wakes_the_composables_that_read_a_message() {
     store::with(|store| store.install_for_test(DEFAULT_TAG, "greeting = Hello\n"));
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| {
-        let _ = string_resource(ctx, "greeting");
+        let _ = string(ctx, "greeting");
     });
     assert!(
         !composer.has_pending_states(),

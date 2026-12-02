@@ -1,8 +1,10 @@
 # Resources
 
-Status: design. `string_resource` and friends exist today (see [`i18n.md`](i18n.md)); everything else
-below is the shape the refactor will build. Where this document and the code disagree, the code is
-stale and the document is the intent.
+Status: P0 implemented, P1 partial. `winia/src/res/` holds the configuration, the shared qualifier
+chain and the text/image/font entry points; `winia::i18n` is a re-export kept for one release. Images
+and fonts resolve through the same chain (`tests/i18n_assets.rs` pins that), the message layout is
+`res/strings/`, and `dark` replaced `night` everywhere. P1's remaining pieces are the raw `res/files/`
+access and the debug placeholder for a missing image; P2 (persistence) is untouched.
 
 This is the contract for how winia loads *configuration-selected* files: text, images, fonts, and raw
 data. It exists because three words — asset, resource, configuration — were being used without

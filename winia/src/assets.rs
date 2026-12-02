@@ -73,6 +73,18 @@ pub fn load_at(logical: &str, density: f32) -> Option<Vec<u8>> {
 }
 
 /// Resolve a user-supplied path to the manifest's canonical logical path.
+/// Whether the bundle can serve `logical` at all.
+///
+/// The manifest is the only index a packaged app has, so this answers "the manifest lists it". A
+/// bundle with no manifest (a desktop run without `assets.manifest.json`) answers `false` for
+/// everything, which is why qualifier selection treats this as a hint and a load that follows still
+/// reports its own failure.
+pub fn exists(logical: &str) -> bool {
+    manifest()
+        .and_then(|manifest| manifest.resolve(logical, 1.0))
+        .is_some()
+}
+
 pub fn canonical_path(logical: &str) -> String {
     let normalized = normalize(logical);
     if let Some(manifest) = manifest() {

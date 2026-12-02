@@ -1,10 +1,10 @@
-//! The asset-backed path, end to end: a `values-<qualifier>/strings.ftl` file listed in the asset
-//! manifest reaches the message store through the real `AssetBundle`, and the fallback chain works
-//! across the files.
+//! The asset-backed path, end to end: a `res/strings/<qualifier>/strings.ftl` file listed in the
+//! asset manifest reaches the message store through the real `AssetBundle`, and the fallback chain
+//! works across the files.
 
 use std::path::{Path, PathBuf};
 
-use winia::i18n;
+use winia::res;
 use winia::runtime::composer::Composer;
 
 /// A throwaway asset root. The manifest leaves `sha256` and `bytes` out on purpose: verification is
@@ -15,22 +15,29 @@ fn asset_root() -> PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     write(
         &root,
-        "values/strings.ftl",
+        "res/strings/strings.ftl",
         "greeting = Hello\ndefault-only = Fallback\n",
     );
-    write(&root, "values-zh/strings.ftl", "greeting = 你好\n");
+    write(&root, "res/strings/zh/strings.ftl", "greeting = 你好\n");
     write(
         &root,
-        "values-night/strings.ftl",
-        "night-only = Good evening\n",
+        "res/strings/dark/strings.ftl",
+        "dark-only = Good evening\n",
     );
+    // Images and fonts share the same chain; only the type directory differs.
+    write(&root, "res/images/logo.png", "default");
+    write(&root, "res/images/dark/logo.png", "dark");
+    write(&root, "res/fonts/Inter.otf", "font");
     write(
         &root,
         "assets.manifest.json",
         r#"{ "files": [
-            { "path": "values/strings.ftl", "packaged": "values/strings.ftl" },
-            { "path": "values-zh/strings.ftl", "packaged": "values-zh/strings.ftl" },
-            { "path": "values-night/strings.ftl", "packaged": "values-night/strings.ftl" }
+            { "path": "res/strings/strings.ftl", "packaged": "res/strings/strings.ftl" },
+            { "path": "res/strings/zh/strings.ftl", "packaged": "res/strings/zh/strings.ftl" },
+            { "path": "res/strings/dark/strings.ftl", "packaged": "res/strings/dark/strings.ftl" },
+            { "path": "res/images/logo.png", "packaged": "res/images/logo.png" },
+            { "path": "res/images/dark/logo.png", "packaged": "res/images/dark/logo.png" },
+            { "path": "res/fonts/Inter.otf", "packaged": "res/fonts/Inter.otf" }
         ] }"#,
     );
     root
@@ -54,13 +61,11 @@ fn asset_backed_messages_reach_the_store() {
     unsafe { std::env::set_var("WINIA_ASSET_ROOT", &root) };
     winia::assets::init_desktop_default();
 
-    i18n::set_locales(vec![
-        i18n::parse_locale("zh-CN").expect("zh-CN is a locale"),
-    ]);
+    res::set_locales(vec![res::parse_locale("zh-CN").expect("zh-CN is a locale")]);
     let mut composer = Composer::new();
     let mut rendered = String::new();
     composer.compose(|ctx| {
-        rendered = i18n::string_resource(ctx, "greeting");
+        rendered = res::string(ctx, "greeting");
     });
     assert_eq!(
         rendered, "你好",
@@ -69,38 +74,38 @@ fn asset_backed_messages_reach_the_store() {
 
     let mut fallback = String::new();
     composer.compose(|ctx| {
-        fallback = i18n::string_resource(ctx, "default-only");
+        fallback = res::string(ctx, "default-only");
     });
     assert_eq!(
         fallback, "Fallback",
-        "a key the language file lacks falls through to values/strings.ftl"
+        "a key the language file lacks falls through to res/strings/strings.ftl"
     );
 
     let mut framework = String::new();
     composer.compose(|ctx| {
-        framework = i18n::string_resource(ctx, "winia-date-picker-ok");
+        framework = res::string(ctx, "winia-date-picker-ok");
     });
     assert_eq!(
         framework, "OK",
         "the framework bundle is the last step of the same chain"
     );
 
-    // A non-locale qualifier goes through the same matcher: `values-night/` applies only after
-    // `set_night(true)`, and it outranks `values/`.
-    i18n::set_night(true);
-    let mut night = String::new();
+    // The dark qualifier goes through the same matcher: `res/strings/dark/` applies only after
+    // `set_dark(true)`, and it outranks `res/strings/`.
+    res::set_dark(true);
+    let mut dark = String::new();
     composer.compose(|ctx| {
-        night = i18n::string_resource(ctx, "night-only");
+        dark = res::string(ctx, "dark-only");
     });
     assert_eq!(
-        night, "Good evening",
-        "values-night supplies a key the locale files lack"
+        dark, "Good evening",
+        "res/strings/dark supplies a key the locale files lack"
     );
 
     let mut day_again = String::new();
-    i18n::set_night(false);
+    res::set_dark(false);
     composer.compose(|ctx| {
-        day_again = i18n::string_resource(ctx, "greeting");
+        day_again = res::string(ctx, "greeting");
     });
     assert_eq!(
         day_again, "你好",
@@ -111,15 +116,39 @@ fn asset_backed_messages_reach_the_store() {
     // re-reads the asset root instead of answering from the parsed bundle.
     write(
         &root,
-        "values/strings.ftl",
+        "res/strings/strings.ftl",
         "greeting = Hello\ndefault-only = Fallback\nlate = Late\n",
     );
-    i18n::reload();
+    res::reload();
     let mut late = String::new();
     composer.compose(|ctx| {
-        late = i18n::string_resource(ctx, "late");
+        late = res::string(ctx, "late");
     });
     assert_eq!(late, "Late", "a reload picks up an edited file");
+
+    // One resolver serves every type: the qualifier directory is chosen the same way, and only the
+    // type directory differs.
+    res::set_dark(true);
+    assert_eq!(
+        res::resource_path(res::ResourceKind::Images, "logo.png"),
+        "res/images/dark/logo.png",
+        "dark mode selects the dark image"
+    );
+    assert_eq!(
+        res::resource_path(res::ResourceKind::Fonts, "Inter.otf"),
+        "res/fonts/Inter.otf",
+        "a font with no dark variant falls through to the unqualified file"
+    );
+    res::set_dark(false);
+    assert_eq!(
+        res::resource_path(res::ResourceKind::Images, "logo.png"),
+        "res/images/logo.png"
+    );
+    assert_eq!(
+        res::resource_path(res::ResourceKind::Images, "missing.png"),
+        "missing.png",
+        "a name nothing backs comes back unchanged, so the caller's own path still loads"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

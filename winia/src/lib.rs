@@ -74,6 +74,7 @@ pub mod icon;
 pub mod layout;
 pub mod modifier;
 pub mod render;
+pub mod res;
 /// The scroll family: fling strategies, the nested-scroll protocol and overscroll.
 ///
 /// The modules keep their historical crate-root names through the re-export below

@@ -55,28 +55,29 @@ pub(crate) fn candidates(locale: &LanguageIdentifier) -> Vec<String> {
 
 /// Every qualifier directory to try, most specific first.
 ///
-/// Locale outranks the night qualifier, matching Android: a `values-zh` file wins over `values-night`
-/// for a Chinese device in dark mode, while `values-zh-night` wins over both.
-pub(crate) fn qualifiers(locale: &LanguageIdentifier, night: bool) -> Vec<String> {
+/// Locale outranks the dark qualifier: `res/strings/zh/` wins over `res/strings/dark/` for a Chinese
+/// device in dark mode, while `res/strings/zh-dark/` wins over both. Language is identity, palette is
+/// appearance, so the identity match comes first.
+pub(crate) fn qualifiers(locale: &LanguageIdentifier, dark: bool) -> Vec<String> {
     let base = candidates(locale);
     let mut out = Vec::with_capacity(base.len() * 2 + 2);
     for tag in base {
-        if night {
-            out.push(format!("{tag}-night"));
+        if dark {
+            out.push(format!("{tag}-dark"));
         }
         out.push(tag);
     }
-    // `night` with no locale is not a locale qualifier: the store tries it once, after every locale,
+    // `dark` with no locale is not a locale qualifier: the store tries it once, after every locale,
     // so it is not repeated inside each locale's list.
     out
 }
 
 /// The language tag inside a qualifier directory name, or `"und"` when it carries none.
 ///
-/// `zh-night` is `zh` with the night qualifier; `night` alone has no language.
+/// `zh-dark` is `zh` with the dark qualifier; `dark` alone has no language.
 pub(crate) fn language_of_qualifier(tag: &str) -> Option<LanguageIdentifier> {
-    let base = tag.strip_suffix("-night").unwrap_or(tag);
-    if base.is_empty() || base == "night" {
+    let base = tag.strip_suffix("-dark").unwrap_or(tag);
+    if base.is_empty() || base == "dark" {
         return "und".parse().ok();
     }
     parse_tag(base)

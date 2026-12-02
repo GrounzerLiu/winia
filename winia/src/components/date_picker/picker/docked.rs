@@ -535,7 +535,7 @@ pub(crate) fn docked_action_row(
                     .build(ctx, |ctx| {
                         // A framework string: an application can override the id, and the framework
                         // bundle supplies the English default.
-                        let label = crate::i18n::string_resource(ctx, "winia-date-picker-cancel");
+                        let label = crate::res::string(ctx, "winia-date-picker-cancel");
                         Text::new(label).build(ctx);
                     });
             }
@@ -546,7 +546,7 @@ pub(crate) fn docked_action_row(
                 Button::text()
                     .on_click(move || on_confirm())
                     .build(ctx, |ctx| {
-                        let label = crate::i18n::string_resource(ctx, "winia-date-picker-ok");
+                        let label = crate::res::string(ctx, "winia-date-picker-ok");
                         Text::new(label).build(ctx);
                     });
             }

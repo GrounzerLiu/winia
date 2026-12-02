@@ -9,7 +9,7 @@ use jni::objects::{JObject, JString};
 use jni::{JValue, jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
 
-use crate::i18n::LanguageIdentifier;
+use crate::res::LanguageIdentifier;
 
 /// The tag Android currently resolves for this app, if it reports one.
 pub(crate) fn current(app: &AndroidApp) -> Option<LanguageIdentifier> {
@@ -74,7 +74,7 @@ fn script_aware(app: &AndroidApp) -> Option<LanguageIdentifier> {
             tag.try_to_string(env)
         })
         .ok()?;
-    crate::i18n::parse_locale(&tag)
+    crate::res::parse_locale(&tag)
 }
 
 /// The NDK configuration: two-character language and country, no script.
@@ -85,5 +85,5 @@ fn from_ndk_config(app: &AndroidApp) -> Option<LanguageIdentifier> {
         Some(country) => format!("{language}-{country}"),
         None => language,
     };
-    crate::i18n::parse_locale(&tag)
+    crate::res::parse_locale(&tag)
 }

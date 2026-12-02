@@ -626,7 +626,7 @@ pub fn run_app_android(
     // language and region as two-character codes and no script subtag, which the i18n design records
     // as a limitation; an application that needs `zh-Hans` vs `zh-Hant` sets the locales itself.
     if let Some(locale) = crate::platform::android::locale::current(&ui_android_app) {
-        crate::i18n::set_locales(vec![locale]);
+        crate::res::set_locales(vec![locale]);
     }
     crate::assets::init_android(android_app.asset_manager());
     crate::platform::android::back::attach(&ui_android_app);

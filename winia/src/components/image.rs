@@ -102,6 +102,10 @@ impl Default for ImageAlignment {
 /// ```
 pub struct Image {
     source: IconSource,
+    /// The unresolved resource name, when this image came from [`crate::res::image`]. `build` replaces
+    /// `source` with the file the current configuration selects, so everything below this component —
+    /// the decode cache, the painter, the intrinsic size — only ever sees a concrete path.
+    resource: Option<std::sync::Arc<str>>,
     modifier: Modifier,
     alignment: ImageAlignment,
     content_scale: ContentScale,
@@ -118,6 +122,7 @@ impl Image {
     pub fn new(source: IconSource) -> Self {
         Image {
             source,
+            resource: None,
             modifier: Modifier::new(),
             alignment: ImageAlignment::Center,
             content_scale: ContentScale::Fit,
@@ -138,9 +143,20 @@ impl Image {
         Self::new(IconSource::svg(data))
     }
 
-    /// 从应用 AssetBundle 的逻辑路径创建。
-    pub fn asset(path: impl Into<std::sync::Arc<str>>) -> Self {
+    /// An image from an exact asset path — no qualifier resolution.
+    ///
+    /// This is the Asset half of the split in `docs/resources.md`: the path is used as given. For a
+    /// name that the configuration resolves, use [`crate::res::image`].
+    pub fn from_path(path: impl Into<std::sync::Arc<str>>) -> Self {
         Self::new(IconSource::asset(path))
+    }
+
+    /// An image from a resource name; [`crate::res::image`] is the public entry point.
+    pub(crate) fn from_resource(name: impl Into<std::sync::Arc<str>>) -> Self {
+        let name: std::sync::Arc<str> = name.into();
+        let mut image = Self::new(IconSource::Asset(name.clone()));
+        image.resource = Some(name);
+        image
     }
 
     /// 修饰符链（尺寸/裁剪等——覆盖固有尺寸布局）
@@ -192,7 +208,20 @@ impl Image {
     pub fn build(self, ctx: &mut ComposeCtx) {
         // 参数暂存（source 变化 → 重测；content_scale/alignment/alpha/color_filter/
         // filter_quality 仅影响绘制——渲染每帧全量执行，无需声明 changed）
-        ctx.changed(&self.source);
+        // Resolve before anything reads the source: from here on this is an ordinary asset path, so the
+        // decode cache, the painter and the intrinsic size need no notion of qualifiers.
+        let mut source = self.source.clone();
+        if let Some(name) = &self.resource {
+            // Reading the configuration is the subscription: a locale or dark switch re-runs build,
+            // which resolves a different path and therefore loads a different file.
+            let configuration = crate::res::configuration(ctx);
+            source = IconSource::Asset(std::sync::Arc::from(crate::res::resource_path_for(
+                crate::res::ResourceKind::Images,
+                name,
+                &configuration,
+            )));
+        }
+        ctx.changed(&source);
         let key = ctx.next_key();
         // A described image is an image with a name; an undescribed one is decorative and stays out
         // of the semantics tree (the parameter used to be inert — see docs/semantics.md).
@@ -205,7 +234,7 @@ impl Image {
             );
         }
         let modifier = base.image_content(
-            self.source,
+            source,
             self.content_scale,
             self.alignment,
             self.alpha,

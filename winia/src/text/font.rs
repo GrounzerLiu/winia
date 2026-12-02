@@ -25,6 +25,11 @@ pub enum FontError {
 
 enum FontSource {
     Asset(String),
+    /// A resource name resolved through the qualifier chain when the collection is built.
+    ///
+    /// Resolving there rather than at registration is what lets a locale or dark switch pick a
+    /// different file: the collection is rebuilt when the configuration revision moves.
+    Resource(String),
     Bytes(Vec<u8>),
 }
 
@@ -58,6 +63,29 @@ pub fn register_font(family: &str, asset: &str) -> Result<(), FontError> {
     fonts.push(AssetFont {
         family: family.to_owned(),
         source: FontSource::Asset(asset.to_owned()),
+    });
+    FONT_EPOCH.fetch_add(1, Ordering::Release);
+    Ok(())
+}
+
+/// Register a font by resource name; [`crate::res::register_font`] is the public entry point.
+///
+/// The name is resolved when the collection is built, so a locale or dark change selects a different
+/// file. A name that resolves to nothing falls through to the name as given, which keeps a caller
+/// passing a real asset path working.
+pub fn register_font_resource(family: &str, name: &str) -> Result<(), FontError> {
+    if family.trim().is_empty() {
+        return Err(FontError::EmptyFamily);
+    }
+    if name.trim().is_empty() {
+        return Err(FontError::EmptyAsset);
+    }
+    let mut fonts = ASSET_FONTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    fonts.push(AssetFont {
+        family: family.to_owned(),
+        source: FontSource::Resource(name.to_owned()),
     });
     FONT_EPOCH.fetch_add(1, Ordering::Release);
     Ok(())
@@ -103,7 +131,11 @@ pub(crate) fn clear_registered_fonts() {
 /// A CLONE of the collection: Skia wants its own handle at every use site.
 pub fn get_font_collection() -> FontCollection {
     let epoch = FONT_EPOCH.load(Ordering::Acquire);
-    let asset_epoch = crate::assets::generation();
+    // The asset generation covers a reloaded bundle; the configuration revision covers a locale or
+    // dark change, which can select a different file for a resource font.
+    let asset_epoch = crate::assets::generation()
+        .wrapping_mul(1_000_003)
+        .wrapping_add(crate::res::revision());
     FONT_COLLECTION.with(|cache| {
         if let Some((cached_epoch, cached_assets, collection)) = cache.borrow().as_ref()
             && *cached_epoch == epoch
@@ -131,6 +163,18 @@ pub fn get_font_collection() -> FontCollection {
                             None
                         }
                     },
+                    FontSource::Resource(name) => {
+                        let path = crate::res::resource_path(crate::res::ResourceKind::Fonts, name);
+                        match crate::assets::load(&path) {
+                            Some(bytes) => Some(bytes),
+                            None => {
+                                log::warn!(
+                                    "[fonts] resource not found: {name} (resolved to {path})"
+                                );
+                                None
+                            }
+                        }
+                    }
                 };
                 let Some(bytes) = bytes else {
                     continue;

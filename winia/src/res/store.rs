@@ -113,7 +113,7 @@ impl MessageStore {
     pub(crate) fn text(
         &self,
         locales: &[LanguageIdentifier],
-        night: bool,
+        dark: bool,
         key: &str,
         args: Option<&FluentArgs>,
     ) -> Option<String> {
@@ -126,15 +126,15 @@ impl MessageStore {
             inner.epoch = current;
         }
         for locale in locales {
-            for tag in locale::qualifiers(locale, night) {
+            for tag in locale::qualifiers(locale, dark) {
                 if let Some(text) = Self::lookup(&mut inner, &tag, key, args) {
                     return Some(text);
                 }
             }
         }
-        // Night-qualified defaults outrank plain defaults, and a locale-less chain still has both:
-        // this is what makes `values-night/` work for an application that never set a locale.
-        if night && let Some(text) = Self::lookup(&mut inner, "night", key, args) {
+        // Dark-qualified defaults outrank plain defaults, and a locale-less chain still has both:
+        // this is what makes `res/strings/dark/` work for an application that never set a locale.
+        if dark && let Some(text) = Self::lookup(&mut inner, "dark", key, args) {
             return Some(text);
         }
         if let Some(text) = Self::lookup(&mut inner, DEFAULT_TAG, key, args) {
@@ -156,11 +156,9 @@ impl MessageStore {
     #[cfg(test)]
     pub(crate) fn install_for_test(&self, tag: &str, source: &str) {
         let resource = FluentResource::try_new(source.to_owned()).expect("the test FTL parses");
-        let locale: LanguageIdentifier = if tag == DEFAULT_TAG {
-            "und".parse().expect("und parses")
-        } else {
-            locale::parse_tag(tag).expect("the test tag parses")
-        };
+        // Same parser as production: a qualifier such as `dark` carries no language, and
+        // `LanguageIdentifier` would reject it as a tag.
+        let locale = locale::language_of_qualifier(tag).expect("the test tag parses");
         let mut bundle = FluentBundle::new(vec![locale]);
         bundle.set_use_isolating(false);
         bundle.add_resource(resource).expect("the test FTL loads");
@@ -204,10 +202,12 @@ fn load_bundle(tag: &str) -> Option<FluentBundle<FluentResource>> {
     if let Some(source) = installed(tag) {
         return parse_bundle(tag, source);
     }
+    // The type is a directory and the qualifier is one directory level below it, so a qualifier
+    // string such as `zh-Hant-TW-dark` stays one segment however many dimensions it combines.
     let path = if tag == DEFAULT_TAG {
-        "values/strings.ftl".to_owned()
+        "res/strings/strings.ftl".to_owned()
     } else {
-        format!("values-{tag}/strings.ftl")
+        format!("res/strings/{tag}/strings.ftl")
     };
     let source = String::from_utf8(crate::assets::load(&path)?).ok()?;
     parse_bundle(tag, source)
