@@ -384,6 +384,29 @@ pub(crate) fn handle_pointer_down(
         }
     }
 
+    // A press on a drag source arms the drag; the move that leaves the slop starts it. Recorded
+    // before the main-tree dispatch because the press itself must stay ordinary (focus, click).
+    let drag_press = {
+        let nodes = pw.composer.arena_nodes();
+        pw.composer.layout_root_idx().and_then(|root| {
+            let path = hit_test_with_flights(
+                nodes,
+                root,
+                pw.composer.transition_roots(),
+                scene_pos.0,
+                scene_pos.1,
+            );
+            path.iter().rev().find_map(|&index| {
+                nodes[index]
+                    .modifier
+                    .drag_source()
+                    .map(|provider| (nodes[index].id, provider()))
+            })
+        })
+    };
+    if let Some((source, data)) = drag_press {
+        pw.drag_and_drop.press(source, scene_pos, data);
+    }
     let nodes = pw.composer.arena_nodes();
     let Some(r) = pw.composer.layout_root_idx() else {
         return false;
@@ -716,12 +739,75 @@ pub(crate) fn handle_pointer_down(
 /// One path: drag-selection (18px slop + `x_off` alignment shift + grapheme placement +
 /// `compute_selection`) plus `on_pointer_event` dispatch. Returns whether the move was consumed
 /// (the selection changed or a handler consumed it).
+/// Record a press on a drag source so a later move can start the drag.
+pub(crate) fn drag_and_drop_press(pw: &mut PerWindow, path: &[usize], position: (f32, f32)) {
+    let nodes = pw.composer.arena_nodes();
+    for &index in path.iter().rev() {
+        if let Some(provider) = nodes[index].modifier.drag_source() {
+            let node_id = nodes[index].id;
+            let data = provider();
+            pw.drag_and_drop.press(node_id, position, data);
+            return;
+        }
+    }
+}
+
+/// Every drag target under `position`, innermost first.
+fn drag_targets_at(
+    pw: &PerWindow,
+    position: (f32, f32),
+) -> Vec<crate::input::drag_and_drop::TargetHit> {
+    let nodes = pw.composer.arena_nodes();
+    let Some(root) = pw.composer.layout_root_idx() else {
+        return Vec::new();
+    };
+    let path = hit_test_with_flights(
+        nodes,
+        root,
+        pw.composer.transition_roots(),
+        position.0,
+        position.1,
+    );
+    let mut hits = Vec::new();
+    for &index in path.iter().rev() {
+        if let Some(target) = nodes[index].modifier.drag_target() {
+            hits.push(crate::input::drag_and_drop::TargetHit {
+                id: nodes[index].id,
+                target: target.clone(),
+            });
+        }
+    }
+    hits
+}
+
+/// Drive the drag from a move; `true` means the drag owns the event (the caller must not scroll).
+pub(crate) fn drag_and_drop_move(pw: &mut PerWindow, position: (f32, f32)) -> bool {
+    if !pw.drag_and_drop.is_dragging() && !pw.drag_and_drop.has_candidate() {
+        return false;
+    }
+    let targets = drag_targets_at(pw, position);
+    pw.drag_and_drop.move_to(position, targets)
+}
+
+/// Finish a drag on release; `true` means the drag owned the event.
+pub(crate) fn drag_and_drop_up(pw: &mut PerWindow, position: (f32, f32)) -> bool {
+    if pw.drag_and_drop.is_dragging() {
+        return pw.drag_and_drop.release(position);
+    }
+    pw.drag_and_drop.release_without_drag();
+    false
+}
+
 pub(crate) fn handle_pointer_move(
     pw: &mut PerWindow,
     scene_pos: (f32, f32),
     kind: crate::input::PointerKind,
     modifiers: &winit::keyboard::ModifiersState,
 ) -> bool {
+    // A drag owns every move while it is in flight: no hover, no scroll, no gesture.
+    if drag_and_drop_move(pw, scene_pos) {
+        return true;
+    }
     // Gesture drive (drag capture: route whenever a tracker exists — the pointer keeps receiving
     // moves even outside the component).
     // ⚠ Must run before the `nodes` borrow (`gesture_move` takes `nodes` and a mutable `pw`

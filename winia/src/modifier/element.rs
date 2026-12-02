@@ -744,6 +744,15 @@ pub(crate) enum ModifierElement {
     ClearAndSetSemantics(crate::semantics::SemanticsConfig),
     /// Compose's `focusGroup()`: the node is a traversal group that remembers which child had focus.
     FocusGroup,
+    /// Compose's `dragAndDropSource`: a press on this node can start dragging `data`.
+    DragSource(
+        std::sync::Arc<
+            dyn Fn() -> crate::input::drag_and_drop::DragAndDropTransferData + Send + Sync,
+        >,
+    ),
+    /// Compose's `dragAndDropTarget`: this node receives enter/move/exit/drop for a drag.
+    DragTarget(std::sync::Arc<dyn crate::input::drag_and_drop::DragAndDropTarget>),
+
     /// Compose's `focusRestorer()`: remember which descendant had focus and restore it when the
     /// subtree comes back (a screen returning from navigation, a list item re-added).
     FocusRestorer,

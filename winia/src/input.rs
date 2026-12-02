@@ -1,4 +1,5 @@
 //! The input subsystem: pointer events and gesture recognition (Compose `pointerInput` semantics).
+pub mod drag_and_drop;
 pub mod events;
 pub(crate) mod gesture;
 pub mod interaction;

@@ -1062,9 +1062,15 @@ impl AppState {
                 // ran for Up (which once made every real click a no-op while [sel-up-clean] outside
                 // the block printed fine).
                 if !state.is_pressed() {
+                    // A drag that was in flight ends here; the release belongs to it, not to a click.
+                    let drag_owned = crate::app::per_window::drag_and_drop_up(pw, scene_pos);
+                    if drag_owned && let Some(ref sw) = pw.skia_window {
+                        sw.request_redraw();
+                    }
                     // Request a redraw explicitly: a State set inside on_click goes through the async
                     // wake_up chain, and without the pending check as a fallback the refresh was missed.
-                    if detect_click(pw, scene_pos)
+                    if !drag_owned
+                        && detect_click(pw, scene_pos)
                         && let Some(ref sw) = pw.skia_window
                     {
                         sw.request_redraw();

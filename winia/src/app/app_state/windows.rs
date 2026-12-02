@@ -412,7 +412,10 @@ impl AppState {
                     // chain). As on the real path (the PointerButton Up arm), a State set inside
                     // on_click must request_redraw — otherwise it relies on the asynchronous wake_up
                     // chain (occasionally lost → the user sees the count not refresh).
-                    if detect_click(pw, (x, y))
+                    // A drag in flight ends on release and owns the event.
+                    let drag_owned = crate::app::per_window::drag_and_drop_up(pw, (x, y));
+                    if !drag_owned
+                        && detect_click(pw, (x, y))
                         && let Some(ref sw) = pw.skia_window
                     {
                         sw.request_redraw();

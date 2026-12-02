@@ -6,6 +6,8 @@ mod core;
 mod geometry;
 mod keyboard;
 mod pointer;
+
+pub(crate) use pointer::{drag_and_drop_move, drag_and_drop_up};
 #[cfg(test)]
 mod selection_anchor_tests;
 #[cfg(test)]

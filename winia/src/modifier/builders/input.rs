@@ -3,6 +3,23 @@ use super::super::*;
 // ── Input Modifier 方法 ──
 
 impl Modifier {
+    /// Compose's `dragAndDropSource`: a press that moves past the touch slop starts dragging the
+    /// payload `data` returns. The provider runs at drag start, so it can read current state.
+    pub fn drag_and_drop_source(
+        self,
+        data: impl Fn() -> crate::input::drag_and_drop::DragAndDropTransferData + Send + Sync + 'static,
+    ) -> Self {
+        self.push(ModifierElement::DragSource(std::sync::Arc::new(data)))
+    }
+
+    /// Compose's `dragAndDropTarget`: receives enter/move/exit/drop while a drag crosses this node.
+    pub fn drag_and_drop_target(
+        self,
+        target: impl crate::input::drag_and_drop::DragAndDropTarget + 'static,
+    ) -> Self {
+        self.push(ModifierElement::DragTarget(std::sync::Arc::new(target)))
+    }
+
     /// 添加点击行为
     pub fn clickable(self, on_click: impl Fn() + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::Clickable {

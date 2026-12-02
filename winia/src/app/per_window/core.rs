@@ -75,6 +75,8 @@ pub(crate) struct PerWindow {
     /// The requester that captured focus, if any: while set, requests and moves from anyone else are
     /// refused, and `clear_focus(false)` does nothing. Compose's `FocusRequester.captureFocus()`.
     pub(crate) captured_focus: Option<u64>,
+    /// In-app drag and drop: the press that may become a drag, and the drag itself.
+    pub(crate) drag_and_drop: crate::input::drag_and_drop::DragAndDropState,
     /// `focusRestorer()` memory: restorer node slot_key → the slot_key of the descendant that had
     /// focus. Survives the subtree being removed, which is the whole point.
     pub(crate) focus_restore: std::collections::HashMap<u64, (u64, u64)>,
@@ -316,6 +318,7 @@ impl PerWindow {
             theme,
             focused_slot_key: None,
             captured_focus: None,
+            drag_and_drop: Default::default(),
             focus_restore: std::collections::HashMap::new(),
             focus_restore_generation: 0,
             focus_restore_present: std::collections::HashSet::new(),

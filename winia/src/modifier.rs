@@ -128,6 +128,31 @@ impl Modifier {
         })
     }
 
+    /// The drag source declared on this node, if any.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn drag_source(
+        &self,
+    ) -> Option<
+        &std::sync::Arc<
+            dyn Fn() -> crate::input::drag_and_drop::DragAndDropTransferData + Send + Sync,
+        >,
+    > {
+        self.elements.iter().find_map(|element| match element {
+            ModifierElement::DragSource(provider) => Some(provider),
+            _ => None,
+        })
+    }
+
+    /// The drag target declared on this node, if any.
+    pub(crate) fn drag_target(
+        &self,
+    ) -> Option<&std::sync::Arc<dyn crate::input::drag_and_drop::DragAndDropTarget>> {
+        self.elements.iter().find_map(|element| match element {
+            ModifierElement::DragTarget(target) => Some(target),
+            _ => None,
+        })
+    }
+
     /// 返回所有元素的只读引用
     pub(crate) fn elements(&self) -> &[ModifierElement] {
         &self.elements

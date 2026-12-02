@@ -4,6 +4,8 @@ impl Debug for ModifierElement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::FocusRestorer => f.write_str("FocusRestorer"),
+            Self::DragSource(_) => f.write_str("DragSource"),
+            Self::DragTarget(_) => f.write_str("DragTarget"),
             Self::Size { width, height } => f
                 .debug_struct("Size")
                 .field("width", width)
