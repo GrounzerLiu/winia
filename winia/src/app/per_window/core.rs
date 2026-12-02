@@ -665,6 +665,14 @@ impl PerWindow {
     /// dismissed it is still where they were instead of having to tab back. Clearing the focus is
     /// what Escape does when there is nothing to close (the collapsed field loses its ring).
     pub(crate) fn escape_key(&mut self) -> bool {
+        // A drag in flight takes Escape first: cancel it and leave focus, overlays and the back
+        // dispatcher untouched (the drag is the most transient thing on screen).
+        if self.drag_and_drop.cancel() {
+            if let Some(ref sw) = self.skia_window {
+                sw.request_redraw();
+            }
+            return true;
+        }
         // With no open overlay, a page-level back handler gets Escape first. Overlay dismissal keeps
         // its existing begin-close path below so the exit animation still plays.
         if self.overlay.layers.iter().all(|overlay| overlay.closing)

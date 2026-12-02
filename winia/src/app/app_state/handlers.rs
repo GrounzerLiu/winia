@@ -981,6 +981,13 @@ impl AppState {
                 }
                 if !focused {
                     gesture::cancel_pointer_gesture(pw);
+                    // A drag whose release lands in another window never arrives here, so the
+                    // session ends with the focus instead of leaving a preview stuck to the pointer.
+                    if pw.drag_and_drop.cancel()
+                        && let Some(ref sw) = pw.skia_window
+                    {
+                        sw.request_redraw();
+                    }
                 }
             }
             // A window that is hidden, minimised or on another virtual desktop cannot show a running

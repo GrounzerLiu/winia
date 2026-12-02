@@ -386,7 +386,7 @@ pub(crate) fn handle_pointer_down(
 
     // A press on a drag source arms the drag; the move that leaves the slop starts it. Recorded
     // before the main-tree dispatch because the press itself must stay ordinary (focus, click).
-    let drag_press = {
+    let drag_press = if crate::input::drag_and_drop::starts_drag(&kind) {
         let nodes = pw.composer.arena_nodes();
         pw.composer.layout_root_idx().and_then(|root| {
             let path = hit_test_with_flights(
@@ -407,6 +407,8 @@ pub(crate) fn handle_pointer_down(
                 ))
             })
         })
+    } else {
+        None
     };
     if let Some((source, data, preview, size)) = drag_press {
         pw.drag_and_drop
@@ -777,8 +779,15 @@ pub(crate) fn drag_and_drop_move(pw: &mut PerWindow, position: (f32, f32)) -> bo
     if !pw.drag_and_drop.is_dragging() && !pw.drag_and_drop.has_candidate() {
         return false;
     }
+    let was_dragging = pw.drag_and_drop.is_dragging();
     let targets = drag_targets_at(pw, position);
-    pw.drag_and_drop.move_to(position, targets)
+    let moving = pw.drag_and_drop.move_to(position, targets);
+    if moving && !was_dragging {
+        // The gesture became a drag, so the press interaction behind it is cancelled (Compose's
+        // PressInteraction.Cancel) instead of staying lit under a preview for the whole drag.
+        release_pressed_interaction(pw);
+    }
+    moving
 }
 
 /// Finish a drag on release; `true` means the drag owned the event.

@@ -145,6 +145,10 @@ impl DragAndDropState {
         preview: Option<DragPreview>,
         size: (f32, f32),
     ) {
+        // A second press while a drag is in flight belongs to that drag, not to a new one.
+        if self.session.is_some() {
+            return;
+        }
         self.candidate = Some(Candidate {
             source,
             start: position,
@@ -242,11 +246,12 @@ impl DragAndDropState {
         self.candidate = None;
     }
 
-    /// Cancel a drag from anywhere (Escape, the window losing focus).
-    pub(crate) fn cancel(&mut self) {
-        self.candidate = None;
+    /// Cancel a drag from anywhere (Escape, the window losing focus). Returns whether anything was
+    /// cancelled, so the caller knows whether it should consume the event.
+    pub(crate) fn cancel(&mut self) -> bool {
+        let had_candidate = self.candidate.take().is_some();
         let Some(session) = self.session.take() else {
-            return;
+            return had_candidate;
         };
         if let Some((_, target)) = session.target {
             let event = DragAndDropEvent {
@@ -255,6 +260,7 @@ impl DragAndDropState {
             };
             target.on_exit(&event);
         }
+        true
     }
 
     /// The preview to paint this frame, and where: centered on the pointer, sized like the source.
@@ -274,6 +280,20 @@ impl DragAndDropState {
     #[allow(dead_code)]
     pub(crate) fn source(&self) -> Option<u64> {
         self.session.as_ref().map(|session| session.source)
+    }
+}
+
+/// Whether a press of `kind` may start a drag.
+///
+/// Only the primary button of a mouse or a pen: a secondary press opens a context menu, and a touch
+/// drag is a scroll until long-press-to-drag exists, so neither may steal the gesture.
+pub(crate) fn starts_drag(kind: &crate::input::PointerKind) -> bool {
+    match kind {
+        crate::input::PointerKind::Mouse { button } => {
+            matches!(button, crate::input::PointerButton::Primary)
+        }
+        crate::input::PointerKind::Pen { .. } => true,
+        crate::input::PointerKind::Touch { .. } => false,
     }
 }
 
@@ -461,5 +481,70 @@ mod tests {
 
         assert!(state.release((100.0, 50.0)));
         assert!(state.preview_rect().is_none(), "no preview after the drop");
+    }
+
+    #[test]
+    fn a_second_press_while_dragging_is_ignored() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let target = Recorder::new("t", true, &log);
+        let mut state = DragAndDropState::default();
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
+        state.move_to((20.0, 0.0), vec![target.hit(2)]);
+        // A second press must not replace the payload in flight.
+        state.press(
+            3,
+            (100.0, 100.0),
+            DragAndDropTransferData::new("other", 9u32),
+            None,
+            (10.0, 10.0),
+        );
+        state.release((20.0, 0.0));
+        assert_eq!(
+            events(&log),
+            vec!["enter:t", "drop:t"],
+            "the first drag still owned the drop"
+        );
+    }
+
+    #[test]
+    fn only_a_primary_mouse_press_starts_a_drag() {
+        use crate::input::{PenKind, PointerButton, PointerKind};
+        let primary = PointerKind::Mouse {
+            button: PointerButton::Primary,
+        };
+        let secondary = PointerKind::Mouse {
+            button: PointerButton::Secondary,
+        };
+        let middle = PointerKind::Mouse {
+            button: PointerButton::Middle,
+        };
+        let touch = PointerKind::Touch {
+            finger_id: 1,
+            force: None,
+        };
+        let pen = PointerKind::Pen {
+            kind: PenKind::Stylus,
+            pressure: None,
+        };
+        assert!(starts_drag(&primary));
+        assert!(!starts_drag(&secondary), "a secondary press opens a menu");
+        assert!(!starts_drag(&middle));
+        assert!(
+            !starts_drag(&touch),
+            "touch scrolls until long-press-to-drag exists"
+        );
+        assert!(starts_drag(&pen));
+    }
+
+    #[test]
+    fn cancelling_a_candidate_reports_that_it_cancelled() {
+        let mut state = DragAndDropState::default();
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
+        assert!(
+            state.cancel(),
+            "a press that had not started a drag is still cancelled"
+        );
+        assert!(!state.cancel(), "nothing left to cancel");
+        assert!(!state.has_candidate());
     }
 }
