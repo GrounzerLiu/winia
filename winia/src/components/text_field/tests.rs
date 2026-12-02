@@ -1157,6 +1157,74 @@ fn an_ime_delete_surrounding_edit_reaches_the_field_value() {
     assert_eq!(value.get().selection, 3..3);
 }
 
+/// M3 keeps prefix/suffix hidden while the label occupies the input position (`$Amount` before the
+/// fix); they appear once the label floats (non-empty content here).
+#[test]
+fn affixes_are_hidden_until_the_label_floats() {
+    let empty = TextField::new(State::new(TextFieldValue::new("")))
+        .label(|ctx| {
+            crate::components::Text::new("Label").build(ctx);
+        })
+        .prefix(|ctx| {
+            crate::components::Text::new("$").build(ctx);
+        })
+        .suffix(|ctx| {
+            crate::components::Text::new("USD").build(ctx);
+        });
+    assert!(
+        find_slot_modifier(empty, TextFieldSlotRole::Prefix).is_none(),
+        "no prefix while the label sits in the input position"
+    );
+    let filled = TextField::new(State::new(TextFieldValue::new("12")))
+        .label(|ctx| {
+            crate::components::Text::new("Label").build(ctx);
+        })
+        .prefix(|ctx| {
+            crate::components::Text::new("$").build(ctx);
+        })
+        .suffix(|ctx| {
+            crate::components::Text::new("USD").build(ctx);
+        });
+    assert!(
+        find_slot_modifier(filled, TextFieldSlotRole::Prefix).is_some(),
+        "content floats the label, so the prefix appears"
+    );
+    assert!(
+        find_slot_modifier(
+            TextField::new(State::new(TextFieldValue::new("12"))).suffix(|ctx| {
+                crate::components::Text::new("USD").build(ctx);
+            }),
+            TextFieldSlotRole::Suffix
+        )
+        .is_some(),
+        "a field without a label always shows its suffix"
+    );
+}
+
+/// The supporting strip sits BELOW the 56 dp container: the measured field is 56 + (4 + line), not
+/// the old 100 (it added padding and the strip a second time).
+#[test]
+fn supporting_text_adds_one_strip_below_the_container() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        TextField::new(State::new(TextFieldValue::new("")))
+            .supporting_text("support")
+            .build(ctx);
+    });
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let root = composer.layout_root_idx().unwrap();
+    let h = composer.arena_nodes()[root].measured_size.height;
+    assert!(
+        (h - 76.0).abs() < 1.0,
+        "56 container + 4 gap + one body_small line; measured {h}"
+    );
+}
+
 /// A read-only field must not register IME callbacks: the framework enables the IME from their
 /// presence, and an IME commit used to edit the text anyway (`aXbc`). Compose's `readOnly` never
 /// starts an input session.

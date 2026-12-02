@@ -26,6 +26,12 @@ pub(crate) fn selection_handle_points(
     reg: &SelectionRegistrar,
 ) -> Option<[HandlePoint; 2]> {
     let (start, end) = reg.selection_ends()?;
+    // A COLLAPSED selection is a caret, not a selection: Compose draws handles only once there is a
+    // range to grab. Without this every text field showed a handle dot at its caret, because
+    // `TextField` re-registers its (collapsed) selection on every composition.
+    if start == end {
+        return None;
+    }
     let start_point = point_for(nodes, root, start)?;
     let end_point = point_for(nodes, root, end)?;
     Some([start_point, end_point])

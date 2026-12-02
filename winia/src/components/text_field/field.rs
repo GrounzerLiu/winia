@@ -312,7 +312,8 @@ impl TextField {
             .map(|s| s.is_focused())
             .unwrap_or(false);
         // 悬浮 label：聚焦或文本非空（对齐 M3：Focused / UnfocusedNotEmpty）
-        let label_float = self.label.is_some() && (focused || !content.is_empty());
+        let has_label = self.label.is_some();
+        let label_float = has_label && (focused || !content.is_empty());
         // 状态优先级 disabled > error > focused > unfocused
         let disabled = !self.enabled;
         let color = if disabled {
@@ -973,6 +974,22 @@ impl TextField {
         // - Outlined：四边 16（label 跨边框不占容器内空间）
         let has_leading_icon = self.leading_icon.is_some();
         let has_trailing_icon = self.trailing_icon.is_some();
+        // The supporting strip's height (4 dp gap + one body_small line). It sits BELOW the
+        // container, so the container's own minimum stays 56 and the strip is added once.
+        let supporting_h = self.supporting_text.as_ref().map_or(0.0, |_| {
+            4.0 + typography
+                .body_small
+                .line_height
+                .map(|height| height.to_logical_px(crate::runtime::density::current_density()))
+                .unwrap_or_else(|| {
+                    typography
+                        .body_small
+                        .font_size
+                        .unwrap_or(12.0.into())
+                        .to_logical_px(crate::runtime::density::current_density())
+                        * 1.4
+                })
+        });
         let container_modifier = self.modifier;
         // M3 padding（TextFieldLayout 用 pad_top/bottom 计算图标容器居中锚点）
         let (mut pad_top, mut pad_bottom) = (8.0, 8.0);
@@ -987,6 +1004,18 @@ impl TextField {
                 TextFieldVariant::Filled => (16.0, 8.0),
                 _ => (16.0, 16.0),
             };
+            // The minimum is the INNER content box: the padding steps come after it and add their
+            // own space around. Reserving the supporting strip here (before the padding) is what
+            // makes the field 56 + strip tall instead of 56 + padding + strip.
+            // A MinHeight step BEFORE the padding is an OUTER floor (padding deflates what follows
+            // and is added back afterwards), so this is the whole field: M3's 56 (or the min_lines
+            // content plus its padding) and the supporting strip once.
+            let mut field_min = 56.0f32;
+            if self.min_lines > 1 {
+                field_min =
+                    field_min.max(self.min_lines as f32 * input_line_height + pad_top + pad_bottom);
+            }
+            let inner_min = field_min + supporting_h;
             let shape = crate::graphics::Shape::RoundedRect { corner_radius: 4.0 };
             // 支持文本：容器底部外侧 12sp（M3 supporting 色）
             let supporting_visual =
@@ -1035,7 +1064,7 @@ impl TextField {
             // padding and then have the padding added back on top (312x80 instead of 280x56).
             container_modifier
                 .min_width(280.0)
-                .min_height(56.0)
+                .min_height(inner_min)
                 .padding_horizontal(pad_h)
                 .padding_top(pad_top)
                 .padding_bottom(pad_bottom)
@@ -1061,39 +1090,11 @@ impl TextField {
             // parent 链向上查找命中），否则 visual_transformation 的显示/编辑
             // 偏移转换在点击定位/渲染光标处查不到（显示偏移直写 selection 越界）
             container_modifier
+                .min_height(self.min_lines as f32 * input_line_height + 16.0)
                 .padding(8.0)
                 .text_field_offset_mapping(offset_mapping.clone())
         };
-        // 容器最小高度（supporting + min_lines + 56）——min_height 兜底
-        // 占位；测量用 paragraph 实际高度（含折行）
-        let supporting_h = self.supporting_text.as_ref().map_or(0.0, |_| {
-            4.0 + typography
-                .body_small
-                .line_height
-                .map(|height| height.to_logical_px(crate::runtime::density::current_density()))
-                .unwrap_or_else(|| {
-                    typography
-                        .body_small
-                        .font_size
-                        .unwrap_or(12.0.into())
-                        .to_logical_px(crate::runtime::density::current_density())
-                        * 1.4
-                })
-        });
-        let container_modifier = if self.supporting_text.is_some() || self.min_lines > 1 {
-            let line_h = input_line_height;
-            let (pt, pb) = container_modifier.get_padding_vertical();
-            let pad_y = pt + pb;
-            let min_content_h = self.min_lines as f32 * line_h;
-            let has_visual = visual.is_some();
-            let mut min_h = min_content_h + pad_y + supporting_h;
-            if has_visual {
-                min_h = min_h.max(56.0 + supporting_h);
-            }
-            container_modifier.min_height(min_h)
-        } else {
-            container_modifier
-        };
+
         // 输入子节点 modifier：文本 + 点击定位 + 角色标记。
         // ⚠ 焦点/键盘在**容器**（焦点语义：点击容器任意处聚焦——padding/
         // 图标区也命中，对标 Compose 全容器可交互）；输入子节点 on_press
@@ -1293,7 +1294,11 @@ impl TextField {
                 }
             });
         }
-        if let Some(prefix) = self.prefix {
+        // M3 keeps prefix/suffix hidden while the label sits in the input position: drawing both put
+        // the affix on top of the label (measured: "$Amount"). They appear once the label floats
+        // (focused or non-empty), or always when there is no label.
+        let affix_visible = !has_label || label_float;
+        if affix_visible && let Some(prefix) = self.prefix {
             slot_wrap!(TextFieldSlotRole::Prefix, prefix);
         }
         // 输入子节点（原 leaf 逻辑）——显式 ctx.key 稳定（show_placeholder
@@ -1484,7 +1489,7 @@ impl TextField {
             ctx.end_node();
         });
         // 后缀 / 后置图标（右对齐）
-        if let Some(suffix) = self.suffix {
+        if affix_visible && let Some(suffix) = self.suffix {
             slot_wrap!(TextFieldSlotRole::Suffix, suffix);
         }
         if let Some(icon) = self.trailing_icon {

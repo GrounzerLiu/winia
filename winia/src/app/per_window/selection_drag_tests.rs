@@ -627,6 +627,28 @@ fn ctrl_a_through_the_window_key_path_selects_the_whole_container() {
         "the change was announced"
     );
 }
+/// A collapsed selection is a caret: no grab dots, which is what every text field used to show at
+/// rest (`TextField` re-registers its collapsed selection each composition).
+#[test]
+fn a_collapsed_selection_has_no_handles() {
+    let (mut pw, reg) = container_with_padding_below("aaaa bbbb");
+    let r = reg.lock().unwrap().clone().expect("registered");
+    assert!(press(&mut pw, (8.0, 10.0)), "the press lands in the text");
+    let points = {
+        let nodes = pw.composer.arena_nodes();
+        let root = pw.composer.layout_root_idx().expect("root");
+        crate::layout::selection_handles::selection_handle_points(nodes, root, &r)
+    };
+    assert!(points.is_none(), "a caret has nothing to grab: {points:?}");
+    r.set_selection(0, 4);
+    let points = {
+        let nodes = pw.composer.arena_nodes();
+        let root = pw.composer.layout_root_idx().expect("root");
+        crate::layout::selection_handles::selection_handle_points(nodes, root, &r)
+    };
+    assert!(points.is_some(), "a real range still has both ends");
+}
+
 /// M-3: the two ends of a selection have grab points, and a press on one drags THAT end.
 #[test]
 fn a_handle_drag_adjusts_that_end() {

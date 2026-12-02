@@ -22,6 +22,11 @@ pub(crate) fn draw(nodes: &[LayoutNode], root: usize, canvas: &Canvas) {
             continue;
         }
         seen.push(reg.clone());
+        // Handles belong to the field the user is working in: an unfocused field keeps its selection
+        // highlight, but not its grab dots (Compose hides them with the focus).
+        if !(nodes[idx].focused || nodes[idx].display_focused.get()) {
+            continue;
+        }
         let Some(points) = selection_handle_points(nodes, root, &reg) else {
             continue;
         };

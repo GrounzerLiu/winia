@@ -37,6 +37,11 @@ TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value
   winia 是 `State` 共享——TextField 内部直接读写同一 State，天然满足回喂约束，
   无需用户手动回喂。
 - `build` 与 Column/Row 不同：**无 content 闭包**（7 个槽位全经 setter 传入）。
+- **Affixes follow the label**: prefix/suffix are hidden while the label sits in the input position
+  (with a label, an empty unfocused field shows just the label); they appear once it floats. Without a
+  label they are always shown.
+- **Supporting text sits below the 56 dp container**: the field measures 56 + 4 + one body_small line
+  (76 with the default theme) — the strip is reserved once, outside the container background.
 
 ## 2. 核心结构：容器 / 输入 leaf 拆分（理解一切的关键）
 
