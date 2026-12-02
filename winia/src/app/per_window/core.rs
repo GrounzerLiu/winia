@@ -1538,7 +1538,11 @@ impl PerWindow {
             // compose the frame did not need.
             let _ = crate::runtime::composer::take_compose_after_layout();
             // Compose in a loop until no new pending state is left.
+            #[cfg(feature = "fps")]
+            let compose_started = std::time::Instant::now();
             let mut any_composed = self.recompose_until_stable();
+            #[cfg(feature = "fps")]
+            let compose_elapsed = compose_started.elapsed();
             self.composer
                 .layout(Constraints::new(0.0, self.width, 0.0, self.height));
             // A layout pass can find that this frame's composition cannot fill the space it was measured in:
@@ -1566,6 +1570,8 @@ impl PerWindow {
             // caught up with its own measurement (2) and the frame-by-frame lag it replaced (two frames of 1
             // each) is invisible in the tree, and it is exactly the property the convergence exists for.
             crate::debug::update_frame_passes(window_id.into_raw() as u64, frame_passes);
+            #[cfg(feature = "fps")]
+            let layout_elapsed = compose_started.elapsed();
             // Shared-element flights (Phase 2): fill ends, start flights, rewrite
             // per-frame visual snapshots, reap completed flights. Render reads
             // plain f32 snapshots — never subscribes (zero-recomposition rule).
@@ -1732,9 +1738,10 @@ impl PerWindow {
                     if std::env::var_os("WINIA_FPS_TRACE").is_some() {
                         let total = frame_started.elapsed();
                         debug_log!(
-                            "[frame] total={:.2}ms compose+layout={:.2}ms draw={:.2}ms",
+                            "[frame] total={:.2}ms compose={:.2}ms layout={:.2}ms draw={:.2}ms",
                             total.as_secs_f64() * 1000.0,
-                            (total.saturating_sub(draw_elapsed)).as_secs_f64() * 1000.0,
+                            compose_elapsed.as_secs_f64() * 1000.0,
+                            layout_elapsed.saturating_sub(compose_elapsed).as_secs_f64() * 1000.0,
                             draw_elapsed.as_secs_f64() * 1000.0
                         );
                     }
