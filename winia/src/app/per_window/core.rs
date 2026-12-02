@@ -1693,6 +1693,10 @@ impl PerWindow {
                             self.composer.render_layer(canvas);
                             canvas.restore();
                         }
+                        // The FPS meter sits above everything and samples the frame that is already
+                        // being painted; it never asks for one of its own.
+                        #[cfg(feature = "fps")]
+                        crate::fps::draw(canvas, sf);
                         after_draw(nodes, root_idx, surface);
                     });
                     if first_native_draw && drew {

@@ -1,0 +1,123 @@
+//! A global FPS counter in the top-left of every window (cargo feature `fps`).
+//!
+//! Global on purpose: all windows share one counter, because the number answers "how many frames did
+//! the application put on screen per second", not "how fast is this window". It is drawn straight
+//! onto the Skia canvas with a `Font`/`TextBlob` — no composition, no layout, no component — so it
+//! can never perturb what it measures.
+//!
+//! It never asks for a frame: the label is sampled while a repaint that was already happening draws
+//! it, so an idle window keeps showing its last number instead of spinning the loop to keep a meter
+//! alive.
+
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use skia_safe::{Canvas, Font, FontMgr, FontStyle, Paint, RRect, Rect, TextBlob};
+
+struct State {
+    running: bool,
+    last_sample: Instant,
+    frames_since_sample: u32,
+    label: String,
+    /// The blob and the `(label, pixel size)` it was built for: rebuilt at most once a second, and
+    /// again only when the window's scale changes the size.
+    blob: Option<TextBlob>,
+    blob_key: (String, u32),
+    /// Ascent and advance width of the cached blob's font, in device pixels.
+    ascent: f32,
+    text_width: f32,
+}
+
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
+    Mutex::new(State {
+        running: false,
+        last_sample: Instant::now(),
+        frames_since_sample: 0,
+        label: String::from("0 FPS"),
+        blob: None,
+        blob_key: (String::new(), 0),
+        ascent: 0.0,
+        text_width: 0.0,
+    })
+});
+
+/// Record one rendered frame and return the label this frame should paint.
+fn sample() -> String {
+    let mut state = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.frames_since_sample += 1;
+    let now = Instant::now();
+    if !state.running {
+        state.running = true;
+        state.last_sample = now;
+        state.frames_since_sample = 0;
+        state.label = String::from("0 FPS");
+        return state.label.clone();
+    }
+    let elapsed = now.duration_since(state.last_sample);
+    if elapsed >= Duration::from_secs(1) {
+        let fps = state.frames_since_sample as f32 / elapsed.as_secs_f32();
+        state.label = format!("{:.0} FPS", fps);
+        state.frames_since_sample = 0;
+        state.last_sample = now;
+    }
+    state.label.clone()
+}
+
+fn font_for(pixels: f32) -> Font {
+    match FontMgr::default().legacy_make_typeface(None, FontStyle::normal()) {
+        Some(typeface) => Font::from_typeface(typeface, pixels),
+        None => {
+            let mut font = Font::default();
+            font.set_size(pixels);
+            font
+        }
+    }
+}
+
+/// Paint the counter in DEVICE pixels, above everything the window drew.
+pub(crate) fn draw(canvas: &Canvas, scale: f32) {
+    let label = sample();
+    let pixels = (12.0 * scale).round().max(8.0);
+    let mut state = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.blob.is_none() || state.blob_key.0 != label || state.blob_key.1 != pixels as u32 {
+        let font = font_for(pixels);
+        let (width, _bounds) = font.measure_str(&label, None);
+        match TextBlob::from_str(&label, &font) {
+            Some(blob) => {
+                state.ascent = -font.metrics().1.ascent;
+                state.text_width = width;
+                state.blob = Some(blob);
+                state.blob_key = (label, pixels as u32);
+            }
+            None => return,
+        }
+    }
+    let (Some(blob), text_width, ascent) = (state.blob.as_ref(), state.text_width, state.ascent)
+    else {
+        return;
+    };
+    let pad = 6.0 * scale;
+    let width = text_width + pad * 2.0;
+    let height = ascent + (pixels - ascent).max(0.0) + pad * 2.0;
+    let top = 8.0 * scale;
+    let left = 8.0 * scale;
+    let mut background = Paint::default();
+    background.set_anti_alias(true);
+    background.set_color(skia_safe::Color::from_argb(150, 0, 0, 0));
+    canvas.draw_rrect(
+        RRect::new_rect_xy(
+            Rect::from_xywh(left, top, width, height),
+            4.0 * scale,
+            4.0 * scale,
+        ),
+        &background,
+    );
+    let mut text = Paint::default();
+    text.set_anti_alias(true);
+    text.set_color(skia_safe::Color::WHITE);
+    canvas.draw_text_blob(blob, (left + pad, top + pad + ascent), &text);
+}

@@ -68,6 +68,9 @@ pub mod animation;
 pub mod clipboard;
 pub mod components;
 pub mod focus;
+/// The global FPS overlay (feature `fps`). Only compiled in when that feature is on.
+#[cfg(feature = "fps")]
+pub mod fps;
 pub mod graphics;
 pub mod i18n;
 pub mod icon;

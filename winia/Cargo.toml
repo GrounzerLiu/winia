@@ -25,6 +25,9 @@ accessibility = ["dep:windows-core"]
 # emission point is a no-op that compiles away. The output path comes from WINIA_ANIM_TRACE; no
 # application code is involved either way.
 anim-trace = []
+# Draws a per-second FPS counter in the top-left of every window. Purely a debug aid: it only
+# updates when the window repaints and never asks for a frame of its own.
+fps = []
 # Material Symbols 可变字体图标（默认不启用——Icon 默认不内置任何图标）。
 # 每个特性内嵌对应主题的字体文件（10~15MB）与 4200+ 码点常量表。
 material-symbols-outlined = ["dep:winia-material-symbols-outlined"]
