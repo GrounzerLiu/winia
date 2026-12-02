@@ -1,14 +1,15 @@
-//! TextField demo — every builder method, live.
+//! TextField demo — every builder method, each shown as a filled/outlined pair.
 //!
-//! Each card names the methods it exercises, so the demo doubles as the API list:
-//! `new` / `on_value_change` / `on_search` / `modifier` / `font_size` / `enabled` / `read_only` /
-//! `placeholder` / `single_line` / `max_lines` / `min_lines` / `interaction_source` / `is_error` /
-//! `filled` / `outlined` / `no_container` / `colors` / `label` / `supporting_text` /
-//! `visual_transformation` / `leading_icon` / `trailing_icon` / `prefix` / `suffix`.
+//! Every field card puts the two M3 containers side by side (left filled, right outlined) on the same
+//! `State`, so the pair is comparable and the controlled model is visible: typing in either updates
+//! both and the readout. The captions name the methods exercised: `new` / `on_value_change` /
+//! `on_search` / `modifier` / `font_size` / `enabled` / `read_only` / `placeholder` / `single_line` /
+//! `max_lines` / `min_lines` / `interaction_source` / `is_error` / `filled` / `outlined` /
+//! `no_container` / `colors` / `label` / `supporting_text` / `visual_transformation` / `leading_icon` /
+//! `trailing_icon` / `prefix` / `suffix`.
 //!
-//! The top card shows what `on_value_change` receives. Since the read-only fix it reports
-//! selection-only changes too (arrows, Home/End, Ctrl+A, a mouse drag), which is why dragging in
-//! any field updates the readout without the text changing.
+//! The top card shows what `on_value_change` receives: text and selection (selection-only changes are
+//! reported too, which is why dragging in a field updates it without the text changing).
 //!
 //! Run with: `cargo run -p winia --example text_field_demo`.
 
@@ -42,7 +43,7 @@ pub fn main() {
     winia::run_app!(|ctx| {
         WiniaTheme::auto(ctx, |ctx| {
             Window::new()
-                .size(720.0, 1000.0)
+                .size(1000.0, 1000.0)
                 .title("Text field demo")
                 .build(ctx, |ctx| {
                     settings::shell("Text field", ctx, demo_body);
@@ -54,14 +55,14 @@ pub fn main() {
 #[composable]
 fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
     let scroll = ctx.remember(ScrollState::new).get();
-    // One State per field, so the demo shows the controlled model the API is built around.
+    // One State per pair: both containers are views of the same value.
     let basic = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let sink = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let outlined = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let bare = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let single = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let multi = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let password = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
+    let password = ctx
+        .remember(|| State::new(TextFieldValue::new("secret")))
+        .get();
     let locked = ctx
         .remember(|| State::new(TextFieldValue::new("read-only value — focus, select, copy")))
         .get();
@@ -70,7 +71,6 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
         .get();
     let tinted = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let shared = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    // Callback readouts and the two live switches.
     let last_change = ctx.remember(|| State::new("nothing yet".to_owned())).get();
     let search_status = ctx
         .remember(|| State::new("search not fired".to_owned()))
@@ -82,6 +82,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
     let mut tinted_colors = TextFieldColors::filled_from_theme(&theme);
     tinted_colors.container = theme.primary_container;
     tinted_colors.cursor = theme.on_primary_container;
+    tinted_colors.indicator_focused = theme.primary;
     tinted_colors.label_focused = theme.on_primary_container;
 
     Column::new()
@@ -95,14 +96,17 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
         )
         .build(ctx, |ctx| {
             Text::new("TextField").font_size(24.0).build(ctx);
-            Text::new("Every builder method, with a caption naming it.")
+            Text::new("Every builder method; each card pairs filled with outlined on one State.")
                 .font_size(13.0)
                 .color(MUTED)
                 .build(ctx);
 
-            // 1. What the callback receives.
+            // 1. The callback.
             card(ctx, |ctx| {
-                Text::new("on_value_change — text AND selection").font_size(12.0).color(MUTED).build(ctx);
+                Text::new("on_value_change — text AND selection")
+                    .font_size(12.0)
+                    .color(MUTED)
+                    .build(ctx);
                 Text::new(last_change.get()).font_size(13.0).build(ctx);
                 Text::new("Arrow keys, Home/End, Ctrl+A and mouse drags update this too.")
                     .font_size(11.0)
@@ -110,192 +114,258 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                     .build(ctx);
             });
 
-            // 2. new + placeholder + on_value_change.
+            // 2. Basic.
             card(ctx, |ctx| {
-                Text::new("new(State<TextFieldValue>) / placeholder / on_value_change")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                let value = basic.clone();
-                let sink_state = last_change.clone();
-                TextField::new(basic.clone())
-                    .on_value_change(move |v| {
-                        sink_state.set(format!(
-                            "{{text: {:?}, selection: {}..{}}}",
-                            v.text.replace('\n', "\\n"),
-                            v.selection.start,
-                            v.selection.end
-                        ));
-                    })
-                    .placeholder(|ctx| {
-                        Text::new("Type here").build(ctx);
-                    })
-                    .modifier(Modifier::new().test_tag("tf-basic"))
-                    .build(ctx);
-                let _ = value;
+                caption(ctx, "new / placeholder / on_value_change");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(basic.clone())
+                            .on_value_change({
+                                clone!(last_change);
+                                move |v| last_change.set(describe(&v))
+                            })
+                            .placeholder(|ctx| Text::new("Type here").build(ctx))
+                            .modifier(Modifier::new().test_tag("tf-basic-filled"))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(basic.clone())
+                            .outlined()
+                            .on_value_change({
+                                clone!(last_change);
+                                move |v| last_change.set(describe(&v))
+                            })
+                            .placeholder(|ctx| Text::new("Type here").build(ctx))
+                            .modifier(Modifier::new().test_tag("tf-basic-outlined"))
+                            .build(ctx);
+                    },
+                );
             });
 
-            // 3. The kitchen sink on the filled variant.
+            // 3. Kitchen sink.
             card(ctx, |ctx| {
-                Text::new(
+                caption(
+                    ctx,
                     "label / supporting_text / leading_icon / trailing_icon / prefix / suffix / font_size",
-                )
-                .font_size(12.0)
-                .color(MUTED)
-                .build(ctx);
-                TextField::new(sink.clone())
-                    .label(|ctx| {
-                        Text::new("Amount").build(ctx);
-                    })
-                    .placeholder(|ctx| {
-                        Text::new("0.00").build(ctx);
-                    })
-                    .supporting_text("USD — the suffix is the currency")
-                    .leading_icon(|ctx| {
-                        Icon::new(IconSource::svg_path(SEARCH_ICON)).build(ctx);
-                    })
-                    .trailing_icon(|ctx| {
-                        Icon::new(IconSource::svg_path(VISIBILITY_ICON)).build(ctx);
-                    })
-                    .prefix(|ctx| {
-                        Text::new("$").build(ctx);
-                    })
-                    .suffix(|ctx| {
-                        Text::new("USD").build(ctx);
-                    })
-                    .font_size(18.0)
-                    .modifier(Modifier::new().test_tag("tf-sink"))
-                    .build(ctx);
+                );
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(sink.clone())
+                            .label(|ctx| Text::new("Amount").build(ctx))
+                            .placeholder(|ctx| Text::new("0.00").build(ctx))
+                            .supporting_text("USD — the suffix is the currency")
+                            .leading_icon(|ctx| {
+                                Icon::new(IconSource::svg_path(SEARCH_ICON)).build(ctx);
+                            })
+                            .trailing_icon(|ctx| {
+                                Icon::new(IconSource::svg_path(VISIBILITY_ICON)).build(ctx);
+                            })
+                            .prefix(|ctx| Text::new("$").build(ctx))
+                            .suffix(|ctx| Text::new("USD").build(ctx))
+                            .font_size(18.0)
+                            .modifier(Modifier::new().test_tag("tf-sink-filled"))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(sink.clone())
+                            .outlined()
+                            .label(|ctx| Text::new("Amount").build(ctx))
+                            .placeholder(|ctx| Text::new("0.00").build(ctx))
+                            .supporting_text("USD — the suffix is the currency")
+                            .leading_icon(|ctx| {
+                                Icon::new(IconSource::svg_path(SEARCH_ICON)).build(ctx);
+                            })
+                            .trailing_icon(|ctx| {
+                                Icon::new(IconSource::svg_path(VISIBILITY_ICON)).build(ctx);
+                            })
+                            .prefix(|ctx| Text::new("$").build(ctx))
+                            .suffix(|ctx| Text::new("USD").build(ctx))
+                            .font_size(18.0)
+                            .modifier(Modifier::new().test_tag("tf-sink-outlined"))
+                            .build(ctx);
+                    },
+                );
             });
 
-            // 4. outlined + is_error, toggled live.
+            // 4. is_error.
             card(ctx, |ctx| {
-                Text::new("outlined / is_error / label / supporting_text")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(outlined.clone())
-                    .outlined()
-                    .is_error(error.get())
-                    .label(|ctx| {
-                        Text::new("Outlined").build(ctx);
-                    })
-                    .supporting_text(if error.get() {
-                        "this message turns red with the outline"
-                    } else {
-                        "switch below toggles is_error at runtime"
-                    })
-                    .build(ctx);
+                caption(ctx, "is_error / label / supporting_text");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(sink.clone())
+                            .is_error(error.get())
+                            .label(|ctx| Text::new("Error").build(ctx))
+                            .supporting_text("the switch flips is_error at runtime")
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(sink.clone())
+                            .outlined()
+                            .is_error(error.get())
+                            .label(|ctx| Text::new("Error").build(ctx))
+                            .supporting_text("the switch flips is_error at runtime")
+                            .build(ctx);
+                    },
+                );
                 labelled_switch(ctx, "is_error", "tf-error", error.clone());
             });
 
-            // 5. no_container + font_size.
+            // 5. no_container is its own variant, not a pair.
             card(ctx, |ctx| {
-                Text::new("no_container / font_size")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(bare.clone())
+                caption(ctx, "no_container / font_size");
+                TextField::new(basic.clone())
                     .no_container()
                     .font_size(20.0)
-                    .placeholder(|ctx| {
-                        Text::new("bare field, 20 sp").build(ctx);
-                    })
+                    .placeholder(|ctx| Text::new("bare field, 20 sp — no container at all").build(ctx))
                     .build(ctx);
             });
 
-            // 6. single_line + on_search.
+            // 6. Single line + search.
             card(ctx, |ctx| {
-                Text::new("single_line / on_search / prefix")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(single.clone())
-                    .single_line(true)
-                    .on_search({
-                        clone!(search_status);
-                        move |v| search_status.set(format!("searched: {:?}", v.text))
-                    })
-                    .prefix(|ctx| {
-                        Icon::new(IconSource::svg_path(SEARCH_ICON)).build(ctx);
-                    })
-                    .placeholder(|ctx| {
-                        Text::new("Search, then press Enter").build(ctx);
-                    })
-                    .build(ctx);
+                caption(ctx, "single_line / on_search / prefix");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(single.clone())
+                            .single_line(true)
+                            .on_search({
+                                clone!(search_status);
+                                move |v| search_status.set(format!("searched: {:?}", v.text))
+                            })
+                            .prefix(|ctx| {
+                                Icon::new(IconSource::svg_path(SEARCH_ICON)).build(ctx);
+                            })
+                            .placeholder(|ctx| Text::new("Press Enter").build(ctx))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(single.clone())
+                            .outlined()
+                            .single_line(true)
+                            .on_search({
+                                clone!(search_status);
+                                move |v| search_status.set(format!("searched: {:?}", v.text))
+                            })
+                            .prefix(|ctx| {
+                                Icon::new(IconSource::svg_path(SEARCH_ICON)).build(ctx);
+                            })
+                            .placeholder(|ctx| Text::new("Press Enter").build(ctx))
+                            .build(ctx);
+                    },
+                );
                 Text::new(search_status.get()).font_size(12.0).color(MUTED).build(ctx);
             });
 
-            // 7. Multi-line: min_lines / max_lines.
+            // 7. Multi-line.
             card(ctx, |ctx| {
-                Text::new("min_lines / max_lines (multi-line, Enter inserts a newline)")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(multi.clone())
-                    .min_lines(3)
-                    .max_lines(5)
-                    .placeholder(|ctx| {
-                        Text::new("Three lines tall, five at most").build(ctx);
-                    })
-                    .supporting_text("the container reserves min_lines and caps at max_lines")
-                    .build(ctx);
+                caption(ctx, "min_lines / max_lines (Enter inserts a newline)");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(multi.clone())
+                            .min_lines(3)
+                            .max_lines(5)
+                            .placeholder(|ctx| Text::new("Three lines tall").build(ctx))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(multi.clone())
+                            .outlined()
+                            .min_lines(3)
+                            .max_lines(5)
+                            .placeholder(|ctx| Text::new("Three lines tall").build(ctx))
+                            .build(ctx);
+                    },
+                );
             });
 
-            // 8. visual_transformation.
+            // 8. Password.
             card(ctx, |ctx| {
-                Text::new("visual_transformation (PasswordTransformation)")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(password.clone())
-                    .label(|ctx| {
-                        Text::new("Password").build(ctx);
-                    })
-                    .visual_transformation(PasswordTransformation::default())
-                    .build(ctx);
+                caption(ctx, "visual_transformation (PasswordTransformation)");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(password.clone())
+                            .label(|ctx| Text::new("Password").build(ctx))
+                            .visual_transformation(PasswordTransformation::default())
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(password.clone())
+                            .outlined()
+                            .label(|ctx| Text::new("Password").build(ctx))
+                            .visual_transformation(PasswordTransformation::default())
+                            .build(ctx);
+                    },
+                );
             });
 
-            // 9. read_only and enabled.
+            // 9. read_only / enabled.
             card(ctx, |ctx| {
-                Text::new("read_only / enabled(false)")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(locked.clone())
-                    .read_only(true)
-                    .label(|ctx| {
-                        Text::new("read_only — no IME, selection still works").build(ctx);
-                    })
-                    .build(ctx);
-                TextField::new(disabled.clone())
-                    .enabled(enabled.get())
-                    .label(|ctx| {
-                        Text::new("enabled" ).build(ctx);
-                    })
-                    .supporting_text("the switch flips enabled at runtime")
-                    .build(ctx);
+                caption(ctx, "read_only / enabled(false)");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(locked.clone())
+                            .read_only(true)
+                            .label(|ctx| Text::new("read_only").build(ctx))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(locked.clone())
+                            .outlined()
+                            .read_only(true)
+                            .label(|ctx| Text::new("read_only").build(ctx))
+                            .build(ctx);
+                    },
+                );
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(disabled.clone())
+                            .enabled(enabled.get())
+                            .label(|ctx| Text::new("enabled").build(ctx))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(disabled.clone())
+                            .outlined()
+                            .enabled(enabled.get())
+                            .label(|ctx| Text::new("enabled").build(ctx))
+                            .build(ctx);
+                    },
+                );
                 labelled_switch(ctx, "enabled", "tf-enabled", enabled.clone());
             });
 
-            // 10. colors + a shared interaction_source.
+            // 10. colours + a shared interaction source.
             card(ctx, |ctx| {
-                Text::new("colors / interaction_source (one source, two fields)")
-                    .font_size(12.0)
-                    .color(MUTED)
-                    .build(ctx);
-                TextField::new(tinted.clone())
-                    .colors(tinted_colors.clone())
-                    .label(|ctx| {
-                        Text::new("Tinted").build(ctx);
-                    })
-                    .interaction_source(interaction.clone())
-                    .build(ctx);
+                caption(ctx, "colors / interaction_source (one source, both fields)");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(tinted.clone())
+                            .colors(tinted_colors.clone())
+                            .label(|ctx| Text::new("Tinted").build(ctx))
+                            .interaction_source(interaction.clone())
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(tinted.clone())
+                            .outlined()
+                            .colors(tinted_colors.clone())
+                            .label(|ctx| Text::new("Tinted").build(ctx))
+                            .interaction_source(interaction.clone())
+                            .build(ctx);
+                    },
+                );
                 TextField::new(shared.clone())
+                    .outlined()
                     .interaction_source(interaction.clone())
-                    .placeholder(|ctx| {
-                        Text::new("shares the interaction source above").build(ctx);
-                    })
+                    .placeholder(|ctx| Text::new("shares the interaction source").build(ctx))
                     .build(ctx);
                 Text::new(format!(
                     "interaction source focused: {}",
@@ -304,6 +374,47 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 .font_size(12.0)
                 .color(MUTED)
                 .build(ctx);
+            });
+        });
+}
+
+/// The readout line the callback cards share.
+fn describe(v: &TextFieldValue) -> String {
+    format!(
+        "{{text: {:?}, selection: {}..{}}}",
+        v.text.replace('\n', "\\n"),
+        v.selection.start,
+        v.selection.end
+    )
+}
+
+#[composable]
+fn caption(ctx: &mut ComposeCtx, text: &str) {
+    Text::new(text).font_size(12.0).color(MUTED).build(ctx);
+}
+
+/// The two M3 containers side by side, each column labelled and weighted equally.
+#[composable]
+fn twins(
+    ctx: &mut ComposeCtx,
+    filled: impl FnOnce(&mut ComposeCtx),
+    outlined: impl FnOnce(&mut ComposeCtx),
+) {
+    Row::new()
+        .spacing(16.0)
+        .arrangement(Arrangement::Center)
+        .modifier(Modifier::new().fill_max_width())
+        .build(ctx, |row| {
+            Column::new().spacing(4.0).build(row, |ctx| {
+                Text::new("filled").font_size(11.0).color(MUTED).build(ctx);
+                filled(ctx);
+            });
+            Column::new().spacing(4.0).build(row, |ctx| {
+                Text::new("outlined")
+                    .font_size(11.0)
+                    .color(MUTED)
+                    .build(ctx);
+                outlined(ctx);
             });
         });
 }
