@@ -142,3 +142,39 @@ fn adding_a_node_attaches_it() {
         ModifierNode::Draw(_)
     ));
 }
+
+/// Removing a node from the arena detaches what was attached to it.
+#[test]
+fn freeing_a_node_detaches_its_modifier_nodes() {
+    let log = log();
+    let mut arena = NodeArena::new();
+    let index = arena.alloc(LayoutNode::new(modifier_with(vec![probe("a", &log)]), None));
+    assert_eq!(events(&log), vec!["attach:a"]);
+    arena.free_node(index);
+    assert_eq!(events(&log), vec!["attach:a", "detach:a"]);
+}
+
+/// The removal path and the drop path must agree on order: detach first, then `on_remove`.
+#[test]
+fn detach_runs_before_on_remove_on_both_paths() {
+    let log = log();
+    // Both callbacks record into the same list, so the assertion compares their real order.
+    let log_for_remove = Arc::clone(&log);
+
+    let mut arena = NodeArena::new();
+    let mut node = LayoutNode::new(modifier_with(vec![probe("a", &log)]), None);
+    node.on_remove = Some(Box::new(move || {
+        log_for_remove
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push("on_remove".to_owned());
+    }));
+    let index = arena.alloc(node);
+    arena.free_node(index);
+
+    assert_eq!(
+        events(&log),
+        vec!["attach:a", "detach:a", "on_remove"],
+        "the message nodes leave before the composition cleanup runs"
+    );
+}

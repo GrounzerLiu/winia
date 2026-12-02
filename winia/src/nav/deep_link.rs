@@ -54,6 +54,17 @@ impl DeepLinkPattern {
                 segments.push(Segment::Literal(raw.to_owned()));
             }
         }
+        // A brace in the host would be a capture that can never match (only path segments are
+        // captured), and an unbalanced brace in a segment is a typo that would silently become a
+        // literal. Refusing both turns a silent typo into a missing route at registration time.
+        if host.is_some_and(|host| host.contains('{') || host.contains('}')) {
+            return None;
+        }
+        for raw in path.split('/') {
+            if (raw.contains('{') || raw.contains('}')) && capture_name(raw).is_none() {
+                return None;
+            }
+        }
         Some(Self {
             scheme: scheme.map(str::to_owned),
             host: host.map(str::to_owned),
@@ -91,7 +102,7 @@ impl DeepLinkPattern {
                     }
                 }
                 Segment::Capture(name) => {
-                    args.insert(name.clone(), value.to_owned());
+                    args.insert(name.clone(), percent_decode(value, false));
                 }
             }
         }
@@ -101,11 +112,53 @@ impl DeepLinkPattern {
                 let Some((name, value)) = pair.split_once('=') else {
                     continue;
                 };
-                args.entry(name.to_owned())
-                    .or_insert_with(|| value.to_owned());
+                args.entry(percent_decode(name, true))
+                    .or_insert_with(|| percent_decode(value, true));
             }
         }
         Some(args)
+    }
+}
+
+/// Decode `%XX` escapes (and `+` as a space in a query). Invalid escapes are kept verbatim rather
+/// than dropped: a malformed URI should still resolve to something a caller can inspect.
+fn percent_decode(input: &str, plus_is_space: bool) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                match (hex_value(bytes[index + 1]), hex_value(bytes[index + 2])) {
+                    (Some(high), Some(low)) => {
+                        out.push(high * 16 + low);
+                        index += 3;
+                    }
+                    _ => {
+                        out.push(b'%');
+                        index += 1;
+                    }
+                }
+            }
+            b'+' if plus_is_space => {
+                out.push(b' ');
+                index += 1;
+            }
+            other => {
+                out.push(other);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -118,9 +171,13 @@ fn capture_name(segment: &str) -> Option<String> {
 }
 
 /// Split `uri` into `(scheme, host, path)`; a URI without `://` has no scheme or host.
+fn strip_query_and_fragment(part: &str) -> &str {
+    part.split(['?', '#']).next().unwrap_or(part)
+}
+
 fn split_uri(uri: &str) -> (Option<&str>, Option<&str>, &str) {
     let Some((header, rest)) = uri.split_once("://") else {
-        return (None, None, uri.split('?').next().unwrap_or(uri));
+        return (None, None, strip_query_and_fragment(uri));
     };
     let (host, path) = match rest.split_once('/') {
         Some((host, path)) => (Some(host), path),
@@ -128,8 +185,8 @@ fn split_uri(uri: &str) -> (Option<&str>, Option<&str>, &str) {
     };
     // The query starts after the host when there is no path (`app://search?q=1`), so both parts
     // have to drop it rather than only the path.
-    let host = host.map(|host| host.split('?').next().unwrap_or(host));
-    let path = path.split('?').next().unwrap_or(path);
+    let host = host.map(strip_query_and_fragment);
+    let path = strip_query_and_fragment(path);
     (Some(header), host, path)
 }
 
@@ -157,11 +214,14 @@ impl<K: NavKey> DeepLinkRouter<K> {
         pattern: &str,
         builder: impl Fn(&DeepLinkArgs) -> Option<K> + Send + Sync + 'static,
     ) -> Self {
-        if let Some(pattern) = DeepLinkPattern::parse(pattern) {
-            self.routes.push(Route {
+        match DeepLinkPattern::parse(pattern) {
+            Some(pattern) => self.routes.push(Route {
                 pattern,
                 builder: Box::new(builder),
-            });
+            }),
+            // A pattern that cannot parse can never match, so registering it silently would turn a
+            // typo into a route that simply never fires.
+            None => debug_assert!(false, "deep-link pattern {pattern:?} does not parse"),
         }
         self
     }

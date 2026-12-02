@@ -2008,3 +2008,38 @@ fn handling_a_link_pushes_onto_the_back_stack() {
 fn an_empty_pattern_is_rejected() {
     assert!(DeepLinkPattern::parse("").is_none());
 }
+
+/// Escapes are decoded, and a fragment never becomes part of the path.
+#[test]
+fn percent_escapes_decode_and_fragments_are_ignored() {
+    let pattern = DeepLinkPattern::parse("app://todos/{id}").expect("the pattern parses");
+    let args = pattern
+        .matches("app://todos/a%20b#top")
+        .expect("it matches");
+    assert_eq!(args.get("id").map(String::as_str), Some("a b"));
+
+    let query = DeepLinkPattern::parse("app://search").expect("the pattern parses");
+    let args = query
+        .matches("app://search?q=two+words&path=a%2Fb")
+        .expect("it matches");
+    assert_eq!(args.get("q").map(String::as_str), Some("two words"));
+    assert_eq!(args.get("path").map(String::as_str), Some("a/b"));
+}
+
+/// A pattern whose brace cannot be a capture is rejected instead of becoming a literal that never
+/// matches.
+#[test]
+fn malformed_patterns_are_rejected() {
+    assert!(
+        DeepLinkPattern::parse("app://{id}/todos").is_none(),
+        "host captures are not a thing"
+    );
+    assert!(
+        DeepLinkPattern::parse("app://todos/{id").is_none(),
+        "unbalanced brace"
+    );
+    assert!(
+        DeepLinkPattern::parse("app://todos/{}").is_none(),
+        "empty capture name"
+    );
+}

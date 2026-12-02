@@ -573,6 +573,12 @@ case-insensitively; query parameters are captured under their own names, with a 
 name clash; the first matching route wins, and a builder returning `None` declines so the next route
 can try. `handle_deep_link` pushes rather than replacing the stack.
 
+The fragments (`#…`) are dropped and percent escapes are decoded (`%2F`, and `+` as a space inside a
+query) before a capture is handed to a builder; an invalid escape stays verbatim rather than
+disappearing. A pattern whose brace cannot be a capture (a brace in the host, an unbalanced brace, an
+empty `{}`) is rejected at registration — in debug builds that is an assertion instead of a route
+that silently never matches.
+
 Not implemented: parent-chain reconstruction (a link to a detail screen does not synthesize its
 backing list screen), Android intent entry (the Activity template still calls `set_stack` itself), and
 external-browser verification.

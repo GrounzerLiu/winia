@@ -876,6 +876,18 @@ impl NodeArena {
     /// `skip` holds the nodes this frame reused: they are already attached to this frame's tree, so
     /// freeing one would recurse into that tree, form a cycle and overflow the stack — they must be
     /// skipped. `visited` is a defensive cycle check (a malformed tree terminates recursion).
+    /// Detach every modifier node still attached to `idx`, newest first.
+    ///
+    /// Called before `on_remove` on both teardown paths: a composition cleanup that walks the node
+    /// must not see modifier nodes that are about to disappear.
+    fn detach_modifier_nodes(&mut self, idx: usize) {
+        for attached in self.nodes[idx].attached_modifier_nodes.drain(..).rev() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                attached.node.on_detach();
+            }));
+        }
+    }
+
     pub(crate) fn free_node_skip(&mut self, idx: usize, skip: &NodeMarks, visited: &mut NodeMarks) {
         if !visited.insert(idx) {
             return;
@@ -895,6 +907,7 @@ impl NodeArena {
             self.free_node_skip(c, skip, visited);
         }
         self.recycle_policy(idx);
+        self.detach_modifier_nodes(idx);
         if let Some(f) = self.nodes[idx].on_remove.take() {
             f();
         }
@@ -917,6 +930,7 @@ impl NodeArena {
             self.free_node(c);
         }
         self.recycle_policy(idx);
+        self.detach_modifier_nodes(idx);
         if let Some(f) = self.nodes[idx].on_remove.take() {
             f();
         }
