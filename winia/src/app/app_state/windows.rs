@@ -281,6 +281,10 @@ impl AppState {
                     if pw.focus_move(direction) {
                         pw.reveal_focused();
                     }
+                    if let Some(ref sw) = pw.skia_window {
+                        sw.request_redraw();
+                    }
+                    handled = true;
                 }
                 debug::DebugEvent::FocusNext => {
                     // The real traversal rule, not a copy: this arm used to walk the main tree only.

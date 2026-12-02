@@ -41,6 +41,7 @@ mod handlers;
 
 #[cfg(test)]
 mod back_routing_tests;
+mod focus_tests;
 
 pub(crate) use handlers::try_selection_key;
 mod helpers;

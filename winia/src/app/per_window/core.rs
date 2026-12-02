@@ -77,7 +77,8 @@ pub(crate) struct PerWindow {
     pub(crate) captured_focus: Option<u64>,
     /// `focusRestorer()` memory: restorer node slot_key → the slot_key of the descendant that had
     /// focus. Survives the subtree being removed, which is the whole point.
-    pub(crate) focus_restore: std::collections::HashMap<u64, u64>,
+    pub(crate) focus_restore: std::collections::HashMap<u64, (u64, u64)>,
+    pub(crate) focus_restore_generation: u64,
     /// This window's modifier state (ModifiersChanged is tracked per WindowId).
     pub(crate) modifiers: winit::keyboard::ModifiersState,
     /// Slots of the currently hovered hoverable nodes (**nesting is supported** — a Tooltip
@@ -312,6 +313,7 @@ impl PerWindow {
             focused_slot_key: None,
             captured_focus: None,
             focus_restore: std::collections::HashMap::new(),
+            focus_restore_generation: 0,
             input: GestureState::default(),
             wheel: WheelPager::default(),
             overlay: OverlayHost::default(),
@@ -394,41 +396,68 @@ impl PerWindow {
     /// Keyed by the restorer node's `slot_key`, which is what survives a removal: a screen returning
     /// from navigation rebuilds its nodes with the same slots, so the entry still points inside it.
     pub(crate) fn sync_focus_restorers(&mut self) {
+        // A capture freezes focus: restoring into it would be the very steal the capture exists to
+        // prevent.
+        if self.captured_focus.is_some() {
+            return;
+        }
         let mut restore = std::mem::take(&mut self.focus_restore);
-        // Only the main arena and the keyboard scope's overlay can hold focus; walking every layer
-        // would restore into a background overlay nobody can see.
+        self.focus_restore_generation = self.focus_restore_generation.wrapping_add(1);
+        let generation = self.focus_restore_generation;
+        let overlay = keyboard_scope(self);
+        // The page is restored only while it OWNS the keyboard and has no focus at all: an overlay
+        // owning focus means the page is out of reach, and a focused node means the slot-key
+        // restore in the frame already placed it deliberately.
         if let Some(root) = self.composer.layout_root_idx() {
+            let mut focused = None;
+            let mut slot = None;
             Self::sync_restorers_in(
                 self.composer.arena_nodes_mut(),
                 root,
                 &mut restore,
-                &mut self.focused_id,
-                &mut self.focused_slot_key,
+                generation,
+                overlay.is_none() && self.focused_id.is_none(),
+                &mut focused,
+                &mut slot,
             );
+            self.focused_id = focused;
+            self.focused_slot_key = slot;
+            if let Some(fid) = self.focused_id {
+                self.apply_ime_for_focus_in(None, Some(fid));
+            }
         }
-        if let Some(i) = keyboard_scope(self) {
+        if let Some(i) = overlay {
             let ov = &mut self.overlay.layers[i];
             if let Some(root) = ov.composer.layout_root_idx() {
-                let mut focused_id = ov.focused_id;
-                let mut focused_slot = ov.focused_slot_key;
+                let allow_restore = ov.focused_id.is_none();
+                let mut focused = None;
+                let mut slot = None;
                 Self::sync_restorers_in(
                     ov.composer.arena_nodes_mut(),
                     root,
                     &mut restore,
-                    &mut focused_id,
-                    &mut focused_slot,
+                    generation,
+                    allow_restore,
+                    &mut focused,
+                    &mut slot,
                 );
-                ov.focused_id = focused_id;
-                ov.focused_slot_key = focused_slot;
+                ov.focused_id = focused;
+                ov.focused_slot_key = slot;
             }
         }
+        // A restorer subtree can be gone for a long time (a screen off the back stack). Ten seconds
+        // of frames is long enough to return to it and short enough to keep the map bounded.
+        let current = self.focus_restore_generation;
+        restore.retain(|_, (_, seen)| current.wrapping_sub(*seen) <= 600);
         self.focus_restore = restore;
     }
 
     fn sync_restorers_in(
         nodes: &mut Vec<crate::layout::node::LayoutNode>,
         root: usize,
-        restore: &mut std::collections::HashMap<u64, u64>,
+        restore: &mut std::collections::HashMap<u64, (u64, u64)>,
+        generation: u64,
+        allow_restore: bool,
         focused_id: &mut Option<u64>,
         focused_slot_key: &mut Option<u64>,
     ) {
@@ -439,10 +468,14 @@ impl PerWindow {
             match crate::layout::node::focused_descendant(nodes, restorer) {
                 Some(focused) => {
                     let slot = nodes[focused].slot_key;
-                    restore.insert(key, slot);
+                    restore.insert(key, (slot, generation));
                 }
                 None => {
-                    let Some(&slot) = restore.get(&key) else {
+                    // Recording happens on every frame; restoring is what the caller gates.
+                    if !allow_restore {
+                        continue;
+                    }
+                    let Some(&(slot, _)) = restore.get(&key) else {
                         continue;
                     };
                     let Some(target) =
@@ -713,7 +746,7 @@ impl PerWindow {
     }
 
     pub(crate) fn tab_move_focus(&mut self, shift: bool) {
-        self.focus_move(if shift {
+        let _ = self.focus_move(if shift {
             crate::focus::FocusDirection::Previous
         } else {
             crate::focus::FocusDirection::Next
@@ -743,14 +776,8 @@ impl PerWindow {
         }
 
         let moved = match direction {
-            FocusDirection::Next => {
-                self.tab_move_focus_impl(false);
-                true
-            }
-            FocusDirection::Previous => {
-                self.tab_move_focus_impl(true);
-                true
-            }
+            FocusDirection::Next => self.tab_move_focus_impl(false),
+            FocusDirection::Previous => self.tab_move_focus_impl(true),
             FocusDirection::Left => self.focus_move_directional(FocusDir::Left),
             FocusDirection::Right => self.focus_move_directional(FocusDir::Right),
             FocusDirection::Up => self.focus_move_directional(FocusDir::Up),
@@ -998,14 +1025,58 @@ impl PerWindow {
 
     /// Apply a capture or free command.
     pub(crate) fn apply_capture_command(&mut self, command: crate::focus::FocusCommand) {
+        let overlay = keyboard_scope(self);
         match command {
-            crate::focus::FocusCommand::Capture(id) => self.captured_focus = Some(id),
-            crate::focus::FocusCommand::Free(_) => self.captured_focus = None,
+            crate::focus::FocusCommand::Capture(id) => {
+                // Capturing with a requester no node carries would freeze focus forever, and
+                // Compose treats an uninitialized requester as a programming error; ignore it
+                // with a log instead of wedging the window.
+                if self.requester_in_scope(overlay, id) {
+                    self.captured_focus = Some(id);
+                } else {
+                    debug_log!("[focus] capture ignored: no node carries requester {id}");
+                }
+            }
+            // Only the holder may release its own capture; a stray free from another node must
+            // not hand focus back to the page behind a popup.
+            crate::focus::FocusCommand::Free(id) => {
+                if self.captured_focus == Some(id) {
+                    self.captured_focus = None;
+                }
+            }
             _ => {}
         }
     }
 
-    fn tab_move_focus_impl(&mut self, shift: bool) {
+    /// Drop a capture whose requester no longer resolves — the node was removed (a popup closed
+    /// without freeing), so keeping it would refuse every future focus move.
+    pub(crate) fn release_stale_capture(&mut self) {
+        let Some(id) = self.captured_focus else {
+            return;
+        };
+        let overlay = keyboard_scope(self);
+        if !self.requester_in_scope(overlay, id) {
+            self.captured_focus = None;
+            debug_log!("[focus] capture released: requester {id} is gone");
+        }
+    }
+
+    /// Whether a node in the keyboard scope carries `requester_id`.
+    fn requester_in_scope(&self, overlay: Option<usize>, requester_id: u64) -> bool {
+        let (nodes, root) = self.scope_arena(overlay);
+        let Some(root) = root else {
+            return false;
+        };
+        crate::layout::node::find_node_id_by_focus_requester(nodes, root, requester_id).is_some()
+    }
+
+    /// Sequential traversal; returns whether focus actually moved (it does not when nothing is
+    /// focusable, and the caller must not claim a move happened).
+    fn tab_move_focus_impl(&mut self, shift: bool) -> bool {
+        let before = match keyboard_scope(self) {
+            Some(i) => self.overlay.layers[i].focused_id,
+            None => self.focused_id,
+        };
         if let Some(i) = keyboard_scope(self) {
             let (new_id, new_slot, want_ime) = {
                 let ov = &mut self.overlay.layers[i];
@@ -1061,6 +1132,11 @@ impl PerWindow {
             self.apply_ime_for_focus(new_id);
         }
         self.reveal_focused();
+        let after = match keyboard_scope(self) {
+            Some(i) => self.overlay.layers[i].focused_id,
+            None => self.focused_id,
+        };
+        after != before
     }
 
     /// Scroll the newly focused node into view. Compose's focus owner does this on every focus move;
@@ -1477,6 +1553,7 @@ impl PerWindow {
             claim_keyboard_for_overlay(self);
             // Overlay focus interaction sync (needs overlay layout for slot resolve).
             self.sync_overlay_focus_interaction();
+            self.release_stale_capture();
             self.dispatch_focus_changed();
             self.sync_focus_restorers();
             // Cross-composer Tier1 flights (Phase 4): match stashed sources with

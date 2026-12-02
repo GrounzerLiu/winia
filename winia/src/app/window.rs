@@ -26,7 +26,7 @@ fn sub_window_content(ctx: &mut ComposeCtx, content: &impl Fn(&mut ComposeCtx)) 
         Column::new().build(ctx, |ctx| {
             // Compose's `LocalFocusManager`: every window provides one so a component can move focus
             // without holding a handle. The manager is a command queue, applied by the drain.
-            let manager = crate::focus::FocusManager::current();
+            let manager = crate::focus::FocusManager::for_window(ctx.window_id().raw());
             crate::focus::provide_focus_manager(manager, || content(ctx));
         });
     });

@@ -75,6 +75,11 @@ inactive state is not reported: a callback only fires when some part of the stat
 refused, moves do nothing, and `clear_focus(false)` is ignored (`clear_focus(true)` overrides and
 releases). A popup that must not lose focus to the page behind it is the intended user.
 
+The capture is tied to its requester, so it cannot outlive it: a requester that no longer resolves in
+the keyboard scope is released on the next frame (a popup closed without freeing), `free_focus` only
+releases the capture its own requester holds, and capturing with a requester no node carries is
+ignored with a log instead of wedging the window.
+
 ## 6. `focusRestorer()`
 
 ```rust
@@ -82,7 +87,13 @@ Modifier::new().focus_restorer()
 ```
 
 The window records the focused descendant's `slot_key` under the restorer node's `slot_key`; when the
-subtree comes back with the same slots and nothing focused inside, focus is restored. Slot keys are
+subtree comes back with the same slots and nothing focused inside, focus is restored.
+
+Restoring is gated, recording is not. A restore only happens while that arena owns the keyboard and
+has no focus at all — otherwise the page would take focus back behind a modal, or overwrite the node
+the slot-key restore in the same frame had just placed. A held capture also stops restoring, because
+that is the steal a capture exists to prevent. The remembered slots expire after roughly ten seconds
+of frames, so a long navigation session cannot grow the map without bound. Slot keys are
 what survive a removal, which is why the modifier and the key must go together: a screen rebuilt at a
 different slot cannot be matched.
 

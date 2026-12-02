@@ -38,6 +38,13 @@ pub(crate) fn provide_focus_manager<R>(manager: FocusManager, content: impl FnOn
 }
 
 impl FocusManager {
+    /// A manager for `window_id`. `Window` builds one from the composer's own id, so a command
+    /// issued during composition is drained by THAT window rather than by whichever window happens
+    /// to drain first.
+    pub(crate) fn for_window(window_id: u64) -> Self {
+        Self { window_id }
+    }
+
     /// A manager for the window being composed (the same binding `FocusRequester::new` uses).
     pub(crate) fn current() -> Self {
         Self {
