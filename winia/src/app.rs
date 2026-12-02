@@ -625,8 +625,12 @@ pub fn run_app_android(
     // The NDK configuration is Android's answer to "which locale is this app in". It reports the
     // language and region as two-character codes and no script subtag, which the i18n design records
     // as a limitation; an application that needs `zh-Hans` vs `zh-Hant` sets the locales itself.
-    if let Some(locale) = crate::platform::android::locale::current(&ui_android_app) {
-        crate::res::set_locales(vec![locale]);
+    // Adoption, not `set_locales`: the platform's value is not the application's choice, so it must
+    // neither be persisted nor stop a later system-language change from arriving.
+    if !crate::res::locales_are_explicit()
+        && let Some(locale) = crate::platform::android::locale::current(&ui_android_app)
+    {
+        crate::res::adopt_platform_locales(vec![locale]);
     }
     crate::assets::init_android(android_app.asset_manager());
     crate::platform::android::back::attach(&ui_android_app);

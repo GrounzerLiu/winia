@@ -59,6 +59,19 @@ static LOCAL: LazyLock<CompositionLocal<Option<Arc<State<Arc<Configuration>>>>>>
 /// instead of waiting for the next unrelated recomposition.
 static REVISION: LazyLock<State<u64>> = LazyLock::new(|| State::new(0));
 
+/// Whether the application chose the locale itself, as opposed to receiving the platform's.
+///
+/// Only an explicit choice is persisted and restored: an application that never called
+/// [`set_locales`] follows the system when the user changes it, which is what Android's per-app
+/// language does and what a stale saved copy would otherwise prevent.
+static EXPLICIT_LOCALES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The same distinction for the dark qualifier.
+static EXPLICIT_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app record's field name inside `app.json`.
+const PERSIST_NAME: &str = "configuration";
+
 /// The configuration visible to this composition.
 ///
 /// Reactive: reading this subscribes the caller, and [`set_locales`] (or a change to a scoped state)
@@ -192,23 +205,55 @@ pub fn register_font(family: &str, name: &str) -> Result<(), crate::text::font::
 }
 
 /// Switch the process-wide dark qualifier; every reader recomposes.
+/// Switch the process-wide dark qualifier; every reader recomposes.
+///
+/// This is an explicit choice: it is remembered across runs. An application that follows the system
+/// theme should call it whenever the theme changes rather than deriving it inside the store, which
+/// is why the store keeps a plain flag (see [`Configuration::dark`]).
 pub fn set_dark(dark: bool) {
+    EXPLICIT_DARK.store(true, std::sync::atomic::Ordering::Release);
     if GLOBAL.get().dark == dark {
+        persist(&GLOBAL.get());
         return;
     }
     let mut next = (*GLOBAL.get()).clone();
     next.dark = dark;
-    GLOBAL.set(Arc::new(next));
+    GLOBAL.set(Arc::new(next.clone()));
     REVISION.set(REVISION.get().wrapping_add(1));
+    persist(&next);
 }
 
 /// Replace the process-wide locales; every reader recomposes.
+/// Replace the process-wide locales; every reader recomposes.
+///
+/// An explicit choice: it is persisted and restored on the next run, and the platform's locale stops
+/// being adopted. Use [`adopt_platform_locales`] for the platform's value itself.
 pub fn set_locales(locales: Vec<LanguageIdentifier>) {
+    EXPLICIT_LOCALES.store(true, std::sync::atomic::Ordering::Release);
+    apply_locales(locales);
+}
+
+/// Adopt the locale the platform reports, without treating it as the application's choice.
+///
+/// The Android layer calls this once the activity exists. Nothing is persisted and no explicit flag
+/// is set, so a later system-language change still reaches the application and a saved choice from a
+/// previous run is not recorded as something the user picked in-app.
+pub(crate) fn adopt_platform_locales(locales: Vec<LanguageIdentifier>) {
+    apply_locales(locales);
+}
+
+fn apply_locales(locales: Vec<LanguageIdentifier>) {
     let mut next = (*GLOBAL.get()).clone();
     next.locales = locales;
-    GLOBAL.set(Arc::new(next));
+    GLOBAL.set(Arc::new(next.clone()));
     // Anything caching configuration-derived work (the font collection) keys on this.
     REVISION.set(REVISION.get().wrapping_add(1));
+    persist(&next);
+}
+
+/// Whether the application chose the locales itself rather than receiving the platform's.
+pub fn locales_are_explicit() -> bool {
+    EXPLICIT_LOCALES.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Install FTL `source` as the messages for `tag`, replacing anything installed before.
@@ -278,22 +323,86 @@ fn resolve(ctx: &ComposeCtx, key: &str, args: Option<&FluentArgs>) -> String {
 }
 
 /// The platform's locale, where the process can know it without an activity.
-fn detect() -> Configuration {
-    #[cfg(not(target_os = "android"))]
-    {
-        let locales = sys_locale::get_locale()
-            .and_then(|tag| locale::parse_tag(&tag))
-            .into_iter()
+/// Apply a persisted explicit choice on top of what the platform reports.
+///
+/// Split out from [`detect`] so the precedence rule is testable without touching the process-wide
+/// singleton: a saved value wins for the field it covers, and every field it does not cover keeps
+/// the platform answer.
+fn apply_persisted(configuration: &mut Configuration, saved: &serde_json::Value) {
+    if let Some(tags) = saved.get("locales").and_then(|value| value.as_array()) {
+        let locales: Vec<LanguageIdentifier> = tags
+            .iter()
+            .filter_map(|tag| tag.as_str())
+            .filter_map(locale::parse_tag)
             .collect();
-        Configuration {
-            locales,
-            dark: false,
+        if !locales.is_empty() {
+            configuration.locales = locales;
+            EXPLICIT_LOCALES.store(true, std::sync::atomic::Ordering::Release);
         }
     }
-    #[cfg(target_os = "android")]
-    {
-        // Android's answer lives on the activity (`AndroidApp::config`), so the application layer
-        // installs it with `set_locales` once the activity exists.
-        Configuration::default()
+    if let Some(dark) = saved.get("dark").and_then(|value| value.as_bool()) {
+        configuration.dark = dark;
+        EXPLICIT_DARK.store(true, std::sync::atomic::Ordering::Release);
     }
+}
+
+/// Persist the explicit parts of `configuration`; a no-op with no store configured.
+fn persist(configuration: &Configuration) {
+    use std::sync::atomic::Ordering;
+    let Some(store) = crate::runtime::saveable::persist::store() else {
+        return;
+    };
+    let mut saved = store
+        .load_app(PERSIST_NAME)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(fields) = saved.as_object_mut() else {
+        return;
+    };
+    if EXPLICIT_LOCALES.load(Ordering::Acquire) {
+        fields.insert(
+            "locales".to_owned(),
+            serde_json::json!(
+                configuration
+                    .locales
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
+    if EXPLICIT_DARK.load(Ordering::Acquire) {
+        fields.insert("dark".to_owned(), serde_json::json!(configuration.dark));
+    }
+    store.save_app(PERSIST_NAME, serde_json::Value::Object(fields.clone()));
+}
+
+fn detect() -> Configuration {
+    // The platform's answer first, then a saved explicit choice on top: an application that never
+    // chose follows the system, which is the whole point of persisting only explicit values.
+    let detect_platform = || {
+        #[cfg(not(target_os = "android"))]
+        {
+            let locales = sys_locale::get_locale()
+                .and_then(|tag| locale::parse_tag(&tag))
+                .into_iter()
+                .collect();
+            Configuration {
+                locales,
+                dark: false,
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            // Android's answer lives on the activity, so the application layer installs it with
+            // `adopt_platform_locales` once the activity exists.
+            Configuration::default()
+        }
+    };
+    let mut configuration = detect_platform();
+    if let Some(saved) =
+        crate::runtime::saveable::persist::store().and_then(|store| store.load_app(PERSIST_NAME))
+    {
+        apply_persisted(&mut configuration, &saved);
+    }
+    configuration
 }

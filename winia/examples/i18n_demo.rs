@@ -44,6 +44,20 @@ action = Eins hinzufügen
 ";
 
 pub fn main() {
+    // Configuration persistence, for the end-to-end check: point the store at a directory and the
+    // demo behaves like an application that saves the user's language choice.
+    if let Some(dir) = std::env::var_os("WINIA_I18N_DEMO_STORE") {
+        winia::runtime::saveable::persist::set_store(Some(
+            winia::runtime::saveable::persist::PersistStore::open(dir),
+        ));
+    }
+    // An explicit choice, as a settings screen would make it: persisted, and it stops the platform
+    // locale from being adopted.
+    if let Ok(tag) = std::env::var("WINIA_I18N_DEMO_SAVE")
+        && let Some(locale) = res::parse_locale(&tag)
+    {
+        res::set_locales(vec![locale]);
+    }
     // Embedded translations: no asset bundle, no build step. A file-backed application would ship
     // `values-<qualifier>/strings.ftl` instead and install nothing.
     // Two ways to feed the store, both supported. `WINIA_I18N_DEMO_ASSETS=1` takes the translations

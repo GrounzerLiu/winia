@@ -665,6 +665,75 @@ pub mod persist {
             }
         }
 
+        /// The application's own record, kept beside the window snapshots in one file.
+        ///
+        /// Window snapshots are keyed by window and replaced wholesale on close; an application-level
+        /// value (the chosen locale, say) has no window and must survive every window closing, so it
+        /// gets its own file instead of borrowing a reserved key.
+        fn app_path(&self) -> PathBuf {
+            self.dir.join("app.json")
+        }
+
+        fn read_app(&self) -> serde_json::Map<String, serde_json::Value> {
+            let path = self.app_path();
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                return Default::default();
+            };
+            if metadata.len() > MAX_FILE_BYTES {
+                debug_log!("[saveable] ignoring oversized {}", path.display());
+                return Default::default();
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                return Default::default();
+            };
+            let Ok(serde_json::Value::Object(root)) = serde_json::from_str(&text) else {
+                return Default::default();
+            };
+            if root.get("version").and_then(|v| v.as_u64()) != Some(FORMAT_VERSION) {
+                return Default::default();
+            }
+            root
+        }
+
+        /// Read one application-level value. Missing, corrupt or stale reads `None`.
+        pub fn load_app(&self, name: &str) -> Option<serde_json::Value> {
+            self.read_app().get(name).cloned()
+        }
+
+        /// Write one application-level value, preserving the others.
+        pub fn save_app(&self, name: &str, value: serde_json::Value) {
+            let mut root = self.read_app();
+            root.insert("version".to_string(), serde_json::json!(FORMAT_VERSION));
+            root.insert(name.to_string(), value);
+            self.write_app(&root);
+        }
+
+        fn write_app(&self, root: &serde_json::Map<String, serde_json::Value>) {
+            if let Err(e) = std::fs::create_dir_all(&self.dir) {
+                debug_log!("[saveable] cannot create {}: {e}", self.dir.display());
+                return;
+            }
+            let path = self.app_path();
+            let body = serde_json::Value::Object(root.clone()).to_string();
+            if body.len() as u64 > MAX_FILE_BYTES {
+                debug_log!("[saveable] not saving {}: too large", path.display());
+                return;
+            }
+            // Same atomic replace as a window snapshot: a crash mid-write must not lose the record.
+            let tmp = path.with_extension("json.tmp");
+            if let Err(e) = std::fs::write(&tmp, body) {
+                debug_log!("[saveable] cannot write {}: {e}", tmp.display());
+                return;
+            }
+            if let Err(_e) = std::fs::rename(&tmp, &path) {
+                let _ = std::fs::remove_file(&path);
+                if let Err(e2) = std::fs::rename(&tmp, &path) {
+                    debug_log!("[saveable] cannot replace {}: {e2}", path.display());
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+        }
+
         /// Remove a snapshot, e.g. once its window has restored it and no longer needs the file.
         pub fn forget(&self, key: u64) {
             let _ = std::fs::remove_file(self.path_for(key));
@@ -857,6 +926,29 @@ pub mod persist {
             let _ = std::fs::remove_dir_all(&dir);
         }
 
+        /// The application record lives beside the window snapshots and survives them: writing a
+        /// window snapshot must not erase it, and writing it must not erase a window snapshot.
+        #[test]
+        fn the_app_record_and_window_snapshots_do_not_overwrite_each_other() {
+            let dir = temp_dir("app-record");
+            let store = PersistStore::open(&dir);
+            store.save_app("configuration", serde_json::json!({ "dark": true }));
+            save_or_fail(&store, 3, &sample());
+
+            assert_eq!(
+                store.load_app("configuration"),
+                Some(serde_json::json!({ "dark": true }))
+            );
+            assert_eq!(store.load(3).len(), 4, "the window snapshot is intact");
+
+            store.save_app("other", serde_json::json!(7));
+            assert_eq!(
+                store.load_app("configuration"),
+                Some(serde_json::json!({ "dark": true })),
+                "a second app value keeps the first"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
         #[test]
         fn extra_fields_survive_content_snapshot_updates() {
             let dir = temp_dir("extras");

@@ -264,3 +264,47 @@ fn reload_wakes_the_composables_that_read_a_message() {
         "a reload must mark its readers, or the new text would never be drawn"
     );
 }
+
+/// A saved explicit locale wins over the platform's, and leaves a field it does not cover alone —
+/// the precedence rule in one place, before the process-wide singleton is involved.
+#[test]
+fn a_saved_choice_overrides_only_what_it_covers() {
+    let mut configuration = Configuration {
+        locales: vec![locale::parse_tag("en-US").expect("en-US parses")],
+        dark: false,
+    };
+    let saved = serde_json::json!({ "locales": ["zh-Hant-TW"] });
+    apply_persisted(&mut configuration, &saved);
+    assert_eq!(
+        configuration
+            .locales
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        vec!["zh-Hant-TW".to_owned()],
+        "a saved locale replaces the platform one"
+    );
+    assert!(
+        !configuration.dark,
+        "dark was not saved, so it keeps the platform value"
+    );
+}
+
+/// A record whose locale list is empty or unparseable is ignored rather than clearing the platform
+/// value: a corrupt file must not leave the application with no language at all.
+#[test]
+fn an_unusable_saved_record_is_ignored() {
+    let mut configuration = Configuration {
+        locales: vec![locale::parse_tag("en-US").expect("en-US parses")],
+        dark: false,
+    };
+    apply_persisted(&mut configuration, &serde_json::json!({ "locales": [] }));
+    apply_persisted(
+        &mut configuration,
+        &serde_json::json!({ "locales": ["!!!"] }),
+    );
+    assert_eq!(configuration.locales.len(), 1);
+    assert_eq!(configuration.locales[0].to_string(), "en-US");
+    // The explicit flag is process-wide and another test may have set it, so the contract checked
+    // here is the observable one: a record that cannot name a language does not erase the platform's.
+}

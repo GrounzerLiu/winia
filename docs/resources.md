@@ -4,7 +4,9 @@ Status: P0 implemented, P1 partial. `winia/src/res/` holds the configuration, th
 chain and the text/image/font entry points; `winia::i18n` is a re-export kept for one release. Images,
 fonts and raw `res/files/` access resolve through the same chain (`tests/i18n_assets.rs` pins that), the
 message layout is `res/strings/`, the debug placeholder for a missing image is in the paint path, and
-`dark` replaced `night` everywhere. P1 is complete; only P2 (persistence) remains.
+`dark` replaced `night` everywhere. P2 is implemented too: an explicit choice is persisted in the
+application's own `app.json` and restored on the next run, while a platform-reported value is never
+saved.
 
 This is the contract for how winia loads *configuration-selected* files: text, images, fonts, and raw
 data. It exists because three words — asset, resource, configuration — were being used without
@@ -204,6 +206,7 @@ message store already does this (`Option<FluentBundle>`), so the index does the 
 | `set_locales` / `set_dark` | `Configuration` state changes → readers recompose → `res::image` re-resolves, the font collection rebuilds (its cache keys on the revision), messages reload per qualifier |
 | `reload()` | Parsed messages and resolved paths are dropped; the next lookup re-reads the bundle |
 | Bundle generation change | Same as `reload`: caches key on `assets::generation()` as well |
+| Process restart | An explicit `set_locales` / `set_dark` is restored before the first composition; a value the platform reported is not persisted, so the system stays authoritative until the application overrides it |
 
 Nothing polls the filesystem. A debug build that wants live reload calls `res::reload()` from its own
 watcher — the policy belongs to the application, not to the resource layer.
@@ -269,13 +272,38 @@ re-export. The date picker and the demo move to the new names.
 **P1 — resources on disk.** `res/images/`, `res/fonts/` integration coverage through a temp asset root;
 `res/files/` raw access; the missing-resource placeholder.
 
-**P2 — configuration persistence.** Save `locales` and `dark` through the saveable registry so a
-restart keeps the user's choice, and document the precedence between a saved value and one the
-platform reports.
+**P2 — configuration persistence.** Implemented (§13): an explicit `set_locales` / `set_dark` is
+written to the application record and restored on the next run, while the platform's own value is never
+persisted.
 
-## 13. Open decisions
+## 13. Persistence: only an explicit choice is restored
 
-- **Persistence precedence** (P2): a saved configuration wins over the platform's, or only a value the
-  application set explicitly is restored? The first is predictable; the second follows the platform
-  when the user changes their system language after the app was closed. Leaning to: saved wins, with
-  `set_locales` documented as "this is the user's choice". The decision does not block P0 or P1.
+A restart has to answer one question: whose language wins, the one the user picked in this
+application or the one the operating system reports? The answer here is **the application's, but only
+when the application actually chose**.
+
+| Call | Explicit? | Persisted? | Stops the platform value on the next run? |
+| --- | --- | --- | --- |
+| `res::set_locales` | yes | yes | yes |
+| `res::set_dark` | yes | yes | yes |
+| `res::adopt_platform_locales` (the Android bridge) | no | no | no |
+
+The alternative — always restoring the last known value — makes the application deaf to a later
+system-language change, because the stale copy always wins. Not persisting at all loses the user's
+in-app choice on every launch. Restoring only an explicit choice is what Android's per-app language
+does, and it is the only rule that satisfies both.
+
+Storage is the application record in `runtime::saveable::persist::PersistStore` (`app.json` beside the
+window snapshots), written atomically and refused when unreadable, oversized or of the wrong version.
+With no store configured nothing is written and the behaviour degrades to in-process only, which is
+what the tests use.
+
+Verified end to end on the desktop demo: an explicit `de-DE` run writes
+`{"configuration":{"locales":["de-DE"]}}`, a second run with no locale argument still renders German,
+and a third run without the store renders the platform's `zh-CN` — so the German in run two came from
+the record and not from the environment.
+
+## 14. Open decisions
+
+- Nothing open: P0, P1 and P2 are implemented. The next resource-layer question would be compile-time
+  ids (§9), which stays a non-goal until a real application needs it.
