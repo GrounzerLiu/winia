@@ -1475,6 +1475,8 @@ impl PerWindow {
         window_id: WindowId,
         after_draw: impl FnOnce(&[LayoutNode], usize, &mut skia_safe::Surface),
     ) {
+        #[cfg(feature = "fps")]
+        let frame_started = std::time::Instant::now();
         let _focus_window = self.composer.focus_window(window_id.into_raw() as u64);
         // The frame clock is dispatched per window: `ComposeCtx::frame_clock()` uses it to bind
         // waiters to this window's frames.
@@ -1630,6 +1632,10 @@ impl PerWindow {
                     if crate::debug::screenshot_requested(debug_window_id) {
                         request_capture();
                     }
+                    #[cfg(feature = "fps")]
+                    let draw_started = std::time::Instant::now();
+                    #[cfg(feature = "fps")]
+                    let mut draw_elapsed = std::time::Duration::ZERO;
                     let drew = sw.draw(|surface| {
                         if first_native_draw
                             && let Some(overlay) = self.overlay.layers.first_mut()
@@ -1699,6 +1705,10 @@ impl PerWindow {
                         crate::fps::draw(canvas, sf);
                         after_draw(nodes, root_idx, surface);
                     });
+                    #[cfg(feature = "fps")]
+                    {
+                        draw_elapsed = draw_started.elapsed();
+                    }
                     if first_native_draw && drew {
                         self.native_popup_presented = true;
                     }
@@ -1718,6 +1728,18 @@ impl PerWindow {
                         }
                         crate::debug::screenshot_done(debug_window_id);
                     }
+                    #[cfg(feature = "fps")]
+                    if std::env::var_os("WINIA_FPS_TRACE").is_some() {
+                        let total = frame_started.elapsed();
+                        debug_log!(
+                            "[frame] total={:.2}ms compose+layout={:.2}ms draw={:.2}ms",
+                            total.as_secs_f64() * 1000.0,
+                            (total.saturating_sub(draw_elapsed)).as_secs_f64() * 1000.0,
+                            draw_elapsed.as_secs_f64() * 1000.0
+                        );
+                    }
+                    #[cfg(feature = "fps")]
+                    let _ = &draw_elapsed;
                 }
             }
         });

@@ -297,6 +297,8 @@ impl WgpuWindow {
             return false;
         };
         self.occluded = false;
+        #[cfg(feature = "fps")]
+        let fps_draw_started = std::time::Instant::now();
         let frame = match renderer.gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -343,7 +345,11 @@ impl WgpuWindow {
         )
         .unwrap_or_else(|| panic!("could not wrap the wgpu swapchain texture for Skia"));
 
+        #[cfg(feature = "fps")]
+        let fps_acquired = fps_draw_started.elapsed();
         draw_fn(&mut surface);
+        #[cfg(feature = "fps")]
+        let fps_painted = fps_draw_started.elapsed();
 
         let mut recording = renderer
             .recorder
@@ -373,8 +379,21 @@ impl WgpuWindow {
         }
         drop(surface);
         drop(recording);
+        #[cfg(feature = "fps")]
+        let fps_submitted = fps_draw_started.elapsed();
         self.window.pre_present_notify();
         renderer.gpu.queue.present(frame);
+        #[cfg(feature = "fps")]
+        if std::env::var_os("WINIA_FPS_TRACE").is_some() {
+            eprintln!(
+                "[draw] acquire={:.2}ms paint={:.2}ms submit={:.2}ms present={:.2}ms total={:.2}ms",
+                fps_acquired.as_secs_f64() * 1000.0,
+                (fps_painted.saturating_sub(fps_acquired)).as_secs_f64() * 1000.0,
+                (fps_submitted.saturating_sub(fps_painted)).as_secs_f64() * 1000.0,
+                fps_draw_started.elapsed().saturating_sub(fps_submitted).as_secs_f64() * 1000.0,
+                fps_draw_started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         true
     }
 }

@@ -8,6 +8,10 @@
 //! It never asks for a frame: the label is sampled while a repaint that was already happening draws
 //! it, so an idle window keeps showing its last number instead of spinning the loop to keep a meter
 //! alive.
+//!
+//! Diagnostics: `WINIA_FPS_LOG=1` prints `[fps] second=<n> frames=<m>` once a second, and
+//! `WINIA_FPS_TRACE=1` adds the per-frame phase breakdown (`[frame]` in the window and `[draw]` in
+//! the renderer, separating swapchain acquire, Skia paint, Graphite submit and present).
 
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -59,6 +63,9 @@ fn sample() -> String {
     if elapsed >= Duration::from_secs(1) {
         let fps = state.frames_since_sample as f32 / elapsed.as_secs_f32();
         state.label = format!("{:.0} FPS", fps);
+        if std::env::var_os("WINIA_FPS_LOG").is_some() {
+            eprintln!("[fps] second={:.0} frames={}", fps, state.frames_since_sample);
+        }
         state.frames_since_sample = 0;
         state.last_sample = now;
     }
