@@ -16,12 +16,12 @@ way.
 | **Bundle** | Where bytes come from: a desktop directory, Android's AssetManager, or memory. | Framework and tests |
 | **Asset** | One file inside the bundle, addressed by its **path**. | Advanced callers, framework |
 | **Res** | A **name** plus the configuration that picks which file backs it. | Applications and components |
-| **Configuration** | The state that selects files: `locales` and `night`. | Read by components, set by the application |
+| **Configuration** | The state that selects files: `locales` and `dark`. | Read by components, set by the application |
 
 The rule that settles every API question: **a path is an Asset, a name is a Res.**
 
 ```rust
-Image::from_path("drawable-night/logo.png")   // Asset: this exact file, no resolution
+Image::from_path("res/images/dark/logo.png")  // Asset: this exact file, no resolution
 res::image(ctx, "logo.png")                   // Res: whichever file the configuration picks
 ```
 
@@ -47,25 +47,57 @@ have the split.
 ## 3. One layout, one qualifier chain
 
 ```text
-values-<q>/strings.ftl     text
-drawable-<q>/<name>        images
-font-<q>/<name>            fonts
-files-<q>/<name>           raw data
+res/strings/<qualifier>/strings.ftl
+res/images/<qualifier>/<name>
+res/fonts/<qualifier>/<name>
+res/files/<qualifier>/<name>
+
+res/images/logo.png                    no qualifier
+res/images/dark/logo.png               dark
+res/images/zh-Hant-TW/logo.png         one locale
+res/images/zh-Hant-TW-dark/logo.png    a locale and dark
 ```
 
-`<q>` is the same chain everywhere, most specific first, and it is generated from **one** function:
+The type is a directory, not a prefix on the qualifier, and the qualifier is the whole directory
+name — not several nested ones. Two rules follow from that shape: a human can see every variant of a
+name with one `ls`, and one qualifier string can combine any dimensions without the tree getting
+deeper as they are added.
+
+`<qualifier>` is the same chain everywhere, most specific first, and it is generated from **one** function:
 
 ```text
-zh-Hant-TW-night → zh-Hant-TW → zh-Hant-night → zh-Hant → zh-night → zh → night → (no qualifier)
+zh-Hant-TW-dark → zh-Hant-TW → zh-Hant-dark → zh-Hant → zh-dark → zh → dark → (no qualifier)
 ```
 
-Locale outranks night, as it does on Android: a Chinese device in dark mode prefers `values-zh/` over
-`values-night/`, and `values-zh-night/` over both. Whatever the resource type, the order is identical —
-a second ordering would be a second source of truth.
+Locale outranks dark: a Chinese device in dark mode prefers `res/strings/zh/` over `res/strings/dark/`,
+and `res/strings/zh-dark/` over both. The reason is not that Android does it this way — nothing in
+winia is parsed by AAPT — but that language is identity and palette is appearance, so a user who reads
+Chinese should get Chinese text before they get dark colours. Whatever the resource type, the order is
+identical: a second ordering would be a second source of truth.
+
+## 3a. Why not Android's directory names
+
+Android spells these `values-night/`, `drawable-xxhdpi/`, `font-*/`; winia deliberately does not, and the
+reason is that nothing mechanical is being copied. A resource in winia lives in the **asset bundle**
+(a directory next to the executable, or the APK's `assets/`), which AAPT never parses: the `-night` in a
+file name would be a string we interpret ourselves, not a rule the platform enforces. Borrowing the
+spelling would buy familiarity for Android developers and cost a second vocabulary inside winia, where
+the theme layer already says `set_system_dark_mode`.
+
+So the naming follows winia's own vocabulary:
+
+| Question | Answer | Because |
+| --- | --- | --- |
+| `dark` or `night`? | `dark` | It names the colour scheme, not the time of day — a user can pick dark at noon and light at midnight, and the theme API already says dark |
+| Type as prefix or as a directory? | directory | `res/images/dark/logo.png` reads without knowing Android, and one `ls` lists every variant of a name |
+| One qualifier directory or several nested? | one | `zh-Hant-TW-dark` cannot grow deeper as dimensions are added |
+
+The one thing kept from Android is the *ordering* rule — locale before appearance — and §3 explains why
+that ordering stands on its own merits.
 
 ## 4. Density is not a qualifier
 
-`Configuration` carries `locales` and `night` only. Density is a **variant of one logical resource**, not
+`Configuration` carries `locales` and `dark` only. Density is a **variant of one logical resource**, not
 another selection: `logo.png` is one resource whose bytes may exist at 1x/2x/3x, and the manifest's
 `density` field chooses among them after the qualifier directory is decided.
 
@@ -77,13 +109,13 @@ turn selection into a Cartesian product and make the chain unreadable.
 
 ```rust
 pub mod res {
-    pub struct Configuration { pub locales: Vec<LanguageIdentifier>, pub night: bool }
+    pub struct Configuration { pub locales: Vec<LanguageIdentifier>, pub dark: bool }
 
     // Configuration
     pub fn configuration(ctx: &ComposeCtx) -> Arc<Configuration>;
     pub fn with_configuration<R>(state: Arc<State<Arc<Configuration>>>, f: impl FnOnce() -> R) -> R;
     pub fn set_locales(locales: Vec<LanguageIdentifier>);
-    pub fn set_night(night: bool);
+    pub fn set_dark(dark: bool);
     pub fn parse_locale(tag: &str) -> Option<LanguageIdentifier>;
 
     // Text
@@ -119,7 +151,7 @@ message store already does this (`Option<FluentBundle>`), so the index does the 
 
 | Event | What happens |
 | --- | --- |
-| `set_locales` / `set_night` | `Configuration` state changes → readers recompose → `res::image` re-resolves, the font collection rebuilds (its cache keys on the revision), messages reload per qualifier |
+| `set_locales` / `set_dark` | `Configuration` state changes → readers recompose → `res::image` re-resolves, the font collection rebuilds (its cache keys on the revision), messages reload per qualifier |
 | `reload()` | Parsed messages and resolved paths are dropped; the next lookup re-reads the bundle |
 | Bundle generation change | Same as `reload`: caches key on `assets::generation()` as well |
 
@@ -159,7 +191,7 @@ The library is pre-release, so names change directly rather than accumulating al
 | `i18n::string_resource` | `res::string` |
 | `i18n::string_resource_args` | `res::string_args` |
 | `i18n::plural_resource` | `res::plural` |
-| `i18n::set_locales` / `set_night` / `configuration` | `res::*` |
+| `i18n::set_locales` / `set_night` / `configuration` | `res::set_locales` / `set_dark` / `configuration` |
 | `i18n::install_messages` / `parse_locale` / `reload` | `res::*` |
 | `Image::asset(name)` | `res::image(ctx, name)`; the raw path form becomes `Image::from_path` |
 | `text::register_font(family, asset_path)` | `res::register_font(family, name)` |
@@ -173,9 +205,9 @@ import at a time.
 | --- | --- |
 | Qualifier chain | Table-driven: one configuration → the exact directory order, for text, image, and font alike |
 | Index | A manifest with two densities of one name resolves to the density the caller asks for |
-| Fallback | A name present only under `drawable-zh/` resolves when `zh-Hant-TW` is requested |
+| Fallback | A name present only under `res/images/zh/` resolves when `zh-Hant-TW` is requested |
 | Miss | Text returns the key; an image returns the placeholder; neither panics |
-| Config change | `set_night` switches which file an image resolves to, without rebuilding the composition |
+| Config change | `set_dark` switches which file an image resolves to, without rebuilding the composition |
 | Compatibility | `winia::i18n::string` still resolves after the move |
 
 ## 12. Staged plan
@@ -184,10 +216,10 @@ import at a time.
 function, the manifest index, `res::image` + `Image::from_path`, `res::register_font`; `i18n` becomes a
 re-export. The date picker and the demo move to the new names.
 
-**P1 — resources on disk.** `drawable-*/`, `font-*/` integration coverage through a temp asset root;
-`files-*/` raw access; the missing-resource placeholder.
+**P1 — resources on disk.** `res/images/`, `res/fonts/` integration coverage through a temp asset root;
+`res/files/` raw access; the missing-resource placeholder.
 
-**P2 — configuration persistence.** Save `locales` and `night` through the saveable registry so a
+**P2 — configuration persistence.** Save `locales` and `dark` through the saveable registry so a
 restart keeps the user's choice, and document the precedence between a saved value and one the
 platform reports.
 
