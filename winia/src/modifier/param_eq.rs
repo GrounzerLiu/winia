@@ -230,8 +230,8 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
         (ClearAndSetSemantics(a), ClearAndSetSemantics(b)) => a == b,
         // A focus group is a flag; the changed-focus callback is rebuilt every composition (same rule
         // as the other observation callbacks).
-        (FocusGroup, FocusGroup) => true,
-        (FocusProperties { can_focus: a }, FocusProperties { can_focus: b }) => a == b,
+        (FocusGroup, FocusGroup) | (FocusRestorer, FocusRestorer) => true,
+        (FocusProperties(a), FocusProperties(b)) => a == b,
         (OnFocusChanged { .. }, OnFocusChanged { .. }) => true,
         (LayoutDirection(ad), LayoutDirection(bd)) => ad == bd,
         (ZIndex(az), ZIndex(bz)) => az == bz,

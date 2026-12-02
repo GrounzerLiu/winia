@@ -75,6 +75,9 @@ pub(crate) struct PerWindow {
     /// The requester that captured focus, if any: while set, requests and moves from anyone else are
     /// refused, and `clear_focus(false)` does nothing. Compose's `FocusRequester.captureFocus()`.
     pub(crate) captured_focus: Option<u64>,
+    /// `focusRestorer()` memory: restorer node slot_key → the slot_key of the descendant that had
+    /// focus. Survives the subtree being removed, which is the whole point.
+    pub(crate) focus_restore: std::collections::HashMap<u64, u64>,
     /// This window's modifier state (ModifiersChanged is tracked per WindowId).
     pub(crate) modifiers: winit::keyboard::ModifiersState,
     /// Slots of the currently hovered hoverable nodes (**nesting is supported** — a Tooltip
@@ -308,6 +311,7 @@ impl PerWindow {
             theme,
             focused_slot_key: None,
             captured_focus: None,
+            focus_restore: std::collections::HashMap::new(),
             input: GestureState::default(),
             wheel: WheelPager::default(),
             overlay: OverlayHost::default(),
@@ -363,12 +367,94 @@ impl PerWindow {
     /// after layout_overlays (slot resolution needs overlay layout done).
     /// Deliver `on_focus_changed` callbacks after this frame's focus sync (main tree + overlays).
     pub(crate) fn dispatch_focus_changed(&mut self) {
+        // The capture is a per-window fact; every arena reports it so a node knows whether its own
+        // focus is being held by a capture.
+        let captured = self.captured_focus;
         if let Some(root) = self.composer.layout_root_idx() {
-            crate::layout::node::dispatch_focus_changed(self.composer.arena_nodes_mut(), root);
+            crate::layout::node::dispatch_focus_changed(
+                self.composer.arena_nodes_mut(),
+                root,
+                captured,
+            );
         }
         for ov in self.overlay.layers.iter_mut() {
             if let Some(root) = ov.composer.layout_root_idx() {
-                crate::layout::node::dispatch_focus_changed(ov.composer.arena_nodes_mut(), root);
+                crate::layout::node::dispatch_focus_changed(
+                    ov.composer.arena_nodes_mut(),
+                    root,
+                    captured,
+                );
+            }
+        }
+    }
+
+    /// Remember the focused descendant of every `focusRestorer()` subtree, and restore it when the
+    /// subtree comes back with nothing focused inside.
+    ///
+    /// Keyed by the restorer node's `slot_key`, which is what survives a removal: a screen returning
+    /// from navigation rebuilds its nodes with the same slots, so the entry still points inside it.
+    pub(crate) fn sync_focus_restorers(&mut self) {
+        let mut restore = std::mem::take(&mut self.focus_restore);
+        // Only the main arena and the keyboard scope's overlay can hold focus; walking every layer
+        // would restore into a background overlay nobody can see.
+        if let Some(root) = self.composer.layout_root_idx() {
+            Self::sync_restorers_in(
+                self.composer.arena_nodes_mut(),
+                root,
+                &mut restore,
+                &mut self.focused_id,
+                &mut self.focused_slot_key,
+            );
+        }
+        if let Some(i) = keyboard_scope(self) {
+            let ov = &mut self.overlay.layers[i];
+            if let Some(root) = ov.composer.layout_root_idx() {
+                let mut focused_id = ov.focused_id;
+                let mut focused_slot = ov.focused_slot_key;
+                Self::sync_restorers_in(
+                    ov.composer.arena_nodes_mut(),
+                    root,
+                    &mut restore,
+                    &mut focused_id,
+                    &mut focused_slot,
+                );
+                ov.focused_id = focused_id;
+                ov.focused_slot_key = focused_slot;
+            }
+        }
+        self.focus_restore = restore;
+    }
+
+    fn sync_restorers_in(
+        nodes: &mut Vec<crate::layout::node::LayoutNode>,
+        root: usize,
+        restore: &mut std::collections::HashMap<u64, u64>,
+        focused_id: &mut Option<u64>,
+        focused_slot_key: &mut Option<u64>,
+    ) {
+        let mut restorers = Vec::new();
+        crate::layout::node::collect_focus_restorers(nodes, root, &mut restorers);
+        for restorer in restorers {
+            let key = nodes[restorer].slot_key;
+            match crate::layout::node::focused_descendant(nodes, restorer) {
+                Some(focused) => {
+                    let slot = nodes[focused].slot_key;
+                    restore.insert(key, slot);
+                }
+                None => {
+                    let Some(&slot) = restore.get(&key) else {
+                        continue;
+                    };
+                    let Some(target) =
+                        crate::layout::node::find_node_id_by_slot_key(nodes, restorer, slot)
+                    else {
+                        continue;
+                    };
+                    if crate::layout::node::focus_node_by_id(nodes, root, target) {
+                        *focused_id = Some(target);
+                        *focused_slot_key = Some(slot);
+                    }
+                }
             }
         }
     }
@@ -644,7 +730,19 @@ impl PerWindow {
         if self.captured_focus.is_some() {
             return false;
         }
-        match direction {
+        let overlay = keyboard_scope(self);
+        let from = self.focused_in(overlay);
+
+        // 1. An explicit target for this direction wins over any search (Compose resolves
+        //    `focusProperties { next/left/enter/... }` before geometry).
+        if let Some(from) = from
+            && let Some(target) = self.directed_target_in(overlay, from, direction)
+            && self.focus_by_requester(overlay, target)
+        {
+            return true;
+        }
+
+        let moved = match direction {
             FocusDirection::Next => {
                 self.tab_move_focus_impl(false);
                 true
@@ -659,10 +757,153 @@ impl PerWindow {
             FocusDirection::Down => self.focus_move_directional(FocusDir::Down),
             FocusDirection::In => self.focus_move_group(true),
             FocusDirection::Out => self.focus_move_group(false),
-            // Enter/Exit redirect through `focusProperties`, resolved with the rest of the properties
-            // in the next stage; refusing here keeps the API honest instead of guessing.
+            // Enter/Exit had their only meaning in step 1; without a declared target there is
+            // nowhere to go, which is the same answer Compose gives.
             FocusDirection::Enter | FocusDirection::Exit => false,
+        };
+
+        // 2. `exit`: focus left this node's subtree, so the node's exit target takes over.
+        if moved
+            && let (Some(from), Some(to)) = (from, self.focused_in(overlay))
+            && to != from
+            && !self.is_within(overlay, from, to)
+            && let Some(exit) = self.exit_target_in(overlay, from)
+            && self.focus_by_requester(overlay, exit)
+        {
+            return true;
         }
+
+        // 3. `enter`: the node that just received focus may forward it once.
+        if moved
+            && let Some(to) = self.focused_in(overlay)
+            && let Some(enter) = self.enter_target_in(overlay, to)
+            && enter != to
+        {
+            self.focus_by_requester(overlay, enter);
+        }
+
+        moved
+    }
+
+    /// The id of the focused node in the keyboard scope.
+    fn focused_in(&self, overlay: Option<usize>) -> Option<u64> {
+        match overlay {
+            Some(i) => self.overlay.layers[i].focused_id,
+            None => self.focused_id,
+        }
+    }
+
+    /// Whether `id` lives inside the subtree of `ancestor_id` in the keyboard scope's arena.
+    fn is_within(&self, overlay: Option<usize>, ancestor_id: u64, id: u64) -> bool {
+        let (nodes, root) = match overlay {
+            Some(i) => (
+                self.overlay.layers[i].composer.arena_nodes(),
+                self.overlay.layers[i].composer.layout_root_idx(),
+            ),
+            None => (self.composer.arena_nodes(), self.composer.layout_root_idx()),
+        };
+        let Some(root) = root else {
+            return false;
+        };
+        let Some(ancestor) = crate::layout::node::find_node_by_id(nodes, root, ancestor_id) else {
+            return false;
+        };
+        crate::layout::node::find_node_by_id(nodes, ancestor, id).is_some()
+    }
+
+    fn directed_target_in(
+        &self,
+        overlay: Option<usize>,
+        from_id: u64,
+        direction: crate::focus::FocusDirection,
+    ) -> Option<u64> {
+        let (nodes, root) = self.scope_arena(overlay);
+        let root = root?;
+        crate::layout::node::directed_target(nodes, root, from_id, direction)
+    }
+
+    fn exit_target_in(&self, overlay: Option<usize>, from_id: u64) -> Option<u64> {
+        let (nodes, root) = self.scope_arena(overlay);
+        let root = root?;
+        crate::layout::node::exit_target(nodes, root, from_id)
+    }
+
+    fn enter_target_in(&self, overlay: Option<usize>, to_id: u64) -> Option<u64> {
+        let (nodes, root) = self.scope_arena(overlay);
+        let root = root?;
+        crate::layout::node::enter_target(nodes, root, to_id)
+    }
+
+    /// The keyboard scope's arena and root, or an empty selection when there is none.
+    fn scope_arena(
+        &self,
+        overlay: Option<usize>,
+    ) -> (&[crate::layout::node::LayoutNode], Option<usize>) {
+        match overlay {
+            Some(i) => (
+                self.overlay.layers[i].composer.arena_nodes(),
+                self.overlay.layers[i].composer.layout_root_idx(),
+            ),
+            None => (self.composer.arena_nodes(), self.composer.layout_root_idx()),
+        }
+    }
+
+    /// The focus properties of `id`, when the node declares any.
+    fn focus_properties_in(
+        &self,
+        overlay: Option<usize>,
+        id: u64,
+    ) -> Option<crate::focus::FocusProperties> {
+        let (nodes, root) = match overlay {
+            Some(i) => (
+                self.overlay.layers[i].composer.arena_nodes(),
+                self.overlay.layers[i].composer.layout_root_idx(),
+            ),
+            None => (self.composer.arena_nodes(), self.composer.layout_root_idx()),
+        };
+        let root = root?;
+        let idx = crate::layout::node::find_node_by_id(nodes, root, id)?;
+        nodes[idx].modifier.focus_properties_of()
+    }
+
+    /// Focus the node carrying `requester_id`, refusing when it is missing or cannot focus.
+    fn focus_by_requester(&mut self, overlay: Option<usize>, requester_id: u64) -> bool {
+        // The root index comes first so the arena borrow stays exclusive below.
+        let root = match overlay {
+            Some(i) => self.overlay.layers[i].composer.layout_root_idx(),
+            None => self.composer.layout_root_idx(),
+        };
+        let Some(root) = root else {
+            return false;
+        };
+        let nodes = match overlay {
+            Some(i) => self.overlay.layers[i].composer.arena_nodes_mut(),
+            None => self.composer.arena_nodes_mut(),
+        };
+        let Some(target) =
+            crate::layout::node::find_node_id_by_focus_requester(nodes, root, requester_id)
+        else {
+            return false;
+        };
+        let slot = {
+            if !crate::layout::node::focus_node_by_id(nodes, root, target) {
+                return false;
+            }
+            crate::layout::node::find_node_by_id(nodes, root, target).map(|idx| nodes[idx].slot_key)
+        };
+        match overlay {
+            Some(i) => {
+                self.overlay.layers[i].focused_id = Some(target);
+                self.overlay.layers[i].focused_slot_key = slot;
+            }
+            None => {
+                self.focused_id = Some(target);
+                self.focused_slot_key = slot;
+            }
+        }
+        self.apply_ime_for_focus(Some(target));
+        self.reveal_focused();
+        true
     }
 
     /// `In`: the first focusable inside the nearest focus group; `Out`: the first outside it.
@@ -1237,6 +1478,7 @@ impl PerWindow {
             // Overlay focus interaction sync (needs overlay layout for slot resolve).
             self.sync_overlay_focus_interaction();
             self.dispatch_focus_changed();
+            self.sync_focus_restorers();
             // Cross-composer Tier1 flights (Phase 4): match stashed sources with
             // overlay counterparts, drive active Tier1, free unmatched stashes.
             // Main composer first by convention (Tier1 flights live in its map).

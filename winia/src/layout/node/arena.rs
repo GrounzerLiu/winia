@@ -267,7 +267,7 @@ pub struct LayoutNode {
     pub(crate) last_global_position: Option<(f32, f32, f32, f32)>,
     /// The focus flag last delivered to this node's `on_focus_changed` callbacks. Starts `false`, so
     /// gaining focus fires `true` and only a real change fires `false`.
-    pub(crate) focus_reported: bool,
+    pub(crate) focus_reported: Option<crate::focus::FocusState>,
     /// For a focus-group node: the descendant that had focus when the group was last left.
     pub(crate) focus_group_memory: Option<u64>,
     /// Per-item paint channels from a layout's item animation host: placement offset and opacity.
@@ -493,7 +493,7 @@ impl LayoutNode {
             scroll_reverse: false,
             parent_id: None,
             last_global_position: None,
-            focus_reported: false,
+            focus_reported: Some(crate::focus::FocusState::default()),
             focus_group_memory: None,
             item_paint: None,
             content_epoch: 0,
@@ -600,7 +600,7 @@ impl Default for LayoutNode {
             scroll_reverse: false,
             parent_id: None,
             last_global_position: None,
-            focus_reported: false,
+            focus_reported: Some(crate::focus::FocusState::default()),
             focus_group_memory: None,
             item_paint: None,
             content_epoch: 0,

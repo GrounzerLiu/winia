@@ -583,14 +583,15 @@ pub(crate) enum ModifierElement {
     ClearAndSetSemantics(crate::semantics::SemanticsConfig),
     /// Compose's `focusGroup()`: the node is a traversal group that remembers which child had focus.
     FocusGroup,
-    /// Compose's `focusProperties { canFocus = … }` — the part that gates focus eligibility.
-    FocusProperties {
-        can_focus: Option<bool>,
-    },
+    /// Compose's `focusRestorer()`: remember which descendant had focus and restore it when the
+    /// subtree comes back (a screen returning from navigation, a list item re-added).
+    FocusRestorer,
+    /// Compose's `focusProperties { … }`: focus eligibility plus the custom traversal targets.
+    FocusProperties(crate::focus::FocusProperties),
     /// Compose's `onFocusChanged`: the callback receives `true` when the node gains focus, `false`
     /// when it loses it. Dispatched when the flag changes, including a loss caused by removal.
     OnFocusChanged {
-        callback: std::sync::Arc<dyn Fn(bool) + Send + Sync>,
+        callback: std::sync::Arc<dyn Fn(crate::focus::FocusState) + Send + Sync>,
     },
     /// The layout direction that resolves this node's start/end padding. A Row/Column reads this
     /// element on itself first, then the CompositionLocal. It does NOT inherit into a subtree: the

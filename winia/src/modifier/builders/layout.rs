@@ -827,16 +827,40 @@ impl Modifier {
         self.push(ModifierElement::FocusGroup)
     }
 
+    /// Compose's `focusRestorer()`: after the subtree leaves and returns, focus goes back to the node
+    /// that had it. Pair it with a stable key so the restorer can recognise its own subtree.
+    pub fn focus_restorer(self) -> Self {
+        self.push(ModifierElement::FocusRestorer)
+    }
+
     /// Compose's `focusProperties { canFocus = … }`: `false` keeps the node out of focus search
     /// (Tab, arrow keys and programmatic focus requests) even when it carries `focusable`.
     pub fn focus_properties_can_focus(self, can_focus: bool) -> Self {
-        self.push(ModifierElement::FocusProperties {
-            can_focus: Some(can_focus),
-        })
+        self.focus_properties(|properties| properties.can_focus(can_focus))
     }
 
-    /// Compose's `onFocusChanged { … }`: `true` when this node gains focus, `false` when it loses it.
-    pub fn on_focus_changed(self, callback: impl Fn(bool) + Send + Sync + 'static) -> Self {
+    /// Compose's `focusProperties { … }`: focus eligibility plus custom traversal targets.
+    ///
+    /// ```ignore
+    /// Modifier::new()
+    ///     .focusable()
+    ///     .focus_properties(|p| p.next(&second).left(&sidebar))
+    /// ```
+    pub fn focus_properties(
+        self,
+        configure: impl FnOnce(crate::focus::FocusProperties) -> crate::focus::FocusProperties,
+    ) -> Self {
+        self.push(ModifierElement::FocusProperties(configure(
+            crate::focus::FocusProperties::default(),
+        )))
+    }
+
+    /// Compose's `onFocusChanged { … }`: the callback receives the node's [`crate::focus::FocusState`]
+    /// whenever any part of it changes (gained, lost, an ancestor took focus, a capture started).
+    pub fn on_focus_changed(
+        self,
+        callback: impl Fn(crate::focus::FocusState) + Send + Sync + 'static,
+    ) -> Self {
         self.push(ModifierElement::OnFocusChanged {
             callback: std::sync::Arc::new(callback),
         })
@@ -881,9 +905,20 @@ impl Modifier {
     }
 
     /// `focusProperties { canFocus }` — `None` when the chain does not say.
+    /// The node's `focusProperties { … }` declaration, if it has one.
+    pub fn focus_properties_of(&self) -> Option<crate::focus::FocusProperties> {
+        self.elements()
+            .iter()
+            .rev()
+            .find_map(|element| match element {
+                ModifierElement::FocusProperties(properties) => Some(*properties),
+                _ => None,
+            })
+    }
+
     pub fn focus_can_focus(&self) -> Option<bool> {
         self.elements.iter().rev().find_map(|el| match el {
-            ModifierElement::FocusProperties { can_focus } => *can_focus,
+            ModifierElement::FocusProperties(properties) => properties.can_focus,
             _ => None,
         })
     }

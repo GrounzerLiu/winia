@@ -1578,6 +1578,11 @@ impl AppState {
                     }
                 }
                 for id in focus_requests {
+                    // A capture freezes focus: while one is held, only the captured requester may
+                    // take focus. Compose refuses the request rather than queueing it.
+                    if pw.captured_focus.is_some_and(|captured| captured != id) {
+                        continue;
+                    }
                     // Main tree first; on miss try overlays topmost-first (overlay
                     // inputs request focus via on_press exactly like main-tree ones,
                     // but the old code only resolved requests against the main arena,

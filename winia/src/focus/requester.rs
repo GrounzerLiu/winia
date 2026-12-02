@@ -96,6 +96,19 @@ impl FocusRequester {
         self.id
     }
 
+    /// Capture focus: until [`free_focus`](Self::free_focus), requests and moves from anyone else are
+    /// refused, and `clear_focus(false)` does nothing. Compose's `captureFocus()`.
+    ///
+    /// Used by a popup or an overlay that must not lose focus to the page behind it.
+    pub fn capture_focus(&self) {
+        FocusCommand::push(self.window_id, FocusCommand::Capture(self.id));
+    }
+
+    /// Release a capture taken by [`capture_focus`](Self::capture_focus).
+    pub fn free_focus(&self) {
+        FocusCommand::push(self.window_id, FocusCommand::Free(self.id));
+    }
+
     /// Request focus. Works with or without the `debug-server` feature; the request is applied
     /// on the next frame's `RedrawRequested`.
     pub fn request_focus(&self) {

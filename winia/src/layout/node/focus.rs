@@ -196,31 +196,42 @@ pub fn focus_prev(nodes: &mut Vec<LayoutNode>, root: usize) -> bool {
 ///
 /// Runs after the frame's focus sync (main tree and each overlay), so a change from Tab, an arrow
 /// key, a click or the focused node being removed is delivered once, with the final flag.
-pub fn dispatch_focus_changed(nodes: &mut [LayoutNode], root: usize) {
-    let mut calls: Vec<(std::sync::Arc<dyn Fn(bool) + Send + Sync>, bool)> = Vec::new();
-    collect_focus_changes(nodes, root, &mut calls);
-    for (callback, focused) in calls {
-        callback(focused);
+pub fn dispatch_focus_changed(nodes: &mut [LayoutNode], root: usize, captured: Option<u64>) {
+    let mut calls: Vec<(
+        std::sync::Arc<dyn Fn(crate::focus::FocusState) + Send + Sync>,
+        crate::focus::FocusState,
+    )> = Vec::new();
+    collect_focus_changes(nodes, root, false, captured, &mut calls);
+    for (callback, state) in calls {
+        callback(state);
     }
 }
 
 pub(crate) fn collect_focus_changes(
     nodes: &mut [LayoutNode],
     idx: usize,
-    out: &mut Vec<(std::sync::Arc<dyn Fn(bool) + Send + Sync>, bool)>,
+    ancestor_focused: bool,
+    captured: Option<u64>,
+    out: &mut Vec<(
+        std::sync::Arc<dyn Fn(crate::focus::FocusState) + Send + Sync>,
+        crate::focus::FocusState,
+    )>,
 ) {
     let focused = nodes[idx].focused;
-    if focused != nodes[idx].focus_reported {
-        nodes[idx].focus_reported = focused;
+    // A capture belongs to a REQUESTER, so a node holds it only if that is the requester on it.
+    let holds_capture = captured.is_some() && captured == nodes[idx].modifier.focus_requester_id();
+    let state = crate::focus::FocusState::for_node(focused, ancestor_focused, holds_capture);
+    if nodes[idx].focus_reported != Some(state) {
+        nodes[idx].focus_reported = Some(state);
         for el in nodes[idx].modifier.elements() {
             if let crate::modifier::ModifierElement::OnFocusChanged { callback } = el {
-                out.push((callback.clone(), focused));
+                out.push((callback.clone(), state));
             }
         }
     }
     let children = nodes[idx].children.clone();
     for c in children {
-        collect_focus_changes(nodes, c, out);
+        collect_focus_changes(nodes, c, focused || ancestor_focused, captured, out);
     }
 }
 
@@ -345,6 +356,60 @@ pub(crate) fn first_focusable_outside(
     let mut all = Vec::new();
     collect_focusable_ids(nodes, root, &mut all);
     all.into_iter().find(|id| !inside.contains(id))
+}
+
+/// Every node that declares `focusRestorer()`, in document order.
+pub(crate) fn collect_focus_restorers(nodes: &[LayoutNode], idx: usize, out: &mut Vec<usize>) {
+    if nodes[idx]
+        .modifier
+        .elements()
+        .iter()
+        .any(|element| matches!(element, crate::modifier::ModifierElement::FocusRestorer))
+    {
+        out.push(idx);
+    }
+    let children = nodes[idx].children.clone();
+    for child in children {
+        collect_focus_restorers(nodes, child, out);
+    }
+}
+
+/// The arena index of the focused node inside `subtree`, if focus is there.
+pub(crate) fn focused_descendant(nodes: &[LayoutNode], subtree: usize) -> Option<usize> {
+    if nodes[subtree].focused {
+        return Some(subtree);
+    }
+    for child in nodes[subtree].children.clone() {
+        if let Some(index) = focused_descendant(nodes, child) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+pub(crate) fn directed_target(
+    nodes: &[LayoutNode],
+    root: usize,
+    from_id: u64,
+    direction: crate::focus::FocusDirection,
+) -> Option<u64> {
+    let idx = find_node_by_id(nodes, root, from_id)?;
+    nodes[idx]
+        .modifier
+        .focus_properties_of()?
+        .target_for(direction)
+}
+
+/// The `exit` target declared on `from_id`, used when focus leaves its subtree.
+pub(crate) fn exit_target(nodes: &[LayoutNode], root: usize, from_id: u64) -> Option<u64> {
+    let idx = find_node_by_id(nodes, root, from_id)?;
+    nodes[idx].modifier.focus_properties_of()?.exit
+}
+
+/// The `enter` target declared on `to_id`, used when focus lands on it.
+pub(crate) fn enter_target(nodes: &[LayoutNode], root: usize, to_id: u64) -> Option<u64> {
+    let idx = find_node_by_id(nodes, root, to_id)?;
+    nodes[idx].modifier.focus_properties_of()?.enter
 }
 
 pub fn get_focus_id(nodes: &[LayoutNode], root: usize) -> Option<u64> {

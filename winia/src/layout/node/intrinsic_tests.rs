@@ -1125,6 +1125,140 @@ fn a_single_axis_size_publishes_no_minimum_interactive_content() {
 
 // ── focus groups, focus properties, on_focus_changed ──
 
+/// `focusProperties { next }` is a redirect the traversal follows before it searches: the node itself
+/// declares the target, so the layout order does not matter.
+#[test]
+fn focus_properties_declare_their_redirect_targets() {
+    use crate::focus::{FocusDirection, FocusProperties};
+    let target = crate::focus::FocusRequester::new();
+    let properties = FocusProperties::default()
+        .next(&target)
+        .left(&target)
+        .enter(&target)
+        .exit(&target);
+    for direction in [
+        FocusDirection::Next,
+        FocusDirection::Left,
+        FocusDirection::Enter,
+        FocusDirection::Exit,
+    ] {
+        assert_eq!(
+            properties.target_for(direction),
+            Some(target.id()),
+            "{direction:?} must redirect to the declared requester"
+        );
+    }
+    assert_eq!(properties.target_for(FocusDirection::Right), None);
+    assert_eq!(properties.target_for(FocusDirection::In), None);
+}
+
+/// `In`/`Out` are defined against the nearest enclosing focus group: inside its subtree, outside it.
+#[test]
+fn in_and_out_resolve_against_the_nearest_group() {
+    let mut nodes = vec![
+        LayoutNode::new(Modifier::new(), Some(0)),
+        LayoutNode::new(Modifier::new().focus_group(), Some(0)),
+        LayoutNode::leaf(Modifier::new().focusable()),
+        LayoutNode::leaf(Modifier::new().focusable()),
+        LayoutNode::leaf(Modifier::new().focusable()),
+    ];
+    nodes[0].children = vec![1, 4];
+    nodes[1].children = vec![2, 3];
+    for (index, node) in nodes.iter_mut().enumerate() {
+        node.id = index as u64 + 1;
+    }
+
+    let group = nearest_group_ancestor(&nodes, 0, nodes[2].id).expect("node 2 sits in a group");
+    assert_eq!(group, 1);
+    assert_eq!(
+        first_focusable_in_subtree(&nodes, group),
+        Some(nodes[2].id),
+        "In lands on the first focusable of the group"
+    );
+    assert_eq!(
+        first_focusable_outside(&nodes, 0, group),
+        Some(nodes[4].id),
+        "Out lands on the first focusable outside the group"
+    );
+}
+
+/// The redirects the executor consults before and after a search: a declared `next` beats document
+/// order, `exit` is readable on the node being left, and `enter` on the node being entered.
+/// `focusRestorer()` remembers the focused descendant by slot_key and restores it once the subtree is
+/// back with the same slots — the screen-return case.
+#[test]
+fn focus_restorer_remembers_and_restores_by_slot_key() {
+    let mut nodes = vec![
+        LayoutNode::new(Modifier::new(), Some(0)),
+        LayoutNode::new(Modifier::new().focus_restorer(), Some(0)),
+        LayoutNode::leaf(Modifier::new().focusable()),
+    ];
+    nodes[0].children = vec![1];
+    nodes[1].children = vec![2];
+    for (index, node) in nodes.iter_mut().enumerate() {
+        node.id = index as u64 + 1;
+        node.slot_key = 100 + index as u64;
+    }
+    let target_id = nodes[2].id;
+    assert!(set_focus_by_id(&mut nodes, 0, target_id));
+
+    let mut restorers = Vec::new();
+    collect_focus_restorers(&nodes, 0, &mut restorers);
+    assert_eq!(restorers, vec![1], "the restorer subtree is found");
+    let focused = focused_descendant(&nodes, restorers[0]).expect("focus is inside the subtree");
+    assert_eq!(nodes[focused].slot_key, nodes[2].slot_key);
+
+    // Clearing focus is what a removal does to the flag; the restorer's memory is the slot_key.
+    clear_focus(&mut nodes, 0);
+    assert!(focused_descendant(&nodes, 1).is_none());
+    let target = find_node_id_by_slot_key(&nodes, 1, 102).expect("the slot is still resolvable");
+    assert!(focus_node_by_id(&mut nodes, 0, target));
+    assert_eq!(get_focus_id(&nodes, 0), Some(nodes[2].id));
+}
+
+#[test]
+fn property_redirects_are_read_from_the_declaring_node() {
+    use crate::focus::{FocusDirection, FocusRequester};
+    let target = FocusRequester::new();
+    let exit = FocusRequester::new();
+    let enter = FocusRequester::new();
+    let mut nodes = vec![
+        LayoutNode::new(Modifier::new(), Some(0)),
+        LayoutNode::leaf(
+            Modifier::new()
+                .focusable()
+                .focus_properties(|p| p.next(&target).exit(&exit)),
+        ),
+        LayoutNode::leaf(
+            Modifier::new()
+                .focusable()
+                .focus_properties(|p| p.enter(&enter)),
+        ),
+        LayoutNode::leaf(Modifier::new().focusable().focus_requester(&target)),
+    ];
+    nodes[0].children = vec![1, 2, 3];
+    for (index, node) in nodes.iter_mut().enumerate() {
+        node.id = index as u64 + 1;
+    }
+
+    let from = nodes[1].id;
+    // `directed_target` answers with a REQUESTER id; resolving it to a node id is the executor's job.
+    let declared =
+        directed_target(&nodes, 0, from, FocusDirection::Next).expect("next is declared");
+    let target_id = find_node_id_by_focus_requester(&nodes, 0, declared)
+        .expect("the redirect names a real node");
+    assert_eq!(
+        target_id, nodes[3].id,
+        "the declared requester is the target, not the next sibling"
+    );
+    assert_eq!(exit_target(&nodes, 0, from), Some(exit.id()));
+    assert_eq!(enter_target(&nodes, 0, nodes[2].id), Some(enter.id()));
+    assert_eq!(
+        directed_target(&nodes, 0, from, FocusDirection::Right),
+        None
+    );
+}
+
 #[test]
 fn focus_properties_can_focus_false_is_not_focusable() {
     let m = Modifier::new()
@@ -1263,14 +1397,14 @@ fn a_nested_focus_group_restores_the_outer_active_child() {
 
 #[test]
 fn on_focus_changed_reports_gain_and_loss() {
-    let seen: std::sync::Arc<std::sync::Mutex<Vec<bool>>> = Default::default();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<crate::focus::FocusState>>> = Default::default();
     let s = seen.clone();
     let mut nodes = vec![
         LayoutNode::new(Modifier::new(), Some(0)),
         LayoutNode::leaf(
             Modifier::new()
                 .focusable()
-                .on_focus_changed(move |focused| s.lock().unwrap().push(focused)),
+                .on_focus_changed(move |state| s.lock().unwrap().push(state)),
         ),
     ];
     nodes[0].children = vec![1];
@@ -1279,14 +1413,51 @@ fn on_focus_changed_reports_gain_and_loss() {
     }
 
     // The initial "not focused" state is not a change: nothing has been reported yet.
-    dispatch_focus_changed(&mut nodes, 0);
+    dispatch_focus_changed(&mut nodes, 0, None);
     assert!(seen.lock().unwrap().is_empty());
 
     assert!(set_focus_by_id(&mut nodes, 0, 1));
-    dispatch_focus_changed(&mut nodes, 0);
-    assert_eq!(*seen.lock().unwrap(), vec![true]);
+    dispatch_focus_changed(&mut nodes, 0, None);
+    let reported = seen.lock().unwrap().clone();
+    assert_eq!(reported.len(), 1);
+    assert!(reported[0].is_focused && reported[0].has_focus);
+    assert!(!reported[0].is_captured);
 
     clear_focus(&mut nodes, 0);
-    dispatch_focus_changed(&mut nodes, 0);
-    assert_eq!(*seen.lock().unwrap(), vec![true, false]);
+    dispatch_focus_changed(&mut nodes, 0, None);
+    let reported = seen.lock().unwrap().clone();
+    assert_eq!(reported.len(), 2);
+    assert!(!reported[1].is_focused && !reported[1].has_focus);
+}
+
+/// `has_focus` counts an ancestor: a focusable row whose child holds focus still reports focus, which
+/// is what a container uses to draw its own highlight. A capture inverts both flags on the captured
+/// node's requester and leaves every other node unfocused.
+#[test]
+fn focus_state_separates_self_ancestor_and_capture() {
+    use crate::focus::FocusState;
+    assert_eq!(
+        FocusState::for_node(true, false, false),
+        FocusState {
+            is_focused: true,
+            has_focus: true,
+            is_captured: false
+        }
+    );
+    assert_eq!(
+        FocusState::for_node(false, true, false),
+        FocusState {
+            is_focused: false,
+            has_focus: true,
+            is_captured: false
+        }
+    );
+    assert_eq!(
+        FocusState::for_node(true, false, true),
+        FocusState {
+            is_focused: false,
+            has_focus: false,
+            is_captured: true
+        }
+    );
 }

@@ -3,6 +3,7 @@ use super::*;
 impl Debug for ModifierElement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FocusRestorer => f.write_str("FocusRestorer"),
             Self::Size { width, height } => f
                 .debug_struct("Size")
                 .field("width", width)
@@ -169,9 +170,9 @@ impl Debug for ModifierElement {
                 f.debug_tuple("ClearAndSetSemantics").field(config).finish()
             }
             Self::FocusGroup => f.write_str("FocusGroup"),
-            Self::FocusProperties { can_focus } => f
+            Self::FocusProperties(properties) => f
                 .debug_struct("FocusProperties")
-                .field("can_focus", can_focus)
+                .field("can_focus", &properties.can_focus)
                 .finish(),
             Self::OnFocusChanged { .. } => f.write_str("OnFocusChanged"),
             Self::LayoutDirection(d) => f.debug_tuple("LayoutDirection").field(d).finish(),

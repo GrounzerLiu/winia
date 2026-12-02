@@ -1,47 +1,100 @@
-# Focus: groups, properties and the change callback
+# Focus
 
-winia's keyboard focus is a flag on `LayoutNode` plus two search paths:
+Status: implemented — `FocusManager`, `FocusDirection`, `FocusProperties`, `FocusState`, capture and
+`focusRestorer()`. Where this document and the code disagree, the code is stale.
 
-- **Tab / Shift+Tab** walk the focusable nodes in depth-first order (`collect_focusable_ids`);
-- **arrow keys** pick the nearest focusable whose centre lies in that direction
-  (`collect_focus_candidates`).
+winia's focus model is Compose's: one focus target per window, moved by Tab, by the arrow keys, by a
+`FocusRequester` or by `FocusManager`; groups remember the child that had focus; a node can declare
+where focus goes next.
 
-This note covers the Compose modifiers layered on top: `focusGroup`, `focusProperties` and
-`onFocusChanged`.
+## 1. One path for every move
 
-## `Modifier::focus_group()`
+```text
+Tab / Shift+Tab ─┐
+arrow keys ──────┤
+debug server ────┼─→ FocusCommand queue ─→ PerWindow::focus_move ─→ clear + set + IME + reveal
+FocusRequester ──┤        (next frame)         │
+FocusManager ────┘                            ├─ sequential order (Tab)
+                                              ├─ geometric search (arrows)
+                                              └─ group entry/exit (In/Out)
+```
 
-Marks a subtree as one traversal group. Tab still visits the group's focusable children in order,
-but the group REMEMBERS the child that had focus when focus left it. When Tab (or Shift+Tab) enters
-the group at its boundary — the first focusable child going forward, the last going backwards — the
-remembered child is restored instead. Memory is updated by every focus change inside the group,
-including a click (a programmatic focus request goes through the same path). With NESTED groups the
-OUTERMOST group at the boundary restores first: Compose enters a group through its active child, and
-every ancestor group records the deepest focused id, so the outer memory already points inside any
-nested group. (Consulting only the nearest group lost that memory as soon as focus moved outside the
-inner group but stayed inside the outer one.)
+Everything is queued and applied on the next frame, because composition never holds the window arena.
+That is the one deliberate deviation from Compose, whose `moveFocus` returns a `Boolean` synchronously:
+`move_focus` returns nothing, and a caller that needs the outcome observes focus through
+`on_focus_changed`. Doing it synchronously would mean giving the composer a back-reference to the app
+window, which the architecture deliberately avoids.
 
-What it does not do: Compose's `focusProperties { next/previous = … }` overrides for custom
-traversal graphs, and focus-group hints for platform bridges. Neither is ported.
+`FocusDirection::Left`/`Right` are **physical**: the geometric search works in coordinates and a
+right-to-left layout does not mirror it. Text alignment does flip with direction; focus movement does
+not.
 
-## `Modifier::focus_properties_can_focus(false)`
+## 2. Which arena a move touches
 
-Keeps an otherwise focusable node out of every focus path: Tab, arrow keys and programmatic
-`set_focus_by_id` requests (`has_focusable_modifier` and `set_focus_by_id` both check it). The
-rest of Compose's `focusProperties` (next/previous/up/down/left/right as `FocusRequester` lambdas,
-`canFocus` as a state lambda) is not ported.
+Focus lives per window and per arena: the main tree has one, each overlay has one. `keyboard_scope`
+decides which one owns focus right now — the topmost non-closing overlay that was clicked into or is
+modal, otherwise the page. Tab, arrows, `FocusManager` and `FocusRequester` all resolve against that
+same scope, so a focus request behind a modal cannot steal it and an arrow key cannot walk out of it.
 
-## `Modifier::on_focus_changed { focused -> … }`
+## 3. `focusProperties`
 
-The callback receives `true` when the node gains focus and `false` when it loses it. Delivery
-happens once per frame, after the focus sync of the main composer and every overlay layer
-(`Composer`-level `dispatch_focus_changed`), and is CHANGE-gated: the initial unfocused state fires
-nothing. A node removed from the tree takes its callbacks with it — the loss is delivered only while
-the node is still composed.
+```rust
+Modifier::new()
+    .focusable()
+    .focus_properties(|p| p.next(&ok_button).exit(&close_button))
+```
 
-## `clearAndSetSemantics` and custom actions
+| Property | Effect |
+| --- | --- |
+| `can_focus(false)` | the node is skipped by search **and** refuses programmatic requests |
+| `next` / `previous` | the Tab targets instead of reading order |
+| `left` / `right` / `up` / `down` | the arrow targets instead of the geometric search |
+| `enter` | focus forwards here once when it lands on this node |
+| `exit` | focus forwards here once when it leaves this node's subtree |
 
-See [semantics.md](semantics.md): `clear_and_set_semantics` replaces the node's declaration and hides
-its subtree (an empty block hides the node itself), and `SemanticsConfig::custom_action(label, f)`
-adds named actions that appear in the semantics tree and debug JSON. The Windows bridge still
-exposes only the primary Invoke; UIA has no generic custom-action pattern.
+Resolution order for a move: the declaring node's explicit target wins first; otherwise the search
+runs; then `exit` on the node being left, then `enter` on the node just reached. Each redirect happens
+at most once, so two nodes pointing at each other cannot loop.
+
+## 4. `FocusState` and `on_focus_changed`
+
+```rust
+Modifier::new().focusable().on_focus_changed(|state: FocusState| {
+    // state.is_focused: this node is the target
+    // state.has_focus: this node or an ancestor is the target
+    // state.is_captured: this node holds a capture
+})
+```
+
+`has_focus` is what a container uses to draw its own highlight while a child holds focus. The initial
+inactive state is not reported: a callback only fires when some part of the state changes.
+
+## 5. Capture
+
+`FocusRequester::capture_focus()` freezes focus until `free_focus()`: requests from other nodes are
+refused, moves do nothing, and `clear_focus(false)` is ignored (`clear_focus(true)` overrides and
+releases). A popup that must not lose focus to the page behind it is the intended user.
+
+## 6. `focusRestorer()`
+
+```rust
+Modifier::new().focus_restorer()
+```
+
+The window records the focused descendant's `slot_key` under the restorer node's `slot_key`; when the
+subtree comes back with the same slots and nothing focused inside, focus is restored. Slot keys are
+what survive a removal, which is why the modifier and the key must go together: a screen rebuilt at a
+different slot cannot be matched.
+
+## 7. Debugging
+
+The debug server exposes `move next|previous|left|right|up|down|in|out`, `focus_next`, `request_focus
+<id>`, and window targets, so a focus change can be driven and observed without touching the mouse.
+
+## 8. Known limits
+
+- `move_focus` has no synchronous return (§1).
+- `enter` / `exit` take a `FocusRequester`, the Compose 1.6 shape; the later lambda form is not
+  implemented.
+- IME services (input sessions, text-input focus handoff) remain a separate gap.
+- The accessibility bridge does not yet follow focus; it publishes semantics only.
