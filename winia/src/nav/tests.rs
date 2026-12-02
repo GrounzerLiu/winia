@@ -2043,3 +2043,19 @@ fn malformed_patterns_are_rejected() {
         "empty capture name"
     );
 }
+
+#[test]
+fn encoded_literals_and_query_fragments_are_handled() {
+    let pattern = DeepLinkPattern::parse("app://todos/mine").expect("parses");
+    assert!(
+        pattern.matches("app://todos/mi%6Ee").is_some(),
+        "PROBE A: a percent-encoded literal segment must still match"
+    );
+    let query = DeepLinkPattern::parse("app://search").expect("parses");
+    let args = query.matches("app://search?q=cats#top").expect("matches");
+    assert_eq!(
+        args.get("q").map(String::as_str),
+        Some("cats"),
+        "PROBE B: the fragment must not leak into a query value"
+    );
+}

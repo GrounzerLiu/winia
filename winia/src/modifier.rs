@@ -102,6 +102,11 @@ impl Modifier {
                     crate::modifier::element::ChainEntry::Node(index + node_base)
                 }
             }));
+        debug_assert_eq!(
+            self.chain.len(),
+            self.elements.len() + self.nodes.len(),
+            "every element and node has exactly one chain entry"
+        );
         self
     }
 

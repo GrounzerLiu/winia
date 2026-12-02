@@ -51,7 +51,9 @@ impl DeepLinkPattern {
             if let Some(name) = capture_name(raw) {
                 segments.push(Segment::Capture(name));
             } else {
-                segments.push(Segment::Literal(raw.to_owned()));
+                // Decoded on both sides: a URI segment is decoded before it is compared, so a
+                // pattern's literal has to be decoded too or `a%20b` could never match `a b`.
+                segments.push(Segment::Literal(percent_decode(raw, false)));
             }
         }
         // A brace in the host would be a capture that can never match (only path segments are
@@ -95,20 +97,24 @@ impl DeepLinkPattern {
         }
         let mut args = DeepLinkArgs::new();
         for (segment, value) in self.segments.iter().zip(actual) {
+            // Decode BEFORE comparing: a literal must match `mi%6Ee` the same way a capture does,
+            // otherwise an encoded URI compares unequal to its own decoded spelling.
+            let decoded = percent_decode(value, false);
             match segment {
                 Segment::Literal(expected) => {
-                    if expected != value {
+                    if expected != &decoded {
                         return None;
                     }
                 }
                 Segment::Capture(name) => {
-                    args.insert(name.clone(), percent_decode(value, false));
+                    args.insert(name.clone(), decoded);
                 }
             }
         }
         // Query parameters are flattened into the same map; a path capture wins on a name clash.
         if let Some((_, query)) = uri.split_once('?') {
-            for pair in query.split('&') {
+            // `?a=1#top` carries the fragment inside the query slice; it is not part of the value.
+            for pair in strip_fragment(query).split('&') {
                 let Some((name, value)) = pair.split_once('=') else {
                     continue;
                 };
@@ -171,6 +177,10 @@ fn capture_name(segment: &str) -> Option<String> {
 }
 
 /// Split `uri` into `(scheme, host, path)`; a URI without `://` has no scheme or host.
+fn strip_fragment(part: &str) -> &str {
+    part.split('#').next().unwrap_or(part)
+}
+
 fn strip_query_and_fragment(part: &str) -> &str {
     part.split(['?', '#']).next().unwrap_or(part)
 }
