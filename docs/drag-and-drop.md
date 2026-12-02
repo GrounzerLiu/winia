@@ -45,10 +45,20 @@ current target (an `on_exit` if it stopped accepting).
 Release over a target: `on_drop`. Release without a target, Escape, or the pointer leaving the window:
 `on_exit` and no drop. The release is owned by the drag, so it does not also fire a click.
 
+## 4a. Preview
+
+`drag_and_drop_source_with_preview(data, draw)` adds Compose's `drawDragDecoration`: while a drag is in
+flight, the render pass paints `draw` once per frame, centered on the pointer, in a rect the size of
+the source node. It is drawn after the tree and after every overlay, so the preview cannot be clipped
+by the node it came from or hidden by a dialog.
+
+A source without a preview keeps the old behaviour (no decoration). The preview state lives in the
+drag session, so releasing the pointer removes it with the drag.
+
 ## 5. Not implemented
 
 - OS-level drags (dragging out of the window or accepting files): the host owns the platform channel.
-- A framework-drawn drag preview; a target shows the hover, and a source can follow with its own state.
+- A preview that leaves the window, or a platform drag shadow.
 - Cross-window drags: state is per window.
 - Touch long-press-to-drag: the drag begins at the slop, not after a long press.
 

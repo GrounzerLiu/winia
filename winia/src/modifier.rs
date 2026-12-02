@@ -138,7 +138,15 @@ impl Modifier {
         >,
     > {
         self.elements.iter().find_map(|element| match element {
-            ModifierElement::DragSource(provider) => Some(provider),
+            ModifierElement::DragSource { data, .. } => Some(data),
+            _ => None,
+        })
+    }
+
+    /// The drag preview declared on this node, if any.
+    pub(crate) fn drag_source_preview(&self) -> Option<&crate::input::drag_and_drop::DragPreview> {
+        self.elements.iter().find_map(|element| match element {
+            ModifierElement::DragSource { preview, .. } => preview.as_ref(),
             _ => None,
         })
     }

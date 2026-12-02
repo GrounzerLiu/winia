@@ -79,6 +79,31 @@ pub trait DragAndDropTarget: Send + Sync {
     }
 }
 
+/// The decoration a drag paints under the pointer (Compose's `drawDragDecoration`).
+#[derive(Clone)]
+pub struct DragPreview {
+    draw: Arc<dyn Fn(&skia_safe::Canvas, skia_safe::Rect) + Send + Sync>,
+}
+
+impl DragPreview {
+    pub fn new(draw: impl Fn(&skia_safe::Canvas, skia_safe::Rect) + Send + Sync + 'static) -> Self {
+        Self {
+            draw: Arc::new(draw),
+        }
+    }
+
+    /// Paint the decoration; the render pass calls this once per frame while a drag is in flight.
+    pub fn paint(&self, canvas: &skia_safe::Canvas, rect: skia_safe::Rect) {
+        (self.draw)(canvas, rect);
+    }
+}
+
+impl std::fmt::Debug for DragPreview {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DragPreview")
+    }
+}
+
 /// A target found under the pointer, innermost first.
 pub(crate) struct TargetHit {
     pub(crate) id: u64,
@@ -89,12 +114,17 @@ struct Session {
     source: u64,
     data: DragAndDropTransferData,
     target: Option<(u64, Arc<dyn DragAndDropTarget>)>,
+    preview: Option<DragPreview>,
+    size: (f32, f32),
+    pointer: (f32, f32),
 }
 
 struct Candidate {
     source: u64,
     start: (f32, f32),
     data: DragAndDropTransferData,
+    preview: Option<DragPreview>,
+    size: (f32, f32),
 }
 
 /// The per-window drag state: a press that may become a drag, and the drag itself.
@@ -112,11 +142,15 @@ impl DragAndDropState {
         source: u64,
         position: (f32, f32),
         data: DragAndDropTransferData,
+        preview: Option<DragPreview>,
+        size: (f32, f32),
     ) {
         self.candidate = Some(Candidate {
             source,
             start: position,
             data,
+            preview,
+            size,
         });
     }
 
@@ -142,6 +176,9 @@ impl DragAndDropState {
                     source: candidate.source,
                     data: candidate.data,
                     target: None,
+                    preview: candidate.preview,
+                    size: candidate.size,
+                    pointer: position,
                 });
             } else {
                 return false;
@@ -150,6 +187,7 @@ impl DragAndDropState {
         let Some(session) = &mut self.session else {
             return false;
         };
+        session.pointer = position;
         let event = DragAndDropEvent {
             position,
             data: session.data.clone(),
@@ -217,6 +255,20 @@ impl DragAndDropState {
             };
             target.on_exit(&event);
         }
+    }
+
+    /// The preview to paint this frame, and where: centered on the pointer, sized like the source.
+    pub(crate) fn preview_rect(&self) -> Option<(&DragPreview, skia_safe::Rect)> {
+        let session = self.session.as_ref()?;
+        let preview = session.preview.as_ref()?;
+        let (width, height) = session.size;
+        let rect = skia_safe::Rect::from_xywh(
+            session.pointer.0 - width / 2.0,
+            session.pointer.1 - height / 2.0,
+            width,
+            height,
+        );
+        Some((preview, rect))
     }
 
     #[allow(dead_code)]
@@ -295,7 +347,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
         let target = Recorder::new("t", true, &log);
         let mut state = DragAndDropState::default();
-        state.press(1, (10.0, 10.0), data());
+        state.press(1, (10.0, 10.0), data(), None, (40.0, 20.0));
 
         assert!(!state.move_to((12.0, 12.0), vec![target.hit(2)]));
         assert!(!state.is_dragging());
@@ -311,7 +363,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
         let target = Recorder::new("t", true, &log);
         let mut state = DragAndDropState::default();
-        state.press(1, (0.0, 0.0), data());
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
         state.move_to((20.0, 0.0), vec![target.hit(2)]);
         state.move_to((21.0, 0.0), vec![target.hit(2)]);
         assert!(state.release((22.0, 0.0)));
@@ -329,7 +381,7 @@ mod tests {
         let first = Recorder::new("a", true, &log);
         let second = Recorder::new("b", true, &log);
         let mut state = DragAndDropState::default();
-        state.press(1, (0.0, 0.0), data());
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
         state.move_to((20.0, 0.0), vec![first.hit(2)]);
         state.move_to((60.0, 0.0), vec![second.hit(3)]);
         assert_eq!(events(&log), vec!["enter:a", "exit:a", "enter:b"]);
@@ -341,7 +393,7 @@ mod tests {
         let refusing = Recorder::new("inner", false, &log);
         let accepting = Recorder::new("outer", true, &log);
         let mut state = DragAndDropState::default();
-        state.press(1, (0.0, 0.0), data());
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
         state.move_to((20.0, 0.0), vec![refusing.hit(2), accepting.hit(3)]);
         assert_eq!(events(&log), vec!["enter:outer"]);
     }
@@ -351,7 +403,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
         let target = Recorder::new("t", true, &log);
         let mut state = DragAndDropState::default();
-        state.press(1, (0.0, 0.0), data());
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
         assert!(
             !state.release((0.0, 0.0)),
             "no drag, so the release is an ordinary click"
@@ -364,9 +416,50 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
         let target = Recorder::new("t", true, &log);
         let mut state = DragAndDropState::default();
-        state.press(1, (0.0, 0.0), data());
+        state.press(1, (0.0, 0.0), data(), None, (40.0, 20.0));
         state.move_to((20.0, 0.0), vec![target.hit(2)]);
         state.cancel();
         assert_eq!(events(&log), vec!["enter:t", "exit:t"]);
+    }
+
+    /// The preview rect follows the pointer, keeps the source's size, and paints.
+    #[test]
+    fn the_preview_follows_the_pointer_and_paints() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let target = Recorder::new("t", true, &log);
+        let mut state = DragAndDropState::default();
+        let preview = DragPreview::new(|canvas, rect| {
+            let mut paint = skia_safe::Paint::default();
+            paint.set_color(skia_safe::Color::RED);
+            canvas.draw_rect(rect, &paint);
+        });
+        state.press(1, (0.0, 0.0), data(), Some(preview), (40.0, 20.0));
+        state.move_to((100.0, 50.0), vec![target.hit(2)]);
+
+        let (preview, rect) = state.preview_rect().expect("a drag with a preview has one");
+        assert_eq!((rect.width(), rect.height()), (40.0, 20.0));
+        assert_eq!(
+            (rect.left(), rect.top()),
+            (80.0, 40.0),
+            "centered on the pointer"
+        );
+
+        // Paint it onto a CPU surface and read the centre back: the decoration has to reach pixels.
+        let mut surface = skia_safe::surfaces::raster_n32_premul((64, 64)).expect("surface");
+        preview.paint(
+            surface.canvas(),
+            skia_safe::Rect::from_xywh(10.0, 10.0, 40.0, 20.0),
+        );
+        let pixmap = surface.peek_pixels().expect("pixmap");
+        let pixels: &[[u8; 4]] = pixmap.pixels::<[u8; 4]>().expect("pixels");
+        // BGRA order; the centre of the painted rect has to be the red the decoration set.
+        let centre = pixels[20 * 64 + 30];
+        assert!(
+            centre[2] > 200 && centre[1] < 60,
+            "the decoration painted red: {centre:?}"
+        );
+
+        assert!(state.release((100.0, 50.0)));
+        assert!(state.preview_rect().is_none(), "no preview after the drop");
     }
 }

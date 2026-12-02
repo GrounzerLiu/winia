@@ -745,11 +745,13 @@ pub(crate) enum ModifierElement {
     /// Compose's `focusGroup()`: the node is a traversal group that remembers which child had focus.
     FocusGroup,
     /// Compose's `dragAndDropSource`: a press on this node can start dragging `data`.
-    DragSource(
-        std::sync::Arc<
+    DragSource {
+        data: std::sync::Arc<
             dyn Fn() -> crate::input::drag_and_drop::DragAndDropTransferData + Send + Sync,
         >,
-    ),
+        /// Compose's `drawDragDecoration`: paints the preview that follows the pointer.
+        preview: Option<crate::input::drag_and_drop::DragPreview>,
+    },
     /// Compose's `dragAndDropTarget`: this node receives enter/move/exit/drop for a drag.
     DragTarget(std::sync::Arc<dyn crate::input::drag_and_drop::DragAndDropTarget>),
 

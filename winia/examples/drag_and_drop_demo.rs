@@ -63,12 +63,27 @@ pub fn main() {
                                             Color::from_argb(255, 120, 110, 255),
                                             Shape::rounded(8.0),
                                         )
-                                        .drag_and_drop_source(|| {
-                                            DragAndDropTransferData::new(
-                                                "chip",
-                                                "dragged!".to_owned(),
-                                            )
-                                        }),
+                                        .drag_and_drop_source_with_preview(
+                                            || {
+                                                DragAndDropTransferData::new(
+                                                    "chip",
+                                                    "dragged!".to_owned(),
+                                                )
+                                            },
+                                            |canvas, rect| {
+                                                // A translucent copy of the chip: the drag reads as
+                                                // "this thing is following the pointer".
+                                                let mut paint = skia_safe::Paint::default();
+                                                paint.set_anti_alias(true);
+                                                paint.set_color(skia_safe::Color::from_argb(
+                                                    200, 120, 110, 255,
+                                                ));
+                                                canvas.draw_rrect(
+                                                    skia_safe::RRect::new_rect_xy(rect, 8.0, 8.0),
+                                                    &paint,
+                                                );
+                                            },
+                                        ),
                                 )
                                 .build(ctx, |ctx| {
                                     Text::new("Drag me").build(ctx);

@@ -1671,6 +1671,14 @@ impl PerWindow {
                             sf,
                             (self.width, self.height),
                         );
+                        // A drag in flight paints its decoration above everything, centered on the
+                        // pointer: the preview must not be clipped by the node it came from.
+                        if let Some((preview, rect)) = self.drag_and_drop.preview_rect() {
+                            canvas.save();
+                            canvas.scale((sf, sf));
+                            preview.paint(canvas, rect);
+                            canvas.restore();
+                        }
                         if cross_active {
                             canvas.save();
                             canvas.scale((sf, sf));

@@ -397,15 +397,20 @@ pub(crate) fn handle_pointer_down(
                 scene_pos.1,
             );
             path.iter().rev().find_map(|&index| {
-                nodes[index]
-                    .modifier
-                    .drag_source()
-                    .map(|provider| (nodes[index].id, provider()))
+                let node = &nodes[index];
+                let provider = node.modifier.drag_source()?;
+                Some((
+                    node.id,
+                    provider(),
+                    node.modifier.drag_source_preview().cloned(),
+                    (node.measured_size.width, node.measured_size.height),
+                ))
             })
         })
     };
-    if let Some((source, data)) = drag_press {
-        pw.drag_and_drop.press(source, scene_pos, data);
+    if let Some((source, data, preview, size)) = drag_press {
+        pw.drag_and_drop
+            .press(source, scene_pos, data, preview, size);
     }
     let nodes = pw.composer.arena_nodes();
     let Some(r) = pw.composer.layout_root_idx() else {
@@ -739,19 +744,6 @@ pub(crate) fn handle_pointer_down(
 /// One path: drag-selection (18px slop + `x_off` alignment shift + grapheme placement +
 /// `compute_selection`) plus `on_pointer_event` dispatch. Returns whether the move was consumed
 /// (the selection changed or a handler consumed it).
-/// Record a press on a drag source so a later move can start the drag.
-pub(crate) fn drag_and_drop_press(pw: &mut PerWindow, path: &[usize], position: (f32, f32)) {
-    let nodes = pw.composer.arena_nodes();
-    for &index in path.iter().rev() {
-        if let Some(provider) = nodes[index].modifier.drag_source() {
-            let node_id = nodes[index].id;
-            let data = provider();
-            pw.drag_and_drop.press(node_id, position, data);
-            return;
-        }
-    }
-}
-
 /// Every drag target under `position`, innermost first.
 fn drag_targets_at(
     pw: &PerWindow,

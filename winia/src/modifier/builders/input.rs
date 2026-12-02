@@ -9,7 +9,23 @@ impl Modifier {
         self,
         data: impl Fn() -> crate::input::drag_and_drop::DragAndDropTransferData + Send + Sync + 'static,
     ) -> Self {
-        self.push(ModifierElement::DragSource(std::sync::Arc::new(data)))
+        self.push(ModifierElement::DragSource {
+            data: std::sync::Arc::new(data),
+            preview: None,
+        })
+    }
+
+    /// The source with a drag preview: `draw` paints the decoration at the pointer while dragging,
+    /// in a rect whose size is the source node's measured size (Compose's `drawDragDecoration`).
+    pub fn drag_and_drop_source_with_preview(
+        self,
+        data: impl Fn() -> crate::input::drag_and_drop::DragAndDropTransferData + Send + Sync + 'static,
+        draw: impl Fn(&skia_safe::Canvas, skia_safe::Rect) + Send + Sync + 'static,
+    ) -> Self {
+        self.push(ModifierElement::DragSource {
+            data: std::sync::Arc::new(data),
+            preview: Some(crate::input::drag_and_drop::DragPreview::new(draw)),
+        })
     }
 
     /// Compose's `dragAndDropTarget`: receives enter/move/exit/drop while a drag crosses this node.
