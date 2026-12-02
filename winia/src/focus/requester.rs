@@ -7,12 +7,35 @@ thread_local! {
     static CURRENT_FOCUS_WINDOW: RefCell<u64> = const { RefCell::new(0) };
 }
 
-static FOCUS_REQUESTS: std::sync::Mutex<Vec<FocusRequest>> = std::sync::Mutex::new(Vec::new());
+static FOCUS_REQUESTS: std::sync::Mutex<Vec<QueuedCommand>> = std::sync::Mutex::new(Vec::new());
 
+/// One command waiting for the next frame, bound to the window that issued it.
 #[derive(Debug, Clone)]
-struct FocusRequest {
+struct QueuedCommand {
     window_id: u64,
-    id: u64,
+    command: FocusCommand,
+}
+
+/// What the composition can ask the window's focus owner to do.
+///
+/// `FocusRequester::request_focus` and `FocusManager::move_focus` both go through this queue, so both
+/// take effect on the same frame and share one implementation of every rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FocusCommand {
+    Request(u64),
+    Move(super::direction::FocusDirection),
+    Clear { force: bool },
+    Capture(u64),
+    Free(u64),
+}
+
+impl FocusCommand {
+    pub(crate) fn push(window_id: u64, command: FocusCommand) {
+        FOCUS_REQUESTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(QueuedCommand { window_id, command });
+    }
 }
 
 pub(crate) struct FocusWindowGuard {
@@ -30,20 +53,22 @@ pub(crate) fn focus_window(window_id: u64) -> FocusWindowGuard {
     FocusWindowGuard { prev }
 }
 
-fn current_focus_window() -> u64 {
+pub(crate) fn current_focus_window() -> u64 {
     CURRENT_FOCUS_WINDOW.with(|c| *c.borrow())
 }
 
-/// Drain the queued focus requests for the current window (called from `app`'s
-/// `RedrawRequested`).
-pub(crate) fn take_focus_requests() -> Vec<u64> {
+/// Drain the queued focus commands for the current window (called from `app`'s
+/// `RedrawRequested`, before compose).
+pub(crate) fn take_focus_commands() -> Vec<FocusCommand> {
     let current = current_focus_window();
-    let mut req = FOCUS_REQUESTS.lock().unwrap();
+    let mut req = FOCUS_REQUESTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let mut drained = Vec::new();
     let mut kept = Vec::new();
     for item in req.drain(..) {
         if item.window_id == 0 || item.window_id == current {
-            drained.push(item.id);
+            drained.push(item.command);
         } else {
             kept.push(item);
         }
@@ -74,10 +99,7 @@ impl FocusRequester {
     /// Request focus. Works with or without the `debug-server` feature; the request is applied
     /// on the next frame's `RedrawRequested`.
     pub fn request_focus(&self) {
-        FOCUS_REQUESTS.lock().unwrap().push(FocusRequest {
-            window_id: self.window_id,
-            id: self.id,
-        });
+        FocusCommand::push(self.window_id, FocusCommand::Request(self.id));
         // Also go through the debug channel, preserving the old behaviour.
         #[cfg(feature = "debug-server")]
         crate::debug::queue_event(crate::debug::DebugEvent::RequestFocus { id: self.id });

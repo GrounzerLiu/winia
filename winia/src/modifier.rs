@@ -275,7 +275,7 @@ pub use crate::scroll::state::ScrollState;
 pub(crate) use crate::scroll::state::snap_target;
 
 pub use crate::focus::FocusRequester;
-pub(crate) use crate::focus::{FocusWindowGuard, focus_window, take_focus_requests};
+pub(crate) use crate::focus::{FocusWindowGuard, focus_window, take_focus_commands};
 
 // ── 测试 ──
 

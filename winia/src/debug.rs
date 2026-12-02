@@ -54,6 +54,10 @@ pub enum DebugEvent {
         h: f32,
     },
     FocusNext,
+    /// Move focus in a direction, exercising the same path as `FocusManager::move_focus`.
+    MoveFocus {
+        direction: crate::focus::FocusDirection,
+    },
     RequestFocus {
         id: u64,
     },

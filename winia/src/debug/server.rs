@@ -932,6 +932,23 @@ pub fn start_stdin_channel() {
                 "focus_next" => {
                     queue_event_for_window(target_window, DebugEvent::FocusNext);
                 }
+                "move" if parts.len() >= 2 => {
+                    use crate::focus::FocusDirection;
+                    let direction = match parts[1] {
+                        "next" => Some(FocusDirection::Next),
+                        "previous" => Some(FocusDirection::Previous),
+                        "left" => Some(FocusDirection::Left),
+                        "right" => Some(FocusDirection::Right),
+                        "up" => Some(FocusDirection::Up),
+                        "down" => Some(FocusDirection::Down),
+                        "in" => Some(FocusDirection::In),
+                        "out" => Some(FocusDirection::Out),
+                        _ => None,
+                    };
+                    if let Some(direction) = direction {
+                        queue_event_for_window(target_window, DebugEvent::MoveFocus { direction });
+                    }
+                }
                 "request_focus" if parts.len() >= 2 => {
                     let id: u64 = parts[1].parse().unwrap_or(0);
                     queue_event_for_window(target_window, DebugEvent::RequestFocus { id });

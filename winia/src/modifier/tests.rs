@@ -807,10 +807,21 @@ fn test_focus_requests_are_window_scoped() {
         requester
     };
 
+    use crate::focus::FocusCommand;
+
+    let request_ids = |commands: Vec<FocusCommand>| {
+        commands
+            .into_iter()
+            .filter_map(|command| match command {
+                FocusCommand::Request(id) => Some(id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
     let _window_a = focus_window(11);
-    assert_eq!(take_focus_requests(), vec![request_a.id]);
+    assert_eq!(request_ids(take_focus_commands()), vec![request_a.id]);
     let _window_b = focus_window(22);
-    assert_eq!(take_focus_requests(), vec![request_b.id]);
+    assert_eq!(request_ids(take_focus_commands()), vec![request_b.id]);
 }
 
 #[test]
@@ -824,13 +835,20 @@ fn test_focus_requester_restores_window_context() {
     // and another test's leftover is not this test's business. It used to assert emptiness and
     // passed only because of where it fell in the single-threaded order — renaming `ui` to
     // `components` moved it and it started failing with an unrelated request in the queue.
+    let contains = |commands: Vec<crate::focus::FocusCommand>, id: u64| {
+        commands
+            .iter()
+            .any(|command| {
+                matches!(command, crate::focus::FocusCommand::Request(request) if *request == id)
+            })
+    };
     assert!(
-        !take_focus_requests().contains(&requester.id),
+        !contains(take_focus_commands(), requester.id),
         "this request must not leak to the unbound window context"
     );
     let _window = focus_window(33);
     assert!(
-        take_focus_requests().contains(&requester.id),
+        contains(take_focus_commands(), requester.id),
         "the bound window context must receive it"
     );
 }

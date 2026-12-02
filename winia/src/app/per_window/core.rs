@@ -72,6 +72,9 @@ pub(crate) struct PerWindow {
 
     /// slot_key of the focused node.
     pub(crate) focused_slot_key: Option<u64>,
+    /// The requester that captured focus, if any: while set, requests and moves from anyone else are
+    /// refused, and `clear_focus(false)` does nothing. Compose's `FocusRequester.captureFocus()`.
+    pub(crate) captured_focus: Option<u64>,
     /// This window's modifier state (ModifiersChanged is tracked per WindowId).
     pub(crate) modifiers: winit::keyboard::ModifiersState,
     /// Slots of the currently hovered hoverable nodes (**nesting is supported** — a Tooltip
@@ -304,6 +307,7 @@ impl PerWindow {
             creation_order: NEXT_WINDOW_ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             theme,
             focused_slot_key: None,
+            captured_focus: None,
             input: GestureState::default(),
             wheel: WheelPager::default(),
             overlay: OverlayHost::default(),
@@ -623,6 +627,144 @@ impl PerWindow {
     }
 
     pub(crate) fn tab_move_focus(&mut self, shift: bool) {
+        self.focus_move(if shift {
+            crate::focus::FocusDirection::Previous
+        } else {
+            crate::focus::FocusDirection::Next
+        });
+    }
+
+    /// The single executor behind Tab, the arrow keys, the debug server and `FocusManager`.
+    ///
+    /// Everything focus-related goes through here so a rule can only be implemented once: sequential
+    /// movement, the geometric search, and entering or leaving a focus group.
+    pub(crate) fn focus_move(&mut self, direction: crate::focus::FocusDirection) -> bool {
+        use crate::focus::FocusDirection;
+        // A capture freezes focus: Compose refuses other moves while one is held.
+        if self.captured_focus.is_some() {
+            return false;
+        }
+        match direction {
+            FocusDirection::Next => {
+                self.tab_move_focus_impl(false);
+                true
+            }
+            FocusDirection::Previous => {
+                self.tab_move_focus_impl(true);
+                true
+            }
+            FocusDirection::Left => self.focus_move_directional(FocusDir::Left),
+            FocusDirection::Right => self.focus_move_directional(FocusDir::Right),
+            FocusDirection::Up => self.focus_move_directional(FocusDir::Up),
+            FocusDirection::Down => self.focus_move_directional(FocusDir::Down),
+            FocusDirection::In => self.focus_move_group(true),
+            FocusDirection::Out => self.focus_move_group(false),
+            // Enter/Exit redirect through `focusProperties`, resolved with the rest of the properties
+            // in the next stage; refusing here keeps the API honest instead of guessing.
+            FocusDirection::Enter | FocusDirection::Exit => false,
+        }
+    }
+
+    /// `In`: the first focusable inside the nearest focus group; `Out`: the first outside it.
+    ///
+    /// Compose's `FocusDirection.In/Out` move across a group boundary rather than by geometry, which
+    /// is what makes them usable in a grid where every cell is adjacent in all four directions.
+    fn focus_move_group(&mut self, into: bool) -> bool {
+        let overlay = keyboard_scope(self);
+        let (current, root) = match overlay {
+            Some(i) => (
+                self.overlay.layers[i].focused_id,
+                self.overlay.layers[i].composer.layout_root_idx(),
+            ),
+            None => (self.focused_id, self.composer.layout_root_idx()),
+        };
+        let (Some(fid), Some(r)) = (current, root) else {
+            return false;
+        };
+        let target = {
+            let nodes = match overlay {
+                Some(i) => self.overlay.layers[i].composer.arena_nodes(),
+                None => self.composer.arena_nodes(),
+            };
+            let Some(group) = crate::layout::node::nearest_group_ancestor(nodes, r, fid) else {
+                return false;
+            };
+            if into {
+                crate::layout::node::first_focusable_in_subtree(nodes, group)
+                    .filter(|id| *id != fid)
+            } else {
+                crate::layout::node::first_focusable_outside(nodes, r, group)
+            }
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        let slot = {
+            let nodes = match overlay {
+                Some(i) => self.overlay.layers[i].composer.arena_nodes_mut(),
+                None => self.composer.arena_nodes_mut(),
+            };
+            crate::layout::node::clear_focus(nodes, r);
+            if !crate::layout::node::set_focus_by_id(nodes, r, target) {
+                return false;
+            }
+            crate::layout::node::find_node_by_id(nodes, r, target).map(|idx| nodes[idx].slot_key)
+        };
+        match overlay {
+            Some(i) => {
+                self.overlay.layers[i].focused_id = Some(target);
+                self.overlay.layers[i].focused_slot_key = slot;
+            }
+            None => {
+                self.focused_id = Some(target);
+                self.focused_slot_key = slot;
+            }
+        }
+        self.apply_ime_for_focus(Some(target));
+        self.reveal_focused();
+        true
+    }
+
+    /// Clear focus in the keyboard scope; `force` is required while a capture is held.
+    pub(crate) fn clear_focus_command(&mut self, force: bool) {
+        if self.captured_focus.is_some() && !force {
+            return;
+        }
+        if force {
+            self.captured_focus = None;
+        }
+        match keyboard_scope(self) {
+            Some(i) => {
+                if let Some(r) = self.overlay.layers[i].composer.layout_root_idx() {
+                    crate::layout::node::clear_focus(
+                        self.overlay.layers[i].composer.arena_nodes_mut(),
+                        r,
+                    );
+                }
+                self.overlay.layers[i].focused_id = None;
+                self.overlay.layers[i].focused_slot_key = None;
+            }
+            None => {
+                if let Some(r) = self.composer.layout_root_idx() {
+                    crate::layout::node::clear_focus(self.composer.arena_nodes_mut(), r);
+                }
+                self.focused_id = None;
+                self.focused_slot_key = None;
+            }
+        }
+        self.apply_ime_for_focus(None);
+    }
+
+    /// Apply a capture or free command.
+    pub(crate) fn apply_capture_command(&mut self, command: crate::focus::FocusCommand) {
+        match command {
+            crate::focus::FocusCommand::Capture(id) => self.captured_focus = Some(id),
+            crate::focus::FocusCommand::Free(_) => self.captured_focus = None,
+            _ => {}
+        }
+    }
+
+    fn tab_move_focus_impl(&mut self, shift: bool) {
         if let Some(i) = keyboard_scope(self) {
             let (new_id, new_slot, want_ime) = {
                 let ov = &mut self.overlay.layers[i];

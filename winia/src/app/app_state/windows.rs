@@ -277,6 +277,11 @@ impl AppState {
                     }
                     handled = true;
                 }
+                debug::DebugEvent::MoveFocus { direction } => {
+                    if pw.focus_move(direction) {
+                        pw.reveal_focused();
+                    }
+                }
                 debug::DebugEvent::FocusNext => {
                     // The real traversal rule, not a copy: this arm used to walk the main tree only.
                     pw.tab_move_focus(false);

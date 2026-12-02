@@ -1249,14 +1249,16 @@ impl AppState {
                 // "directional distance + perpendicular offset x 2".
                 if !consumed && event.state.is_pressed() && !event.repeat {
                     let dir = match &event.logical_key {
-                        Key::Named(NamedKey::ArrowRight) => Some(FocusDir::Right),
-                        Key::Named(NamedKey::ArrowLeft) => Some(FocusDir::Left),
-                        Key::Named(NamedKey::ArrowDown) => Some(FocusDir::Down),
-                        Key::Named(NamedKey::ArrowUp) => Some(FocusDir::Up),
+                        Key::Named(NamedKey::ArrowRight) => {
+                            Some(crate::focus::FocusDirection::Right)
+                        }
+                        Key::Named(NamedKey::ArrowLeft) => Some(crate::focus::FocusDirection::Left),
+                        Key::Named(NamedKey::ArrowDown) => Some(crate::focus::FocusDirection::Down),
+                        Key::Named(NamedKey::ArrowUp) => Some(crate::focus::FocusDirection::Up),
                         _ => None,
                     };
                     if let Some(dir) = dir
-                        && pw.focus_move_directional(dir)
+                        && pw.focus_move(dir)
                     {
                         // The row that just took focus may be outside the viewport.
                         pw.reveal_focused();
@@ -1548,7 +1550,34 @@ impl AppState {
                 crate::animation::update_animations();
                 // Consume focus requests (handled before compose so none are lost).
                 let _focus_window = pw.composer.focus_window(window_id.into_raw() as u64);
-                for id in pw.composer.take_focus_requests() {
+                let mut focus_requests: Vec<u64> = Vec::new();
+                let mut focus_commands: Vec<crate::focus::FocusCommand> = Vec::new();
+                for command in pw.composer.take_focus_commands() {
+                    match command {
+                        crate::focus::FocusCommand::Request(id) => focus_requests.push(id),
+                        other => focus_commands.push(other),
+                    }
+                }
+                // Request commands keep the existing resolution path (main tree, then overlays);
+                // the rest are applied below so every rule has one implementation.
+                for command in focus_commands {
+                    match command {
+                        crate::focus::FocusCommand::Request(_) => {}
+                        crate::focus::FocusCommand::Move(direction) => {
+                            if pw.focus_move(direction) {
+                                pw.reveal_focused();
+                            }
+                        }
+                        crate::focus::FocusCommand::Clear { force } => {
+                            pw.clear_focus_command(force);
+                        }
+                        crate::focus::FocusCommand::Capture(_)
+                        | crate::focus::FocusCommand::Free(_) => {
+                            pw.apply_capture_command(command);
+                        }
+                    }
+                }
+                for id in focus_requests {
                     // Main tree first; on miss try overlays topmost-first (overlay
                     // inputs request focus via on_press exactly like main-tree ones,
                     // but the old code only resolved requests against the main arena,

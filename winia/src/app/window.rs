@@ -24,7 +24,10 @@ fn sub_window_content(ctx: &mut ComposeCtx, content: &impl Fn(&mut ComposeCtx)) 
         // The content fills the window with no default padding (full-screen pages such as Scaffold
         // need edge-to-edge).
         Column::new().build(ctx, |ctx| {
-            content(ctx);
+            // Compose's `LocalFocusManager`: every window provides one so a component can move focus
+            // without holding a handle. The manager is a command queue, applied by the drain.
+            let manager = crate::focus::FocusManager::current();
+            crate::focus::provide_focus_manager(manager, || content(ctx));
         });
     });
 }

@@ -447,8 +447,8 @@ impl Composer {
         self.android_app = android_app;
     }
 
-    pub(crate) fn take_focus_requests(&self) -> Vec<u64> {
-        crate::modifier::take_focus_requests()
+    pub(crate) fn take_focus_commands(&self) -> Vec<crate::focus::FocusCommand> {
+        crate::modifier::take_focus_commands()
     }
 
     /// 分配下一个 group key。

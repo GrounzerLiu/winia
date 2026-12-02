@@ -316,6 +316,37 @@ pub(crate) fn has_focus_id(node: &LayoutNode, id: u64) -> bool {
 }
 
 /// Finds the FocusRequesterId of the tree's first focused node (used for persistence).
+/// The nearest ancestor that declares `focusGroup()`, if any — `In`/`Out` move relative to it.
+pub(crate) fn nearest_group_ancestor(nodes: &[LayoutNode], root: usize, id: u64) -> Option<usize> {
+    let path = path_to_id(nodes, root, id)?;
+    // Skip the node itself: `In` means "enter the group I am in", and a group can be the node.
+    path.iter()
+        .rev()
+        .skip(1)
+        .copied()
+        .find(|&idx| nodes[idx].modifier.is_focus_group())
+}
+
+/// The first focusable node inside `subtree` (depth-first, document order).
+pub(crate) fn first_focusable_in_subtree(nodes: &[LayoutNode], subtree: usize) -> Option<u64> {
+    let mut ids = Vec::new();
+    collect_focusable_ids(nodes, subtree, &mut ids);
+    ids.first().copied()
+}
+
+/// The first focusable node outside the `group` subtree, in document order.
+pub(crate) fn first_focusable_outside(
+    nodes: &[LayoutNode],
+    root: usize,
+    group: usize,
+) -> Option<u64> {
+    let mut inside = Vec::new();
+    collect_focusable_ids(nodes, group, &mut inside);
+    let mut all = Vec::new();
+    collect_focusable_ids(nodes, root, &mut all);
+    all.into_iter().find(|id| !inside.contains(id))
+}
+
 pub fn get_focus_id(nodes: &[LayoutNode], root: usize) -> Option<u64> {
     if nodes[root].focused {
         return Some(nodes[root].id);
