@@ -1094,3 +1094,57 @@ fn test_border_and_focusable() {
 
     assert_eq!(m.elements().len(), 2);
 }
+
+/// A draw node that paints nothing, for order tests only.
+#[derive(Debug)]
+struct ChainProbeNode;
+
+impl DrawNode for ChainProbeNode {
+    fn draw(&self, _canvas: &skia_safe::Canvas, _rect: skia_safe::Rect) {}
+    fn node_key(&self) -> String {
+        "chain-probe".to_owned()
+    }
+}
+
+/// The written order is what a reader of `chain()` must see: an element, then a node, then another
+/// element stays in that order even though the storage keeps them apart.
+#[test]
+fn chain_walks_elements_and_nodes_in_written_order() {
+    let modifier = Modifier::new()
+        .size(10.0, 10.0)
+        .draw_node(ChainProbeNode)
+        .background(
+            crate::graphics::Color::RED,
+            crate::graphics::Shape::Rectangle,
+        );
+    let kinds: Vec<&str> = modifier
+        .chain()
+        .map(|step| match step {
+            crate::modifier::element::ChainRef::Element(_) => "element",
+            crate::modifier::element::ChainRef::Node(_) => "node",
+        })
+        .collect();
+    assert_eq!(kinds, vec!["element", "node", "element"]);
+}
+
+/// `then` concatenates two chains; the second half's indices are rebased, so the order survives.
+#[test]
+fn then_appends_the_other_chain_in_order() {
+    let base = Modifier::new().size(10.0, 10.0).draw_node(ChainProbeNode);
+    let extra = Modifier::new().draw_node(ChainProbeNode).padding(4.0);
+    let kinds: Vec<&str> = base
+        .then(extra)
+        .chain()
+        .map(|step| match step {
+            crate::modifier::element::ChainRef::Element(_) => "element",
+            crate::modifier::element::ChainRef::Node(_) => "node",
+        })
+        .collect();
+    assert_eq!(kinds, vec!["element", "node", "node", "element"]);
+}
+
+/// An empty modifier has an empty chain.
+#[test]
+fn an_empty_chain_yields_nothing() {
+    assert_eq!(Modifier::new().chain().count(), 0);
+}

@@ -87,6 +87,18 @@ impl<C: Send + Sync + 'static> DrawNode for DrawCacheNode<C> {
 }
 
 pub trait DrawNode: std::fmt::Debug + Send + Sync {
+    /// Called once when this node is placed on a layout node.
+    ///
+    /// State must live behind interior mutability: one node instance (an `Arc`) is shared by every
+    /// placement of the modifier it belongs to. See `docs/modifier-node.md`.
+    fn on_attach(&self) {}
+
+    /// Called when the chain still holds this node's key but the instance behind it changed.
+    fn on_update(&self) {}
+
+    /// Called once when the node leaves its layout node, in reverse chain order.
+    fn on_detach(&self) {}
+
     fn draw(&self, canvas: &skia_safe::Canvas, rect: skia_safe::Rect);
     /// Skip fingerprint MUST rule (P1-3): nodes with params MUST override, covering
     /// **all output-affecting static params** (color/shape/value/flags); write-back
@@ -117,6 +129,18 @@ pub trait DrawNode: std::fmt::Debug + Send + Sync {
 /// `node_key` MUST rule is the same as [`DrawNode`] (all static visual params in;
 /// write-back/transient values out).
 pub trait DrawWrapNode: std::fmt::Debug + Send + Sync {
+    /// Called once when this node is placed on a layout node.
+    ///
+    /// State must live behind interior mutability: one node instance (an `Arc`) is shared by every
+    /// placement of the modifier it belongs to. See `docs/modifier-node.md`.
+    fn on_attach(&self) {}
+
+    /// Called when the chain still holds this node's key but the instance behind it changed.
+    fn on_update(&self) {}
+
+    /// Called once when the node leaves its layout node, in reverse chain order.
+    fn on_detach(&self) {}
+
     fn draw_before(
         &self,
         _canvas: &skia_safe::Canvas,
@@ -146,6 +170,18 @@ pub trait DrawWrapNode: std::fmt::Debug + Send + Sync {
 /// callbacks have to be merged into one node's `on_click`. `node_clicks()` exists for a future
 /// multicast rule and is not wired up yet.
 pub trait ClickNode: std::fmt::Debug + Send + Sync {
+    /// Called once when this node is placed on a layout node.
+    ///
+    /// State must live behind interior mutability: one node instance (an `Arc`) is shared by every
+    /// placement of the modifier it belongs to. See `docs/modifier-node.md`.
+    fn on_attach(&self) {}
+
+    /// Called when the chain still holds this node's key but the instance behind it changed.
+    fn on_update(&self) {}
+
+    /// Called once when the node leaves its layout node, in reverse chain order.
+    fn on_detach(&self) {}
+
     fn on_click(&self);
     /// The bound interaction source, which is what drives the press ripple (`None` without one).
     fn interaction(&self) -> Option<crate::input::interaction::MutableInteractionSource> {
@@ -176,6 +212,18 @@ pub trait ClickNode: std::fmt::Debug + Send + Sync {
 /// silently steal the outer tap: the inner decorative node claims the target, `fire_gesture_action`
 /// looks only at elements, and the outer TapOnTap never fires.
 pub trait PointerNode: std::fmt::Debug + Send + Sync {
+    /// Called once when this node is placed on a layout node.
+    ///
+    /// State must live behind interior mutability: one node instance (an `Arc`) is shared by every
+    /// placement of the modifier it belongs to. See `docs/modifier-node.md`.
+    fn on_attach(&self) {}
+
+    /// Called when the chain still holds this node's key but the instance behind it changed.
+    fn on_update(&self) {}
+
+    /// Called once when the node leaves its layout node, in reverse chain order.
+    fn on_detach(&self) {}
+
     /// The tunnel phase (outside in), `on_pre_ptr`.
     fn on_pre(&self, _ev: &PointerEvent) -> bool {
         false
@@ -196,6 +244,18 @@ pub trait PointerNode: std::fmt::Debug + Send + Sync {
 /// focus to root, and returning true consumes the event. Custom shortcuts and input interception
 /// hang here without touching the app.
 pub trait KeyNode: std::fmt::Debug + Send + Sync {
+    /// Called once when this node is placed on a layout node.
+    ///
+    /// State must live behind interior mutability: one node instance (an `Arc`) is shared by every
+    /// placement of the modifier it belongs to. See `docs/modifier-node.md`.
+    fn on_attach(&self) {}
+
+    /// Called when the chain still holds this node's key but the instance behind it changed.
+    fn on_update(&self) {}
+
+    /// Called once when the node leaves its layout node, in reverse chain order.
+    fn on_detach(&self) {}
+
     /// The tunnel phase (root to focus), `on_pre_key`.
     fn on_pre(&self, _ev: &KbEvent) -> bool {
         false
@@ -222,6 +282,18 @@ pub trait KeyNode: std::fmt::Debug + Send + Sync {
 /// folding, which caches per key and per incoming constraint and returns the old size on a match; a
 /// non-pure read goes stale. The enum side has no such folding, so this is a node-only hazard.
 pub trait LayoutModifierNode: std::fmt::Debug + Send + Sync {
+    /// Called once when this node is placed on a layout node.
+    ///
+    /// State must live behind interior mutability: one node instance (an `Arc`) is shared by every
+    /// placement of the modifier it belongs to. See `docs/modifier-node.md`.
+    fn on_attach(&self) {}
+
+    /// Called when the chain still holds this node's key but the instance behind it changed.
+    fn on_update(&self) {}
+
+    /// Called once when the node leaves its layout node, in reverse chain order.
+    fn on_detach(&self) {}
+
     fn transform(&self, inner: crate::layout::Constraints) -> crate::layout::Constraints;
     /// The Skip-fingerprint rule, as for DrawNode. The default is the TypeId name.
     fn node_key(&self) -> String {
@@ -259,6 +331,95 @@ pub enum InsetSizeSide {
 }
 
 /// One resolved size-shaping step, in chain order — see [`Modifier::size_steps`].
+
+impl ModifierNode {
+    /// A stable discriminant for the variant, used together with `node_key()` as the live-chain key.
+    pub(crate) fn tag(&self) -> u8 {
+        match self {
+            ModifierNode::Draw(_) => 0,
+            ModifierNode::DrawWrap(_) => 1,
+            ModifierNode::Click(_) => 2,
+            ModifierNode::Pointer(_) => 3,
+            ModifierNode::Key(_) => 4,
+            ModifierNode::Layout(_) => 5,
+        }
+    }
+
+    /// The Skip-fingerprint key every node trait exposes.
+    pub(crate) fn node_key(&self) -> String {
+        match self {
+            ModifierNode::Draw(node) => node.node_key(),
+            ModifierNode::DrawWrap(node) => node.node_key(),
+            ModifierNode::Click(node) => node.node_key(),
+            ModifierNode::Pointer(node) => node.node_key(),
+            ModifierNode::Key(node) => node.node_key(),
+            ModifierNode::Layout(node) => node.node_key(),
+        }
+    }
+
+    /// Whether both handles point at the SAME instance (a cheap Arc comparison).
+    pub(crate) fn same_instance(&self, other: &Self) -> bool {
+        match (self, other) {
+            (ModifierNode::Draw(a), ModifierNode::Draw(b)) => std::sync::Arc::ptr_eq(a, b),
+            (ModifierNode::DrawWrap(a), ModifierNode::DrawWrap(b)) => std::sync::Arc::ptr_eq(a, b),
+            (ModifierNode::Click(a), ModifierNode::Click(b)) => std::sync::Arc::ptr_eq(a, b),
+            (ModifierNode::Pointer(a), ModifierNode::Pointer(b)) => std::sync::Arc::ptr_eq(a, b),
+            (ModifierNode::Key(a), ModifierNode::Key(b)) => std::sync::Arc::ptr_eq(a, b),
+            (ModifierNode::Layout(a), ModifierNode::Layout(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn on_attach(&self) {
+        match self {
+            ModifierNode::Draw(node) => node.on_attach(),
+            ModifierNode::DrawWrap(node) => node.on_attach(),
+            ModifierNode::Click(node) => node.on_attach(),
+            ModifierNode::Pointer(node) => node.on_attach(),
+            ModifierNode::Key(node) => node.on_attach(),
+            ModifierNode::Layout(node) => node.on_attach(),
+        }
+    }
+
+    pub(crate) fn on_update(&self) {
+        match self {
+            ModifierNode::Draw(node) => node.on_update(),
+            ModifierNode::DrawWrap(node) => node.on_update(),
+            ModifierNode::Click(node) => node.on_update(),
+            ModifierNode::Pointer(node) => node.on_update(),
+            ModifierNode::Key(node) => node.on_update(),
+            ModifierNode::Layout(node) => node.on_update(),
+        }
+    }
+
+    pub(crate) fn on_detach(&self) {
+        match self {
+            ModifierNode::Draw(node) => node.on_detach(),
+            ModifierNode::DrawWrap(node) => node.on_detach(),
+            ModifierNode::Click(node) => node.on_detach(),
+            ModifierNode::Pointer(node) => node.on_detach(),
+            ModifierNode::Key(node) => node.on_detach(),
+            ModifierNode::Layout(node) => node.on_detach(),
+        }
+    }
+}
+
+/// One entry of the modifier's WRITTEN order. The element and node vectors stay separate for the
+/// many callers that read only one of them; this is the index that lets a reader walk both in the
+/// order they were written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainEntry {
+    Element(u32),
+    Node(u32),
+}
+
+/// A borrowed step of [`Modifier::chain`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ChainRef<'a> {
+    Element(&'a ModifierElement),
+    Node(&'a ModifierNode),
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SizeStep {
     /// A `Size` element: resolved fixed axes. `None` is Auto/Intrinsic — those say nothing here

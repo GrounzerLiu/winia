@@ -174,5 +174,6 @@ pub use measure::*;
 
 #[cfg(test)]
 mod intrinsic_tests;
+mod modifier_node_tests;
 #[cfg(test)]
 mod tests;

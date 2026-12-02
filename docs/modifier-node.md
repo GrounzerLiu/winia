@@ -338,3 +338,35 @@ Switch 符合①但枚举耦合深（14 处 match），Divider 太简单无代�
 生产代码 `.draw()` 匿名闭包清零验证：`grep -rn "\.draw(" winia/src` 残留仅
 测试双路对照（7 处，故意保留）+ `sw.draw`（wgpu backend）/ `paragraph.draw`
 （skia 调用，非 Modifier）。全量 742 绿。
+
+## 十一、生命周期与链序（2026-12 追加）
+
+此前双轨只有「谁先命中谁消费」的优先级，没有挂载时机，也没有跨轨顺序。本节记录补上的两件事。
+
+### 链序
+
+`Modifier` 仍是两个向量（`elements` 供 252 处读取，`nodes` 供 10 处 pass），另加 `chain: Vec<ChainEntry>`
+记录书写顺序；`Modifier::chain()` 按顺序产出 `ChainRef::Element` / `ChainRef::Node`。`then()` 会重
+定位索引，`split_parent_data()` 会重建两半的链（拆分会重新定义跨半顺序）。
+
+注意：目前 `chain()` 只被生命周期使用；绘制与输入 pass 仍按原顺序消费，**不**按链序。改成链序会
+改变 `clip`/`alpha` 与自定义绘制节点的相对位置，属于可见行为变更，留给单独一轮测量。
+
+### 生命周期
+
+六个节点 trait 增加三个默认方法：
+
+```rust
+fn on_attach(&self) {}
+fn on_update(&self) {}
+fn on_detach(&self) {}
+```
+
+- 身份 = `(变体, node_key())`，与 Skip 指纹同一把键：重建但相等的节点不算新节点，不重复 attach。
+- attach 在 `LayoutNode::new` 完成；update/detach 在物化三处替换 modifier 时完成；
+- `LayoutNode::drop` 逆序 detach，回调包 `catch_unwind`，用户回调 panic 不中断清理。
+- 回调是 `&self`：节点以 `Arc` 共享，每个放置共用同一实例，状态必须内部可变。
+
+验证：`layout/node/modifier_node_tests.rs` 五条（首帧一次、跨帧不重复、换实例触发 update、键消失
+触发 detach、drop 逆序），以及 `modifier::tests` 的链序三条。
+

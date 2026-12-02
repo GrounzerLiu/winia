@@ -154,6 +154,65 @@ pub(crate) enum ImeEdit {
 ///
 /// Each LayoutNode is one measurable/layoutable cell of the UI tree and carries the modifier chain
 /// and its children.
+/// One modifier node that is currently attached to a layout node.
+#[derive(Debug, Clone)]
+pub(crate) struct AttachedModifierNode {
+    pub(crate) tag: u8,
+    pub(crate) key: String,
+    pub(crate) node: crate::modifier::ModifierNode,
+}
+
+/// Bring `node.attached_modifier_nodes` in line with the modifier the node now carries.
+///
+/// Identity is `(variant, node_key)`, the same key the Skip fingerprint uses: a rebuilt-but-equal
+/// node is the SAME node for this purpose. An instance swap behind the same key is an update; a key
+/// that disappeared is a detach (reverse order, as cleanups run); a key that appeared is an attach.
+pub(crate) fn sync_modifier_nodes(node: &mut LayoutNode) {
+    use crate::modifier::ChainRef;
+    let mut previous = std::mem::take(&mut node.attached_modifier_nodes);
+    let mut next = Vec::new();
+    for step in node.modifier.chain() {
+        let ChainRef::Node(entry) = step else {
+            continue;
+        };
+        let tag = entry.tag();
+        let key = entry.node_key();
+        match previous
+            .iter()
+            .position(|attached| attached.tag == tag && attached.key == key)
+        {
+            Some(index) => {
+                let attached = previous.remove(index);
+                // The same key can name a different instance after a recomposition: that is an
+                // update, not a fresh attach.
+                if !attached.node.same_instance(entry) {
+                    entry.on_update();
+                }
+                next.push(AttachedModifierNode {
+                    tag,
+                    key,
+                    node: entry.clone(),
+                });
+            }
+            None => {
+                entry.on_attach();
+                next.push(AttachedModifierNode {
+                    tag,
+                    key,
+                    node: entry.clone(),
+                });
+            }
+        }
+    }
+    // Whatever the new chain no longer names is detached, newest first — the order cleanups run in.
+    for leftover in previous.into_iter().rev() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            leftover.node.on_detach();
+        }));
+    }
+    node.attached_modifier_nodes = next;
+}
+
 pub struct LayoutNode {
     /// The unique identifier (an exact lookup handle for the render pass).
     pub id: u64,
@@ -268,6 +327,9 @@ pub struct LayoutNode {
     /// The focus flag last delivered to this node's `on_focus_changed` callbacks. Starts `false`, so
     /// gaining focus fires `true` and only a real change fires `false`.
     pub(crate) focus_reported: Option<crate::focus::FocusState>,
+    /// The modifier nodes placed on THIS layout node, in chain order, with the identity they were
+    /// attached under. `sync_modifier_nodes` diffs the current chain against it.
+    pub(crate) attached_modifier_nodes: Vec<AttachedModifierNode>,
     /// For a focus-group node: the descendant that had focus when the group was last left.
 
     /// Per-item paint channels from a layout's item animation host: placement offset and opacity.
@@ -448,6 +510,13 @@ impl LayoutNode {
 
 impl Drop for LayoutNode {
     fn drop(&mut self) {
+        // Detach what is still attached, newest first. A callback is user code: a panic there must
+        // not abort the rest of the teardown.
+        for attached in self.attached_modifier_nodes.drain(..).rev() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                attached.node.on_detach();
+            }));
+        }
         if let Some(f) = self.on_remove.take() {
             f();
         }
@@ -458,7 +527,7 @@ impl LayoutNode {
     /// Creates a node. `measure_policy` is an index into `NodeArena.policies` (the caller obtains it
     /// from `arena.alloc_policy(...)`); leaves pass `None`.
     pub fn new(modifier: Modifier, measure_policy: Option<usize>) -> Self {
-        LayoutNode {
+        let mut node = LayoutNode {
             id: NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed),
             has_text_content: modifier_has_text(&modifier),
             has_richtext_content: modifier_has_richtext(&modifier),
@@ -494,6 +563,7 @@ impl LayoutNode {
             parent_id: None,
             last_global_position: None,
             focus_reported: Some(crate::focus::FocusState::default()),
+            attached_modifier_nodes: Vec::new(),
 
             item_paint: None,
             content_epoch: 0,
@@ -517,7 +587,10 @@ impl LayoutNode {
             flight_measure: None,
             flight_content_size: None,
             last_text: None,
-        }
+        };
+        // Attach what the chain carries before the node is used: the placement exists from here on.
+        crate::layout::node::sync_modifier_nodes(&mut node);
+        node
     }
 
     /// Adds a child: the arena allocates its index first, then it is attached to `children`.
@@ -601,6 +674,7 @@ impl Default for LayoutNode {
             parent_id: None,
             last_global_position: None,
             focus_reported: Some(crate::focus::FocusState::default()),
+            attached_modifier_nodes: Vec::new(),
 
             item_paint: None,
             content_epoch: 0,

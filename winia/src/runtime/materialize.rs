@@ -304,6 +304,7 @@ pub(crate) fn materialize_node(
         let n = &mut composer.arena.nodes[idx];
         if !preserve_modifier {
             n.modifier = modifier;
+            crate::layout::node::sync_modifier_nodes(n);
             n.layout_direction = direction;
         }
         Some(idx)
@@ -334,6 +335,7 @@ pub(crate) fn materialize_node(
                 // 后代（preserve_modifier）保留缓存节点 modifier——不清空视觉）
                 if !preserve_modifier {
                     n.modifier = modifier;
+                    crate::layout::node::sync_modifier_nodes(n);
                     // 刷新方向快照（组合期捕获值——复用节点必须与新建路径一致）
                     n.layout_direction = desc.direction;
                 }
@@ -481,6 +483,7 @@ pub(crate) fn materialize_node(
                 clear_textfield_state(n);
             }
             n.modifier = modifier;
+            crate::layout::node::sync_modifier_nodes(n);
             // 刷新方向快照（复用节点与新建路径一致——组合期捕获值）
             n.layout_direction = desc.direction;
             n.measure_policy = pidx; // 显式赋值（None 清空——防类型切换残留旧 policy）

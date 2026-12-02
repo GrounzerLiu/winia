@@ -44,6 +44,8 @@ use std::sync::Arc;
 pub struct Modifier {
     elements: Vec<ModifierElement>,
     nodes: Vec<ModifierNode>,
+    /// The written order of `elements` and `nodes`, as indices into them.
+    chain: Vec<crate::modifier::element::ChainEntry>,
 }
 
 impl Modifier {
@@ -52,12 +54,16 @@ impl Modifier {
         Modifier {
             elements: Vec::new(),
             nodes: Vec::new(),
+            chain: Vec::new(),
         }
     }
 
     /// 内部方法：追加一个元素并返回新 Modifier
     pub(crate) fn push(mut self, element: ModifierElement) -> Self {
+        let index = self.elements.len() as u32;
         self.elements.push(element);
+        self.chain
+            .push(crate::modifier::element::ChainEntry::Element(index));
         self
     }
 
@@ -82,9 +88,39 @@ impl Modifier {
     /// // combined = size(100,50) → background(RED) → padding(8) → clickable
     /// ```
     pub fn then(mut self, other: Modifier) -> Self {
+        let element_base = self.elements.len() as u32;
+        let node_base = self.nodes.len() as u32;
         self.elements.extend(other.elements);
         self.nodes.extend(other.nodes);
+        // `other`'s chain is relative to its own vectors; rebase it onto the merged ones.
+        self.chain
+            .extend(other.chain.into_iter().map(|entry| match entry {
+                crate::modifier::element::ChainEntry::Element(index) => {
+                    crate::modifier::element::ChainEntry::Element(index + element_base)
+                }
+                crate::modifier::element::ChainEntry::Node(index) => {
+                    crate::modifier::element::ChainEntry::Node(index + node_base)
+                }
+            }));
         self
+    }
+
+    /// Walk the elements and nodes in the order they were WRITTEN.
+    ///
+    /// The two vectors stay separate because most readers want only one of them; this is the view
+    /// for anything that has to respect the written order (the node lifecycle today, render and
+    /// input ordering in a later step).
+    pub(crate) fn chain(&self) -> impl Iterator<Item = crate::modifier::element::ChainRef<'_>> {
+        self.chain.iter().filter_map(move |entry| match *entry {
+            crate::modifier::element::ChainEntry::Element(index) => self
+                .elements
+                .get(index as usize)
+                .map(crate::modifier::element::ChainRef::Element),
+            crate::modifier::element::ChainEntry::Node(index) => self
+                .nodes
+                .get(index as usize)
+                .map(crate::modifier::element::ChainRef::Node),
+        })
     }
 
     /// 返回所有元素的只读引用
@@ -107,19 +143,50 @@ impl Modifier {
     /// the same division Compose gets for free. The elements are MOVED, not copied: leaving them on
     /// the inner node as well would apply `AlignSelf` twice (once by the `Row`, once by the wrapper's
     /// own `Box`).
-    pub(crate) fn split_parent_data(self) -> (Modifier, Modifier) {
-        let (layout, rest): (Vec<_>, Vec<_>) = self
-            .elements
-            .into_iter()
-            .partition(|el| el.is_parent_data());
+    pub(crate) fn split_parent_data(mut self) -> (Modifier, Modifier) {
+        // The chain is rebuilt rather than partitioned: the split REDEFINES the order across the two
+        // halves (the wrapper's elements first, the inner one's elements then its nodes), so carrying
+        // the original indices over would name the wrong element.
+        let mut layout = Vec::new();
+        let mut layout_chain = Vec::new();
+        let mut rest = Vec::new();
+        let mut rest_chain = Vec::new();
+        // Element indices increase along the chain, so one iterator walks them all.
+        let mut source = std::mem::take(&mut self.elements).into_iter();
+        let mut seen = 0usize;
+        for entry in std::mem::take(&mut self.chain) {
+            match entry {
+                crate::modifier::element::ChainEntry::Element(index) => {
+                    debug_assert_eq!(index as usize, seen, "the chain names elements in order");
+                    seen += 1;
+                    let element = source.next().expect("every index names a real element");
+                    if element.is_parent_data() {
+                        layout_chain.push(crate::modifier::element::ChainEntry::Element(
+                            layout.len() as u32,
+                        ));
+                        layout.push(element);
+                    } else {
+                        rest_chain.push(crate::modifier::element::ChainEntry::Element(
+                            rest.len() as u32
+                        ));
+                        rest.push(element);
+                    }
+                }
+                crate::modifier::element::ChainEntry::Node(index) => {
+                    rest_chain.push(crate::modifier::element::ChainEntry::Node(index));
+                }
+            }
+        }
         (
             Modifier {
                 elements: layout,
                 nodes: Vec::new(),
+                chain: layout_chain,
             },
             Modifier {
                 elements: rest,
                 nodes: self.nodes,
+                chain: rest_chain,
             },
         )
     }
@@ -173,7 +240,10 @@ impl Modifier {
     }
 
     pub(crate) fn push_node(mut self, node: ModifierNode) -> Self {
+        let index = self.nodes.len() as u32;
         self.nodes.push(node);
+        self.chain
+            .push(crate::modifier::element::ChainEntry::Node(index));
         self
     }
 
@@ -297,6 +367,8 @@ pub(crate) use param_eq::node_key_of;
 mod param_eq_tests;
 
 mod element;
+
+pub(crate) use element::{ChainEntry, ChainRef};
 
 use element::DrawCacheNode;
 pub use element::*;
