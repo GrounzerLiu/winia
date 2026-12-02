@@ -2059,3 +2059,36 @@ fn encoded_literals_and_query_fragments_are_handled() {
         "PROBE B: the fragment must not leak into a query value"
     );
 }
+
+/// A bare query key is a flag with an empty value, matching `Uri.getQueryParameter`.
+#[test]
+fn a_bare_query_key_is_an_empty_value() {
+    let pattern = DeepLinkPattern::parse("app://search").expect("parses");
+    let args = pattern.matches("app://search?flag&q=1").expect("matches");
+    assert_eq!(args.get("flag").map(String::as_str), Some(""));
+    assert_eq!(args.get("q").map(String::as_str), Some("1"));
+}
+
+/// Two identical links each push, which is the documented behaviour (back needs two presses).
+#[test]
+fn identical_links_push_twice() {
+    let router =
+        DeepLinkRouter::<TestRoute>::new().route("app://settings", |_| Some(TestRoute::Settings));
+    let stack = NavBackStack::<TestRoute>::new();
+    assert!(handle_deep_link(&stack, &router, "app://settings"));
+    assert!(handle_deep_link(&stack, &router, "app://settings"));
+    assert_eq!(stack.len(), 2);
+}
+
+/// A path-only pattern is scheme-agnostic: `/` therefore matches any URI with an empty path.
+#[test]
+fn a_path_only_pattern_ignores_scheme_and_host() {
+    let slash = DeepLinkPattern::parse("/").expect("parses");
+    assert!(slash.matches("app://anything").is_some());
+    let relative = DeepLinkPattern::parse("todos/7").expect("parses");
+    assert!(relative.matches("todos/7").is_some());
+    // Path-only means host-agnostic: the same path under any scheme still matches...
+    assert!(relative.matches("app://x/todos/7").is_some());
+    // ...while a different path does not.
+    assert!(relative.matches("app://x/other/7").is_none());
+}

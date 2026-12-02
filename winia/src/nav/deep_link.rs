@@ -115,9 +115,12 @@ impl DeepLinkPattern {
         if let Some((_, query)) = uri.split_once('?') {
             // `?a=1#top` carries the fragment inside the query slice; it is not part of the value.
             for pair in strip_fragment(query).split('&') {
-                let Some((name, value)) = pair.split_once('=') else {
+                if pair.is_empty() {
                     continue;
-                };
+                }
+                // A bare key (`?flag`) is a flag with an empty value, the same answer
+                // `Uri.getQueryParameter("flag")` gives on Android.
+                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
                 args.entry(percent_decode(name, true))
                     .or_insert_with(|| percent_decode(value, true));
             }

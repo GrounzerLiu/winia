@@ -363,6 +363,9 @@ fn on_detach(&self) {}
 ```
 
 - 身份 = `(变体, node_key())`，与 Skip 指纹同一把键：重建但相等的节点不算新节点，不重复 attach。
+这条同一性有个直接后果：`node_key()` 里包含的参数如果变了（例如 `node_key` 拼了颜色），节点被视为
+「旧键消失 + 新键出现」，走 detach + attach，而不是 update。需要「参数变化只更新」的节点，要么把
+该参数从 key 里拿掉并用内部状态读它，要么接受重建语义——两种都合法，但必须是有意的。
 - attach 在 `LayoutNode::new` 完成；update/detach 在物化三处替换 modifier 时完成；
 - `LayoutNode::drop` 逆序 detach，回调包 `catch_unwind`，用户回调 panic 不中断清理。
 - 回调是 `&self`：节点以 `Arc` 共享，每个放置共用同一实例，状态必须内部可变。

@@ -573,6 +573,11 @@ case-insensitively; query parameters are captured under their own names, with a 
 name clash; the first matching route wins, and a builder returning `None` declines so the next route
 can try. `handle_deep_link` pushes rather than replacing the stack.
 
+A bare query key (`?flag`) is a flag with an empty value, the answer `Uri.getQueryParameter` gives.
+A pattern with no `://` matches on the path alone, so it is scheme- and host-agnostic (`/` matches
+any empty path); within that, the path still has to line up segment for segment. Two identical links
+push twice, so Back needs two presses — Compose's `navigate` behaves the same way.
+
 The fragments (`#…`) are dropped and percent escapes are decoded (`%2F`, and `+` as a space inside a
 query) before a capture is handed to a builder; an invalid escape stays verbatim rather than
 disappearing. A pattern whose brace cannot be a capture (a brace in the host, an unbalanced brace, an
