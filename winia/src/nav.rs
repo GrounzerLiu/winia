@@ -185,8 +185,11 @@ mod decorator;
 mod display;
 mod key;
 
+mod deep_link;
+
 pub use back_stack::*;
 pub use decorator::*;
+pub use deep_link::*;
 pub use display::*;
 pub use key::*;
 

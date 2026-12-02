@@ -104,7 +104,7 @@ Already present: typed keys, back stack, metadata, scene strategies, SinglePane/
 
 Remaining gaps:
 
-- **Deep links:** only manual `set_stack`; no URI parser, matcher registry, or Android intent entry point. Evidence: [`winia/src/nav/back_stack.rs:79-81`](../winia/src/nav/back_stack.rs#L79-L81).
+- **Deep links:** URI patterns, a first-match registry and `handle_deep_link` are implemented ([`winia/src/nav/deep_link.rs`](../winia/src/nav/deep_link.rs), [`back-navigation.md`](back-navigation.md) §16). Remaining: parent-chain reconstruction and the Android intent entry point (the Activity template still calls `set_stack`).
 - **Navigation lifecycle and ViewModelStore:** resolved. `BackStackAwareDecorator` gives every rendered entry its own owner, clamped by the back stack (`RESUMED` on stack, `CREATED` once popped, never above the window), and the owner also scopes the entry's view models. Dialog entries render through the overlay host's own composer, which now carries the window owner, so their content sees the same entry lifecycle. Evidence: [`winia/src/nav/decorator.rs`](../winia/src/nav/decorator.rs).
 - **Serializable back stack:** deliberately deferred; process death and configuration recreation can lose navigation state.
 - **Composite multi-back-stack display:** multiple stacks can exist, but `NavDisplay` accepts one stack.

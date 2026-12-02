@@ -549,3 +549,31 @@ Multi-window routing landed afterwards:
   changed only A's count, targeting B only B, and a stale target changed neither.
 - Commits: `ba0cfb6` (routing), `43141d6` (two-window test), `006dfea` (target scope), `be0a578`
   (drawer close guard), `0639c4d` (Dismissible drawer support).
+
+## 16. Deep links (2026-12)
+
+`winia::nav::DeepLinkRouter` matches a URI against ordered patterns and builds the key itself:
+
+```rust
+let router = DeepLinkRouter::<Route>::new()
+    .route("app://todos/{id}", |args| {
+        let id = args.get("id")?.parse().ok()?;
+        Some(Route::Todo(id))
+    })
+    .route("app://settings", |_| Some(Route::Settings));
+
+if handle_deep_link(&stack, &router, "app://todos/7") {
+    // the stack now shows the todo; back returns to where the link was opened
+}
+```
+
+Semantics: a capture is `{name}` and matches exactly one non-empty path segment; the segment count
+must be equal, so a longer or shorter URI never matches partially; scheme and host compare
+case-insensitively; query parameters are captured under their own names, with a path capture winning a
+name clash; the first matching route wins, and a builder returning `None` declines so the next route
+can try. `handle_deep_link` pushes rather than replacing the stack.
+
+Not implemented: parent-chain reconstruction (a link to a detail screen does not synthesize its
+backing list screen), Android intent entry (the Activity template still calls `set_stack` itself), and
+external-browser verification.
+

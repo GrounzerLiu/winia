@@ -1914,3 +1914,97 @@ fn a_draining_entry_is_still_capped_by_the_back_stack() {
         "the exit layer is a popped entry, so it must be capped even while it still renders"
     );
 }
+
+// ── Deep links ──
+
+/// A captured segment lands in the arguments under its pattern name.
+#[test]
+fn a_captured_segment_becomes_an_argument() {
+    let pattern = DeepLinkPattern::parse("app://todos/{id}").expect("the pattern parses");
+    let args = pattern.matches("app://todos/42").expect("it matches");
+    assert_eq!(args.get("id").map(String::as_str), Some("42"));
+    assert!(
+        pattern.matches("app://todos/42/extra").is_none(),
+        "segment count must match"
+    );
+    assert!(pattern.matches("app://todos").is_none());
+}
+
+/// Literals are compared exactly, so a pattern cannot swallow a neighbouring path.
+#[test]
+fn literals_must_match() {
+    let pattern = DeepLinkPattern::parse("app://todos/mine/{id}").expect("the pattern parses");
+    assert!(pattern.matches("app://todos/mine/7").is_some());
+    assert!(pattern.matches("app://todos/other/7").is_none());
+}
+
+/// Scheme and host compare case-insensitively, as URI rules say.
+#[test]
+fn scheme_and_host_ignore_ascii_case() {
+    let pattern = DeepLinkPattern::parse("app://Todos/{id}").expect("the pattern parses");
+    assert!(pattern.matches("APP://todos/7").is_some());
+}
+
+/// Query parameters are captured under their own names, and a path capture wins a clash.
+#[test]
+fn query_parameters_become_arguments() {
+    let pattern = DeepLinkPattern::parse("app://search").expect("the pattern parses");
+    let args = pattern
+        .matches("app://search?q=cats&page=2")
+        .expect("it matches");
+    assert_eq!(args.get("q").map(String::as_str), Some("cats"));
+    assert_eq!(args.get("page").map(String::as_str), Some("2"));
+
+    let with_path = DeepLinkPattern::parse("app://todos/{id}").expect("the pattern parses");
+    let args = with_path
+        .matches("app://todos/7?id=999")
+        .expect("it matches");
+    assert_eq!(args.get("id").map(String::as_str), Some("7"));
+}
+
+/// The router tries routes in order; a builder that declines lets the next one try.
+#[test]
+fn the_first_matching_route_wins_and_can_decline() {
+    let router = DeepLinkRouter::<TestRoute>::new()
+        .route("app://todos/{id}", |args| {
+            let id = args.get("id")?.parse::<u64>().ok()?;
+            // Odd ids decline, modelling "this route does not know that id".
+            (id % 2 == 0).then_some(TestRoute::Detail(id))
+        })
+        .route("app://todos/{id}", |args| {
+            let id = args.get("id")?.parse::<u64>().ok()?;
+            Some(TestRoute::Detail(id + 1000))
+        });
+    assert_eq!(router.resolve("app://todos/2"), Some(TestRoute::Detail(2)));
+    assert_eq!(
+        router.resolve("app://todos/3"),
+        Some(TestRoute::Detail(1003)),
+        "the declining builder fell through to the next route"
+    );
+    assert_eq!(router.resolve("app://nope/3"), None);
+}
+
+/// Handling a link pushes onto the back stack; an unmatched URI leaves it untouched.
+#[test]
+fn handling_a_link_pushes_onto_the_back_stack() {
+    let router =
+        DeepLinkRouter::<TestRoute>::new().route("app://settings", |_| Some(TestRoute::Settings));
+    let stack = NavBackStack::<TestRoute>::new();
+    stack.push(TestRoute::Home);
+
+    assert!(handle_deep_link(&stack, &router, "app://settings"));
+    assert_eq!(stack.top(), Some(TestRoute::Settings));
+
+    assert!(!handle_deep_link(&stack, &router, "app://elsewhere"));
+    assert_eq!(
+        stack.top(),
+        Some(TestRoute::Settings),
+        "an unmatched URI does not change the stack"
+    );
+}
+
+/// An empty pattern is rejected rather than matching everything.
+#[test]
+fn an_empty_pattern_is_rejected() {
+    assert!(DeepLinkPattern::parse("").is_none());
+}
