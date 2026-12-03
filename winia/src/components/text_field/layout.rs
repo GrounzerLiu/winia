@@ -20,12 +20,8 @@ pub(crate) fn display_slice<'a>(
     start: usize,
     end: usize,
 ) -> &'a str {
-    let ds = mapping
-        .original_to_transformed(start)
-        .min(display.len());
-    let de = mapping
-        .original_to_transformed(end)
-        .min(display.len());
+    let ds = mapping.original_to_transformed(start).min(display.len());
+    let de = mapping.original_to_transformed(end).min(display.len());
     let ds = display.floor_char_boundary(ds);
     let de = display.floor_char_boundary(de);
     display.get(ds..de).unwrap_or("")

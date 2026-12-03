@@ -214,8 +214,8 @@ pub mod prelude {
         TOP_APP_BAR_HORIZONTAL_PADDING, TOP_APP_BAR_LARGE_FLEXIBLE_HEIGHT,
         TOP_APP_BAR_LARGE_FLEXIBLE_SUBTITLE_HEIGHT, TOP_APP_BAR_LARGE_HEIGHT,
         TOP_APP_BAR_MEDIUM_FLEXIBLE_HEIGHT, TOP_APP_BAR_MEDIUM_FLEXIBLE_SUBTITLE_HEIGHT,
-        TOP_APP_BAR_MEDIUM_HEIGHT, Tab, TabPosition, TabRow, TabRowDefaults, Text, TextField,
-        TextFieldValue, Tint, TopAppBar, TopAppBarColors, TopAppBarNestedConnection,
+        TOP_APP_BAR_MEDIUM_HEIGHT, Tab, TabPosition, TabRow, TabRowDefaults, Text, TextChange,
+        TextField, TextFieldValue, Tint, TopAppBar, TopAppBarColors, TopAppBarNestedConnection,
         TopAppBarScrollBehavior, TopAppBarScrollMode, TopAppBarState, TopAppBarVariant,
         TriStateCheckbox, VerticalPager, VerticalScrollbar, WAVY_ANIMATION_DURATION_MS,
         WAVY_CIRCULAR_SIZE, WAVY_CIRCULAR_WAVELENGTH, WAVY_GAP_SIZE,
@@ -225,7 +225,7 @@ pub mod prelude {
         WIDE_RAIL_EXPANDED_MAX_WIDTH, WIDE_RAIL_EXPANDED_MIN_WIDTH, WavyProgressIndicatorDefaults,
         WideNavigationRail, WideNavigationRailItem, WideNavigationRailState, WindowInsets,
         modal_rail_expanded_shape, remember_navigation_suite_scaffold_state,
-        top_app_bar_expanded_height,
+        text_field_colors_with_styles, top_app_bar_expanded_height,
     };
     pub use crate::graphics::{
         AxisValue, ContentScale, Dyn, IconSource, ImageAlignment, PathFillType, SymbolAxes,
@@ -259,6 +259,10 @@ pub mod prelude {
         Visual, write_batch,
     };
     pub use crate::runtime::state_list::{ListSnapshot, MapSnapshot, StateList, StateMap};
+    pub use crate::text::field::{
+        TextFieldColors, TextFieldDefaults, TextFieldStyling, TextFieldStylingScope,
+        TextFieldVariant,
+    };
     pub use crate::text::{DecoMode, DecoStyle, FontEdge, FontHint};
     pub use crate::text::{
         FontSlant, FontWeight, TextAlign, TextDecoration, TextLayoutResult, TextOverflow, TextStyle,

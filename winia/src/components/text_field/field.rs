@@ -325,11 +325,13 @@ impl TextField {
         ctx.changed(&rtl);
         // 外观状态（M3 容器）——focused 从交互源组合期读取
         let visual = self.variant;
+        // Explicit parameter > component styling > theme: the derivation lives in the styling
+        // helper so a `TextFieldStyling` in scope can never be silently ignored.
         let colors = self.colors.clone().unwrap_or_else(|| {
-            match visual.unwrap_or(TextFieldVariant::Filled) {
-                TextFieldVariant::Filled => TextFieldColors::filled_from_theme(&theme),
-                TextFieldVariant::Outlined => TextFieldColors::outlined_from_theme(&theme),
-            }
+            crate::text::field::text_field_colors_with_styles(
+                &theme,
+                visual.unwrap_or(TextFieldVariant::Filled),
+            )
         });
         // focused：enabled 且有交互源时读（禁用态无交互源——直接 false）
         // 交互源提前解析（聚焦状态读取 + focusable 共用——避免 build 开头

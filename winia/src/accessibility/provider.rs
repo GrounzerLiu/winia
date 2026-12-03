@@ -326,7 +326,6 @@ impl IRangeValueProvider_Impl for RangeValuePattern_Impl {
     }
 }
 
-
 /// The Value pattern: what makes an edit box readable and writable to a screen reader.
 ///
 /// `Value()` reports the text the semantics tree carries (for a masked field, the mask). `SetValue()`
@@ -582,7 +581,11 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 UIA_ValuePatternId => ValuePattern {
                     window_id: self.window_id,
                     node_id: element.node_id,
-                    value: element.state.editable_text_value().unwrap_or_default().to_owned(),
+                    value: element
+                        .state
+                        .editable_text_value()
+                        .unwrap_or_default()
+                        .to_owned(),
                     read_only: element.state.read_only_value().unwrap_or(false),
                     enabled: element.state.enabled_value().unwrap_or(true),
                 }
@@ -655,10 +658,9 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 _ => Ok(variant_not_supported()),
             },
             UIA_IsEnabledPropertyId => Ok(variant_bool(node.state.enabled_value().unwrap_or(true))),
-            UIA_IsValuePatternAvailablePropertyId => Ok(variant_bool(supports_pattern(
-                &node,
-                UIA_ValuePatternId,
-            ))),
+            UIA_IsValuePatternAvailablePropertyId => {
+                Ok(variant_bool(supports_pattern(&node, UIA_ValuePatternId)))
+            }
             UIA_ValueValuePropertyId => match node.state.editable_text_value() {
                 Some(text) => Ok(variant_bstr(text)),
                 None => Ok(variant_not_supported()),

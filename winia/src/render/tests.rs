@@ -154,7 +154,10 @@ fn the_crossfade_wrapper_does_not_change_the_glyph_colour() {
 fn an_empty_right_aligned_caret_sits_at_the_right_edge() {
     // Left-aligned text starts at the content origin; a right-aligned (RTL) field starts at its
     // right edge, minus the caret's own stroke width.
-    assert_eq!(super::pass::empty_caret_x(crate::text::TextAlign::Left, 10.0, 100.0), 10.0);
+    assert_eq!(
+        super::pass::empty_caret_x(crate::text::TextAlign::Left, 10.0, 100.0),
+        10.0
+    );
     assert_eq!(
         super::pass::empty_caret_x(crate::text::TextAlign::Right, 10.0, 100.0),
         108.5

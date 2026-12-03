@@ -2027,6 +2027,73 @@ fn a_long_single_line_scrolls_its_caret_into_view() {
     );
 }
 
+// ── Component styling (docs/component-authoring.md section 6.1) ──
+
+/// A `TextFieldStyling` in scope changes exactly what it sets, and `build` resolves through the same
+/// helper — calling `filled_from_theme` directly would have ignored it.
+#[test]
+fn a_text_field_styling_reaches_the_container() {
+    use crate::components::component_styles::{ComponentStyles, with_component_styles};
+    let theme = crate::theme::ThemeColors::light_from_seed(0x6750A4);
+    let green = crate::graphics::Color::from_argb(255, 0, 128, 0);
+    let plain = crate::text::field::text_field_colors_with_styles(&theme, TextFieldVariant::Filled);
+    let styled = with_component_styles(
+        ComponentStyles::new().with(crate::text::field::TextFieldStyling::new(move |scope| {
+            scope.container(green);
+        })),
+        || crate::text::field::text_field_colors_with_styles(&theme, TextFieldVariant::Filled),
+    );
+    assert_eq!(styled.container, green, "the styling sets the container");
+    assert_eq!(
+        styled.text, plain.text,
+        "everything the styling did not set keeps the theme derivation"
+    );
+}
+
+#[test]
+fn the_build_resolves_its_colours_through_the_styling() {
+    use crate::components::component_styles::{ComponentStyles, with_component_styles};
+    let theme = crate::theme::ThemeColors::light_from_seed(0x6750A4);
+    let green = crate::graphics::Color::from_argb(255, 0, 128, 0);
+    let container = with_component_styles(
+        ComponentStyles::new().with(crate::text::field::TextFieldStyling::new(move |scope| {
+            scope.container(green);
+        })),
+        || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let _guard = rt.enter();
+            let mut composer = Composer::new();
+            let value = State::new(TextFieldValue::new("a"));
+            composer.compose(move |ctx| {
+                TextField::new(value).filled().build(ctx);
+            });
+            let root = composer.layout_root_idx().unwrap();
+            composer.arena_nodes()[root]
+                .modifier
+                .elements()
+                .iter()
+                .find_map(|el| match el {
+                    ModifierElement::TextFieldVisual { colors, .. } => Some(colors.container),
+                    _ => None,
+                })
+                .expect("the container visual")
+        },
+    );
+    assert_eq!(
+        container, green,
+        "the field builds with the styled container"
+    );
+    assert_ne!(
+        green,
+        crate::text::field::text_field_colors_with_styles(&theme, TextFieldVariant::Filled)
+            .container,
+        "and that differs from the plain theme derivation"
+    );
+}
+
 #[test]
 fn the_default_shape_is_the_m3_rounded_rectangle() {
     let rt = tokio::runtime::Builder::new_current_thread()

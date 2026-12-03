@@ -89,7 +89,6 @@ fn a_copy_in_a_text_field_asks_the_clipboard_for_the_selected_text() {
     );
 }
 
-
 /// A masked field copies what is on screen, not the secret behind it: the visual transformation is
 /// display-only, so a raw copy would hand the password to every other application.
 #[test]
@@ -116,7 +115,11 @@ fn a_cut_in_a_masked_field_queues_the_mask_and_removes_the_secret() {
     cut.key = winit::keyboard::Key::Character("x".into());
     dispatch_key_to_focus(&mut pw, &cut);
     assert_eq!(crate::clipboard::take_pending(), vec!["••••••".to_string()]);
-    assert_eq!(value.get().text, "", "the cut removed the secret from the field");
+    assert_eq!(
+        value.get().text,
+        "",
+        "the cut removed the secret from the field"
+    );
 }
 
 /// A copy with a collapsed caret queues nothing: an empty write would wipe what the user had.

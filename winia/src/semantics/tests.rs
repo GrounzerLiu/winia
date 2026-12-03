@@ -341,7 +341,6 @@ fn the_structure_fingerprint_tracks_shape_not_content() {
     );
 }
 
-
 /// The debug snapshot is how a client (and the UI tests) see a field: its text and whether the
 /// text can be changed have to survive into the JSON, not just the model.
 #[test]

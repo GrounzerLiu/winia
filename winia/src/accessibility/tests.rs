@@ -88,13 +88,14 @@ fn a_clickable_checkbox_offers_invoke_and_toggle() {
     assert!(!supports_pattern(&checkbox, UIA_SelectionItemPatternId));
 }
 
-
 #[test]
 fn a_text_field_offers_value_with_its_text_and_read_only() {
     let field = element(
         Some(SemanticsRole::TextField),
         false,
-        SemanticsState::new().editable_text("12.50").read_only(false),
+        SemanticsState::new()
+            .editable_text("12.50")
+            .read_only(false),
     );
     assert!(supports_pattern(&field, UIA_ValuePatternId));
     // A text field is focusable without being clickable.
@@ -158,8 +159,7 @@ fn a_disabled_field_refuses_set_value() {
     .into();
     let text: Vec<u16> = "nope\0".encode_utf16().collect();
     // SAFETY: COM calls into the implementation above; the provider outlives the call.
-    let refused =
-        unsafe { pattern.SetValue(windows::core::PCWSTR::from_raw(text.as_ptr())) };
+    let refused = unsafe { pattern.SetValue(windows::core::PCWSTR::from_raw(text.as_ptr())) };
     assert!(refused.is_err(), "a disabled field takes no edits");
     assert!(unsafe { pattern.IsReadOnly().unwrap() }.as_bool());
     assert!(crate::semantics::take_actions(5151).is_empty());
@@ -178,8 +178,7 @@ fn a_read_only_field_refuses_set_value() {
     .into();
     let text: Vec<u16> = "nope\0".encode_utf16().collect();
     // SAFETY: COM calls into the implementation above; the provider outlives the call.
-    let refused =
-        unsafe { pattern.SetValue(windows::core::PCWSTR::from_raw(text.as_ptr())) };
+    let refused = unsafe { pattern.SetValue(windows::core::PCWSTR::from_raw(text.as_ptr())) };
     assert!(refused.is_err(), "S_OK would claim the text changed");
     assert!(unsafe { pattern.IsReadOnly().unwrap() }.as_bool());
     assert!(

@@ -622,5 +622,4 @@ mod style_tests {
             TextAlign::Center
         );
     }
-
 }

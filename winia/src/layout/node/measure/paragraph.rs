@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// The base direction a paragraph is built with — Compose hands the node's layout direction to the
 /// platform paragraph, which is what orders neutral runs and picks the line's home side.
 pub(crate) fn paragraph_text_direction(

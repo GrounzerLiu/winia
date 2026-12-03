@@ -149,7 +149,6 @@ fn keyboard_steps_and_pages() {
     ));
 }
 
-
 // ── RTL: value 0 sits on the right and the gesture x is mirrored ──
 
 #[test]

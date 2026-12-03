@@ -422,9 +422,7 @@ impl Slider {
             let f4 = finished.clone();
             m = m
                 .focusable_with_source(&interaction)
-                .on_key_event(move |ke| {
-                    handle_key_rtl(ke, value, min, max, steps, &v4, &f4, rtl)
-                });
+                .on_key_event(move |ke| handle_key_rtl(ke, value, min, max, steps, &v4, &f4, rtl));
         }
         m = m.then(self.modifier);
 

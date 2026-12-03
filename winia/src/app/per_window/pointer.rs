@@ -580,9 +580,7 @@ pub(crate) fn handle_pointer_down(
     });
     // Shift+click EXTENDS from the selection's fixed end (or the old caret). A field keeps its value in
     // a State, not in the registrar, so the range goes through its edit channel.
-    if shift_click
-        && let (Some(ai), Some(clicked)) = (anchor_node, anchor)
-    {
+    if shift_click && let (Some(ai), Some(clicked)) = (anchor_node, anchor) {
         let mapping = crate::text::field::offset_mapping_for_node(nodes, r, ai);
         let anchor_offset = own_reg
             .as_ref()

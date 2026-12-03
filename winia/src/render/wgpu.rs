@@ -390,7 +390,11 @@ impl WgpuWindow {
                 fps_acquired.as_secs_f64() * 1000.0,
                 (fps_painted.saturating_sub(fps_acquired)).as_secs_f64() * 1000.0,
                 (fps_submitted.saturating_sub(fps_painted)).as_secs_f64() * 1000.0,
-                fps_draw_started.elapsed().saturating_sub(fps_submitted).as_secs_f64() * 1000.0,
+                fps_draw_started
+                    .elapsed()
+                    .saturating_sub(fps_submitted)
+                    .as_secs_f64()
+                    * 1000.0,
                 fps_draw_started.elapsed().as_secs_f64() * 1000.0
             );
         }

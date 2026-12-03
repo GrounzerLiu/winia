@@ -45,6 +45,72 @@ impl TextFieldDefaults {
     }
 }
 
+// ── Component styling (docs/component-authoring.md section 6.1) ──
+
+/// What a styling may change for a text field: the palette in scope plus the resolved
+/// [`TextFieldColors`]. Mutating `colors` is the whole scope; a caller who wants a different
+/// container, indicator or label colour sets it here instead of passing a whole colour set to one
+/// field.
+pub struct TextFieldStylingScope {
+    pub theme: crate::theme::ThemeColors,
+    /// Whether the palette in scope is dark, the usual branch inside a styling.
+    pub is_dark: bool,
+    pub colors: TextFieldColors,
+}
+
+impl TextFieldStylingScope {
+    /// The container fill (the Filled variant only; Outlined stays transparent).
+    pub fn container(&mut self, color: crate::graphics::Color) {
+        self.colors.container = color;
+    }
+
+    /// The input text colour.
+    pub fn text(&mut self, color: crate::graphics::Color) {
+        self.colors.text = color;
+    }
+
+    /// The caret colour (the error caret keeps its own token).
+    pub fn cursor(&mut self, color: crate::graphics::Color) {
+        self.colors.cursor = color;
+    }
+
+    /// The bottom indicator or the outline, in its focused state.
+    pub fn indicator(&mut self, color: crate::graphics::Color) {
+        self.colors.indicator_focused = color;
+        self.colors.indicator_unfocused = color;
+    }
+
+    /// The label in its focused state.
+    pub fn label(&mut self, color: crate::graphics::Color) {
+        self.colors.label_focused = color;
+    }
+}
+
+pub type TextFieldStyling = crate::components::component_styles::Styling<TextFieldStylingScope>;
+
+/// The colour set a field of `variant` builds with: the theme derivation with the styling in scope
+/// applied on top. `TextField::build` resolves through this, so a styling is never silently ignored.
+pub fn text_field_colors_with_styles(
+    theme: &crate::theme::ThemeColors,
+    variant: TextFieldVariant,
+) -> TextFieldColors {
+    let mut colors = match variant {
+        TextFieldVariant::Filled => TextFieldColors::filled_from_theme(theme),
+        TextFieldVariant::Outlined => TextFieldColors::outlined_from_theme(theme),
+    };
+    let styles = crate::components::component_styles::current_component_styles();
+    if let Some(styling) = styles.get::<TextFieldStyling>() {
+        let mut scope = TextFieldStylingScope {
+            theme: *theme,
+            is_dark: crate::components::component_styles::palette_is_dark(theme),
+            colors,
+        };
+        styling.apply(&mut scope);
+        colors = scope.colors;
+    }
+    colors
+}
+
 /// The M3 text-field state colours, matching `TextFieldDefaults.colors`.
 ///
 /// Precedence: disabled > error > focused > unfocused.
