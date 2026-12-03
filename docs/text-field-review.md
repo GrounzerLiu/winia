@@ -174,6 +174,8 @@ Violations, highest first:
 | M3 Home/End on `\n` | `2a29d90` | `home_lands_on_the_visual_line_start` |
 | M4 read-only navigation | `6187f92` | `a_read_only_field_moves_the_caret_but_refuses_edits`, `a_read_only_field_refuses_an_accessibility_set_text` |
 | M2 stale closure on Skip | `25eb421` | `adding_on_search_re_enters_the_group` (see the correction below) |
+| §4.1 styling trio + §4.7 prelude exports | `2492947` | `a_text_field_styling_reaches_the_container`, `the_build_resolves_its_colours_through_the_styling` |
+| §4.6 TEST_SERIAL, §4.8 doc structure, §4.2 shape source | `81919b8` | the text_field suite still holds; the guard sits in the shared compose helpers |
 
 Corrections to the review, from implementing the fixes:
 
@@ -189,10 +191,11 @@ Corrections to the review, from implementing the fixes:
   because the channel was the only way to edit; the callback now refuses every edit, and
   `set_text_node_by_id` walks to the container's visual to refuse a programmatic SetText.
 
-Still open (unchanged by this round): the Compose API gaps in section 3 (keyboardOptions/actions,
-inputTransformation, contentPadding/decorationBox, full textStyle, onTextLayout, per-state colours,
-composable supportingText, BasicTextField2 surface, password semantics, cursorBrush), the styling
-trio (section 4.1), the TEST_SERIAL coverage, and the prelude exports.
+Still open: the Compose API gaps in section 3 (keyboardOptions/actions, inputTransformation,
+contentPadding/decorationBox, full textStyle, onTextLayout, per-state colours, composable
+supportingText, BasicTextField2 surface, password semantics, cursorBrush), and the §4.2 point that
+`build` still derives its defaults rather than going through `TextFieldDefaults` (the styling helper
+now owns the derivation, so only the indirection is left). Everything else in section 4 is done.
 
 ## 7. Verification status
 
