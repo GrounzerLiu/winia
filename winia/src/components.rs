@@ -73,7 +73,9 @@ pub use animated_visibility::{
 };
 pub use crossfade::Crossfade;
 
-pub use crate::text::field::{TextFieldColors, TextFieldSlotRole, TextFieldVariant};
+pub use crate::text::field::{
+    TextFieldColors, TextFieldDefaults, TextFieldSlotRole, TextFieldVariant,
+};
 pub use crate::transition::{
     BoundsTransform, OverlayClip, PathMotion, PlaceHolderSize, ResizeMode, SharedBounds, SharedKind,
 };

@@ -31,6 +31,8 @@ pub struct TextField {
     pub(crate) variant: Option<TextFieldVariant>,
     /// 状态色（None = 按 variant 从主题生成——M3 默认）
     pub(crate) colors: Option<TextFieldColors>,
+    /// Container shape; `None` uses `TextFieldDefaults::shape()` (a 4 dp rounded rectangle).
+    pub(crate) shape: Option<crate::graphics::Shape>,
     /// 浮动 label（聚焦或非空时悬浮到容器顶部；组合内容闭包——text-field-v2
     /// 容器化：子节点由 TextFieldLayout 定位，悬浮/展开位置动画内部控制）。
     /// 默认文字样式由 TextField 提供（LOCAL_TEXT_STYLE：展开 16sp ↔ 悬浮 12sp
@@ -77,6 +79,7 @@ impl TextField {
             // 裸输入（无容器视觉）用 .no_container() 显式选择
             variant: Some(TextFieldVariant::Filled),
             colors: None,
+            shape: None,
             label: None,
             supporting_text: None,
             visual_transformation: None,
@@ -195,6 +198,12 @@ impl TextField {
     }
 
     /// 状态色（None = 按 variant 从主题生成 M3 默认色）
+    /// Container shape; defaults to M3's `TextFieldDefaults.shape()` (4 dp rounded).
+    pub fn shape(mut self, shape: crate::graphics::Shape) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+
     pub fn colors(mut self, colors: TextFieldColors) -> Self {
         self.colors = Some(colors);
         self
@@ -1103,7 +1112,9 @@ impl TextField {
                     field_min.max(self.min_lines as f32 * input_line_height + pad_top + pad_bottom);
             }
             let inner_min = field_min + supporting_h;
-            let shape = crate::graphics::Shape::RoundedRect { corner_radius: 4.0 };
+            let shape = self
+                .shape
+                .unwrap_or_else(crate::components::TextFieldDefaults::shape);
             // 支持文本：容器底部外侧 12sp（M3 supporting 色）
             let supporting_visual =
                 self.supporting_text
@@ -1573,7 +1584,7 @@ impl TextField {
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
                         let mut val = v.get();
                         // A caret move is not an edit: it must not create an undo entry.
-                        if !matches!(&edit, crate::layout::node::ImeEdit::SetSelection { .. }) {
+                        if !matches!(&edit, crate::layout::node::ImeEdit::MoveVisual { .. }) {
                             undo.lock().push(
                                 &val.text,
                                 &val.selection,

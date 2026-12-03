@@ -14,6 +14,26 @@ pub enum TextFieldVariant {
     Outlined,
 }
 
+/// M3 `TextFieldDefaults`: the shape and colour sets a field starts from.
+pub struct TextFieldDefaults;
+
+impl TextFieldDefaults {
+    /// `TextFieldDefaults.shape`: a 4 dp rounded rectangle for both variants.
+    pub fn shape() -> crate::graphics::Shape {
+        crate::graphics::Shape::RoundedRect { corner_radius: 4.0 }
+    }
+
+    /// `TextFieldDefaults.colors()` for the filled variant.
+    pub fn filled_colors(theme: &crate::theme::ThemeColors) -> TextFieldColors {
+        TextFieldColors::filled_from_theme(theme)
+    }
+
+    /// `TextFieldDefaults.colors()` for the outlined variant.
+    pub fn outlined_colors(theme: &crate::theme::ThemeColors) -> TextFieldColors {
+        TextFieldColors::outlined_from_theme(theme)
+    }
+}
+
 /// The M3 text-field state colours, matching `TextFieldDefaults.colors`.
 ///
 /// Precedence: disabled > error > focused > unfocused.

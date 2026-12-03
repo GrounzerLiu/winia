@@ -198,9 +198,12 @@ cargo test -p winia --features debug-server --test ui_test text_field_
   `TextAlign::Start/End` are resolved against the direction at the paragraph layer too.
 - Caret, selection and hit-testing follow node positions and glyph positions, so they need no direction
   branch. The debug server's `dir rtl` drives the same path through its debug override.
-- Bidi arrows: a single-line field asks the laid-out paragraph for the VISUAL neighbour
-  (`TextLayout::visual_step`) and moves the caret through `ImeEdit::SetSelection`; the field's logical
-  grapheme step only runs for Shift+Arrow and at multi-line line edges.
+- Bidi arrows: the field asks the laid-out paragraph for the VISUAL neighbour
+  (`TextLayout::visual_step`) and moves the caret through `ImeEdit::MoveVisual`; Shift extends the
+  selection and line edges wrap in reading order. The field's logical grapheme step only runs when no
+  paragraph is available.
+- `TextFieldDefaults` carries the M3 shape (4 dp rounded) and the filled/outlined colour sets, and
+  `TextField::shape(..)` overrides the container shape (the border/background follow it).
 
 - UndoManager：双栈 + 同文本 selection 合并 + 上限 100 条 + 新编辑清 redo。
 - 剪贴板：arboard（临时打开、无长驻句柄）。
@@ -245,10 +248,11 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 
 ### Audit follow-ups (2026-12-03)
 
-- Bidi navigation: a single-line field resolves Left/Right against the laid-out paragraph
-  (`TextLayout::visual_step`) and places the caret through `ImeEdit::SetSelection`, so an RTL run moves
-  visually. Multi-line fields still step logically at line edges, Shift+Arrow keeps the field's logical
-  extension, and Up/Down are the documented line-start approximation.
+- Bidi navigation: every field resolves Left/Right against the laid-out paragraph
+  (`TextLayout::visual_step`) and moves the caret through `ImeEdit::MoveVisual`, so an RTL run moves
+  visually. Shift+Arrow extends the selection toward the visual target, line edges wrap in reading order
+  (line start → previous end, line end → next start), and Up/Down remain the documented line-start
+  approximation.
 - IME preedit updates the value but never calls `on_value_change` (only a commit does), so a controlled
   observer sees no composing text; Compose reports composition through `onValueChange`.
 - Copy/cut in a masked field put the MASK on the clipboard (`display_slice` maps the selection into

@@ -214,13 +214,12 @@ impl<'a> TextLayout<'a> {
     /// in a bidi layout, where a logical step and a visual step disagree inside an RTL run.
     ///
     /// It probes along the caret's own line and asks the paragraph's hit test, which is direction
-    /// aware (the same path a pointer click uses). It never wraps to another line: a multi-line
-    /// field keeps its documented logical approximation at line edges, and this returns `offset`
-    /// when there is no neighbour on this line.
-    pub fn visual_step(&self, offset: usize, left: bool) -> usize {
-        let Some((x, y, height)) = self.get_cursor_position(offset) else {
-            return offset;
-        };
+    /// aware (the same path a pointer click uses). When the caret sits at the line's LOGICAL start
+    /// (left) or end (right), it wraps to the previous/next line the way Compose's move commands do;
+    /// `None` means there is nowhere to go (a document edge), and the caller should consume the key
+    /// without moving (a logical fallback would step the wrong way in an RTL run).
+    pub fn visual_step(&self, offset: usize, left: bool) -> Option<usize> {
+        let (x, y, height) = self.get_cursor_position(offset)?;
         let y = y + height / 2.0;
         let direction = if left { -1.0 } else { 1.0 };
         let mut probe = x;
@@ -239,11 +238,23 @@ impl<'a> TextLayout<'a> {
             // offset at the edge).
             if let Some((cx, _, _)) = self.get_cursor_position(candidate) {
                 if (left && cx < x - 0.01) || (!left && cx > x + 0.01) {
-                    return candidate;
+                    return Some(candidate);
                 }
             }
         }
-        offset
+        // No visual neighbour on this line: wrap in reading order at the line's logical edge.
+        // A caret at a line's logical START is where "left" leaves the line; at its logical END is
+        // where "right" does — the other two edges are the visual ends of an RTL run, where the
+        // probe already found the neighbour or there is none at all.
+        let line = self.get_line_for_offset(offset);
+        let range = self.get_line_range(line)?;
+        if left && offset == range.start && line > 0 {
+            return self.get_line_range(line - 1).map(|previous| previous.end);
+        }
+        if !left && offset == range.end {
+            return self.get_line_range(line + 1).map(|next| next.start);
+        }
+        None
     }
 
     /// The visual box of a CONTENT range (Compose's `getBoundingBox`).
@@ -402,8 +413,17 @@ mod tests {
         let mut ltr = crate::text::build_plain_paragraph("abc", 16.0, Color::BLACK, 400.0);
         ltr.layout(400.0);
         let tl = TextLayout::new(&ltr);
-        assert_eq!(tl.visual_step(1, true), 0, "ArrowLeft in LTR goes back one cluster");
-        assert_eq!(tl.visual_step(1, false), 2, "ArrowRight goes forward");
+        assert_eq!(
+            tl.visual_step(1, true),
+            Some(0),
+            "ArrowLeft in LTR goes back one cluster"
+        );
+        assert_eq!(tl.visual_step(1, false), Some(2), "ArrowRight goes forward");
+        assert_eq!(
+            tl.visual_step(0, true),
+            None,
+            "a document edge has nowhere to go"
+        );
 
         let mut rtl = crate::layout::node::build_plain_paragraph(
             "مرحبا",
@@ -428,16 +448,24 @@ mod tests {
         let tl = TextLayout::new(&rtl);
         assert_eq!(
             tl.visual_step(0, true),
-            2,
+            Some(2),
             "ArrowLeft at the RTL start moves INTO the text"
         );
         assert_eq!(
             tl.visual_step(0, false),
-            0,
+            None,
             "nothing is visually right of the RTL start"
         );
-        assert_eq!(tl.visual_step(2, false), 0, "ArrowRight steps back out");
-        assert_eq!(tl.visual_step(2, true), 4, "ArrowLeft continues into the run");
+        assert_eq!(
+            tl.visual_step(2, false),
+            Some(0),
+            "ArrowRight steps back out"
+        );
+        assert_eq!(
+            tl.visual_step(2, true),
+            Some(4),
+            "ArrowLeft continues into the run"
+        );
     }
 
     /// The FIRST kept tail byte is not the marker. `display_offset` used `content <= tail_start_byte`

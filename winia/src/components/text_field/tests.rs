@@ -1587,6 +1587,16 @@ fn text_field_nav(
     initial: TextFieldValue,
     left: bool,
 ) -> std::ops::Range<usize> {
+    text_field_nav_with(direction, initial, left, false, true)
+}
+
+fn text_field_nav_with(
+    direction: crate::layout::LayoutDirection,
+    initial: TextFieldValue,
+    left: bool,
+    shift: bool,
+    single_line: bool,
+) -> std::ops::Range<usize> {
     use winit::keyboard::{Key, NamedKey};
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1600,7 +1610,7 @@ fn text_field_nav(
         composer.compose(move |ctx| {
             TextField::new(value)
                 .filled()
-                .single_line(true)
+                .single_line(single_line)
                 .modifier(Modifier::new().layout_direction(direction))
                 .build(ctx);
         });
@@ -1629,7 +1639,7 @@ fn text_field_nav(
         event_type: crate::input::KbEventType::KeyDown,
         is_alt_pressed: false,
         is_ctrl_pressed: false,
-        is_shift_pressed: false,
+        is_shift_pressed: shift,
         is_meta_pressed: false,
         repeat: false,
     };
@@ -1696,6 +1706,96 @@ fn ltr_arrows_keep_their_logical_steps() {
         false,
     );
     assert_eq!(forward, 2..2);
+}
+
+
+/// Shift+Arrow extends the selection along the VISUAL direction, so an RTL run grows toward the
+/// logical end when the user holds Shift and presses Left.
+#[test]
+fn rtl_shift_arrow_extends_visually() {
+    use crate::layout::LayoutDirection;
+    let selection = text_field_nav_with(
+        LayoutDirection::Rtl,
+        TextFieldValue {
+            text: "مرحبا".to_owned(),
+            selection: 0..0,
+            composing_range: None,
+        },
+        true,
+        true,
+        true,
+    );
+    assert_eq!(selection, 0..2, "Shift+Left extends toward the logical end");
+}
+
+/// A multi-line field wraps at the line's logical start: ArrowLeft on line 2 lands on the end of
+/// line 1 rather than staying on the same line.
+#[test]
+fn a_multiline_field_wraps_left_at_the_line_start() {
+    use crate::layout::LayoutDirection;
+    let selection = text_field_nav_with(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: "ab\ncd".to_owned(),
+            selection: 3..3,
+            composing_range: None,
+        },
+        true,
+        false,
+        false,
+    );
+    assert_eq!(selection, 2..2, "ArrowLeft at a line start wraps to the previous end");
+}
+
+
+fn container_shape(composer: &mut Composer) -> Option<crate::graphics::Shape> {
+    let root = composer.layout_root_idx()?;
+    let nodes = composer.arena_nodes();
+    nodes[root].modifier.elements().iter().find_map(|el| match el {
+        ModifierElement::TextFieldVisual { shape, .. } => Some(shape.eval()),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_default_shape_is_the_m3_rounded_rectangle() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new("a"));
+        composer.compose(move |ctx| {
+            TextField::new(value).filled().build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    assert_eq!(
+        container_shape(&mut composer),
+        Some(crate::components::TextFieldDefaults::shape()),
+        "a field that sets no shape uses the M3 default"
+    );
+}
+
+#[test]
+fn a_custom_shape_reaches_the_container_visual() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new("a"));
+        composer.compose(move |ctx| {
+            TextField::new(value)
+                .outlined()
+                .shape(crate::graphics::Shape::RoundedRect { corner_radius: 12.0 })
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    assert_eq!(
+        container_shape(&mut composer),
+        Some(crate::graphics::Shape::RoundedRect { corner_radius: 12.0 }),
+        "the caller's shape is what the container draws"
+    );
 }
 
 /// The field is one accessibility control: an edit box named by its label, carrying its text.

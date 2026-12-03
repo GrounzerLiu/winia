@@ -18,7 +18,7 @@ pub mod selection;
 mod text_layout;
 
 pub use annotated::{AnnotatedString, SpanStyle};
-pub use field::{TextFieldColors, TextFieldSlotRole, TextFieldVariant};
+pub use field::{TextFieldColors, TextFieldDefaults, TextFieldSlotRole, TextFieldVariant};
 pub use index_bimap::IndexBiMap;
 pub use inline_drawable::{ImageDrawable, InlineDrawable, SvgDrawable};
 pub use layout_result::TextLayoutResult;
