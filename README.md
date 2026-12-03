@@ -69,6 +69,7 @@ The Graphite/wgpu Skia variant builds from source and needs a C++ toolchain plus
 - [Typography 文档](docs/typography.md) — M3 字体 token、继承优先级与兼容策略
 - [滚动子系统 review 清单](docs/scroll-review.md) — 状态/修饰符/滚轮/嵌套/fling/回弹/滚动条逐项核对，缺陷与缺失 API 已修，附实测数字
 - [Text 子系统 review 清单](docs/text-review.md) — 对 Compose 逐项核对的缺陷/差异/缺失 API，含实测数字与未修原因
+- [TextField review 清单](docs/text-field-review.md) — bugs, Compose gaps and authoring-guide conformance found by the 2026-12-03 review
 - [Selection 子系统 review 清单](docs/selection-review.md) — SelectionContainer 与其拖动管线对照 Compose，含实测数字与未修原因
 - [视觉回归矩阵](docs/visual-regression.md) — light/dark、LTR/RTL、自定义 Typography 与组件语义快照
 - [TopAppBar 文档](docs/top-app-bar.md) — 四种高度变体、Typography 与共享滚动 offset 折叠

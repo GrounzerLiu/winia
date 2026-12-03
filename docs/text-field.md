@@ -212,6 +212,9 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 
 ## 4. 对照 Compose 的差距清单（改进方向）
 
+> The 2026-12-03 review (bugs, Compose gaps, authoring-guide conformance) is recorded in
+> [text-field-review.md](text-field-review.md).
+
 > The 2026-12-03 audit moved double/triple click, Shift+click, Up/Down column movement and bidi
 > arrow movement into the implementation; rows 1-3 below record the state before that work.
 ### P0（行为正确性）
