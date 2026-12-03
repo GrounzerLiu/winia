@@ -1252,6 +1252,139 @@ fn the_resting_label_is_centred_in_the_container() {
     );
 }
 
+/// The outlined floating label slides sideways while it rises: at rest it starts at the input text
+/// (after the leading icon), at full float it reaches the border cutout at the container's content
+/// start. Regression for a label that only animated y and jumped horizontally when focus changed.
+#[test]
+fn the_floating_label_slides_to_the_container_start() {
+    let _g = crate::animation::tests::TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new(""));
+    let focus_src = crate::input::interaction::MutableInteractionSource::new();
+
+    fn slot_x(
+        composer: &mut Composer,
+        value: &State<TextFieldValue>,
+        focus: &crate::input::interaction::MutableInteractionSource,
+        wanted: TextFieldSlotRole,
+        variant: TextFieldVariant,
+    ) -> f32 {
+        let value = value.clone();
+        let focus = focus.clone();
+        composer.compose(|ctx| {
+            let field = match variant {
+                TextFieldVariant::Filled => TextField::new(value).filled(),
+                TextFieldVariant::Outlined => TextField::new(value).outlined(),
+            };
+            field
+                .leading_icon(|ctx| {
+                    crate::components::Icon::new(crate::graphics::IconSource::svg_path(
+                        "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5C21.27,7.61 17,4.5 12,4.5z",
+                    ))
+                    .build(ctx);
+                })
+                .interaction_source(focus)
+                .label(|ctx| {
+                    crate::components::Text::new("Amount").build(ctx);
+                })
+                .build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == wanted)
+                })
+            })
+            .map(|c| nodes[c].position.x)
+            .expect("the slot is a child of the container")
+    }
+
+    let variant = TextFieldVariant::Outlined;
+    let rest_label_x =
+        slot_x(&mut composer, &value, &focus_src, TextFieldSlotRole::Label, variant);
+    let input_x = slot_x(&mut composer, &value, &focus_src, TextFieldSlotRole::Input, variant);
+    assert!(
+        rest_label_x > 0.0,
+        "the resting label starts after the leading icon, got {rest_label_x}"
+    );
+    assert!(
+        (rest_label_x - input_x).abs() < 0.01,
+        "the resting label sits at the input text position: label {rest_label_x}, input {input_x}"
+    );
+
+    focus_src.emit_focus();
+    let mut xs = Vec::new();
+    for _ in 0..40 {
+        xs.push(slot_x(
+            &mut composer,
+            &value,
+            &focus_src,
+            TextFieldSlotRole::Label,
+            variant,
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        crate::animation::update_animations();
+    }
+    let content_start_x = slot_x(
+        &mut composer,
+        &value,
+        &focus_src,
+        TextFieldSlotRole::Leading,
+        variant,
+    );
+    let last = *xs.last().unwrap();
+    assert!(
+        (last - content_start_x).abs() < 0.01,
+        "the fully floated label reaches the content start ({content_start_x}), got {last} (frames: {xs:?})"
+    );
+    assert!(
+        xs.iter().any(|x| *x > 0.01 && *x < rest_label_x - 0.01),
+        "the label should pass through intermediate x positions, got {xs:?}"
+    );
+
+    // Filled keeps the label where the text starts: its floating band (8..24) overlaps a leading icon
+    // centred at 16..40, so M3 only slides the outlined cutout.
+    let filled_src = crate::input::interaction::MutableInteractionSource::new();
+    let mut filled_composer = Composer::new();
+    let filled_rest = slot_x(
+        &mut filled_composer,
+        &value,
+        &filled_src,
+        TextFieldSlotRole::Label,
+        TextFieldVariant::Filled,
+    );
+    filled_src.emit_focus();
+    let mut filled_last = filled_rest;
+    for _ in 0..40 {
+        filled_last = slot_x(
+            &mut filled_composer,
+            &value,
+            &filled_src,
+            TextFieldSlotRole::Label,
+            TextFieldVariant::Filled,
+        );
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        crate::animation::update_animations();
+    }
+    assert!(
+        (filled_last - filled_rest).abs() < 0.01,
+        "the filled label never moves sideways: was {filled_rest}, ended {filled_last}"
+    );
+}
+
 /// M3 keeps prefix/suffix hidden while the label occupies the input position (`$Amount` before the
 /// fix); they appear once the label floats (non-empty content here).
 #[test]

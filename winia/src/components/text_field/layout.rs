@@ -311,9 +311,21 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                             None => 0.0,
                         };
                     let y = expanded_y + (float_y - expanded_y) * progress;
+                    // Only the OUTLINED label moves sideways: M3 floats it into the border cutout at the
+                    // container's content start, so a field with a leading icon slides it left while it
+                    // rises. Filled and bare fields keep the label at the input text's start — sliding it
+                    // to the content start would drop it on top of the leading icon (the floating band is
+                    // 8..24 while the icon is centred at 16..40). The x interpolates on the same curve as
+                    // y, otherwise the label rises in place and jumps sideways at the end.
+                    let floated_x = if self.variant == Some(TextFieldVariant::Outlined) {
+                        0.0
+                    } else {
+                        input_pos_x
+                    };
+                    let label_x = input_pos_x + (floated_x - input_pos_x) * progress;
                     placements[i] = crate::layout::Placement {
                         size: s,
-                        position: crate::unit::Offset::new(input_pos_x, y),
+                        position: crate::unit::Offset::new(label_x, y),
                     };
                 }
                 TextFieldSlotRole::Placeholder => {
