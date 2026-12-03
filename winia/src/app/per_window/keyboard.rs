@@ -16,6 +16,7 @@ pub(crate) fn dispatch_key_to_focus(pw: &PerWindow, ke: &crate::input::KbEvent) 
 /// nowhere to go is still consumed — letting it fall through would apply the wrong logical move.
 fn handle_text_navigation(
     nodes: &[crate::layout::node::LayoutNode],
+    root: usize,
     _fid: u64,
     ke: &crate::input::KbEvent,
 ) -> bool {
@@ -43,12 +44,28 @@ fn handle_text_navigation(
     };
     // The focused node is the field's CONTAINER; the input leaf is what carries the measured
     // paragraph and the edit callback, and it is the one marked display-focused.
-    let Some(input) = nodes.iter().find(|node| {
+    let Some((input_idx, input)) = nodes.iter().enumerate().find(|(_, node)| {
         node.display_focused.get()
             && node.ime_edit_callback.borrow().is_some()
             && node.cached_paragraph.borrow().is_some()
     }) else {
         return false;
+    };
+    // The paragraph is laid out from the DISPLAY text, while `cursor_index` is an EDITING offset.
+    // A visual transformation makes the two spaces differ (a password shows bullets of a different
+    // byte length): cross the mapping before every paragraph query and back before writing an offset.
+    let mapping = crate::text::field::offset_mapping_for_node(nodes, root, input_idx);
+    let to_display = |offset: usize| {
+        mapping
+            .as_ref()
+            .map(|m| m.original_to_transformed(offset))
+            .unwrap_or(offset)
+    };
+    let to_original = |offset: usize| {
+        mapping
+            .as_ref()
+            .map(|m| m.transformed_to_original(offset))
+            .unwrap_or(offset)
     };
     // Up/Down in a single-line field move focus (Compose: the field does not consume them).
     let max_lines = input
@@ -63,7 +80,8 @@ fn handle_text_navigation(
     if matches!(nav, Nav::Up | Nav::Down) && max_lines == 1 {
         return false;
     }
-    let offset = input.cursor_index.get();
+    let edit_offset = input.cursor_index.get();
+    let offset = to_display(edit_offset);
     let target = {
         let paragraph = input.cached_paragraph.borrow();
         let Some(paragraph) = paragraph.as_ref() else {
@@ -71,7 +89,9 @@ fn handle_text_navigation(
         };
         let layout = crate::text::TextLayout::new(paragraph);
         match nav {
-            Nav::Left | Nav::Right => layout.visual_step(offset, matches!(nav, Nav::Left)),
+            Nav::Left | Nav::Right => layout
+                .visual_step(offset, matches!(nav, Nav::Left))
+                .map(to_original),
             Nav::Up | Nav::Down => {
                 let Some((x, _, height)) = layout.get_cursor_position(offset) else {
                     return false;
@@ -92,16 +112,18 @@ fn handle_text_navigation(
                 // what lets a short line be crossed without losing the column. A stale column (the
                 // caret moved by typing or a click) is ignored.
                 let column = match input.caret_column.get() {
-                    Some((at, column)) if at == offset => column,
+                    Some((at, column)) if at == edit_offset => column,
                     _ => x,
                 };
                 let (top, line_height) = layout
                     .get_cursor_position(range.start)
                     .map(|(_, y, height)| (y, height))
                     .unwrap_or((0.0, height));
-                let target = layout
-                    .get_offset_for_position((column, top + line_height / 2.0))
-                    .clamp(range.start, range.end);
+                let target = to_original(
+                    layout
+                        .get_offset_for_position((column, top + line_height / 2.0))
+                        .clamp(range.start, range.end),
+                );
                 input.caret_column.set(Some((target, column)));
                 Some(target)
             }
@@ -160,7 +182,7 @@ pub(crate) fn dispatch_key_in_arena(
 ) -> bool {
     // Bidi-aware horizontal movement runs BEFORE the field's key handler: that handler steps by
     // logical grapheme, which points the wrong way inside an RTL run.
-    if handle_text_navigation(nodes, fid, ke) {
+    if handle_text_navigation(nodes, r, fid, ke) {
         return true;
     }
     // Collect the focus path: root → ... → focused.

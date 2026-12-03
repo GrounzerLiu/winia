@@ -324,6 +324,91 @@ fn shift_click_extends_the_selection_in_a_text_field() {
     assert!(value.get().text[selection].starts_with("aaa"));
 }
 
+
+// ── H3: a visual transformation must not mix editing and display offsets ──
+
+fn password_field_with(text: &str) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut pw = PerWindow::new(Box::new(|_| {}), 400.0, 400.0, ThemeColors::default_light());
+    let value = State::new(crate::components::text_field::TextFieldValue::new(text));
+    let value_in = value.clone();
+    pw.content = Box::new(move |ctx| {
+        crate::components::TextField::new(value_in.clone())
+            .no_container()
+            .visual_transformation(crate::text::transformation::PasswordTransformation::default())
+            .modifier(Modifier::new().width(300.0))
+            .build(ctx);
+    });
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    // Focus the container and rebuild once so the input leaf sees `focused` and marks itself
+    // display-focused (the keyboard path only serves that node).
+    let root = pw.composer.layout_root_idx().expect("root");
+    let id = pw.composer.arena_nodes()[root].id;
+    assert!(pw.focus_by_node_id(id), "the field container is focusable");
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    (pw, value)
+}
+
+fn arrow_right_event() -> crate::input::KbEvent {
+    crate::input::KbEvent {
+        key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight),
+        event_type: crate::input::KbEventType::KeyDown,
+        is_alt_pressed: false,
+        is_ctrl_pressed: false,
+        is_shift_pressed: false,
+        is_meta_pressed: false,
+        repeat: false,
+    }
+}
+
+/// The paragraph is laid out from the masked text (each bullet is 3 bytes in UTF-8) while the
+/// caret index is an editing byte offset. Feeding the editing offset to the display paragraph made
+/// one Right press on `\"ab\"` jump straight to the end.
+#[test]
+fn a_password_field_steps_one_character_at_a_time() {
+    let (mut pw, value) = password_field_with("ab");
+    value.update(|v| v.selection = 0..0);
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    assert_eq!(value.get().selection, 0..0);
+    // Focus the arena node AND mark the input leaf the way a focused build does; the app-level
+    // navigation only serves the leaf that carries `display_focused`.
+    {
+        let nodes = pw.composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, crate::modifier::ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        leaf.display_focused.set(true);
+    }
+    assert!(
+        super::dispatch_key_to_focus(&pw, &arrow_right_event()),
+        "the field consumes the arrow"
+    );
+    assert_eq!(
+        value.get().selection,
+        1..1,
+        "one Right moves one editing character, not to the end of the mask"
+    );
+}
+
 // ── M-5: double click selects the word, triple click the line ──
 
 /// Two presses inside the same word, close in time and place: the second one is a double click.
