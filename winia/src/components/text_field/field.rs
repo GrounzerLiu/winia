@@ -1232,7 +1232,14 @@ impl TextField {
                     crate::text::TextAlign::Left
                 },
                 crate::text::TextOverflow::Clip,
-                input_style.soft_wrap.unwrap_or(true),
+                // A single-line field never wraps: with `max_lines = 1` a wrapped paragraph drops
+                // every line after the first, so long text vanished and its caret had no position.
+                // Compose's singleLine is nowrap (the horizontal window is a separate problem).
+                if self.single_line {
+                    false
+                } else {
+                    input_style.soft_wrap.unwrap_or(true)
+                },
                 input_style
                     .letter_spacing
                     .map(|u| u.to_logical_px(crate::runtime::density::current_density()))

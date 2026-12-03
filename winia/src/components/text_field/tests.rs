@@ -373,6 +373,51 @@ fn on_search_absent_keeps_swallow() {
     assert!(fire_enter(&m), "Enter still consumed without on_search");
 }
 
+
+/// A single-line field must not soft-wrap: with wrapping enabled, `max_lines = 1` drops every line
+/// after the first, and a caret past the visible line has no position at all (it was not drawn).
+/// With nowrap the whole text is one laid-out line, so every offset has a caret position.
+#[test]
+fn single_line_keeps_a_caret_position_for_long_text() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let text = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(2);
+    let value = State::new(TextFieldValue::new(text.clone()));
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        TextField::new(value.clone())
+            .single_line(true)
+            .modifier(Modifier::new().width(100.0))
+            .build(ctx);
+    });
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let input = composer
+        .arena_nodes()
+        .iter()
+        .find(|n| {
+            n.modifier
+                .elements()
+                .iter()
+                .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+        })
+        .expect("the input leaf");
+    let paragraph = input.cached_paragraph.borrow();
+    let paragraph = paragraph.as_ref().expect("the input paragraph");
+    let layout = crate::text::TextLayout::new(paragraph);
+    assert_eq!(
+        layout.get_line_for_offset(text.len()),
+        0,
+        "single-line text must be one visual line"
+    );
+    assert!(
+        layout.get_cursor_position(text.len()).is_some(),
+        "the caret at the end must have a position, otherwise it is never drawn"
+    );
+}
+
 #[test]
 fn placeholder_hidden_when_has_content() {
     let value = State::new(TextFieldValue::new("已有内容"));
