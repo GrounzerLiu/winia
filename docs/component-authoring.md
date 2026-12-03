@@ -528,6 +528,11 @@ M3 spec has them, and the token values from the reference tree rather than a rou
 `crate::layout::direction::current()`) and mirror `start`/`end` rather than assuming left/right.
 Anything that computes a title position, a slot order or an inset in absolute pixels is RTL-broken.
 
+Text needs it too: `build_plain_paragraph(..., direction)` sets the paragraph's base direction, which
+orders a neutral run and decides a line's home side. `TextField` is the worked example of both rules —
+it resolves the direction once, mirrors its placements at the end of measure, and passes the direction
+to its paragraphs.
+
 ## 6. Appearance
 
 **MUST** resolve colours and text styles through `WiniaTheme::colors()` /

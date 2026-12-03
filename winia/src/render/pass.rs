@@ -763,6 +763,7 @@ pub(super) fn render_pass1(
                         &sv.color,
                         (x + 16.0, container_rect.bottom + 4.0),
                         w - 32.0,
+                        node.layout_direction,
                     );
                 }
             }
@@ -1261,6 +1262,7 @@ pub(super) fn render_pass1(
                 node.selection_color.get(),
                 transform,
                 crate::layout::node::line_height_style_of(node),
+                node.layout_direction,
             );
         }
     }

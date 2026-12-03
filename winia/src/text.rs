@@ -32,7 +32,7 @@ pub use selection::{
 pub use style::{
     FontSlant, FontWeight, LineHeightAlignment, LineHeightStyle, LineHeightTrim, TextAlign,
     TextBrush, TextDecoration, TextDrawStyle, TextGeometricTransform, TextOverflow, TextShadow,
-    TextStyle,
+    TextStyle, resolve_text_align,
 };
 pub use text_layout::TextLayout;
 pub use transformation::{

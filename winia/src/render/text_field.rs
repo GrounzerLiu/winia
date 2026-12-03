@@ -81,6 +81,7 @@ pub(super) fn draw_text_field_aux_text(
     color: &crate::graphics::Color,
     pos: (f32, f32),
     max_width: f32,
+    direction: crate::layout::LayoutDirection,
 ) {
     if content.is_empty() || max_width <= 0.0 {
         return;
@@ -102,6 +103,7 @@ pub(super) fn draw_text_field_aux_text(
         None,
         None,
         max_width,
+        direction,
     );
     // The paragraph has to be laid out before it paints: an un-laid-out Skia paragraph draws
     // nothing.
@@ -388,6 +390,7 @@ pub(super) fn draw_text_with_selection(
     selection_bg: crate::graphics::Color,
     transform: Option<crate::text::TextGeometricTransform>,
     line_style: Option<crate::text::LineHeightStyle>,
+    direction: crate::layout::LayoutDirection,
 ) {
     // The fallback must agree with the cached path about a geometric transform: the paragraph is
     // built in its own space and painted through the same matrix (see `render::pass`).
@@ -427,6 +430,7 @@ pub(super) fn draw_text_with_selection(
         None,
         None,
         w / scale_x,
+        direction,
     );
     // The line-height offset has to be applied here too, or an uncached text would paint at a
     // different height than the same text once it has been measured. Shared arithmetic, so the two

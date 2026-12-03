@@ -1,5 +1,18 @@
 use super::*;
 
+
+/// The base direction a paragraph is built with — Compose hands the node's layout direction to the
+/// platform paragraph, which is what orders neutral runs and picks the line's home side.
+pub(crate) fn paragraph_text_direction(
+    direction: crate::layout::LayoutDirection,
+) -> skia_safe::textlayout::TextDirection {
+    if direction == crate::layout::LayoutDirection::Rtl {
+        skia_safe::textlayout::TextDirection::RTL
+    } else {
+        skia_safe::textlayout::TextDirection::LTR
+    }
+}
+
 /// Builds a plain text paragraph — the single source shared by measure and draw.
 ///
 /// Builds a skia Paragraph from the TextStyle parameters (max_lines, ellipsis, justify, weight,
@@ -22,10 +35,15 @@ pub(crate) fn build_plain_paragraph(
     font_family: Option<&str>,
     paint: Option<TextPaintSpec>,
     max_width: f32,
+    direction: crate::layout::LayoutDirection,
 ) -> crate::text::Paragraph {
-    use skia_safe::textlayout::ParagraphStyle;
+    use skia_safe::textlayout::{ParagraphStyle, TextDirection};
 
     let mut para_style = ParagraphStyle::new();
+    // The paragraph's base direction — Compose passes the node's layout direction to the platform
+    // paragraph, which is what orders a neutral run (digits, punctuation) and decides which side a
+    // short line hugs. Without it an RTL field laid out with `Right` still breaks lines LTR.
+    para_style.set_text_direction(paragraph_text_direction(direction));
 
     // Compose's `TextDelegate.layoutText` (TextDelegate.kt:160-181): the constraint width matters when
     // the text WRAPS or when it ELLIPSIZES, and a nowrap ellipsis is a ONE-LINE ellipsis — native text
@@ -55,7 +73,7 @@ pub(crate) fn build_plain_paragraph(
     // laid out at an infinite width) there is no box to align in, and the paint origin is shifted
     // instead: see the text branch in `render::pass`.
     if width_matters {
-        match align {
+        match crate::text::resolve_text_align(align, direction) {
             crate::text::TextAlign::Center => {
                 para_style.set_text_align(skia_safe::textlayout::TextAlign::Center);
             }
@@ -516,6 +534,7 @@ pub(crate) fn build_text_paragraph_at(
                 font_family.as_deref(),
                 text_paint(node),
                 max_width,
+                node.layout_direction,
             ));
         }
     }
@@ -1346,6 +1365,23 @@ mod truncate_tests {
         assert!(
             truncate_for_ellipsis_probe("ok", 400.0, crate::text::TextOverflow::StartEllipsis)
                 .is_none()
+        );
+    }
+}
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+
+    #[test]
+    fn a_paragraph_direction_follows_the_layout_direction() {
+        use crate::layout::LayoutDirection;
+        assert_eq!(
+            paragraph_text_direction(LayoutDirection::Ltr),
+            skia_safe::textlayout::TextDirection::LTR
+        );
+        assert_eq!(
+            paragraph_text_direction(LayoutDirection::Rtl),
+            skia_safe::textlayout::TextDirection::RTL
         );
     }
 }

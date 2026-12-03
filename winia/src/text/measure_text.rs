@@ -33,6 +33,9 @@ pub struct TextMeasureSpec<'a> {
     pub transform: Option<crate::text::TextGeometricTransform>,
     /// Compose's `lineHeightStyle`: trims the extra leading off the box ends.
     pub line_height_style: Option<crate::text::LineHeightStyle>,
+    /// The paragraph's base direction. `Ltr` by default; a caller laying text out under an RTL
+    /// direction sets it so neutral runs order correctly.
+    pub direction: crate::layout::LayoutDirection,
 }
 
 impl<'a> TextMeasureSpec<'a> {
@@ -54,6 +57,7 @@ impl<'a> TextMeasureSpec<'a> {
             font_family: None,
             transform: None,
             line_height_style: None,
+            direction: crate::layout::LayoutDirection::Ltr,
         }
     }
 }
@@ -257,6 +261,7 @@ fn measure_text_uncached(spec: &TextMeasureSpec<'_>) -> TextLayoutResult {
         spec.font_family,
         None,
         spec.max_width,
+        spec.direction,
     );
 
     let scale_x = spec.transform.map(|t| t.scale_x).unwrap_or(1.0).max(0.0001);

@@ -300,6 +300,14 @@ impl TextField {
             .unwrap_or(16.0.into())
             .to_logical_px(crate::runtime::density::current_density());
         let input_line_height = text_style_line_height(&input_style, font_size);
+        // The direction the field lays itself out in: an explicit modifier wins over the ambient
+        // CompositionLocal, the same rule BoxLayout/Row follow.
+        let direction = self
+            .modifier
+            .get_layout_direction()
+            .unwrap_or_else(crate::layout::direction::current);
+        let rtl = direction == crate::layout::LayoutDirection::Rtl;
+        ctx.changed(&rtl);
         // 外观状态（M3 容器）——focused 从交互源组合期读取
         let visual = self.variant;
         let colors = self.colors.clone().unwrap_or_else(|| {
@@ -1185,7 +1193,13 @@ impl TextField {
                 input_style.font_weight.unwrap_or_default(),
                 input_style.font_style.unwrap_or_default(),
                 if self.single_line { 1 } else { self.max_lines },
-                crate::text::TextAlign::Left,
+                // A physical value on purpose: the render path's nowrap-alignment shift still treats
+                // Start/End as left, so resolve here rather than at paint time.
+                if rtl {
+                    crate::text::TextAlign::Right
+                } else {
+                    crate::text::TextAlign::Left
+                },
                 crate::text::TextOverflow::Clip,
                 input_style.soft_wrap.unwrap_or(true),
                 input_style
@@ -1231,6 +1245,7 @@ impl TextField {
                 pad_bottom,
                 supporting_h,
                 input_line_height,
+                direction,
             ),
         );
         // Skip reuses last frame's children; the signature above decides when that is safe.

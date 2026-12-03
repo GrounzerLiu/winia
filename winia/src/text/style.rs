@@ -72,6 +72,34 @@ pub enum TextAlign {
     End,
 }
 
+/// Resolve Compose's `TextAlign.Start`/`End` against the direction, leaving the physical values
+/// alone. `Text::build` already does this for the component path; the paragraph builder calls it
+/// too because `text_content_full` hands `TextAlign` straight to a paragraph, and a paragraph
+/// treats `Start` as the physical default (left) — which is wrong in RTL.
+pub fn resolve_text_align(
+    align: TextAlign,
+    direction: crate::layout::LayoutDirection,
+) -> TextAlign {
+    let rtl = direction == crate::layout::LayoutDirection::Rtl;
+    match align {
+        TextAlign::Start => {
+            if rtl {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            }
+        }
+        TextAlign::End => {
+            if rtl {
+                TextAlign::Left
+            } else {
+                TextAlign::Right
+            }
+        }
+        other => other,
+    }
+}
+
 /// Compose's `TextDecoration`: a set of line decorations, combinable with `|` (`+` in Kotlin).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextDecoration {
@@ -568,4 +596,31 @@ mod style_tests {
             "sigma for a 4 px radius: {sigma}"
         );
     }
+
+    #[test]
+    fn start_and_end_resolve_against_the_direction() {
+        use crate::layout::LayoutDirection;
+        assert_eq!(
+            resolve_text_align(TextAlign::Start, LayoutDirection::Ltr),
+            TextAlign::Left
+        );
+        assert_eq!(
+            resolve_text_align(TextAlign::Start, LayoutDirection::Rtl),
+            TextAlign::Right
+        );
+        assert_eq!(
+            resolve_text_align(TextAlign::End, LayoutDirection::Ltr),
+            TextAlign::Right
+        );
+        assert_eq!(
+            resolve_text_align(TextAlign::End, LayoutDirection::Rtl),
+            TextAlign::Left
+        );
+        // Physical values are already decided and must not move.
+        assert_eq!(
+            resolve_text_align(TextAlign::Center, LayoutDirection::Rtl),
+            TextAlign::Center
+        );
+    }
+
 }

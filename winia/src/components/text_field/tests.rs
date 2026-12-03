@@ -1253,6 +1253,266 @@ fn the_resting_label_is_centred_in_the_container() {
 }
 
 
+
+/// RTL mirrors the whole field once, at the end of measure: the leading icon moves to the right,
+/// the trailing one to the left, and the affixes swap sides of the input. LTR must not move.
+#[test]
+fn an_rtl_field_mirrors_its_slots() {
+    fn slot_of(
+        nodes: &[crate::layout::node::LayoutNode],
+        parent: usize,
+        role: TextFieldSlotRole,
+    ) -> Option<usize> {
+        nodes[parent].children.iter().copied().find(|&c| {
+            nodes[c].modifier.elements().iter().any(|el| {
+                matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role)
+            })
+        })
+    }
+
+    struct SlotGeometry {
+        width: f32,
+        leading_x: f32,
+        trailing_x: f32,
+        prefix_x: f32,
+        suffix_x: f32,
+        input_x: f32,
+        input_w: f32,
+        label_x: f32,
+        label_w: f32,
+    }
+
+    fn geometry(direction: crate::layout::LayoutDirection) -> SlotGeometry {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        {
+            let value = State::new(TextFieldValue::new("abc"));
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .filled()
+                    .modifier(Modifier::new().layout_direction(direction))
+                    .label(|ctx| {
+                        crate::components::Text::new("Label").build(ctx);
+                    })
+                    .leading_icon(|ctx| {
+                        crate::components::Text::new("L").build(ctx);
+                    })
+                    .trailing_icon(|ctx| {
+                        crate::components::Text::new("T").build(ctx);
+                    })
+                    .prefix(|ctx| {
+                        crate::components::Text::new("$").build(ctx);
+                    })
+                    .suffix(|ctx| {
+                        crate::components::Text::new("kg").build(ctx);
+                    })
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let x_of = |role| {
+            let c = slot_of(nodes, root, role).expect("slot present");
+            (nodes[c].position.x, nodes[c].measured_size.width)
+        };
+        let (leading_x, _) = x_of(TextFieldSlotRole::Leading);
+        let (trailing_x, _) = x_of(TextFieldSlotRole::Trailing);
+        let (prefix_x, _) = x_of(TextFieldSlotRole::Prefix);
+        let (suffix_x, _) = x_of(TextFieldSlotRole::Suffix);
+        let (input_x, input_w) = x_of(TextFieldSlotRole::Input);
+        let (label_x, label_w) = x_of(TextFieldSlotRole::Label);
+        SlotGeometry {
+            width: nodes[root].measured_size.width,
+            leading_x,
+            trailing_x,
+            prefix_x,
+            suffix_x,
+            input_x,
+            input_w,
+            label_x,
+            label_w,
+        }
+    }
+
+    let ltr = geometry(crate::layout::LayoutDirection::Ltr);
+    // The container's own horizontal padding (12dp in M3) shifts every child, so "the start edge"
+    // is `pad`, not zero — read it off the LTR run instead of hard-coding the Material value.
+    let pad = ltr.leading_x;
+    assert!(pad > 0.0, "the field pads its content");
+    assert!(
+        (ltr.trailing_x + 24.0 - (ltr.width - pad)).abs() < 0.5,
+        "LTR keeps the trailing icon at the end: {} vs {}",
+        ltr.trailing_x + 24.0,
+        ltr.width - pad
+    );
+    assert!(
+        (ltr.label_x - ltr.input_x).abs() < 0.5,
+        "LTR rests the label at the text start"
+    );
+    assert!(ltr.prefix_x < ltr.input_x, "LTR puts the prefix before the text");
+    assert!(
+        ltr.suffix_x > ltr.input_x + ltr.input_w,
+        "LTR puts the suffix after the text"
+    );
+
+    let rtl = geometry(crate::layout::LayoutDirection::Rtl);
+    assert!(
+        (rtl.leading_x + 24.0 - (rtl.width - pad)).abs() < 0.5,
+        "RTL mirrors the leading icon to the right: {} vs {}",
+        rtl.leading_x + 24.0,
+        rtl.width - pad
+    );
+    assert_eq!(rtl.trailing_x, pad, "RTL mirrors the trailing icon to the left");
+    assert!(
+        (rtl.label_x + rtl.label_w - (rtl.input_x + rtl.input_w)).abs() < 0.5,
+        "RTL rests the label at the text start, which is the RIGHT edge of the input box: {} vs {}",
+        rtl.label_x + rtl.label_w,
+        rtl.input_x + rtl.input_w
+    );
+    assert!(
+        rtl.prefix_x > rtl.input_x + rtl.input_w,
+        "RTL puts the prefix on the right of the text"
+    );
+    assert!(rtl.suffix_x < rtl.input_x, "RTL puts the suffix on the left");
+}
+
+
+/// The ambient path — what a theme provides — reaches the field even when the caller sets no
+/// modifier of its own. Same geometry as the explicit-modifier test, through `provides`.
+#[test]
+fn an_ambient_rtl_direction_mirrors_the_field() {
+    fn leading_x() -> (f32, f32) {
+        fn walk(
+            nodes: &[crate::layout::node::LayoutNode],
+            parent: usize,
+            role: TextFieldSlotRole,
+        ) -> Option<usize> {
+            nodes[parent].children.iter().copied().find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role)
+                })
+            })
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        {
+            // A theme provides the direction; the field itself carries no modifier.
+            crate::layout::direction::provides(crate::layout::LayoutDirection::Rtl, || {
+                let value = State::new(TextFieldValue::new("abc"));
+                composer.compose(move |ctx| {
+                    TextField::new(value)
+                        .filled()
+                        .leading_icon(|ctx| {
+                            crate::components::Text::new("L").build(ctx);
+                        })
+                        .build(ctx);
+                });
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let c = walk(nodes, root, TextFieldSlotRole::Leading).expect("leading slot");
+        (nodes[c].position.x, nodes[root].measured_size.width)
+    }
+    let (x, width) = leading_x();
+    // 12dp container padding on each side; the icon is 24 wide and now hugs the right edge.
+    assert!(
+        (x + 24.0 - (width - 12.0)).abs() < 0.5,
+        "ambient RTL mirrors the leading icon to the right: {} vs {}",
+        x + 24.0,
+        width - 12.0
+    );
+}
+
+
+/// Flipping the ambient direction mid-run has to mirror the live field, not reuse the layout policy
+/// it was built with.
+#[test]
+fn flipping_the_direction_mirrors_a_live_field() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("abc"));
+    {
+        let value = value.clone();
+        // The theme path: the field carries no direction modifier of its own.
+        crate::layout::direction::provides(crate::layout::LayoutDirection::Ltr, || {
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .filled()
+                    .leading_icon(|ctx| {
+                        crate::components::Text::new("L").build(ctx);
+                    })
+                    .build(ctx);
+            });
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let first = {
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let c = nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Leading)
+                })
+            })
+            .expect("leading slot");
+        (nodes[c].position.x, nodes[root].measured_size.width)
+    };
+    assert_eq!(first.0, 12.0, "LTR starts at the left padding");
+
+    composer.mark_content_dirty();
+    {
+        let value = value.clone();
+        crate::layout::direction::provides(crate::layout::LayoutDirection::Rtl, || {
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .filled()
+                    .leading_icon(|ctx| {
+                        crate::components::Text::new("L").build(ctx);
+                    })
+                    .build(ctx);
+            });
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let root = composer.layout_root_idx().unwrap();
+    let nodes = composer.arena_nodes();
+    let c = nodes[root]
+        .children
+        .iter()
+        .copied()
+        .find(|&c| {
+            nodes[c].modifier.elements().iter().any(|el| {
+                matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Leading)
+            })
+        })
+        .expect("leading slot");
+    assert!(
+        (nodes[c].position.x + 24.0 - (nodes[root].measured_size.width - 12.0)).abs() < 0.5,
+        "the live field follows the direction flip: {} vs {}",
+        nodes[c].position.x + 24.0,
+        nodes[root].measured_size.width - 12.0
+    );
+}
+
 /// The field is one accessibility control: an edit box named by its label, carrying its text.
 #[test]
 fn a_text_field_declares_its_role_name_and_text() {

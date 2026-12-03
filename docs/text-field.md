@@ -170,12 +170,34 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 测试以 fixture 根节点的 `Modifier::test_tag` 定位字段，以旁边独立状态文本断言 State 重组；不依赖 debug tree 中未暴露的 TextFieldSlotRole。IME 的真实系统 commit 不属于该 fixture 覆盖范围。
 
 
-### 3.9 无障碍（语义树 / UIA）
+### 3.9 Accessibility (semantics tree / UIA)
 
-- 字段在语义树里是**一个** Edit 控件：`role = TextField`，`merge_descendants` 吸收 label，label 文本即名称；prefix/suffix/placeholder 与图标用 `clear_and_set_semantics` 从树里移除，避免拼进名称。
-- 值 = 显示文本（密码字段是掩码），附带 `readOnly`、`enabled`、错误时的 supporting text（`error`）。
-- UIA：`UIA_EditControlTypeId` + Value 模式；`SetValue` 走 `UiAction::SetText` → 节点的 IME edit 通道（`ImeEdit::Replace`），会清空组合、压撤销栈并触发 `on_value_change`；只读字段不注册该回调，`SetValue` 返回 `UIA_E_NOTSUPPORTED`。
-- Android 桥：`android.widget.EditText`，JSON 增加 `text` / `editable` / `readonly`。
+- The field is ONE Edit control in the semantics tree: `role = TextField` with `merge_descendants`, so
+  its label names the box; prefix/suffix/placeholder text and the icons are removed with
+  `clear_and_set_semantics` so they cannot leak into that name.
+- Its value is the displayed text (the MASK for a password field), with `readOnly`, `enabled`, and the
+  supporting text as `error` when the field is in error.
+- UIA: `UIA_EditControlTypeId` + the Value pattern. `SetValue` queues `UiAction::SetText`, which rides
+  the node's IME edit channel (`ImeEdit::Replace`): it ends the composition, takes an undo snapshot and
+  fires `on_value_change`. A read-only field registers no edit callback, so `SetValue` answers
+  `UIA_E_NOTSUPPORTED` instead of pretending.
+- Android bridge: `android.widget.EditText`, with `text` / `editable` / `readonly` in its JSON.
+
+### 3.10 RTL
+
+- Direction source: an explicit `Modifier::layout_direction()` wins over `direction::current()` (the
+  theme / debug override), the same rule BoxLayout and Row follow. The build reads the resolved
+  direction through `ctx.changed`, so flipping it re-enters the container group instead of reusing the
+  layout policy it was built with.
+- Layout: every slot is still positioned in start-space; at the end of measure, an RTL field mirrors all
+  placements once with `x' = width - x - width_of(node)` — leading icon to the right, trailing to the
+  left, prefix/suffix swapped, the floating label following the text start.
+- Text: the input node gets a PHYSICAL alignment (Right under RTL; the render path's nowrap-alignment
+  shift still treats Start/End as left). The paragraph's base direction comes from
+  `build_plain_paragraph`'s final `direction` argument (`ParagraphStyle::set_text_direction`), and
+  `TextAlign::Start/End` are resolved against the direction at the paragraph layer too.
+- Caret, selection and hit-testing follow node positions and glyph positions, so they need no direction
+  branch. The debug server's `dir rtl` drives the same path through its debug override.
 
 - UndoManager：双栈 + 同文本 selection 合并 + 上限 100 条 + 新编辑清 redo。
 - 剪贴板：arboard（临时打开、无长驻句柄）。

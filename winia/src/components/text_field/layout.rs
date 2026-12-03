@@ -78,6 +78,10 @@ pub(crate) struct TextFieldLayout {
     pub(crate) supporting_h: f32,
     /// 输入文本行高（px）——空文本输入子节点最小尺寸用。
     pub(crate) line_height: f32,
+    /// The direction the field lays out in. Placements are computed in start-space (x measured from
+    /// the start edge) and mirrored once at the end, so every slot — icons, affixes, the input, the
+    /// floating label — follows without a per-site branch.
+    pub(crate) direction: crate::layout::LayoutDirection,
 }
 
 /// 内容区高度推导（label/图标容器居中锚点用）：
@@ -128,6 +132,7 @@ impl TextFieldLayout {
         pad_bottom: f32,
         supporting_h: f32,
         line_height: f32,
+        direction: crate::layout::LayoutDirection,
     ) -> Self {
         Self {
             label_progress,
@@ -136,6 +141,7 @@ impl TextFieldLayout {
             pad_bottom,
             supporting_h,
             line_height,
+            direction,
         }
     }
 }
@@ -432,6 +438,13 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
         let width = constraints
             .constrain_width(input_size.width + left + prefix_w + AFFIX_GAP + suffix_w + right);
         let height = constraints.constrain_height(input_size.height + self.supporting_h);
+        // RTL: mirror every placement once against the final content width — the one place the
+        // direction is applied, so the slots above stay written in start-space.
+        if self.direction == crate::layout::LayoutDirection::Rtl {
+            for placement in &mut placements {
+                placement.position.x = width - placement.position.x - placement.size.width;
+            }
+        }
         (crate::unit::Size::new(width, height), placements)
     }
 

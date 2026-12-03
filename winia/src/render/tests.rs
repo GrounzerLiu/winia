@@ -167,6 +167,7 @@ fn tf_aux_text_paints() {
         &crate::graphics::Color::from_argb(255, 255, 0, 0),
         (10.0, 10.0),
         100.0,
+        crate::layout::LayoutDirection::Ltr,
     );
     let pm = surface.peek_pixels().expect("pixmap");
     let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
