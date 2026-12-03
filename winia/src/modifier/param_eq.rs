@@ -593,6 +593,60 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
         // Same rule as the background: static parameters compare by value, dynamic ones are the same
         // request, and a static set that changes re-enters.
         (GraphicsLayer { params: ap }, GraphicsLayer { params: bp }) => ap.same_parameter(bp),
+        // A slot wrapper's only parameter is which slot it is. Without this arm every text-field slot
+        // group re-entered on each pass and re-ran the caller's label/placeholder/icon closures.
+        (
+            TextFieldSlot { role: ar },
+            TextFieldSlot { role: br },
+        ) => ar == br,
+        // The text field's container visuals. Without this arm the match fell through to
+        // `_ => false`, so ANY chain carrying a `TextFieldVisual` compared unequal to itself and the
+        // field's group could never Skip: every parent recomposition recomposed all its slots, and the
+        // `ctx.changed` declarations at the top of `TextField::build` could not take effect.
+        //
+        // The two `State` handles are remembered at the field's composition position, so identity (the
+        // state id) is their parameter: a re-created handle means a different animation to follow.
+        (
+            TextFieldVisual {
+                variant: av,
+                shape: ash,
+                colors: ac,
+                enabled: ae,
+                read_only: ar,
+                cursor_color: acu,
+                indicator_color: ai,
+                focus_progress: af,
+                offset_mapping: ao,
+                supporting: asup,
+            },
+            TextFieldVisual {
+                variant: bv,
+                shape: bsh,
+                colors: bc,
+                enabled: be,
+                read_only: br,
+                cursor_color: bcu,
+                indicator_color: bi,
+                focus_progress: bf,
+                offset_mapping: bo,
+                supporting: bsup,
+            },
+        ) => {
+            av == bv
+                && ash.same_parameter(bsh)
+                && ac == bc
+                && ae == be
+                && ar == br
+                && acu == bcu
+                && ai.raw.id() == bi.raw.id()
+                && af.raw.id() == bf.raw.id()
+                && match (ao, bo) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                && asup == bsup
+        }
         _ => false,
     }
 }

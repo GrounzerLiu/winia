@@ -1252,6 +1252,110 @@ fn the_resting_label_is_centred_in_the_container() {
     );
 }
 
+
+
+/// Skip is only safe if everything the body reads is a parameter. The text lives on the input
+/// LEAF's modifier inside the container group, not on the container's chain, so an edit has to
+/// force that group to Enter explicitly — otherwise the field keeps painting the old text.
+#[test]
+fn an_edit_still_reaches_the_painted_text() {
+    fn painted_text(composer: &mut Composer) -> String {
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let input = nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input)
+                })
+            })
+            .expect("the input slot is a child of the container");
+        nodes[input]
+            .modifier
+            .elements()
+            .iter()
+            .find_map(|el| match el {
+                ModifierElement::TextContent { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .expect("the input leaf carries its text")
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("a"));
+    let mut frame = |composer: &mut Composer, value: &State<TextFieldValue>| {
+        let value = value.clone();
+        composer.compose(|ctx| {
+            TextField::new(value).build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    };
+    frame(&mut composer, &value);
+    assert_eq!(painted_text(&mut composer), "a");
+    value.set(TextFieldValue::new("ab"));
+    frame(&mut composer, &value);
+    assert_eq!(
+        painted_text(&mut composer),
+        "ab",
+        "the edit has to reach the leaf, or Skip froze the painted text"
+    );
+}
+
+/// The container's modifier chain must compare equal to itself. Without a `TextFieldVisual` arm in
+/// `param_eq` the match fell through to `_ => false`, so a variant field's group could never Skip:
+/// every parent recomposition rebuilt all its slots, and the `ctx.changed` list had nothing to stop.
+#[test]
+fn an_unchanged_container_chain_compares_equal() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let mut pair = None;
+    composer.compose(|_ctx| {
+        let theme = WiniaTheme::colors();
+        let colors = TextFieldColors::filled_from_theme(&theme);
+        // Remembered handles: cloning shares the state, which is what a rebuild sees.
+        let indicator = State::new(colors.indicator_unfocused);
+        let progress = State::new(0.0);
+        let make = |cursor: crate::graphics::Color| {
+            Modifier::new().text_field_visual(
+                TextFieldVariant::Filled,
+                crate::graphics::Shape::Rectangle,
+                colors.clone(),
+                true,
+                false,
+                cursor,
+                indicator.clone(),
+                progress.clone(),
+                None,
+                None,
+            )
+        };
+        pair = Some((
+            make(colors.cursor),
+            make(colors.cursor),
+            make(colors.error_cursor),
+        ));
+    });
+    let (same_a, same_b, other) = pair.unwrap();
+    assert!(
+        same_a.param_eq(&same_b),
+        "an unchanged container chain must compare equal, or the field never Skips"
+    );
+    assert!(
+        !same_a.param_eq(&other),
+        "a different caret colour is a different parameter"
+    );
+}
+
 /// The outlined floating label slides sideways while it rises: at rest it starts at the input text
 /// (after the leading icon), at full float it reaches the border cutout at the container's content
 /// start. Regression for a label that only animated y and jumped horizontally when focus changed.

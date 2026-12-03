@@ -11,7 +11,7 @@
 TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value, onValueChange, ...)
     .on_value_change(|v: TextFieldValue| {})       // controlled: fires after an edit OR a selection change
     .modifier(Modifier)
-    .font_size(...)                                 // 默认 14.sp()
+    .font_size(...)                                 // 默认 typography.body_large（16sp）
     .enabled(bool)                                  // false：不可聚焦/编辑/选中
     .read_only(bool)                                // true: focusable and copyable, never editable (no IME session)
     .placeholder(|ctx| { ... })                     // 空内容时显示（组合闭包）
@@ -98,7 +98,7 @@ Placeholder/Prefix(输入前) | Input(剩余宽) | Suffix(输入后) | Trailing(
 - **组合下划线**：`composing_range` 经映射转显示偏移，行底 1px 线。
 - **supporting**：容器底部外侧 4dp，默认 Typography `body_small`（12sp/16sp/Regular/0.4sp），error 时只覆盖颜色。
 
-### 3.3 键盘（完整映射表，winia/src/components/text_field.rs kb_handler）
+### 3.3 键盘（完整映射表，winia/src/components/text_field/field.rs kb_handler）
 
 | 键 | 动作 | 对标 Compose KeyCommand |
 |---|---|---|
@@ -217,6 +217,7 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 - 无 selection handles（桌面触摸场景未做）。
 - Undo 快照间隔/换行不合并等 Compose 高级语义未全实现。
 - `single_line` 时 Up/Down 放行给框架焦点导航（与 Compose 一致）。
+- 容器组不检查 `GroupStatus`：即使参数相等也不会 Skip（`field.rs` 丢弃了 `start_restartable_group` 的返回值），父级每次重组仍重跑全部槽位。`param_eq` 里的 `TextFieldVisual`/`TextFieldSlot` 比较分支是 Skip 成立的前提；真正生效还需要把内容（文本/选区）纳入容器链，属于单独一轮改动。
 
 ## 5. 改进建议路线（按依赖排序）
 

@@ -273,6 +273,18 @@ impl TextField {
         ctx.changed(&self.enabled);
         ctx.changed(&self.single_line);
         ctx.changed(&self.is_error);
+        // Slots and their text are closures (not comparable, deliberately: a reused closure is the
+        // price of Skip), but whether a slot EXISTS changes the tree and has to be declared.
+        ctx.changed(&self.label.is_some());
+        ctx.changed(&self.placeholder.is_some());
+        ctx.changed(&self.prefix.is_some());
+        ctx.changed(&self.suffix.is_some());
+        ctx.changed(&self.leading_icon.is_some());
+        ctx.changed(&self.trailing_icon.is_some());
+        // Layout-only parameters the chain does not carry: the paragraph's line cap (only the leaf
+        // inside the group sees it) and the text size the label/placeholder styles interpolate from.
+        ctx.changed(&self.max_lines);
+        ctx.changed(&self.font_size);
         let key = ctx.next_key();
         let current = self.value.get();
         let content = current.text.clone();
@@ -993,6 +1005,16 @@ impl TextField {
         let container_modifier = self.modifier;
         // M3 padding（TextFieldLayout 用 pad_top/bottom 计算图标容器居中锚点）
         let (mut pad_top, mut pad_bottom) = (8.0, 8.0);
+        // The identity mapping is rebuilt every frame (a fresh `Arc` per `filter` call), so mounting it
+        // would make the container chain unequal to itself on every pass and defeat Skip. The element
+        // treats `None` as identity, and `offset_mapping_for_node` falls back the same way.
+        let visual_offset_mapping: Option<
+            std::sync::Arc<dyn crate::text::transformation::OffsetMapping>,
+        > = if self.visual_transformation.is_some() {
+            Some(offset_mapping.clone())
+        } else {
+            None
+        };
         let container_modifier = if let Some(variant) = visual {
             let pad_h = if has_leading_icon || has_trailing_icon {
                 12.0
@@ -1081,7 +1103,7 @@ impl TextField {
                     },
                     indicator_anim,
                     focus_progress,
-                    Some(offset_mapping.clone()),
+                    visual_offset_mapping.clone(),
                     supporting_visual,
                 )
         } else {
@@ -1089,10 +1111,14 @@ impl TextField {
             // 挂到容器（TextFieldOffsetMapping 元素；offset_mapping_for_node 沿
             // parent 链向上查找命中），否则 visual_transformation 的显示/编辑
             // 偏移转换在点击定位/渲染光标处查不到（显示偏移直写 selection 越界）
-            container_modifier
+            let chain = container_modifier
                 .min_height(self.min_lines as f32 * input_line_height + 16.0)
-                .padding(8.0)
-                .text_field_offset_mapping(offset_mapping.clone())
+                .padding(8.0);
+            if visual_offset_mapping.is_some() {
+                chain.text_field_offset_mapping(offset_mapping.clone())
+            } else {
+                chain
+            }
         };
 
         // 输入子节点 modifier：文本 + 点击定位 + 角色标记。

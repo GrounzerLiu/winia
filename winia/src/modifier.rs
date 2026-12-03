@@ -364,7 +364,7 @@ impl Default for Modifier {
 // ── ScrollState ──
 
 /// TextField 支持文本绘制参数（画在容器底部外侧 4dp）
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SupportingVisual {
     pub content: String,
     pub font_size: f32,

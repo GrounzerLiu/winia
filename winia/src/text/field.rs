@@ -17,7 +17,7 @@ pub enum TextFieldVariant {
 /// The M3 text-field state colours, matching `TextFieldDefaults.colors`.
 ///
 /// Precedence: disabled > error > focused > unfocused.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TextFieldColors {
     pub text: crate::graphics::Color,
     pub disabled_text: crate::graphics::Color,
