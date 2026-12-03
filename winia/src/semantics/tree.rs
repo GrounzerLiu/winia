@@ -252,10 +252,34 @@ pub fn click_node_by_id(nodes: &[LayoutNode], node_id: u64) -> bool {
 ///
 /// Returns whether the field accepted the write. A read-only or disabled field registers no edit
 /// callback, so it reports `false` rather than pretending it changed.
+/// Whether the text field owning `node_id` is read-only (the flag rides the container's
+/// `TextFieldVisual`, and the focused node is the input leaf).
+fn node_read_only(nodes: &[LayoutNode], node_id: u64) -> bool {
+    use crate::modifier::ModifierElement;
+    let mut current = nodes.iter().find(|node| node.id == node_id);
+    while let Some(node) = current {
+        if node.modifier.elements().iter().any(|el| {
+            matches!(el, ModifierElement::TextFieldVisual { read_only: true, .. })
+        }) {
+            return true;
+        }
+        current = node
+            .parent_id
+            .and_then(|pid| nodes.iter().find(|n| n.id == pid));
+    }
+    false
+}
+
 pub fn set_text_node_by_id(nodes: &[LayoutNode], node_id: u64, text: &str) -> bool {
     let Some(node) = nodes.iter().find(|node| node.id == node_id) else {
         return false;
     };
+    // A read-only field registers the edit channel (so the caret can move) but must still refuse a
+    // programmatic SetText. The flag lives on the container's visual element, up the parent chain.
+
+    if node_read_only(nodes, node_id) {
+        return false;
+    }
     let borrowed = node.ime_edit_callback.borrow();
     let Some(callback) = borrowed.as_ref() else {
         return false;

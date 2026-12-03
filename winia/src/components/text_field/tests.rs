@@ -2156,6 +2156,43 @@ fn field_semantics(composer: &mut Composer) -> Option<crate::semantics::Semantic
     out
 }
 
+/// A read-only field keeps the caret movable (Compose keeps it focusable and selectable) and
+/// refuses every edit, including a programmatic SetText.
+#[test]
+fn a_read_only_field_moves_the_caret_but_refuses_edits() {
+    use crate::layout::node::ImeEdit;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("abc"));
+    {
+        let v = value.clone();
+        composer.compose(move |ctx| {
+            TextField::new(v).filled().read_only(true).build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let nodes = composer.arena_nodes();
+    let leaf = nodes
+        .iter()
+        .find(|n| n.ime_edit_callback.borrow().is_some())
+        .expect("the read-only field carries the movement channel");
+    let callback = leaf.ime_edit_callback.borrow();
+    let callback = callback.as_ref().expect("borrowed");
+    callback(ImeEdit::MoveVisual {
+        target: 1,
+        extend: false,
+        backward: false,
+    });
+    assert_eq!(value.get().selection, 1..1, "the caret moves");
+    callback(ImeEdit::Commit("X".into()));
+    assert_eq!(value.get().text, "abc", "a commit is refused");
+    assert_eq!(value.get().selection, 1..1, "and leaves the caret alone");
+}
+
 #[test]
 fn a_read_only_field_reports_its_text_as_read_only() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -2726,11 +2763,13 @@ fn supporting_text_adds_one_strip_below_the_container() {
     );
 }
 
-/// A read-only field must not register IME callbacks: the framework enables the IME from their
-/// presence, and an IME commit used to edit the text anyway (`aXbc`). Compose's `readOnly` never
-/// starts an input session.
+/// A read-only field must not register the PREEDIT callback: the framework enables the IME from
+/// its presence, and an IME commit used to edit the text anyway (`aXbc`). It does register the
+/// commit channel, because that is how the caret moves (`MoveVisual`) and how a selection is set —
+/// Compose keeps a read-only field focusable and selectable — while every text-changing arm is
+/// refused inside the callback.
 #[test]
-fn a_read_only_field_registers_no_ime_callbacks() {
+fn a_read_only_field_registers_no_preedit_callback() {
     fn ime_callbacks(field: TextField) -> (bool, bool) {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -2753,8 +2792,8 @@ fn a_read_only_field_registers_no_ime_callbacks() {
     let build = || TextField::new(State::new(TextFieldValue::new("abc")));
     assert_eq!(
         ime_callbacks(build().read_only(true)),
-        (false, false),
-        "read-only registers neither IME callback"
+        (false, true),
+        "read-only registers the movement channel but no preedit (which would enable the IME)"
     );
     assert_eq!(
         ime_callbacks(build()),

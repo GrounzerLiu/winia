@@ -1597,16 +1597,29 @@ impl TextField {
                 }
                 // IME committed edits (Commit and DeleteSurrounding). Preedit is handled above; this
                 // callback applies the edit to committed text and keeps the selection/registrar in sync.
-                // Disabled and read-only register none, for the same reason as the preedit callback
-                // above — and this is also the channel `set_text_node_by_id` writes through, so a
-                // disabled field refuses an accessibility SetText instead of silently accepting it.
-                if self.enabled && !self.read_only {
+                // A READ-ONLY field still registers it: Compose keeps a read-only field selectable, and
+                // this is the channel the caret moves through (`MoveVisual`/`SetSelection` are not edits).
+                // The text-changing arms are refused below, and `set_text_node_by_id` walks to the
+                // container's visual to refuse an accessibility SetText. A DISABLED field registers
+                // none at all.
+                if self.enabled {
                     let v = value.clone();
                     let registrar = registrar.clone();
                     let mapping = offset_mapping.clone();
                     let undo = undo.clone();
                     let notify = on_change.clone();
+                    let read_only = self.read_only;
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
+                        // Read-only keeps selection and caret movement and refuses every edit.
+                        if read_only
+                            && !matches!(
+                                &edit,
+                                crate::layout::node::ImeEdit::MoveVisual { .. }
+                                    | crate::layout::node::ImeEdit::SetSelection { .. }
+                            )
+                        {
+                            return;
+                        }
                         let mut val = v.get();
                         // A caret move is not an edit: it must not create an undo entry.
                         if !matches!(
