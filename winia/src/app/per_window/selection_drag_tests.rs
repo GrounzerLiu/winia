@@ -5,6 +5,7 @@ use crate::components::selection_container::SelectionContainer;
 use crate::layout::Constraints;
 use crate::layout::components::{Column, Row};
 use crate::modifier::Modifier;
+use crate::runtime::state::State;
 use crate::text::selection::SelectionRegistrar;
 use crate::theme::ThemeColors;
 use std::sync::{Arc, Mutex};
@@ -218,6 +219,88 @@ fn a_drag_publishes_into_a_bound_selection_state() {
         "and it is the dragged text"
     );
 }
+
+fn text_field_with(text: &str) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut pw = PerWindow::new(Box::new(|_| {}), 400.0, 400.0, ThemeColors::default_light());
+    let value = State::new(crate::components::text_field::TextFieldValue::new(text));
+    let value_in = value.clone();
+    pw.content = Box::new(move |ctx| {
+        crate::components::TextField::new(value_in.clone())
+            .no_container()
+            .modifier(Modifier::new().width(300.0))
+            .build(ctx);
+    });
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    (pw, value)
+}
+
+fn shift_press(pw: &mut PerWindow, at: (f32, f32)) -> bool {
+    super::pointer::handle_pointer_down(
+        pw,
+        at,
+        crate::input::PointerKind::Mouse {
+            button: crate::input::PointerButton::Primary,
+        },
+        &winit::keyboard::ModifiersState::SHIFT,
+        true,
+    )
+}
+
+/// Double click on a field selects the word: the registrar adjustment alone was erased by the
+
+/// cursor callback, which collapsed the value back to a caret.
+#[test]
+fn a_double_click_selects_the_word_in_a_text_field() {
+    let (mut pw, value) = text_field_with("aaaa bbbb");
+    assert!(press(&mut pw, (65.0, 25.0)), "the press lands in the second word");
+    refresh_click_clock(&mut pw, (65.0, 25.0), 1);
+    assert!(press(&mut pw, (65.0, 25.0)));
+    let selection = value.get().selection.clone();
+    assert_eq!(
+        &value.get().text[selection.clone()],
+        "bbbb",
+        "the field's value carries the word selection: {selection:?}"
+    );
+}
+
+/// Triple click selects the paragraph (the line, for a single-line value).
+#[test]
+fn a_triple_click_selects_the_line_in_a_text_field() {
+    let (mut pw, value) = text_field_with("aaaa bbbb");
+    assert!(press(&mut pw, (65.0, 25.0)));
+    refresh_click_clock(&mut pw, (65.0, 25.0), 1);
+    assert!(press(&mut pw, (65.0, 25.0)));
+    refresh_click_clock(&mut pw, (65.0, 25.0), 2);
+    assert!(press(&mut pw, (65.0, 25.0)));
+    assert_eq!(value.get().selection, 0..9);
+}
+
+/// Shift+click extends from the existing caret instead of starting a new selection.
+#[test]
+fn shift_click_extends_the_selection_in_a_text_field() {
+    let (mut pw, value) = text_field_with("aaaa bbbb");
+    assert!(press(&mut pw, (65.0, 25.0)));
+    assert!(shift_press(&mut pw, (20.0, 25.0)), "shift+press extends");
+    let selection = value.get().selection.clone();
+    assert!(
+        selection.start <= 1,
+        "the selection reaches the clicked word: {selection:?}"
+    );
+    assert!(
+        selection.end >= 5,
+        "and keeps the old caret as the anchor: {selection:?}"
+    );
+    assert!(value.get().text[selection].starts_with("aaa"));
+}
+
 // ── M-5: double click selects the word, triple click the line ──
 
 /// Two presses inside the same word, close in time and place: the second one is a double click.

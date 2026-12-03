@@ -212,6 +212,8 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 
 ## 4. 对照 Compose 的差距清单（改进方向）
 
+> The 2026-12-03 audit moved double/triple click, Shift+click, Up/Down column movement and bidi
+> arrow movement into the implementation; rows 1-3 below record the state before that work.
 ### P0（行为正确性）
 
 | # | 差距 | Compose 行为 | winia 现状 |
@@ -260,6 +262,11 @@ cargo test -p winia --features debug-server --test ui_test text_field_
   while the clipboard never sees it. Compose copies the raw text; this is a deliberate difference.
 - `max_lines(0)` and `min_lines > max_lines` are accepted without validation; a zero-line paragraph
   composes (no panic) but renders nothing.
+- Double-click selects the word, triple-click the paragraph, and Shift+click extends the existing
+  selection; the registrar adjustment is handed to the field's edit channel
+  (`ImeEdit::SetSelection`), because the cursor callback used to collapse the value back to a caret.
+- Up/Down keep the caret's wanted column across lines (`LayoutNode::caret_column`); single-line fields
+  still leave them to focus navigation.
 
 ### 已知限制（设计取舍）
 

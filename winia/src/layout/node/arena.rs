@@ -156,6 +156,9 @@ pub(crate) enum ImeEdit {
     /// neighbour is not the logical one. `extend` keeps the existing selection anchor (Shift+Arrow).
     /// It carries no text: the caller resolved the target against the laid-out paragraph.
     MoveVisual { target: usize, extend: bool },
+    /// Select a CONTENT range the pointer path computed (double-click word, triple-click paragraph,
+    /// Shift+click). Unlike `MoveVisual` it names both ends.
+    SetSelection { start: usize, end: usize },
 }
 
 /// One node of the layout tree.

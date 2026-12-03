@@ -1584,7 +1584,11 @@ impl TextField {
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
                         let mut val = v.get();
                         // A caret move is not an edit: it must not create an undo entry.
-                        if !matches!(&edit, crate::layout::node::ImeEdit::MoveVisual { .. }) {
+                        if !matches!(
+                            &edit,
+                            crate::layout::node::ImeEdit::MoveVisual { .. }
+                                | crate::layout::node::ImeEdit::SetSelection { .. }
+                        ) {
                             undo.lock().push(
                                 &val.text,
                                 &val.selection,

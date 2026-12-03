@@ -448,6 +448,8 @@ pub(crate) fn handle_pointer_down(
         _ => 1,
     };
     pw.input.selection_click = Some((std::time::Instant::now(), scene_pos, click_count));
+    // Shift+click EXTENDS the existing selection instead of starting a new one.
+    let shift_click = modifiers.shift_key();
 
     // A secondary press over a selection opens the context menu at the press point. The menu is
     // window state (drawn by the render pass, hit-tested here) rather than a popup built under the
@@ -501,7 +503,7 @@ pub(crate) fn handle_pointer_down(
     // It must not be window-wide either: two containers can be visible at once, and Compose clears
     // only the manager the press reached (measured before this: pressing in container B cleared
     // container A's `aaaa`).
-    {
+    if !shift_click {
         let mut seen: Vec<crate::text::selection::SelectionRegistrar> = Vec::new();
         for &idx in path.iter() {
             let Some(reg) = nodes[idx].registrar.borrow().as_ref().cloned() else {
@@ -576,6 +578,25 @@ pub(crate) fn handle_pointer_down(
                 .and_then(|reg| reg.segment_info(nodes[ai].slot_key).map(|(off, _)| off + a))
         })
     });
+    // Shift+click EXTENDS from the selection's fixed end (or the old caret). A field keeps its value in
+    // a State, not in the registrar, so the range goes through its edit channel.
+    if shift_click
+        && let (Some(ai), Some(clicked)) = (anchor_node, anchor)
+    {
+        let mapping = crate::text::field::offset_mapping_for_node(nodes, r, ai);
+        let anchor_offset = own_reg
+            .as_ref()
+            .and_then(|reg| reg.selected_range(nodes[ai].slot_key))
+            .map(|range| match mapping.as_ref() {
+                Some(m) => m.transformed_to_original(range.end),
+                None => range.end,
+            })
+            .unwrap_or_else(|| nodes[ai].cursor_index.get());
+        let (start, end) = (anchor_offset.min(clicked), anchor_offset.max(clicked));
+        if let Some(cb) = nodes[ai].ime_edit_callback.borrow().as_ref() {
+            cb(crate::layout::node::ImeEdit::SetSelection { start, end });
+        }
+    }
     // Double click selects the word under the pointer, triple click the line — Compose's
     // `SelectionAdjustment.Word` / `Paragraph`. It runs AFTER the press cleared the old selection and
     // before the down state is stored, so the click position stays the drag anchor and a following
@@ -589,6 +610,23 @@ pub(crate) fn handle_pointer_down(
             crate::text::SelectionAdjustment::Word
         };
         reg.set_selection_by_adjustment(anchored, adjustment);
+        // The reverse direction of the same problem: the registrar now holds the range, but a field's
+        // value is what `on_value_change` and the next frame read. Hand it the adjusted range.
+        if let Some(ai) = anchor_node
+            && let Some(range) = reg.selected_range(nodes[ai].slot_key)
+        {
+            let mapping = crate::text::field::offset_mapping_for_node(nodes, r, ai);
+            let (start, end) = match mapping.as_ref() {
+                Some(m) => (
+                    m.transformed_to_original(range.start),
+                    m.transformed_to_original(range.end),
+                ),
+                None => (range.start, range.end),
+            };
+            if let Some(cb) = nodes[ai].ime_edit_callback.borrow().as_ref() {
+                cb(crate::layout::node::ImeEdit::SetSelection { start, end });
+            }
+        }
     }
 
     // The nearest scroll container above the press: a drag selection scrolls it once the pointer
@@ -621,7 +659,12 @@ pub(crate) fn handle_pointer_down(
         // callback live there.
         if let (Some(a), Some(ai)) = (anchor, anchor_node) {
             nodes[ai].cursor_index.set(a);
-            if let Some(cb) = nodes[ai].cursor_callback.borrow_mut().as_mut() {
+            // A multi-click selection and a Shift+click have already handed the field its range; the
+            // cursor callback collapses to a caret and would erase it.
+            if click_count == 1
+                && !shift_click
+                && let Some(cb) = nodes[ai].cursor_callback.borrow_mut().as_mut()
+            {
                 cb(a);
             }
         }
