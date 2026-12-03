@@ -270,6 +270,13 @@ impl Modifier {
     ) -> Self {
         self.push(ModifierElement::TextFieldOffsetMapping { offset_mapping })
     }
+
+    /// The comparable summary of a text field's composed content (internal to `TextField`): what
+    /// makes the container group re-enter when the text, selection, composing range, caret
+    /// visibility or focus moves, so an unchanged frame can Skip without freezing them.
+    pub(crate) fn text_field_content_signature(self, hash: u64) -> Self {
+        self.push(ModifierElement::TextFieldContentSignature { hash })
+    }
 }
 
 // ── Input modifier methods ──

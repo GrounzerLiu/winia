@@ -327,6 +327,7 @@ impl Debug for ModifierElement {
                 .field("variant", variant)
                 .finish(),
             Self::TextFieldOffsetMapping { .. } => f.write_str("TextFieldOffsetMapping"),
+            Self::TextFieldContentSignature { .. } => f.write_str("TextFieldContentSignature"),
             Self::SharedTransition {
                 scope_id,
                 key,

@@ -595,10 +595,13 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
         (GraphicsLayer { params: ap }, GraphicsLayer { params: bp }) => ap.same_parameter(bp),
         // A slot wrapper's only parameter is which slot it is. Without this arm every text-field slot
         // group re-entered on each pass and re-ran the caller's label/placeholder/icon closures.
-        (
-            TextFieldSlot { role: ar },
-            TextFieldSlot { role: br },
-        ) => ar == br,
+        (TextFieldSlot { role: ar }, TextFieldSlot { role: br }) => ar == br,
+        // The text field's content summary. Declared through the chain rather than `ctx.changed`
+        // because the changed list belongs to the component's own scope group, while the container
+        // group compares this chain.
+        (TextFieldContentSignature { hash: ah }, TextFieldContentSignature { hash: bh }) => {
+            ah == bh
+        }
         // The text field's container visuals. Without this arm the match fell through to
         // `_ => false`, so ANY chain carrying a `TextFieldVisual` compared unequal to itself and the
         // field's group could never Skip: every parent recomposition recomposed all its slots, and the

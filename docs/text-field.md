@@ -217,7 +217,8 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 - 无 selection handles（桌面触摸场景未做）。
 - Undo 快照间隔/换行不合并等 Compose 高级语义未全实现。
 - `single_line` 时 Up/Down 放行给框架焦点导航（与 Compose 一致）。
-- 容器组不检查 `GroupStatus`：即使参数相等也不会 Skip（`field.rs` 丢弃了 `start_restartable_group` 的返回值），父级每次重组仍重跑全部槽位。`param_eq` 里的 `TextFieldVisual`/`TextFieldSlot` 比较分支是 Skip 成立的前提；真正生效还需要把内容（文本/选区）纳入容器链，属于单独一轮改动。
+- 容器组现在检查 `GroupStatus`：参数与内容签名都没变时 Skip，槽位闭包不重跑。内容签名（`TextFieldContentSignature`）覆盖显示文本、选区、组合区间、光标可见性、焦点与占位符可见性——这些不进签名的话 Skip 会冻结输入。
+- 带自定义 `visual_transformation` 的字段每帧新建 offset mapping（新 `Arc`），链上不等，因此不参与 Skip；行为与优化前一致，只是没有收益。
 
 ## 5. 改进建议路线（按依赖排序）
 

@@ -1002,6 +1002,29 @@ impl TextField {
                         * 1.4
                 })
         });
+        // Everything the container body composes from state that is NOT a visual parameter. The
+        // container group compares this (through the chain) instead of `ctx.changed`, because the
+        // changed list lands on the component's own scope group; without it a Skip would freeze the
+        // painted text, the caret position, the composing underline and the blink.
+        let content_signature = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            display_content.hash(&mut hasher);
+            current.selection.start.hash(&mut hasher);
+            current.selection.end.hash(&mut hasher);
+            match &current.composing_range {
+                Some(range) => {
+                    1u8.hash(&mut hasher);
+                    range.start.hash(&mut hasher);
+                    range.end.hash(&mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
+            cursor_visible_now.hash(&mut hasher);
+            focused.hash(&mut hasher);
+            show_placeholder.hash(&mut hasher);
+            hasher.finish()
+        };
         let container_modifier = self.modifier;
         // M3 padding（TextFieldLayout 用 pad_top/bottom 计算图标容器居中锚点）
         let (mut pad_top, mut pad_bottom) = (8.0, 8.0);
@@ -1106,6 +1129,7 @@ impl TextField {
                     visual_offset_mapping.clone(),
                     supporting_visual,
                 )
+                .text_field_content_signature(content_signature)
         } else {
             // 裸 TextField（无 variant）：无 TextFieldVisual 挂载点——offset_mapping
             // 挂到容器（TextFieldOffsetMapping 元素；offset_mapping_for_node 沿
@@ -1114,11 +1138,12 @@ impl TextField {
             let chain = container_modifier
                 .min_height(self.min_lines as f32 * input_line_height + 16.0)
                 .padding(8.0);
-            if visual_offset_mapping.is_some() {
+            let chain = if visual_offset_mapping.is_some() {
                 chain.text_field_offset_mapping(offset_mapping.clone())
             } else {
                 chain
-            }
+            };
+            chain.text_field_content_signature(content_signature)
         };
 
         // 输入子节点 modifier：文本 + 点击定位 + 角色标记。
@@ -1171,7 +1196,7 @@ impl TextField {
         };
 
         // ═══ 容器组：闭包子节点 + 输入子节点 ═══
-        ctx.start_restartable_group(
+        let container_status = ctx.start_restartable_group(
             key,
             container_modifier,
             TextFieldLayout::new(
@@ -1183,343 +1208,361 @@ impl TextField {
                 input_line_height,
             ),
         );
-        // 闭包子节点包装（角色标记 + Box 层叠——内容由闭包构建）。
-        // 每个槽位提供 M3 默认样式（LOCAL_TEXT_STYLE / LOCAL_CONTENT_COLOR
-        // 经 CompositionLocal 传递——闭包内组件默认即 M3 规格；显式参数覆盖）：
-        // - prefix/suffix：16sp + affix 色（disabled 38%）
-        // - leading/trailing icon：内容色 = on_surface_variant（disabled 38%；
-        //   trailing 错误态 error 色）
-        // ⚠ 全部槽位用**显式 ctx.key**（不依赖共享序号流）：show_placeholder
-        // 条件切换（if 分支插入/移除 remember+组）会平移后续 next_key 序号——
-        // 槽位组 key 漂移 → 复用错误缓存（placeholder 测量 0×0 渲染不可见）
-        macro_rules! slot_wrap {
-            ($role:expr, $content:expr) => {{
-                ctx.key($role, |ctx| {
+        // Skip reuses last frame's children; the signature above decides when that is safe.
+        if matches!(
+            container_status,
+            crate::runtime::composer::GroupStatus::Enter
+        ) {
+            // 闭包子节点包装（角色标记 + Box 层叠——内容由闭包构建）。
+            // 每个槽位提供 M3 默认样式（LOCAL_TEXT_STYLE / LOCAL_CONTENT_COLOR
+            // 经 CompositionLocal 传递——闭包内组件默认即 M3 规格；显式参数覆盖）：
+            // - prefix/suffix：16sp + affix 色（disabled 38%）
+            // - leading/trailing icon：内容色 = on_surface_variant（disabled 38%；
+            //   trailing 错误态 error 色）
+            // ⚠ 全部槽位用**显式 ctx.key**（不依赖共享序号流）：show_placeholder
+            // 条件切换（if 分支插入/移除 remember+组）会平移后续 next_key 序号——
+            // 槽位组 key 漂移 → 复用错误缓存（placeholder 测量 0×0 渲染不可见）
+            macro_rules! slot_wrap {
+                ($role:expr, $content:expr) => {{
+                    ctx.key($role, |ctx| {
+                        let sk = ctx.next_key();
+                        let status = ctx.start_restartable_group(
+                            sk,
+                            Modifier::new().text_field_slot($role),
+                            crate::layout::BoxLayout::new(),
+                        );
+                        if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
+                            match $role {
+                                TextFieldSlotRole::Prefix | TextFieldSlotRole::Suffix => {
+                                    let affix_color = if !self.enabled {
+                                        colors.disabled_affix
+                                    } else {
+                                        colors.affix
+                                    };
+                                    let mut style = typography.body_large.clone();
+                                    style.color = Some(affix_color);
+                                    ProvideTextStyle(style, ctx, $content);
+                                }
+                                TextFieldSlotRole::Leading | TextFieldSlotRole::Trailing => {
+                                    let icon_color = if !self.enabled {
+                                        if $role == TextFieldSlotRole::Leading {
+                                            colors.leading_icon_disabled
+                                        } else {
+                                            colors.trailing_icon_disabled
+                                        }
+                                    } else if $role == TextFieldSlotRole::Trailing && self.is_error
+                                    {
+                                        colors.trailing_icon_error
+                                    } else {
+                                        colors.leading_icon_focused
+                                    };
+                                    crate::theme::WiniaTheme::with_content_color(
+                                        icon_color,
+                                        ctx,
+                                        |c| $content(c),
+                                    );
+                                }
+                                _ => $content(ctx),
+                            }
+                        }
+                        ctx.end_restartable_group();
+                    });
+                }};
+            }
+            if let Some(icon) = self.leading_icon {
+                slot_wrap!(TextFieldSlotRole::Leading, icon);
+            }
+            if let Some(label) = self.label {
+                ctx.key(TextFieldSlotRole::Label, |ctx| {
                     let sk = ctx.next_key();
-                    ctx.start_restartable_group(
+                    let status = ctx.start_restartable_group(
                         sk,
-                        Modifier::new().text_field_slot($role),
+                        Modifier::new().text_field_slot(TextFieldSlotRole::Label),
                         crate::layout::BoxLayout::new(),
                     );
-                    match $role {
-                        TextFieldSlotRole::Prefix | TextFieldSlotRole::Suffix => {
-                            let affix_color = if !self.enabled {
-                                colors.disabled_affix
-                            } else {
-                                colors.affix
-                            };
-                            let mut style = typography.body_large.clone();
-                            style.color = Some(affix_color);
-                            ProvideTextStyle(style, ctx, $content);
-                        }
-                        TextFieldSlotRole::Leading | TextFieldSlotRole::Trailing => {
-                            let icon_color = if !self.enabled {
-                                if $role == TextFieldSlotRole::Leading {
-                                    colors.leading_icon_disabled
-                                } else {
-                                    colors.trailing_icon_disabled
-                                }
-                            } else if $role == TextFieldSlotRole::Trailing && self.is_error {
-                                colors.trailing_icon_error
-                            } else {
-                                colors.leading_icon_focused
-                            };
-                            crate::theme::WiniaTheme::with_content_color(icon_color, ctx, |c| {
-                                $content(c)
-                            });
-                        }
-                        _ => $content(ctx),
+                    if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
+                        // M3 默认 label 样式经 LOCAL_TEXT_STYLE 提供（闭包内 Text 默认
+                        // 字号 = 展开 16sp ↔ 悬浮 12sp 动画插值；色 = 状态色）：
+                        // - `label_progress.get()` 在组内注册组合依赖——动画推进 →
+                        //   组重组 → 闭包重跑 → current() 读到新字号（字号动画）
+                        // - 闭包内 Text 显式 .font_size()/.color() 可覆盖
+                        let p = label_progress.get();
+                        let label_color = if !self.enabled {
+                            colors.label_disabled
+                        } else if self.is_error {
+                            colors.label_error
+                        } else {
+                            colors.label_unfocused
+                        };
+                        let label_style = interpolate_text_style(
+                            &typography.body_large,
+                            &typography.body_small,
+                            p,
+                            label_color,
+                        );
+                        ProvideTextStyle(label_style, ctx, label);
                     }
                     ctx.end_restartable_group();
                 });
-            }};
-        }
-        if let Some(icon) = self.leading_icon {
-            slot_wrap!(TextFieldSlotRole::Leading, icon);
-        }
-        if let Some(label) = self.label {
-            ctx.key(TextFieldSlotRole::Label, |ctx| {
-                let sk = ctx.next_key();
-                ctx.start_restartable_group(
-                    sk,
-                    Modifier::new().text_field_slot(TextFieldSlotRole::Label),
-                    crate::layout::BoxLayout::new(),
-                );
-                // M3 默认 label 样式经 LOCAL_TEXT_STYLE 提供（闭包内 Text 默认
-                // 字号 = 展开 16sp ↔ 悬浮 12sp 动画插值；色 = 状态色）：
-                // - `label_progress.get()` 在组内注册组合依赖——动画推进 →
-                //   组重组 → 闭包重跑 → current() 读到新字号（字号动画）
-                // - 闭包内 Text 显式 .font_size()/.color() 可覆盖
-                let p = label_progress.get();
-                let label_color = if !self.enabled {
-                    colors.label_disabled
-                } else if self.is_error {
-                    colors.label_error
-                } else {
-                    colors.label_unfocused
-                };
-                let label_style = interpolate_text_style(
-                    &typography.body_large,
-                    &typography.body_small,
-                    p,
-                    label_color,
-                );
-                ProvideTextStyle(label_style, ctx, label);
-                ctx.end_restartable_group();
-            });
-        }
-        // Placeholder builds regardless of container variant (bare no_container fields
-        // need it too — e.g. SearchBar input). Previously gated on has_visual (v2
-        // containerization oversight); the block is self-contained (own key + alpha).
-        if let Some(ph) = self.placeholder {
-            // M3 placeholderAlpha：淡入**淡出**双向（150ms）——alpha 目标
-            // 随显示状态（显示 1 / 隐藏 0）；构建条件 = 显示中或淡出中
-            // （alpha > 0）——淡出动画期间仍构建（透明度渐低），alpha
-            // 归零后移除。
-            // ⚠ remember + push + 组全部包在显式 ctx.key 内——remember
-            // 的 key base 固定为 role 哈希（不随帧内序号流漂移——实测
-            // 无 label 字段（恒显示）alpha State 每帧新建 → 动画每帧
-            // 从 0 重启永不完成 → 持续重组）
-            ctx.key(TextFieldSlotRole::Placeholder, |ctx| {
-                let alpha = ctx.remember(|| 0.0f32);
-                crate::animation::push_animatable(
-                    alpha.clone(),
-                    if show_placeholder { 1.0 } else { 0.0 },
-                    crate::animation::AnimationSpec::Tween(crate::animation::TweenSpec::new(
-                        std::time::Duration::from_millis(150),
-                        crate::animation::interpolator::EaseOutCubic::new(),
-                    )),
-                );
-                // 构建条件：alpha.get() 注册依赖——淡出动画推进 → 重组 →
-                // 条件重评估（alpha=0 时停止构建移除节点）
-                let alpha_now = alpha.get();
-                if show_placeholder || alpha_now > 0.001 {
-                    let sk = ctx.next_key();
-                    ctx.start_restartable_group(
-                        sk,
-                        Modifier::new().text_field_slot(TextFieldSlotRole::Placeholder),
-                        crate::layout::BoxLayout::new(),
+            }
+            // Placeholder builds regardless of container variant (bare no_container fields
+            // need it too — e.g. SearchBar input). Previously gated on has_visual (v2
+            // containerization oversight); the block is self-contained (own key + alpha).
+            if let Some(ph) = self.placeholder {
+                // M3 placeholderAlpha：淡入**淡出**双向（150ms）——alpha 目标
+                // 随显示状态（显示 1 / 隐藏 0）；构建条件 = 显示中或淡出中
+                // （alpha > 0）——淡出动画期间仍构建（透明度渐低），alpha
+                // 归零后移除。
+                // ⚠ remember + push + 组全部包在显式 ctx.key 内——remember
+                // 的 key base 固定为 role 哈希（不随帧内序号流漂移——实测
+                // 无 label 字段（恒显示）alpha State 每帧新建 → 动画每帧
+                // 从 0 重启永不完成 → 持续重组）
+                ctx.key(TextFieldSlotRole::Placeholder, |ctx| {
+                    let alpha = ctx.remember(|| 0.0f32);
+                    crate::animation::push_animatable(
+                        alpha.clone(),
+                        if show_placeholder { 1.0 } else { 0.0 },
+                        crate::animation::AnimationSpec::Tween(crate::animation::TweenSpec::new(
+                            std::time::Duration::from_millis(150),
+                            crate::animation::interpolator::EaseOutCubic::new(),
+                        )),
                     );
-                    // M3 默认 placeholder 样式：16sp + on_surface_variant
-                    // （disabled 38%）+ 淡入/淡出 alpha
-                    let a = alpha.get();
-                    let pc = if !self.enabled {
-                        colors.disabled_placeholder
-                    } else {
-                        colors.placeholder
-                    };
-                    let mut style = typography.body_large.clone();
-                    style.color = Some(crate::graphics::Color::from_argb(
-                        (255.0 * a) as u8,
-                        pc.r,
-                        pc.g,
-                        pc.b,
-                    ));
-                    ProvideTextStyle(style, ctx, ph);
-                    ctx.end_restartable_group();
-                }
-            });
-        }
-        // M3 keeps prefix/suffix hidden while the label sits in the input position: drawing both put
-        // the affix on top of the label (measured: "$Amount"). They appear once the label floats
-        // (focused or non-empty), or always when there is no label.
-        let affix_visible = !has_label || label_float;
-        if affix_visible && let Some(prefix) = self.prefix {
-            slot_wrap!(TextFieldSlotRole::Prefix, prefix);
-        }
-        // 输入子节点（原 leaf 逻辑）——显式 ctx.key 稳定（show_placeholder
-        // 切换不平移 key 流——输入节点/光标状态不因结构变化重建）
-        ctx.key(TextFieldSlotRole::Input, |ctx| {
-            let input_key = ctx.next_key();
-            ctx.start_leaf(input_key, input_modifier);
-            ctx.set_current_node_selection_color(
-                crate::text::selection::LOCAL_TEXT_SELECTION_COLORS
-                    .current()
-                    .background,
-            );
-
-            // 注册本段（显示文本——reg 空间 = 显示；content 变化时 register
-            // 同步更新文本/长度）。
-            // ⚠ 必须用**输入 leaf 的 slot_key**（input_key）而非容器 key：渲染
-            // 高亮（selected_range(node.slot_key)）与拖动定位
-            // （segment_info(node.slot_key)）都按 leaf 的 slot_key 查询——
-            // 注册在容器 key 上则查不到 → 选区永不显示/拖动无法开始
-            registrar.register(input_key, &transformed.text);
-
-            // 设置光标位置和回调（desc 通道——组合期捕获，物化时应用到节点）
-            ctx.set_current_node_cursor_and_callback(
-                current.selection.start,
-                cursor_visible_now,
-                Box::new({
-                    let v = value.clone();
-                    let blink_reset = blink_reset.clone();
-                    move |idx| {
-                        blink_reset(); // 点击定位：光标立即可见 + 计时重置
-                        v.update(|val| {
-                            val.selection.start = idx;
-                            val.selection.end = idx;
-                        });
+                    // 构建条件：alpha.get() 注册依赖——淡出动画推进 → 重组 →
+                    // 条件重评估（alpha=0 时停止构建移除节点）
+                    let alpha_now = alpha.get();
+                    if show_placeholder || alpha_now > 0.001 {
+                        let sk = ctx.next_key();
+                        let status = ctx.start_restartable_group(
+                            sk,
+                            Modifier::new().text_field_slot(TextFieldSlotRole::Placeholder),
+                            crate::layout::BoxLayout::new(),
+                        );
+                        if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
+                            // M3 默认 placeholder 样式：16sp + on_surface_variant
+                            // （disabled 38%）+ 淡入/淡出 alpha
+                            let a = alpha.get();
+                            let pc = if !self.enabled {
+                                colors.disabled_placeholder
+                            } else {
+                                colors.placeholder
+                            };
+                            let mut style = typography.body_large.clone();
+                            style.color = Some(crate::graphics::Color::from_argb(
+                                (255.0 * a) as u8,
+                                pc.r,
+                                pc.g,
+                                pc.b,
+                            ));
+                            ProvideTextStyle(style, ctx, ph);
+                        }
+                        ctx.end_restartable_group();
                     }
-                }),
-            );
-            // 显示聚焦标记：焦点在容器（交互移容器后本节点 focused=false）——
-            // 渲染端用此标记画光标/选区（组合期聚焦状态经 interaction 源可得）
-            ctx.set_current_node_display_focused(focused);
-            // 注册到节点（app.rs 拖动选区定位依赖 node.registrar）
-            ctx.set_current_node_registrar(registrar.clone());
-            // 焦点环颜色：主题 primary（组合期捕获——渲染期 CompositionLocal 已退出）
-            ctx.set_current_node_focus_color(crate::theme::WiniaTheme::colors().primary);
-            // IME 组合下划线颜色：主题 primary（组合期捕获——Phase 4.2：render 阶段
-            // 不能读 CompositionLocal，否则自定义主题下下划线用默认色）
-            ctx.set_current_node_composing_color(crate::theme::WiniaTheme::colors().primary);
-            // IME 预输入回调（旧版风格——直接修改 text 内容）。A read-only field registers none:
-            // Compose's readOnly never starts an input session, and the framework enables the IME
-            // from the presence of this callback (`windows.rs`), so skipping it keeps the keyboard
-            // closed as well as the text immutable.
-            if !self.read_only {
-                let v = value.clone();
-                let registrar = registrar.clone();
-                let mapping = offset_mapping.clone();
-                let undo = undo.clone();
-                ctx.set_current_node_ime_callback(Box::new(move |text, cursor| {
-                    let mut val = v.get();
-                    // 首次 Preedit（进入新组合，此前无 composing）：删用户选区
-                    // （替换语义——选中文本输入拼音时立即移除，Compose 行为）；
-                    // 组合更新（已有 composing）不删（组合文本替换自身）
-                    let first_preedit = val.composing_range.is_none();
-                    // §5.2：首次 Preedit 进入新组合——**修改前**快照（含当前 composing
-                    // =None 状态），使 Ctrl+Z 能回退到组合输入前。组合更新不 push
-                    // （同文本合并可吸收光标变化——避免组合期间每帧产生 undo 条目）。
-                    if first_preedit {
+                });
+            }
+            // M3 keeps prefix/suffix hidden while the label sits in the input position: drawing both put
+            // the affix on top of the label (measured: "$Amount"). They appear once the label floats
+            // (focused or non-empty), or always when there is no label.
+            let affix_visible = !has_label || label_float;
+            if affix_visible && let Some(prefix) = self.prefix {
+                slot_wrap!(TextFieldSlotRole::Prefix, prefix);
+            }
+            // 输入子节点（原 leaf 逻辑）——显式 ctx.key 稳定（show_placeholder
+            // 切换不平移 key 流——输入节点/光标状态不因结构变化重建）
+            ctx.key(TextFieldSlotRole::Input, |ctx| {
+                let input_key = ctx.next_key();
+                ctx.start_leaf(input_key, input_modifier);
+                ctx.set_current_node_selection_color(
+                    crate::text::selection::LOCAL_TEXT_SELECTION_COLORS
+                        .current()
+                        .background,
+                );
+
+                // 注册本段（显示文本——reg 空间 = 显示；content 变化时 register
+                // 同步更新文本/长度）。
+                // ⚠ 必须用**输入 leaf 的 slot_key**（input_key）而非容器 key：渲染
+                // 高亮（selected_range(node.slot_key)）与拖动定位
+                // （segment_info(node.slot_key)）都按 leaf 的 slot_key 查询——
+                // 注册在容器 key 上则查不到 → 选区永不显示/拖动无法开始
+                registrar.register(input_key, &transformed.text);
+
+                // 设置光标位置和回调（desc 通道——组合期捕获，物化时应用到节点）
+                ctx.set_current_node_cursor_and_callback(
+                    current.selection.start,
+                    cursor_visible_now,
+                    Box::new({
+                        let v = value.clone();
+                        let blink_reset = blink_reset.clone();
+                        move |idx| {
+                            blink_reset(); // 点击定位：光标立即可见 + 计时重置
+                            v.update(|val| {
+                                val.selection.start = idx;
+                                val.selection.end = idx;
+                            });
+                        }
+                    }),
+                );
+                // 显示聚焦标记：焦点在容器（交互移容器后本节点 focused=false）——
+                // 渲染端用此标记画光标/选区（组合期聚焦状态经 interaction 源可得）
+                ctx.set_current_node_display_focused(focused);
+                // 注册到节点（app.rs 拖动选区定位依赖 node.registrar）
+                ctx.set_current_node_registrar(registrar.clone());
+                // 焦点环颜色：主题 primary（组合期捕获——渲染期 CompositionLocal 已退出）
+                ctx.set_current_node_focus_color(crate::theme::WiniaTheme::colors().primary);
+                // IME 组合下划线颜色：主题 primary（组合期捕获——Phase 4.2：render 阶段
+                // 不能读 CompositionLocal，否则自定义主题下下划线用默认色）
+                ctx.set_current_node_composing_color(crate::theme::WiniaTheme::colors().primary);
+                // IME 预输入回调（旧版风格——直接修改 text 内容）。A read-only field registers none:
+                // Compose's readOnly never starts an input session, and the framework enables the IME
+                // from the presence of this callback (`windows.rs`), so skipping it keeps the keyboard
+                // closed as well as the text immutable.
+                if !self.read_only {
+                    let v = value.clone();
+                    let registrar = registrar.clone();
+                    let mapping = offset_mapping.clone();
+                    let undo = undo.clone();
+                    ctx.set_current_node_ime_callback(Box::new(move |text, cursor| {
+                        let mut val = v.get();
+                        // 首次 Preedit（进入新组合，此前无 composing）：删用户选区
+                        // （替换语义——选中文本输入拼音时立即移除，Compose 行为）；
+                        // 组合更新（已有 composing）不删（组合文本替换自身）
+                        let first_preedit = val.composing_range.is_none();
+                        // §5.2：首次 Preedit 进入新组合——**修改前**快照（含当前 composing
+                        // =None 状态），使 Ctrl+Z 能回退到组合输入前。组合更新不 push
+                        // （同文本合并可吸收光标变化——避免组合期间每帧产生 undo 条目）。
+                        if first_preedit {
+                            undo.lock().push(
+                                &val.text,
+                                &val.selection,
+                                val.composing_range.clone(),
+                            );
+                        }
+                        // 删除旧的 composing range（组合更新——收拢 selection，防越界）
+                        end_composition(&mut val);
+                        if first_preedit && val.selection.start != val.selection.end {
+                            let (s, e) = (
+                                val.selection.start.min(val.selection.end),
+                                val.selection.start.max(val.selection.end),
+                            );
+                            let len = val.text.len();
+                            let (s, e) = (s.min(len), e.min(len));
+                            if s < e {
+                                val.text.replace_range(s..e, "");
+                                val.selection = s..s;
+                            } else {
+                                val.selection = s.min(len)..s.min(len);
+                            }
+                        }
+                        // 插入新的预输入文本
+                        if !text.is_empty() {
+                            // P2（review）：pos 来自 selection——undo 恢复/registrar 拉回可能
+                            // 落在非字符边界，insert_str 前对齐（防 panic）
+                            let pos = val
+                                .text
+                                .floor_char_boundary(val.selection.start.min(val.text.len()));
+                            val.text.insert_str(pos, text);
+                            let new_len = text.len();
+                            val.composing_range = Some(pos..(pos + new_len));
+                            // 组合内光标：**恒单点**（start == end）——IME 的 cursor
+                            // 可能是组合内选中范围（拼音候选态），若采用则 selection
+                            // 非零宽 → 渲染隐藏光标、且删除/替换语义混乱。Compose 中
+                            // 组合文本的选中态由 composing underline 表达
+                            let caret = if let Some((start, end)) = cursor {
+                                // §5.3：IME cursor 是**字节索引**（winit 契约），可能落在
+                                // 多字节字符（CJK/emoji）中间——对齐 char 边界防止 selection
+                                // 落在非字符边界（后续 replace/drain/光标渲染错乱）
+                                val.text
+                                    .floor_char_boundary((pos + start.max(end)).min(val.text.len()))
+                            } else {
+                                pos + new_len
+                            };
+                            val.selection = caret..caret;
+                        } else {
+                            val.composing_range = None;
+                        }
+                        // 同步 reg（防 build 的 reg_leads 用旧选区拉回——Preedit
+                        // 删选区/组合后 reg 残留旧选区会导致组合期间误删；
+                        // value（编辑偏移）→ reg（显示偏移））
+                        registrar.set_selection(
+                            mapping.original_to_transformed(val.selection.start),
+                            mapping.original_to_transformed(val.selection.end),
+                        );
+                        v.set(val);
+                    }));
+                }
+                // IME committed edits (Commit and DeleteSurrounding). Preedit is handled above; this
+                // callback applies the edit to committed text and keeps the selection/registrar in sync.
+                // Read-only registers none, for the same reason as the preedit callback above.
+                if !self.read_only {
+                    let v = value.clone();
+                    let registrar = registrar.clone();
+                    let mapping = offset_mapping.clone();
+                    let undo = undo.clone();
+                    ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
+                        let mut val = v.get();
                         undo.lock()
                             .push(&val.text, &val.selection, val.composing_range.clone());
-                    }
-                    // 删除旧的 composing range（组合更新——收拢 selection，防越界）
-                    end_composition(&mut val);
-                    if first_preedit && val.selection.start != val.selection.end {
-                        let (s, e) = (
-                            val.selection.start.min(val.selection.end),
-                            val.selection.start.max(val.selection.end),
-                        );
-                        let len = val.text.len();
-                        let (s, e) = (s.min(len), e.min(len));
-                        if s < e {
-                            val.text.replace_range(s..e, "");
-                            val.selection = s..s;
-                        } else {
-                            val.selection = s.min(len)..s.min(len);
+                        if val.composing_range.is_some() {
+                            end_composition(&mut val);
                         }
-                    }
-                    // 插入新的预输入文本
-                    if !text.is_empty() {
-                        // P2（review）：pos 来自 selection——undo 恢复/registrar 拉回可能
-                        // 落在非字符边界，insert_str 前对齐（防 panic）
-                        let pos = val
-                            .text
-                            .floor_char_boundary(val.selection.start.min(val.text.len()));
-                        val.text.insert_str(pos, text);
-                        let new_len = text.len();
-                        val.composing_range = Some(pos..(pos + new_len));
-                        // 组合内光标：**恒单点**（start == end）——IME 的 cursor
-                        // 可能是组合内选中范围（拼音候选态），若采用则 selection
-                        // 非零宽 → 渲染隐藏光标、且删除/替换语义混乱。Compose 中
-                        // 组合文本的选中态由 composing underline 表达
-                        let caret = if let Some((start, end)) = cursor {
-                            // §5.3：IME cursor 是**字节索引**（winit 契约），可能落在
-                            // 多字节字符（CJK/emoji）中间——对齐 char 边界防止 selection
-                            // 落在非字符边界（后续 replace/drain/光标渲染错乱）
-                            val.text
-                                .floor_char_boundary((pos + start.max(end)).min(val.text.len()))
-                        } else {
-                            pos + new_len
-                        };
-                        val.selection = caret..caret;
-                    } else {
-                        val.composing_range = None;
-                    }
-                    // 同步 reg（防 build 的 reg_leads 用旧选区拉回——Preedit
-                    // 删选区/组合后 reg 残留旧选区会导致组合期间误删；
-                    // value（编辑偏移）→ reg（显示偏移））
-                    registrar.set_selection(
-                        mapping.original_to_transformed(val.selection.start),
-                        mapping.original_to_transformed(val.selection.end),
-                    );
-                    v.set(val);
-                }));
-            }
-            // IME committed edits (Commit and DeleteSurrounding). Preedit is handled above; this
-            // callback applies the edit to committed text and keeps the selection/registrar in sync.
-            // Read-only registers none, for the same reason as the preedit callback above.
-            if !self.read_only {
-                let v = value.clone();
-                let registrar = registrar.clone();
-                let mapping = offset_mapping.clone();
-                let undo = undo.clone();
-                ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
-                    let mut val = v.get();
-                    undo.lock()
-                        .push(&val.text, &val.selection, val.composing_range.clone());
-                    if val.composing_range.is_some() {
-                        end_composition(&mut val);
-                    }
-                    val.apply_ime_edit(&edit);
-                    registrar.set_selection(
-                        mapping.original_to_transformed(val.selection.start),
-                        mapping.original_to_transformed(val.selection.end),
-                    );
-                    v.set(val);
-                }));
-            }
-            // 同步 composing_range 到节点（渲染画下划线用）
-            ctx.sync_composing_range(current.composing_range.clone());
-            // 选区双向同步：
-            // - 拖动中 reg 领先（app.rs compute_selection 直写 reg，value 未更新）——
-            //   重组（闪烁翻转/其他）时若 reg ≠ value 则把 reg 拉回 value，
-            //   否则 build 用旧 value 覆盖 reg → 拖动选区随光标闪烁被重置
-            // - 其余情况（点击/键盘/外部）value → reg（渲染 registrar 高亮）
-            let reg_sel = registrar.selected_range(input_key);
-            let val_nonzero = current.selection.start != current.selection.end;
-            let (vs, ve) = (
-                current.selection.start.min(current.selection.end),
-                current.selection.start.max(current.selection.end),
-            );
-            // reg 空间 = 显示偏移——与 value（编辑偏移）比较/转换须经映射
-            let (vts, vte) = (
-                offset_mapping.original_to_transformed(vs),
-                offset_mapping.original_to_transformed(ve),
-            );
-            // reg 有真实选区（非零宽）时领先——包括 value 仍是单点（拖动中
-            // 点击定位后 value 未更新）：此时必须拉回 value，否则 `_` 分支
-            // 会用单点覆盖拖动选区（选区随闪烁翻转消失）
-            let reg_leads = match &reg_sel {
-                Some(r) if r.start < r.end => match val_nonzero {
-                    true => (r.start, r.end) != (vts, vte),
-                    false => true,
-                },
-                _ => false,
-            };
-            if reg_leads {
-                if let Some(r) = reg_sel {
-                    let (s, e) = (r.start, r.end);
-                    value.update(|val| {
-                        let len = val.text.len();
-                        let s = offset_mapping.transformed_to_original(s).min(len);
-                        let e = offset_mapping.transformed_to_original(e).min(len);
-                        val.selection = s..e;
-                    });
+                        val.apply_ime_edit(&edit);
+                        registrar.set_selection(
+                            mapping.original_to_transformed(val.selection.start),
+                            mapping.original_to_transformed(val.selection.end),
+                        );
+                        v.set(val);
+                    }));
                 }
-            } else {
-                registrar.set_selection(vts, vte);
+                // 同步 composing_range 到节点（渲染画下划线用）
+                ctx.sync_composing_range(current.composing_range.clone());
+                // 选区双向同步：
+                // - 拖动中 reg 领先（app.rs compute_selection 直写 reg，value 未更新）——
+                //   重组（闪烁翻转/其他）时若 reg ≠ value 则把 reg 拉回 value，
+                //   否则 build 用旧 value 覆盖 reg → 拖动选区随光标闪烁被重置
+                // - 其余情况（点击/键盘/外部）value → reg（渲染 registrar 高亮）
+                let reg_sel = registrar.selected_range(input_key);
+                let val_nonzero = current.selection.start != current.selection.end;
+                let (vs, ve) = (
+                    current.selection.start.min(current.selection.end),
+                    current.selection.start.max(current.selection.end),
+                );
+                // reg 空间 = 显示偏移——与 value（编辑偏移）比较/转换须经映射
+                let (vts, vte) = (
+                    offset_mapping.original_to_transformed(vs),
+                    offset_mapping.original_to_transformed(ve),
+                );
+                // reg 有真实选区（非零宽）时领先——包括 value 仍是单点（拖动中
+                // 点击定位后 value 未更新）：此时必须拉回 value，否则 `_` 分支
+                // 会用单点覆盖拖动选区（选区随闪烁翻转消失）
+                let reg_leads = match &reg_sel {
+                    Some(r) if r.start < r.end => match val_nonzero {
+                        true => (r.start, r.end) != (vts, vte),
+                        false => true,
+                    },
+                    _ => false,
+                };
+                if reg_leads {
+                    if let Some(r) = reg_sel {
+                        let (s, e) = (r.start, r.end);
+                        value.update(|val| {
+                            let len = val.text.len();
+                            let s = offset_mapping.transformed_to_original(s).min(len);
+                            let e = offset_mapping.transformed_to_original(e).min(len);
+                            val.selection = s..e;
+                        });
+                    }
+                } else {
+                    registrar.set_selection(vts, vte);
+                }
+                // 输入节点结束
+                ctx.end_node();
+            });
+            // 后缀 / 后置图标（右对齐）
+            if affix_visible && let Some(suffix) = self.suffix {
+                slot_wrap!(TextFieldSlotRole::Suffix, suffix);
             }
-            // 输入节点结束
-            ctx.end_node();
-        });
-        // 后缀 / 后置图标（右对齐）
-        if affix_visible && let Some(suffix) = self.suffix {
-            slot_wrap!(TextFieldSlotRole::Suffix, suffix);
-        }
-        if let Some(icon) = self.trailing_icon {
-            slot_wrap!(TextFieldSlotRole::Trailing, icon);
+            if let Some(icon) = self.trailing_icon {
+                slot_wrap!(TextFieldSlotRole::Trailing, icon);
+            }
         }
         // 容器组结束
         ctx.end_restartable_group();

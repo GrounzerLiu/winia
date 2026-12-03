@@ -1252,7 +1252,100 @@ fn the_resting_label_is_centred_in_the_container() {
     );
 }
 
+/// Skip is the point of the content signature: an unchanged field must not rebuild its slots.
+#[test]
+fn an_unchanged_field_skips_recomposing_its_slots() {
+    fn frame(
+        composer: &mut Composer,
+        value: &State<TextFieldValue>,
+        counter: &std::sync::Arc<std::sync::Mutex<usize>>,
+    ) {
+        let value = value.clone();
+        let counter = counter.clone();
+        composer.compose(|ctx| {
+            TextField::new(value)
+                .filled()
+                .label(move |ctx| {
+                    *counter.lock().unwrap() += 1;
+                    crate::components::Text::new("Label").build(ctx);
+                })
+                .build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("x"));
+    let builds = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    frame(&mut composer, &value, &builds);
+    assert_eq!(*builds.lock().unwrap(), 1);
+    frame(&mut composer, &value, &builds);
+    assert_eq!(
+        *builds.lock().unwrap(),
+        1,
+        "an unchanged field rebuilt its label, so the container group did not Skip"
+    );
+}
 
+/// The caret is state the container body composes; moving it has to re-enter the group even though
+/// the text did not change.
+#[test]
+fn moving_the_caret_reenters_the_container() {
+    fn frame(
+        composer: &mut Composer,
+        value: &State<TextFieldValue>,
+        counter: &std::sync::Arc<std::sync::Mutex<usize>>,
+    ) {
+        let value = value.clone();
+        let counter = counter.clone();
+        composer.compose(|ctx| {
+            TextField::new(value)
+                .filled()
+                .label(move |ctx| {
+                    *counter.lock().unwrap() += 1;
+                    crate::components::Text::new("Label").build(ctx);
+                })
+                .build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("abc"));
+    let builds = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    fn caret(composer: &mut Composer) -> usize {
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let input = nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input)
+                })
+            })
+            .expect("the input slot is a child of the container");
+        nodes[input].cursor_index.get()
+    }
+    frame(&mut composer, &value, &builds);
+    assert_ne!(caret(&mut composer), 1);
+    value.update(|v| v.selection = 1..1);
+    frame(&mut composer, &value, &builds);
+    assert_eq!(
+        caret(&mut composer),
+        1,
+        "moving the caret must re-enter the container group, or the caret is frozen"
+    );
+}
 
 /// Skip is only safe if everything the body reads is a parameter. The text lives on the input
 /// LEAF's modifier inside the container group, not on the container's chain, so an edit has to
@@ -1408,18 +1501,29 @@ fn the_floating_label_slides_to_the_container_start() {
             .iter()
             .copied()
             .find(|&c| {
-                nodes[c].modifier.elements().iter().any(|el| {
-                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == wanted)
-                })
+                nodes[c].modifier.elements().iter().any(
+                    |el| matches!(el, ModifierElement::TextFieldSlot { role } if *role == wanted),
+                )
             })
             .map(|c| nodes[c].position.x)
             .expect("the slot is a child of the container")
     }
 
     let variant = TextFieldVariant::Outlined;
-    let rest_label_x =
-        slot_x(&mut composer, &value, &focus_src, TextFieldSlotRole::Label, variant);
-    let input_x = slot_x(&mut composer, &value, &focus_src, TextFieldSlotRole::Input, variant);
+    let rest_label_x = slot_x(
+        &mut composer,
+        &value,
+        &focus_src,
+        TextFieldSlotRole::Label,
+        variant,
+    );
+    let input_x = slot_x(
+        &mut composer,
+        &value,
+        &focus_src,
+        TextFieldSlotRole::Input,
+        variant,
+    );
     assert!(
         rest_label_x > 0.0,
         "the resting label starts after the leading icon, got {rest_label_x}"

@@ -861,6 +861,15 @@ pub(crate) enum ModifierElement {
     TextFieldOffsetMapping {
         offset_mapping: std::sync::Arc<dyn crate::text::transformation::OffsetMapping>,
     },
+    /// A comparable summary of what `TextField::build` composes from state that is NOT a visual
+    /// parameter: text, selection, composing range, caret visibility, focus, placeholder visibility.
+    /// The container group compares it, so an edit re-enters while an unchanged frame can Skip —
+    /// without it a Skip would freeze the painted text and the caret.
+    ///
+    /// It stores a hash only and has no render effect.
+    TextFieldContentSignature {
+        hash: u64,
+    },
 
     // ── Content ──
     /// Text content, set by the `Text` component and consumed at render time.
