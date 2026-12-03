@@ -338,11 +338,14 @@ pub(crate) struct ValuePattern {
     pub(crate) node_id: u64,
     pub(crate) value: String,
     pub(crate) read_only: bool,
+    pub(crate) enabled: bool,
 }
 
 impl IValueProvider_Impl for ValuePattern_Impl {
     fn SetValue(&self, val: &windows::core::PCWSTR) -> windows::core::Result<()> {
-        if self.read_only {
+        // A disabled field takes no edits any more than a read-only one does; S_OK would tell the
+        // client the text changed.
+        if self.read_only || !self.enabled {
             return Err(not_implemented());
         }
         // SAFETY: UIA hands us a valid NUL-terminated wide string for the duration of the call.
@@ -362,7 +365,7 @@ impl IValueProvider_Impl for ValuePattern_Impl {
     }
 
     fn IsReadOnly(&self) -> windows::core::Result<windows::core::BOOL> {
-        Ok(windows::core::BOOL::from(self.read_only))
+        Ok(windows::core::BOOL::from(self.read_only || !self.enabled))
     }
 }
 
@@ -581,6 +584,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                     node_id: element.node_id,
                     value: element.state.editable_text_value().unwrap_or_default().to_owned(),
                     read_only: element.state.read_only_value().unwrap_or(false),
+                    enabled: element.state.enabled_value().unwrap_or(true),
                 }
                 .into(),
                 UIA_RangeValuePatternId => {
@@ -660,12 +664,14 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 None => Ok(variant_not_supported()),
             },
             UIA_ValueIsReadOnlyPropertyId => Ok(variant_bool(
-                node.state.read_only_value().unwrap_or(false),
+                node.state.read_only_value().unwrap_or(false)
+                    || !node.state.enabled_value().unwrap_or(true),
             )),
             // An edit box takes keyboard focus without being clickable in the semantics sense: its
             // focus lives on the container's focusable node, not on a click action.
             UIA_IsKeyboardFocusablePropertyId => Ok(variant_bool(
-                node.clickable || node.role == Some(SemanticsRole::TextField),
+                (node.clickable || node.role == Some(SemanticsRole::TextField))
+                    && node.state.enabled_value().unwrap_or(true),
             )),
             UIA_HasKeyboardFocusPropertyId => Ok(variant_bool(node.focused)),
             UIA_IsContentElementPropertyId | UIA_IsControlElementPropertyId => {

@@ -1465,11 +1465,11 @@ impl TextField {
                 // IME 组合下划线颜色：主题 primary（组合期捕获——Phase 4.2：render 阶段
                 // 不能读 CompositionLocal，否则自定义主题下下划线用默认色）
                 ctx.set_current_node_composing_color(crate::theme::WiniaTheme::colors().primary);
-                // IME 预输入回调（旧版风格——直接修改 text 内容）。A read-only field registers none:
-                // Compose's readOnly never starts an input session, and the framework enables the IME
-                // from the presence of this callback (`windows.rs`), so skipping it keeps the keyboard
-                // closed as well as the text immutable.
-                if !self.read_only {
+                // IME 预输入回调（旧版风格——直接修改 text 内容）。A disabled or read-only field
+                // registers none: Compose starts no input session for either, and the framework enables
+                // the IME from the presence of this callback (`windows.rs`), so gating here keeps the
+                // keyboard closed as well as the text immutable.
+                if self.enabled && !self.read_only {
                     let v = value.clone();
                     let registrar = registrar.clone();
                     let mapping = offset_mapping.clone();
@@ -1545,8 +1545,10 @@ impl TextField {
                 }
                 // IME committed edits (Commit and DeleteSurrounding). Preedit is handled above; this
                 // callback applies the edit to committed text and keeps the selection/registrar in sync.
-                // Read-only registers none, for the same reason as the preedit callback above.
-                if !self.read_only {
+                // Disabled and read-only register none, for the same reason as the preedit callback
+                // above — and this is also the channel `set_text_node_by_id` writes through, so a
+                // disabled field refuses an accessibility SetText instead of silently accepting it.
+                if self.enabled && !self.read_only {
                     let v = value.clone();
                     let registrar = registrar.clone();
                     let mapping = offset_mapping.clone();

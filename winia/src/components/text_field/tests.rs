@@ -1513,6 +1513,34 @@ fn flipping_the_direction_mirrors_a_live_field() {
     );
 }
 
+
+#[test]
+fn a_disabled_field_refuses_an_accessibility_set_text() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("old"));
+    {
+        let value = value.clone();
+        composer.compose(move |ctx| {
+            TextField::new(value).filled().enabled(false).build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let root = composer.layout_root_idx().unwrap();
+    let nodes = composer.arena_nodes();
+    let input = nodes[root].children.iter().copied().find(|&c| {
+        nodes[c].modifier.elements().iter().any(|el| matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input))
+    }).unwrap();
+    assert!(
+        !crate::semantics::set_text_node_by_id(composer.arena_nodes(), nodes[input].id, "hacked"),
+        "a disabled field registers no edit callback"
+    );
+    assert_eq!(value.get().text, "old");
+}
+
+
+
 /// The field is one accessibility control: an edit box named by its label, carrying its text.
 #[test]
 fn a_text_field_declares_its_role_name_and_text() {

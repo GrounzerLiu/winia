@@ -81,8 +81,6 @@ fn capture_item(
     }
 }
 
-/// Draw the retained exit pictures after the live tree. Each store owns its own exits, so two
-/// lists cannot steal each other's ghosts.
 /// Whether a text paragraph is laid out at a KNOWN width, which is when Skia can align its lines.
 ///
 /// Mirrors the `width_matters` rule in `build_plain_paragraph` (Compose's `TextDelegate`: the width
@@ -92,6 +90,19 @@ fn capture_item(
 fn width_matters_for(soft_wrap: bool, overflow: crate::text::TextOverflow) -> bool {
     soft_wrap || overflow.is_ellipsis()
 }
+
+/// Where an empty field's caret sits: the paragraph's origin, except that a right-aligned paragraph
+/// (the RTL field) starts at the right edge — with no glyph there is nothing else to ask.
+pub(crate) fn empty_caret_x(align: crate::text::TextAlign, content_x: f32, content_w: f32) -> f32 {
+    if align == crate::text::TextAlign::Right {
+        content_x + content_w - 1.5
+    } else {
+        content_x
+    }
+}
+
+/// Draw the retained exit pictures after the live tree. Each store owns its own exits, so two
+/// lists cannot steal each other's ghosts.
 fn draw_host_exits(canvas: &Canvas, host: &crate::layout::item_animation::ItemAnimationHost) {
     let mut store = host.store().lock().unwrap_or_else(|e| e.into_inner());
     let mut finished = Vec::new();
@@ -1148,14 +1159,16 @@ pub(super) fn render_pass1(
                         255, cursor.r, cursor.g, cursor.b,
                     ));
                     cp.set_stroke_width(1.5);
-                    // Empty text has no glyph to locate, so the caret sits at the content's origin.
-                    // M3's caret height is approximated by the line height; the empty special case
-                    // inside TextLayout exists because get_glyph_cluster_at(0) fails too.
+                    // Empty text has no glyph to locate, so the caret sits at the paragraph's origin
+                    // — which is the RIGHT edge for a right-aligned (RTL) field. M3's caret height is
+                    // approximated by the line height; the empty special case inside TextLayout exists
+                    // because get_glyph_cluster_at(0) fails too.
                     if content.is_empty() {
                         let ch = font_size * 1.4;
+                        let cx = empty_caret_x(align, content_x, content_w);
                         canvas.draw_line(
-                            skia_safe::Point::new(content_x, content_y),
-                            skia_safe::Point::new(content_x, content_y + ch),
+                            skia_safe::Point::new(cx, content_y),
+                            skia_safe::Point::new(cx, content_y + ch),
                             &cp,
                         );
                     } else {

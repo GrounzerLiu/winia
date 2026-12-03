@@ -1940,12 +1940,17 @@ impl AppState {
                                 // told (review R3-F6).
                                 let node_w = nodes[pidx].content_box().width;
                                 let intrinsic_w = p.max_intrinsic_width();
-                                // NOTE Empty text: the render side draws the caret at the content
-                                // origin (left-aligned, not offset by align) — the IME area must
-                                // match, otherwise with Center/Right alignment the candidate window
-                                // for empty input sits in the middle of the container instead of at the caret.
+                                // NOTE Empty text has no glyph to place, so the caret sits at the
+                                // paragraph origin — the RIGHT edge for a right-aligned (RTL) field.
+                                // The IME area has to use the same rule, or the candidate window for
+                                // an empty RTL field opens on the wrong side.
                                 let x = if empty {
-                                    (abs.0 + pad_x) as f64
+                                    let caret_x = if align == crate::text::TextAlign::Right {
+                                        (node_w - 1.5).max(0.0)
+                                    } else {
+                                        0.0
+                                    };
+                                    (abs.0 + pad_x + caret_x) as f64
                                 } else {
                                     let x_off = match align {
                                         crate::text::TextAlign::Left

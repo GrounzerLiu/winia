@@ -122,6 +122,7 @@ fn set_value_queues_the_text_action() {
         node_id: 9,
         value: "old".to_owned(),
         read_only: false,
+        enabled: true,
     }
     .into();
     let new_text: Vec<u16> = "new\0".encode_utf16().collect();
@@ -145,6 +146,26 @@ fn set_value_queues_the_text_action() {
 }
 
 #[test]
+fn a_disabled_field_refuses_set_value() {
+    crate::semantics::take_actions(5151);
+    let pattern: IValueProvider = ValuePattern {
+        window_id: 5151,
+        node_id: 4,
+        value: "locked".to_owned(),
+        read_only: false,
+        enabled: false,
+    }
+    .into();
+    let text: Vec<u16> = "nope\0".encode_utf16().collect();
+    // SAFETY: COM calls into the implementation above; the provider outlives the call.
+    let refused =
+        unsafe { pattern.SetValue(windows::core::PCWSTR::from_raw(text.as_ptr())) };
+    assert!(refused.is_err(), "a disabled field takes no edits");
+    assert!(unsafe { pattern.IsReadOnly().unwrap() }.as_bool());
+    assert!(crate::semantics::take_actions(5151).is_empty());
+}
+
+#[test]
 fn a_read_only_field_refuses_set_value() {
     crate::semantics::take_actions(4242);
     let pattern: IValueProvider = ValuePattern {
@@ -152,6 +173,7 @@ fn a_read_only_field_refuses_set_value() {
         node_id: 3,
         value: "locked".to_owned(),
         read_only: true,
+        enabled: true,
     }
     .into();
     let text: Vec<u16> = "nope\0".encode_utf16().collect();
