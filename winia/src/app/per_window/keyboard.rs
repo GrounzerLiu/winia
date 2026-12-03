@@ -141,6 +141,7 @@ fn handle_text_navigation(
     callback(crate::layout::node::ImeEdit::MoveVisual {
         target,
         extend: ke.is_shift_pressed,
+        backward: matches!(nav, Nav::Left | Nav::Up),
     });
     // A key repeat can arrive before the next compose: keep the node's caret in step so the next
     // navigation reads where this one left off.

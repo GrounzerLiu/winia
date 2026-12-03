@@ -64,16 +64,46 @@ impl TextFieldValue {
                 let end = self.text.floor_char_boundary((*end).min(len));
                 self.selection = start.min(end)..start.max(end);
             }
-            crate::layout::node::ImeEdit::MoveVisual { target, extend } => {
+            crate::layout::node::ImeEdit::MoveVisual {
+                target,
+                extend,
+                backward,
+            } => {
                 let target = self.text.floor_char_boundary((*target).min(len));
                 self.selection = if *extend {
-                    self.selection.start.min(target)..self.selection.end.max(target)
+                    extend_toward(&self.selection, target, *backward)
                 } else {
                     target..target
                 };
             }
         }
         self.composing_range = None;
+    }
+}
+
+/// Move one selection edge toward `target` and keep the opposite edge.
+///
+/// `backward` is the move's direction (Left/Up vs Right/Down), not a property of the range: a
+/// backward move carries the range's END and a forward move carries its START, so moving INWARD
+/// shrinks the selection instead of `min..max` leaving it unchanged. The two edges coincide for a
+/// collapsed caret, which is how a fresh Shift press starts an extension.
+pub(crate) fn extend_toward(
+    selection: &std::ops::Range<usize>,
+    target: usize,
+    backward: bool,
+) -> std::ops::Range<usize> {
+    let start = selection.start.min(selection.end);
+    let end = selection.start.max(selection.end);
+    if backward {
+        if target <= start {
+            target..end
+        } else {
+            start..target
+        }
+    } else if target >= end {
+        start..target
+    } else {
+        target..end
     }
 }
 

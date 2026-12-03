@@ -409,6 +409,62 @@ fn a_password_field_steps_one_character_at_a_time() {
     );
 }
 
+
+// ── H2: a Shift move toward the opposite edge SHRINKS the selection ──
+
+fn arrow_event(key: winit::keyboard::NamedKey, shift: bool) -> crate::input::KbEvent {
+    crate::input::KbEvent {
+        key: winit::keyboard::Key::Named(key),
+        event_type: crate::input::KbEventType::KeyDown,
+        is_alt_pressed: false,
+        is_ctrl_pressed: false,
+        is_shift_pressed: shift,
+        is_meta_pressed: false,
+        repeat: false,
+    }
+}
+
+/// Shift+Right extends toward the end; a later Shift+Left must move that end back in, not be
+/// swallowed by `min..max`.
+#[test]
+fn shift_arrows_shrink_a_selection_in_a_text_field() {
+    let (mut pw, value) = text_field_with("abcdef");
+    value.update(|v| v.selection = 0..0);
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    {
+        let nodes = pw.composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, crate::modifier::ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        leaf.display_focused.set(true);
+    }
+    let root = pw.composer.layout_root_idx().expect("root");
+    let id = pw.composer.arena_nodes()[root].id;
+    assert!(pw.focus_by_node_id(id), "the field container is focusable");
+    for _ in 0..3 {
+        super::dispatch_key_to_focus(
+            &pw,
+            &arrow_event(winit::keyboard::NamedKey::ArrowRight, true),
+        );
+    }
+    assert_eq!(value.get().selection, 0..3, "three Shift+Right extend to 3");
+    super::dispatch_key_to_focus(&pw, &arrow_event(winit::keyboard::NamedKey::ArrowLeft, true));
+    assert_eq!(
+        value.get().selection,
+        0..2,
+        "Shift+Left moves the end back in (min/max left it at 0..3)"
+    );
+}
+
 // ── M-5: double click selects the word, triple click the line ──
 
 /// Two presses inside the same word, close in time and place: the second one is a double click.

@@ -155,7 +155,13 @@ pub(crate) enum ImeEdit {
     /// Move the caret to a CONTENT offset the layout computed — bidi arrow movement, where the visual
     /// neighbour is not the logical one. `extend` keeps the existing selection anchor (Shift+Arrow).
     /// It carries no text: the caller resolved the target against the laid-out paragraph.
-    MoveVisual { target: usize, extend: bool },
+    MoveVisual {
+        target: usize,
+        extend: bool,
+        /// Which edge the move should carry: `true` for Left/Up, `false` for Right/Down. A shift
+        /// move toward the opposite edge SHRINKS the selection; min/max only ever grew it.
+        backward: bool,
+    },
     /// Select a CONTENT range the pointer path computed (double-click word, triple-click paragraph,
     /// Shift+click). Unlike `MoveVisual` it names both ends.
     SetSelection { start: usize, end: usize },

@@ -727,8 +727,7 @@ impl TextField {
                         winit::keyboard::NamedKey::ArrowLeft => {
                             let target = word_prev(&val.text, val.selection.start);
                             if shift {
-                                val.selection =
-                                    val.selection.start.min(target)..val.selection.end.max(target);
+                                val.selection = extend_toward(&val.selection, target, true);
                             } else {
                                 val.selection = target..target;
                             }
@@ -738,8 +737,7 @@ impl TextField {
                         winit::keyboard::NamedKey::ArrowRight => {
                             let target = word_next(&val.text, val.selection.start);
                             if shift {
-                                val.selection =
-                                    val.selection.start.min(target)..val.selection.end.max(target);
+                                val.selection = extend_toward(&val.selection, target, false);
                             } else {
                                 val.selection = target..target;
                             }
@@ -894,7 +892,7 @@ impl TextField {
                                 .find(|&pos| pos < val.selection.start);
                             if let Some(prev) = prev {
                                 if shift {
-                                    val.selection = prev..val.selection.end.max(prev);
+                                    val.selection = extend_toward(&val.selection, prev, true);
                                 } else {
                                     val.selection = prev..prev;
                                 }
@@ -913,7 +911,7 @@ impl TextField {
                                 && next <= val.text.len()
                             {
                                 if shift {
-                                    val.selection = val.selection.start.min(next)..next;
+                                    val.selection = extend_toward(&val.selection, next, false);
                                 } else {
                                     val.selection = next..next;
                                 }
@@ -925,8 +923,7 @@ impl TextField {
                             // 行首（对齐 Compose LINE_START——无修饰 Home）
                             let target = line_start(&val.text, val.selection.start);
                             if shift {
-                                val.selection =
-                                    val.selection.start.min(target)..val.selection.end.max(target);
+                                val.selection = extend_toward(&val.selection, target, true);
                             } else {
                                 val.selection = target..target;
                             }
@@ -937,8 +934,7 @@ impl TextField {
                             // 行尾（对齐 Compose LINE_END）
                             let target = line_end(&val.text, val.selection.start);
                             if shift {
-                                val.selection =
-                                    val.selection.start.min(target)..val.selection.end.max(target);
+                                val.selection = extend_toward(&val.selection, target, false);
                             } else {
                                 val.selection = target..target;
                             }
@@ -954,7 +950,7 @@ impl TextField {
                             // 无布局信息时的近似：移到上一行行首（\n 分隔）
                             let target = caret_prev_line(&val.text, val.selection.start);
                             if shift {
-                                val.selection = target..val.selection.end.max(target);
+                                val.selection = extend_toward(&val.selection, target, true);
                             } else {
                                 val.selection = target..target;
                             }
@@ -968,7 +964,7 @@ impl TextField {
                             // 近似：移到下一行行首；已是最后一行则保持原位
                             let target = caret_next_line(&val.text, val.selection.start);
                             if shift {
-                                val.selection = val.selection.start.min(target)..target;
+                                val.selection = extend_toward(&val.selection, target, false);
                             } else {
                                 val.selection = target..target;
                             }
