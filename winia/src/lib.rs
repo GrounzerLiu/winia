@@ -156,6 +156,7 @@ pub mod prelude {
     pub use crate::components::component_styles::{
         ComponentStyles, Styling, with_component_styles,
     };
+    pub use crate::components::text_field::{ImeAction, KeyboardActions};
     pub use crate::components::{
         ACTIVE_INDICATOR_HEIGHT, AlertDialog, AlertDialogDefaults, BUTTON_GROUP_BETWEEN_SPACE,
         BUTTON_GROUP_COMPRESSION_LIMIT, BUTTON_GROUP_EXPANDED_RATIO, BUTTON_GROUP_HEIGHT, Badge,

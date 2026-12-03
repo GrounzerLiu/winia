@@ -6,6 +6,10 @@ pub struct TextField {
     /// Search action (cf. Compose IME `ImeAction.Search` → `onSearch`): fired when
     /// Enter is pressed in single-line mode. None = Enter is swallowed (status quo).
     pub(crate) on_search: Option<std::sync::Arc<dyn Fn(TextFieldValue) + Send + Sync>>,
+    /// Which action the Enter/IME action key represents (Compose's `KeyboardOptions.imeAction`).
+    pub(crate) ime_action: ImeAction,
+    /// One callback per action (Compose's `KeyboardActions`).
+    pub(crate) keyboard_actions: KeyboardActions,
     pub(crate) modifier: Modifier,
     pub(crate) font_size: Option<crate::unit::TextUnit>,
     /// 是否启用（禁用：不聚焦不响应键盘，视觉 50% alpha——对标 Compose enabled）
@@ -65,6 +69,8 @@ impl TextField {
             value,
             on_value_change: Box::new(|_| {}),
             on_search: None,
+            ime_action: ImeAction::Default,
+            keyboard_actions: KeyboardActions::new(),
             modifier: Modifier::new(),
             font_size: None,
             enabled: true,
@@ -100,6 +106,19 @@ impl TextField {
     /// Search action (cf. Compose `KeyboardActions(onSearch)` with forced
     /// `ImeAction.Search`): fired with the current value when Enter is pressed in
     /// single-line mode. Multi-line Enter still inserts newline.
+    /// Which action the Enter key (or an IME action report) represents. Compose's
+    /// `KeyboardOptions.imeAction`.
+    pub fn ime_action(mut self, action: ImeAction) -> Self {
+        self.ime_action = action;
+        self
+    }
+
+    /// The callbacks the action key fires, one per action. Compose's `KeyboardActions`.
+    pub fn keyboard_actions(mut self, actions: KeyboardActions) -> Self {
+        self.keyboard_actions = actions;
+        self
+    }
+
     pub fn on_search(mut self, f: impl Fn(TextFieldValue) + Send + Sync + 'static) -> Self {
         self.on_search = Some(std::sync::Arc::new(f));
         self
@@ -291,6 +310,8 @@ impl TextField {
         ctx.changed(&self.leading_icon.is_some());
         ctx.changed(&self.trailing_icon.is_some());
         ctx.changed(&self.on_search.is_some());
+        ctx.changed(&self.ime_action);
+        ctx.changed(&self.keyboard_actions.any_set());
         // Layout-only parameters the chain does not carry: the paragraph's line cap (only the leaf
         // inside the group sees it) and the text size the label/placeholder styles interpolate from.
         ctx.changed(&self.max_lines);
@@ -537,6 +558,8 @@ impl TextField {
             }
             let read_only = self.read_only;
             let single_line = self.single_line;
+            let ime_action = self.ime_action;
+            let keyboard_actions = self.keyboard_actions.clone();
             move |e: &crate::input::KbEvent| -> bool {
                 if e.event_type != crate::input::KbEventType::KeyDown {
                     return false;
@@ -876,10 +899,15 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::Enter => {
-                            // 单行模式：Enter 吞掉不换行（对标 Compose singleLine）
-                            if single_line {
-                                // Search action (IME Search equivalent): fire on_search
-                                // with the current value instead of inserting anything.
+                            // The action key: Compose fires `KeyboardActions.<imeAction>` and never
+                            // edits the text; only `Default`/`None` keep the editing behaviour. A
+                            // single-line field swallows the key even when no handler is set, which is
+                            // what `on_search` alone used to do.
+                            if single_line || ime_action.fires_a_callback() {
+                                if let Some(handler) = keyboard_actions.handler_for(ime_action) {
+                                    handler();
+                                    return true;
+                                }
                                 if let Some(search) = on_search.clone() {
                                     search(v.get());
                                 }

@@ -29,6 +29,8 @@
 // 创建（单参数——仅绑定文本状态；值变化回调默认忽略）
 TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value, onValueChange, ...)
     .on_value_change(|v: TextFieldValue| {})       // controlled: fires after an edit OR a selection change
+    .ime_action(ImeAction)                         // what Enter means; Default keeps editing
+    .keyboard_actions(KeyboardActions::new().on_done(..).on_search(..))
     .modifier(Modifier)
     .font_size(...)                                 // 默认 typography.body_large（16sp）
     .enabled(bool)                                  // false：不可聚焦/编辑/选中
@@ -253,7 +255,7 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 
 | # | 差距 | Compose | winia |
 |---|---|---|---|
-| 9 | **imeAction / 键盘动作** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | 无 |
+| 9 | **imeAction / 键盘动作** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | `ImeAction` + `KeyboardActions`（on_done/go/next/previous/search/send）已接 Enter；`keyboardType` 仍无（winia 不弹软键盘，无消费者） |
 | 10 | **inputTransformation** | 过滤用户输入（键盘/粘贴/拖放），不改程序化 setText | 仅 output（visualTransformation），无 input 过滤 |
 | 11 | **scrollState** | 内部滚动状态（超长输入水平滚动） | 单行已按光标位置横向移动（`render/pass.rs` 的 `horizontal_window_offset`）；无公开 scrollState |
 | 12 | **contentPadding / shape 定制** | 可定制 | `shape` 已生效（Filled 默认仅上两角）；padding 仍按变体写死，无 contentPadding |

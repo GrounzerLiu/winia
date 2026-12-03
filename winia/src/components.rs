@@ -217,6 +217,7 @@ pub use tab_row::{
 };
 pub use text::ProvideTextStyle;
 pub use text::Text;
+pub use text_field::{ImeAction, KeyboardActions};
 pub use text_field::{TextChange, TextField, TextFieldValue};
 pub use tooltip::Tooltip;
 pub use top_app_bar::{

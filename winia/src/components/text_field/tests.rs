@@ -433,6 +433,81 @@ fn an_out_of_range_selection_does_not_panic() {
     );
 }
 
+// ── IME actions (Compose KeyboardOptions.imeAction / KeyboardActions) ──
+
+fn fire_enter_on(m: &Modifier) -> bool {
+    fire_enter(m)
+}
+
+/// With a non-default action, Enter runs that action and leaves the text alone — even in a
+/// multi-line field, where the same key otherwise inserts a newline.
+#[test]
+fn an_ime_action_runs_instead_of_inserting_a_newline() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue::new("ab"));
+    let fired = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let fired_in = fired.clone();
+    let m = build_field(
+        TextField::new(value.clone())
+            .ime_action(ImeAction::Done)
+            .keyboard_actions(KeyboardActions::new().on_done(move || {
+                *fired_in.lock().unwrap() += 1;
+            })),
+    );
+    assert!(fire_enter_on(&m), "the action key is consumed");
+    assert_eq!(*fired.lock().unwrap(), 1, "on_done fired");
+    assert_eq!(value.get().text, "ab", "and nothing was inserted");
+}
+
+/// Only the handler for the field's own action runs; the others stay untouched.
+#[test]
+fn only_the_matching_action_fires() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue::new("ab"));
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
+    let done = log.clone();
+    let send = log.clone();
+    let m = build_field(
+        TextField::new(value)
+            .ime_action(ImeAction::Send)
+            .keyboard_actions(
+                KeyboardActions::new()
+                    .on_done(move || done.lock().unwrap().push("done"))
+                    .on_send(move || send.lock().unwrap().push("send")),
+            ),
+    );
+    assert!(fire_enter_on(&m));
+    assert_eq!(*log.lock().unwrap(), vec!["send"]);
+}
+
+/// `Default` keeps the editing behaviour: a multi-line field inserts a newline and fires nothing.
+#[test]
+fn a_default_action_still_inserts_a_newline() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue::new("ab"));
+    let fired = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let fired_in = fired.clone();
+    let m =
+        build_field(TextField::new(value.clone()).keyboard_actions(
+            KeyboardActions::new().on_done(move || *fired_in.lock().unwrap() += 1),
+        ));
+    assert!(fire_enter_on(&m));
+    assert_eq!(*fired.lock().unwrap(), 0, "Default never fires an action");
+    assert_eq!(value.get().text, "ab\n", "and the newline is inserted");
+}
+
 #[test]
 fn on_search_fires_on_single_line_enter() {
     // Search action: single-line Enter fires on_search with current value.
