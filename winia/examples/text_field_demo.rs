@@ -55,29 +55,30 @@ pub fn main() {
 #[composable]
 fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
     let scroll = ctx.remember(ScrollState::new).get();
-    // One State per pair: both containers are views of the same value.
-    let basic = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let sink = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let single = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let multi = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let password = ctx
-        .remember(|| State::new(TextFieldValue::new("secret")))
-        .get();
-    let locked = ctx
-        .remember(|| State::new(TextFieldValue::new("read-only value — focus, select, copy")))
-        .get();
-    let disabled = ctx
-        .remember(|| State::new(TextFieldValue::new("disabled value")))
-        .get();
-    let tinted = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let shared = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
+    // One State PER FIELD: the filled and outlined halves of a pair are independent, so typing on
+    // one side leaves the other alone.
+    let (basic_filled, basic_outlined) = pair_states(ctx, "");
+    let bare_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
+    let (sink_filled, sink_outlined) = pair_states(ctx, "");
+    let (error_filled, error_outlined) = pair_states(ctx, "");
+    let (single_filled, single_outlined) = pair_states(ctx, "");
+    let (multi_filled, multi_outlined) = pair_states(ctx, "");
+    let (password_filled, password_outlined) = pair_states(ctx, "secret");
+    let (locked_filled, locked_outlined) =
+        pair_states(ctx, "read-only value — focus, select, copy");
+    let (disabled_filled, disabled_outlined) = pair_states(ctx, "disabled value");
+    let (tinted_filled, tinted_outlined) = pair_states(ctx, "");
+    let plain_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let last_change = ctx.remember(|| State::new("nothing yet".to_owned())).get();
     let search_status = ctx
         .remember(|| State::new("search not fired".to_owned()))
         .get();
     let error = ctx.remember(|| State::new(false)).get();
     let enabled = ctx.remember(|| State::new(true)).get();
-    let interaction = ctx.remember(MutableInteractionSource::new).get();
+    // Each field owns its interaction source too: sharing one made both halves show focus.
+    let interaction_filled = ctx.remember(MutableInteractionSource::new).get();
+    let interaction_outlined = ctx.remember(MutableInteractionSource::new).get();
+    let interaction_plain = ctx.remember(MutableInteractionSource::new).get();
     let theme = WiniaTheme::colors();
     let mut tinted_colors = TextFieldColors::filled_from_theme(&theme);
     tinted_colors.container = theme.primary_container;
@@ -96,7 +97,9 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
         )
         .build(ctx, |ctx| {
             Text::new("TextField").font_size(24.0).build(ctx);
-            Text::new("Every builder method; each card pairs filled with outlined on one State.")
+            Text::new(
+                "Every builder method; each card pairs filled with outlined, each side its own State.",
+            )
                 .font_size(13.0)
                 .color(MUTED)
                 .build(ctx);
@@ -120,7 +123,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(basic.clone())
+                        TextField::new(basic_filled.clone())
                             .on_value_change({
                                 clone!(last_change);
                                 move |v| last_change.set(describe(&v))
@@ -130,7 +133,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(basic.clone())
+                        TextField::new(basic_outlined.clone())
                             .outlined()
                             .on_value_change({
                                 clone!(last_change);
@@ -152,7 +155,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(sink.clone())
+                        TextField::new(sink_filled.clone())
                             .label(|ctx| Text::new("Amount").build(ctx))
                             .placeholder(|ctx| Text::new("0.00").build(ctx))
                             .supporting_text("USD — the suffix is the currency")
@@ -169,7 +172,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(sink.clone())
+                        TextField::new(sink_outlined.clone())
                             .outlined()
                             .label(|ctx| Text::new("Amount").build(ctx))
                             .placeholder(|ctx| Text::new("0.00").build(ctx))
@@ -195,14 +198,14 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(sink.clone())
+                        TextField::new(error_filled.clone())
                             .is_error(error.get())
                             .label(|ctx| Text::new("Error").build(ctx))
                             .supporting_text("the switch flips is_error at runtime")
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(sink.clone())
+                        TextField::new(error_outlined.clone())
                             .outlined()
                             .is_error(error.get())
                             .label(|ctx| Text::new("Error").build(ctx))
@@ -216,7 +219,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
             // 5. no_container is its own variant, not a pair.
             card(ctx, |ctx| {
                 caption(ctx, "no_container / font_size");
-                TextField::new(basic.clone())
+                TextField::new(bare_field.clone())
                     .no_container()
                     .font_size(20.0)
                     .placeholder(|ctx| Text::new("bare field, 20 sp — no container at all").build(ctx))
@@ -229,7 +232,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(single.clone())
+                        TextField::new(single_filled.clone())
                             .single_line(true)
                             .on_search({
                                 clone!(search_status);
@@ -242,7 +245,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(single.clone())
+                        TextField::new(single_outlined.clone())
                             .outlined()
                             .single_line(true)
                             .on_search({
@@ -265,14 +268,14 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(multi.clone())
+                        TextField::new(multi_filled.clone())
                             .min_lines(3)
                             .max_lines(5)
                             .placeholder(|ctx| Text::new("Three lines tall").build(ctx))
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(multi.clone())
+                        TextField::new(multi_outlined.clone())
                             .outlined()
                             .min_lines(3)
                             .max_lines(5)
@@ -288,13 +291,13 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(password.clone())
+                        TextField::new(password_filled.clone())
                             .label(|ctx| Text::new("Password").build(ctx))
                             .visual_transformation(PasswordTransformation::default())
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(password.clone())
+                        TextField::new(password_outlined.clone())
                             .outlined()
                             .label(|ctx| Text::new("Password").build(ctx))
                             .visual_transformation(PasswordTransformation::default())
@@ -309,13 +312,13 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(locked.clone())
+                        TextField::new(locked_filled.clone())
                             .read_only(true)
                             .label(|ctx| Text::new("read_only").build(ctx))
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(locked.clone())
+                        TextField::new(locked_outlined.clone())
                             .outlined()
                             .read_only(true)
                             .label(|ctx| Text::new("read_only").build(ctx))
@@ -325,13 +328,13 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(disabled.clone())
+                        TextField::new(disabled_filled.clone())
                             .enabled(enabled.get())
                             .label(|ctx| Text::new("enabled").build(ctx))
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(disabled.clone())
+                        TextField::new(disabled_outlined.clone())
                             .outlined()
                             .enabled(enabled.get())
                             .label(|ctx| Text::new("enabled").build(ctx))
@@ -343,39 +346,55 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
 
             // 10. colours + a shared interaction source.
             card(ctx, |ctx| {
-                caption(ctx, "colors / interaction_source (one source, both fields)");
+                caption(ctx, "colors / interaction_source (each field its own source)");
                 twins(
                     ctx,
                     |ctx| {
-                        TextField::new(tinted.clone())
+                        TextField::new(tinted_filled.clone())
                             .colors(tinted_colors.clone())
                             .label(|ctx| Text::new("Tinted").build(ctx))
-                            .interaction_source(interaction.clone())
+                            .interaction_source(interaction_filled.clone())
                             .build(ctx);
                     },
                     |ctx| {
-                        TextField::new(tinted.clone())
+                        TextField::new(tinted_outlined.clone())
                             .outlined()
                             .colors(tinted_colors.clone())
                             .label(|ctx| Text::new("Tinted").build(ctx))
-                            .interaction_source(interaction.clone())
+                            .interaction_source(interaction_outlined.clone())
                             .build(ctx);
                     },
                 );
-                TextField::new(shared.clone())
+                TextField::new(plain_field.clone())
                     .outlined()
-                    .interaction_source(interaction.clone())
+                    .interaction_source(interaction_plain.clone())
                     .placeholder(|ctx| Text::new("shares the interaction source").build(ctx))
                     .build(ctx);
                 Text::new(format!(
-                    "interaction source focused: {}",
-                    interaction.is_focused()
+                    "focused: filled {}, outlined {}, plain {}",
+                    interaction_filled.is_focused(),
+                    interaction_outlined.is_focused(),
+                    interaction_plain.is_focused()
                 ))
                 .font_size(12.0)
                 .color(MUTED)
                 .build(ctx);
             });
         });
+}
+
+/// Two independent values for one filled/outlined pair: each half owns its text and selection.
+fn pair_states(
+    ctx: &mut ComposeCtx,
+    initial: &str,
+) -> (State<TextFieldValue>, State<TextFieldValue>) {
+    let filled = ctx
+        .remember(|| State::new(TextFieldValue::new(initial)))
+        .get();
+    let outlined = ctx
+        .remember(|| State::new(TextFieldValue::new(initial)))
+        .get();
+    (filled, outlined)
 }
 
 /// The readout line the callback cards share.
