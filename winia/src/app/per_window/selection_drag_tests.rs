@@ -265,6 +265,54 @@ fn text_field_with(text: &str) -> (PerWindow, State<crate::components::text_fiel
     (pw, value)
 }
 
+fn narrow_text_field_with(
+    text: &str,
+    width: f32,
+) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut pw = PerWindow::new(Box::new(|_| {}), 400.0, 400.0, ThemeColors::default_light());
+    let value = State::new(crate::components::text_field::TextFieldValue::new(text));
+    let value_in = value.clone();
+    pw.content = Box::new(move |ctx| {
+        crate::components::TextField::new(value_in.clone())
+            .no_container()
+            .modifier(Modifier::new().width(width))
+            .build(ctx);
+    });
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    focus_input(&mut pw);
+    (pw, value)
+}
+
+/// Focus the container and mark the input leaf display-focused, then rebuild so the leaf reflects it.
+fn focus_input(pw: &mut PerWindow) {
+    let root = pw.composer.layout_root_idx().expect("root");
+    let id = pw.composer.arena_nodes()[root].id;
+    assert!(pw.focus_by_node_id(id), "the field container is focusable");
+    let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
+    pw.composer.recompose(|ctx| content(ctx));
+    pw.content = content;
+    pw.composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let nodes = pw.composer.arena_nodes();
+    let leaf = nodes
+        .iter()
+        .find(|n| {
+            n.modifier
+                .elements()
+                .iter()
+                .any(|el| matches!(el, crate::modifier::ModifierElement::TextContent { .. }))
+        })
+        .expect("the input leaf");
+    leaf.display_focused.set(true);
+}
+
 fn shift_press(pw: &mut PerWindow, at: (f32, f32)) -> bool {
     super::pointer::handle_pointer_down(
         pw,
@@ -462,6 +510,29 @@ fn shift_arrows_shrink_a_selection_in_a_text_field() {
         value.get().selection,
         0..2,
         "Shift+Left moves the end back in (min/max left it at 0..3)"
+    );
+}
+
+
+/// Home/End mean the START/END of the laid-out line. The field's own handler only looks for `\n`,
+/// so on a soft-wrapped multi-line value Home jumped to the paragraph start instead of the visual
+/// line start.
+#[test]
+fn home_lands_on_the_visual_line_start() {
+    let (pw, value) = narrow_text_field_with("aaaa bbbb cccc dddd", 60.0);
+    value.update(|v| v.selection = v.text.len()..v.text.len());
+    assert!(
+        super::dispatch_key_to_focus(&pw, &arrow_event(winit::keyboard::NamedKey::Home, false)),
+        "Home is consumed"
+    );
+    let caret = value.get().selection.start;
+    assert!(
+        caret > 0,
+        "Home lands on the wrapped line's start, not the paragraph start: {caret}"
+    );
+    assert!(
+        value.get().text[..caret].ends_with(' '),
+        "the caret sits at the start of the last visual line: {caret}"
     );
 }
 

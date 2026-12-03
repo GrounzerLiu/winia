@@ -183,6 +183,24 @@ impl<'a> TextLayout<'a> {
     ///
     /// Offsets clamp exactly like the caret: past the end parks on the last line, mid-character
     /// parks on that character's line.
+    /// The line whose laid-out range CONTAINS `offset` (or the last line for a trailing offset).
+    ///
+    /// Skia's `get_line_number_at` answers 0 for an offset at the very end of a wrapped run, so
+    /// Home/End and the caret line need this scan instead: the line ranges are the authority.
+    pub fn line_index_for_offset(&self, offset: usize) -> Option<usize> {
+        let mut last = None;
+        for line in 0.. {
+            let Some(range) = self.get_line_range(line) else {
+                break;
+            };
+            if offset < range.end || range.start == range.end {
+                return Some(line);
+            }
+            last = Some(line);
+        }
+        last
+    }
+
     pub fn get_line_for_offset(&self, offset: usize) -> usize {
         let display = self
             .paragraph

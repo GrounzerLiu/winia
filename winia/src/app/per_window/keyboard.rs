@@ -34,12 +34,18 @@ fn handle_text_navigation(
         Right,
         Up,
         Down,
+        Home,
+        End,
     }
     let nav = match &ke.key {
         Key::Named(NamedKey::ArrowLeft) => Nav::Left,
         Key::Named(NamedKey::ArrowRight) => Nav::Right,
         Key::Named(NamedKey::ArrowUp) => Nav::Up,
         Key::Named(NamedKey::ArrowDown) => Nav::Down,
+        // Home/End mean the START/END of the laid-out LINE. The field's own fallback only knows
+        // `\n`, which is the paragraph boundary in a soft-wrapped field.
+        Key::Named(NamedKey::Home) => Nav::Home,
+        Key::Named(NamedKey::End) => Nav::End,
         _ => return false,
     };
     // The focused node is the field's CONTAINER; the input leaf is what carries the measured
@@ -92,6 +98,18 @@ fn handle_text_navigation(
             Nav::Left | Nav::Right => layout
                 .visual_step(offset, matches!(nav, Nav::Left))
                 .map(to_original),
+            Nav::Home | Nav::End => {
+                let line = layout
+                    .line_index_for_offset(offset)
+                    .unwrap_or_else(|| layout.get_line_for_offset(offset));
+                layout.get_line_range(line).map(|range| {
+                    to_original(if matches!(nav, Nav::Home) {
+                        range.start
+                    } else {
+                        range.end
+                    })
+                })
+            }
             Nav::Up | Nav::Down => {
                 let Some((x, _, height)) = layout.get_cursor_position(offset) else {
                     return false;
