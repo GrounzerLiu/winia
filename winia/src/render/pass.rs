@@ -134,6 +134,15 @@ fn draw_host_exits(canvas: &Canvas, host: &crate::layout::item_animation::ItemAn
     }
 }
 
+/// How far a nowrap line has to slide LEFT so its caret stays inside a `content_w` wide box.
+///
+/// The caret is a 1.5 px stroke, so it needs 1.5 px of room plus a little air; a caret that already
+/// fits leaves the line where it is. The caller shifts the paint origin (glyphs, selection and caret
+/// all follow it), which is Compose's single-line window.
+pub(crate) fn horizontal_window_offset(caret_x: f32, content_w: f32) -> f32 {
+    (caret_x + 1.5 - content_w).max(0.0)
+}
+
 /// The item translate/opacity scope, restored by Drop so a flight early-return cannot leak canvas
 /// state into the rest of the frame.
 struct ItemCanvasGuard<'a> {
@@ -1050,6 +1059,22 @@ pub(super) fn render_pass1(
             } else {
                 content_w - drawn_width
             };
+            // A NOWRAP leaf that carries a caret (a single-line text field) scrolls horizontally so
+            // the caret stays inside its box: Compose's `singleLine` is a nowrap line in a moving
+            // window, so typing past the edge keeps the caret visible instead of losing it off-box.
+            // Everything below paints from `x_off`, so shifting it moves the glyphs, the selection
+            // rectangles and the caret together.
+            let horizontal_window = if !soft_wrap && node.display_focused.get() {
+                let caret = crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
+                    .map(|m| m.original_to_transformed(node.cursor_index.get()))
+                    .unwrap_or_else(|| node.cursor_index.get());
+                crate::text::TextLayout::new(para)
+                    .get_cursor_position(caret)
+                    .map(|(cx, _, _)| horizontal_window_offset(cx, content_w))
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
             let x_off = match align {
                 crate::text::TextAlign::Left
                 | crate::text::TextAlign::Justify
@@ -1058,7 +1083,7 @@ pub(super) fn render_pass1(
                 | crate::text::TextAlign::End => content_x,
                 crate::text::TextAlign::Center => content_x + slack / 2.0,
                 crate::text::TextAlign::Right => content_x + slack,
-            };
+            } - horizontal_window;
             // Compose's `lineHeightStyle`: the same paint offset the plain leaf uses. The box was
             // trimmed at measure time, so the origin moves by the same amount.
             let _rich_paint_dy = crate::layout::node::line_geometry(node, para).paint_dy;

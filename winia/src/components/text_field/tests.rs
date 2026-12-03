@@ -1948,6 +1948,67 @@ fn container_shape(composer: &mut Composer) -> Option<crate::graphics::Shape> {
     })
 }
 
+/// A single-line field is a NOWRAP line in a moving window: typing past the right edge has to keep
+/// the caret inside the box. Rendering used to paint the whole line at the box origin and clip it,
+/// so the caret sat past the edge and was never visible.
+#[test]
+fn a_long_single_line_scrolls_its_caret_into_view() {
+    let sample = |caret_at_end: bool| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(2);
+        let mut composer = Composer::new();
+        {
+            let value = State::new(TextFieldValue::new(text.clone()));
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .single_line(true)
+                    .no_container()
+                    .modifier(Modifier::new().width(100.0).height(40.0))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 60.0));
+        let root = composer.layout_root_idx().expect("root");
+        let nodes = composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        leaf.display_focused.set(true);
+        leaf.cursor_visible.set(true);
+        leaf.cursor_index.set(if caret_at_end { text.len() } else { 0 });
+        let mut surface = skia_safe::surfaces::raster_n32_premul((200, 60)).unwrap();
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::WHITE);
+        crate::render::render(composer.arena_nodes(), root, canvas);
+        let pm = surface.peek_pixels().expect("pixmap");
+        let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+        // A cheap signature of the LEFTMOST columns: the window slides the glyphs there, so a caret
+        // far to the right changes what those columns show.
+        let mut hash = 0u64;
+        for y in 0..40 {
+            for x in 16..40 {
+                hash = hash.wrapping_mul(31).wrapping_add(px[y * 200 + x][2] as u64);
+            }
+        }
+        hash
+    };
+    assert_ne!(
+        sample(true),
+        sample(false),
+        "typing past the edge slides the line so the caret stays visible"
+    );
+}
+
 #[test]
 fn the_default_shape_is_the_m3_rounded_rectangle() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

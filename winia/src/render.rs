@@ -78,7 +78,7 @@ mod backdrop;
 pub(crate) mod capture;
 mod helpers;
 mod paint;
-mod pass;
+pub(crate) mod pass;
 mod selection_handles;
 mod selection_menu;
 pub(crate) use selection_handles::HANDLE_RADIUS as HANDLE_GRAB_RADIUS;
