@@ -220,6 +220,29 @@ fn a_drag_publishes_into_a_bound_selection_state() {
     );
 }
 
+/// A click places the caret; the release then fires `on_change` on the field's registrar. That
+/// callback used to arrive as an EMPTY selection (the press cleared the registrar), and the field
+/// wrote 0..0 back over the caret — the visible "caret jumps to the start" bug.
+#[test]
+fn a_click_keeps_the_caret_after_the_release_fires() {
+    let (mut pw, value) = text_field_with("aaaa bbbb");
+    assert!(press(&mut pw, (65.0, 25.0)));
+    assert_eq!(value.get().selection, 7..7, "the press placed the caret");
+    let reg = {
+        let nodes = pw.composer.arena_nodes();
+        nodes
+            .iter()
+            .find_map(|n| n.registrar.borrow().as_ref().cloned())
+            .expect("the field registered a selection")
+    };
+    // What the pointer release does.
+    reg.fire_on_change();
+    assert_eq!(
+        value.get().selection,
+        7..7,
+        "a release must not collapse the caret back to 0"
+    );
+}
 fn text_field_with(text: &str) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -461,6 +461,14 @@ impl TextField {
             let mapping = offset_mapping.clone();
             let notify = on_change.clone();
             registrar.set_on_change(move |sel: &crate::text::selection::Selection| {
+                if sel.start() == 0 && sel.end() == 0 && sel.text().is_empty() {
+                    return;
+                }
+                // `Selection::empty()` is "this registrar has no selection", not "caret at 0":
+                // a press elsewhere clears the registrar, and writing 0..0 here would drag this
+                // field's caret to the start. A real collapsed caret arrives as a zero-width
+                // selection with a POSITION (handled below), and a click at 0 already wrote 0
+                // through the cursor callback.
                 let before = v.get().selection.clone();
                 v.update(|val| {
                     // reg 空间 = 显示文本（global_offset=0 单段）——转换回

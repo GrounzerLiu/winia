@@ -867,9 +867,26 @@ impl SelectionRegistrar {
         let Some(cb) = cb else { return };
         match self.build_selection() {
             Some(sel) => cb(&sel),
-            // Nothing selected is a state change too (`Selection::is_empty`).
-            None => cb(&Selection::empty()),
+            // A zero-width selection is still a POSITION: a click places the caret and the release
+            // reports it here. `Selection::empty()` (0..0, no text) is reserved for a registrar with
+            // no anchors at all, which a field must not treat as "caret at 0".
+            None => match self.collapsed_position() {
+                Some(position) => cb(&Selection {
+                    start: position,
+                    end: position,
+                    text: String::new(),
+                }),
+                // Nothing selected is a state change too (`Selection::is_empty`).
+                None => cb(&Selection::empty()),
+            },
         }
+    }
+
+    /// The display offset of a collapsed selection (a caret with no range), when one is anchored.
+    fn collapsed_position(&self) -> Option<usize> {
+        let inner = self.inner.lock();
+        let (a, b) = inner.anchors()?;
+        (a == b).then(|| inner.global_of(a)).flatten()
     }
 }
 impl Default for SelectionRegistrar {

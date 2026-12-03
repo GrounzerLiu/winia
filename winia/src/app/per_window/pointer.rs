@@ -667,6 +667,18 @@ pub(crate) fn handle_pointer_down(
             {
                 cb(a);
             }
+            // The release fires `on_change` on this registrar (what a pointer up does). A cleared
+            // registrar would report an EMPTY selection there, and the field would write 0..0 back
+            // over the caret it just placed — the visible "caret jumps to the start" bug. A plain
+            // click is a collapsed selection, so record that instead of leaving it cleared.
+            if click_count == 1
+                && !shift_click
+                && let Some(mapping) = crate::text::field::offset_mapping_for_node(nodes, r, ai)
+                && let Some(reg) = nodes[ai].registrar.borrow().as_ref()
+            {
+                let at = mapping.original_to_transformed(a);
+                reg.set_selection(at, at);
+            }
         }
     }
 
