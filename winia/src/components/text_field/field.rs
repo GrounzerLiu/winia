@@ -290,10 +290,16 @@ impl TextField {
         ctx.changed(&self.suffix.is_some());
         ctx.changed(&self.leading_icon.is_some());
         ctx.changed(&self.trailing_icon.is_some());
+        ctx.changed(&self.on_search.is_some());
         // Layout-only parameters the chain does not carry: the paragraph's line cap (only the leaf
         // inside the group sees it) and the text size the label/placeholder styles interpolate from.
         ctx.changed(&self.max_lines);
         ctx.changed(&self.font_size);
+        // A closure's IDENTITY cannot be declared (`ctx.changed` needs `PartialEq`; docs/
+        // component-authoring.md section 3.2 calls out content closures as the one kind that cannot
+        // be a parameter). Its PRESENCE can: a single-line Enter fires `on_search` instead of only
+        // swallowing the key, so adding the callback to an otherwise unchanged field has to
+        // re-enter the group or the old key handler keeps swallowing.
         let key = ctx.next_key();
         let current = self.value.get();
         let content = current.text.clone();

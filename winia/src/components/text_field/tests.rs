@@ -430,6 +430,68 @@ fn on_search_fires_on_single_line_enter() {
     assert_eq!(*fired.lock().unwrap(), vec!["query".to_string()]);
 }
 
+
+/// A container group compares the parameters declared through `ctx.changed`. The key handler is
+/// built from `on_search`, whose identity cannot be a parameter, so adding the callback to an
+/// otherwise unchanged field kept the old swallow-only handler: the parent re-entered (its own
+/// parameter changed) while the field's container slot was Clean and had nothing to differ on.
+#[test]
+fn adding_on_search_re_enters_the_group() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue::new("query"));
+    let fired = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let mut composer = Composer::new();
+    {
+        let v = value.clone();
+        composer.compose(move |ctx| {
+            // A wrapper whose OWN parameter changes, so it re-enters and re-runs the field's
+            // build while the field's container group stays Clean.
+            crate::layout::Column::new()
+                .modifier(Modifier::new().width(200.0))
+                .build(ctx, move |ctx| {
+                    TextField::new(v.clone()).single_line(true).build(ctx);
+                });
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 300.0));
+    {
+        let v = value.clone();
+        let fired_in = fired.clone();
+        composer.recompose(move |ctx| {
+            crate::layout::Column::new()
+                .modifier(Modifier::new().width(201.0))
+                .build(ctx, move |ctx| {
+                    TextField::new(v.clone())
+                        .single_line(true)
+                        .on_search(move |_| *fired_in.lock().unwrap() += 1)
+                        .build(ctx);
+                });
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 300.0));
+    let nodes = composer.arena_nodes();
+    let field = nodes
+        .iter()
+        .find(|n| {
+            n.modifier
+                .elements()
+                .iter()
+                .any(|el| matches!(el, ModifierElement::TextFieldVisual { .. }))
+        })
+        .expect("the field container");
+    let m = field.modifier.clone();
+    assert!(fire_enter(&m), "Enter is consumed");
+    assert_eq!(
+        *fired.lock().unwrap(),
+        1,
+        "the field re-entered and the new on_search fires"
+    );
+}
+
 #[test]
 fn on_search_absent_keeps_swallow() {
     // Without on_search, single-line Enter is still swallowed (status quo).
