@@ -52,6 +52,12 @@ pub(crate) fn node_json(node: &SemanticsNode, out: &mut String) {
     if let Some(enabled) = node.state.enabled_value() {
         state.push(format!("\"enabled\":{enabled}"));
     }
+    if let Some(text) = node.state.editable_text_value() {
+        state.push(format!("\"text\":{}", json_string(text)));
+    }
+    if let Some(read_only) = node.state.read_only_value() {
+        state.push(format!("\"readOnly\":{read_only}"));
+    }
     if let Some((current, min, max)) = node.state.progress_value() {
         state.push(format!(
             "\"progress\":{{\"value\":{current},\"min\":{min},\"max\":{max}}}"

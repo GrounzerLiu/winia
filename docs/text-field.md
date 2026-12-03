@@ -170,6 +170,13 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 测试以 fixture 根节点的 `Modifier::test_tag` 定位字段，以旁边独立状态文本断言 State 重组；不依赖 debug tree 中未暴露的 TextFieldSlotRole。IME 的真实系统 commit 不属于该 fixture 覆盖范围。
 
 
+### 3.9 无障碍（语义树 / UIA）
+
+- 字段在语义树里是**一个** Edit 控件：`role = TextField`，`merge_descendants` 吸收 label，label 文本即名称；prefix/suffix/placeholder 与图标用 `clear_and_set_semantics` 从树里移除，避免拼进名称。
+- 值 = 显示文本（密码字段是掩码），附带 `readOnly`、`enabled`、错误时的 supporting text（`error`）。
+- UIA：`UIA_EditControlTypeId` + Value 模式；`SetValue` 走 `UiAction::SetText` → 节点的 IME edit 通道（`ImeEdit::Replace`），会清空组合、压撤销栈并触发 `on_value_change`；只读字段不注册该回调，`SetValue` 返回 `UIA_E_NOTSUPPORTED`。
+- Android 桥：`android.widget.EditText`，JSON 增加 `text` / `editable` / `readonly`。
+
 - UndoManager：双栈 + 同文本 selection 合并 + 上限 100 条 + 新编辑清 redo。
 - 剪贴板：arboard（临时打开、无长驻句柄）。
 - 视觉默认值：Filled（`new` 默认）；`no_container()` 裸输入（仍支持变换）。

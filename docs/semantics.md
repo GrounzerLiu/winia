@@ -58,11 +58,19 @@ role.
 | `ExposedDropdownMenuBox` (primary anchor) | `DropdownList` | — (the field it heads carries the value) |
 | `ExposedDropdownMenuBox` (secondary anchor) | `Button` | `expanded` |
 | `Text`, `RichText` | *(none — a name and no role)* | — |
+| `TextField` | `TextField` | `editable_text`, `read_only`, `enabled`, `error` |
 
 A progress bar reports its **value**, not just its role: `UIA_RangeValue` with `value`/`min`/`max`
 and `IsReadOnly` true (progress is reported, not set). Only a determinate bar has one — an
 indeterminate bar announces itself as a progress bar and no percentage, because "in progress" and
 "0 percent" are different things a screen reader must not conflate.
+
+A text field reports its **value**, not just its role: the editable text (for a masked field, the
+mask) plus `read_only`. UIA gets an Edit control with the Value pattern — reading returns the text,
+`SetValue` queues the same `SetText` action the debug channel uses, and a read-only field answers
+`UIA_E_NOTSUPPORTED` rather than pretending the text changed. The field merges its subtree, so its
+label names the edit box; prefix/suffix/placeholder text and the icons are removed from the tree
+(`clear_and_set_semantics`) so they cannot leak into that name.
 
 `Icon::content_description` / `Image::content_description` used to be inert parameters ("winia has no
 semantics tree — reserved", as the old comment said); they now name the element, and an image or icon
@@ -75,7 +83,8 @@ is Compose's distinction too.
 |---|---|---|
 | A merged tree **and** an unmerged one | one merged tree | The merged tree is what a screen reader consumes; the unmerged one exists for tests that want the raw declarations. Adding it is mechanical once something needs it. |
 | `SemanticsPropertyKey` set (hundreds, custom keys) | role, name, state, click | An API that grows to fit real consumers beats one copied whole from a surface with no consumer here. |
-| `SemanticsActions` incl. `SetProgress`, `ScrollBy`, `SetText` | click only | Each action needs a platform pattern behind it (UIA invoke / range value); click is the one wired end to end. |
+| `SemanticsActions` incl. `SetProgress`, `ScrollBy`, `SetText` | click and `SetText` | Each action needs a platform pattern behind it; click (Invoke) and `SetText` (Value) are wired end to end. `SetProgress` and `ScrollBy` have no platform pattern yet. |
+| A masked field's `EditableText` is the raw text | the mask is announced | A desktop UIA client is a different audience from TalkBack on a phone: reading a password back to any assistive process that asks for the Value is a leak, and the mask is what the screen shows. |
 | `customActions` | `SemanticsConfig::custom_action(label, f)` — listed on the tree node and invokable | The Windows bridge still exposes only Invoke: UIA has no generic custom-action pattern. |
 | Collections (`collectionInfo`, `indexForKey`), `heading`, `traversalIndex` | `collection_info` / `collection_item_info` / `index_for_key_action` declared, resolved into the tree and the debug JSON; the lazy lists set them | A reader can announce "row 3 of 200", skip by position, and find an item's index by key after the data changed. `heading` and `traversalIndex` are still absent: nothing needs them. |
 | `clearAndSetSemantics` | `Modifier::clear_and_set_semantics(config)` — replaces the declaration and hides the subtree | Implemented; an empty block hides the node (Compose's "invisible to the user"). The clickable flag is still taken from the modifier chain (Compose would drop it unless the block declares its own onClick action, which winia's config cannot express yet). |

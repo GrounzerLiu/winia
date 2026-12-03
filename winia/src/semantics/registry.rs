@@ -145,7 +145,7 @@ impl WindowSemantics {
 ///
 /// UIA calls a provider at a moment the application does not control, so the provider only queues
 /// this; the frame loop drains it and runs the same code a real interaction would.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiAction {
     /// Fire the node's click action.
     Invoke(u64),
@@ -157,6 +157,10 @@ pub enum UiAction {
     /// is answering for); `None` means "the window's first collection that offers it", which is what
     /// the debug channel uses — a test has no node id to hand.
     ScrollToIndex { node: Option<u64>, index: usize },
+    /// Replace a text field's contents — Compose's `SetText` action, and what UIA's Value pattern
+    /// `SetValue` queues. Refused (no-op) for a read-only or disabled field: it registers no edit
+    /// callback, so the dispatch has nothing to call.
+    SetText { node: u64, text: String },
 }
 
 pub(crate) static ACTIONS: std::sync::Mutex<Option<Vec<(u64, UiAction)>>> =
@@ -196,7 +200,7 @@ pub fn take_actions(window_id: u64) -> Vec<UiAction> {
     let mut taken = Vec::new();
     store.retain(|(id, action)| {
         if *id == window_id {
-            taken.push(*action);
+            taken.push(action.clone());
             false
         } else {
             true

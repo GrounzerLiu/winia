@@ -45,6 +45,7 @@ fn role_class(node: &SemanticsNode) -> &'static str {
         Some(SemanticsRole::ProgressBar) => "android.widget.ProgressBar",
         Some(SemanticsRole::Dialog) => "android.app.Dialog",
         Some(SemanticsRole::DropdownList) => "android.widget.Spinner",
+        Some(SemanticsRole::TextField) => "android.widget.EditText",
         // A named element with no role is text: readers announce it, and TextView is what an
         // Android client expects for that.
         None if node.name.is_some() => "android.widget.TextView",
@@ -82,6 +83,13 @@ fn node_json(node: &SemanticsNode, path: &[usize], scale: f32) -> serde_json::Va
             || node.role == Some(SemanticsRole::RadioButton),
         "checked": matches!(node.state.checked_value(), Some(crate::selection::ToggleableState::On)),
         "scrollable": node.collection.is_some() || node.scroll_to_index.is_some(),
+        "text": node.state.editable_text_value(),
+        "editable": node
+            .state
+            .editable_text_value()
+            .is_some()
+            && !node.state.read_only_value().unwrap_or(false),
+        "readonly": node.state.read_only_value().unwrap_or(false),
     })
 }
 

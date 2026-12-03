@@ -31,6 +31,13 @@ impl AppState {
                         log::debug!("[accessibility] focus: node {node_id} cannot take focus");
                     }
                 }
+                crate::semantics::UiAction::SetText { node, text } => {
+                    // Same borrowing rule as Invoke: the callback only writes state.
+                    let nodes = pw.composer.arena_nodes();
+                    if !crate::semantics::set_text_node_by_id(nodes, node, &text) {
+                        log::debug!("[accessibility] setText: node {node} is not editable");
+                    }
+                }
                 crate::semantics::UiAction::ScrollToIndex { node, index } => {
                     // Resolve the action off the LIVE tree rather than a cached snapshot: the tree a
                     // bridge saw is one frame old by the time this runs.

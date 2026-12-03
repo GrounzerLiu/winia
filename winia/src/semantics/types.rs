@@ -23,6 +23,10 @@ pub enum SemanticsRole {
     /// hangs off, so a reader announces "dropdown list" rather than "button". material3 publishes it on a
     /// primary anchor (`ExposedDropdownMenu.kt:1472-1474`) and `Role.Button` on a secondary one (`:1469-1471`).
     DropdownList,
+    /// An editable text field — Compose has no `Role` for this; the control is identified by
+    /// `EditableText` + `SetText` and the platform maps it to an edit box. winia names it so the
+    /// bridges do not have to infer an edit control from state alone.
+    TextField,
 }
 
 impl SemanticsRole {
@@ -38,6 +42,7 @@ impl SemanticsRole {
             SemanticsRole::ProgressBar => "progressbar",
             SemanticsRole::Dialog => "dialog",
             SemanticsRole::DropdownList => "dropdownlist",
+            SemanticsRole::TextField => "textfield",
         }
     }
 
@@ -53,6 +58,7 @@ impl SemanticsRole {
             SemanticsRole::ProgressBar,
             SemanticsRole::Dialog,
             SemanticsRole::DropdownList,
+            SemanticsRole::TextField,
         ]
         .into_iter()
         .find(|role| role.name() == name)
@@ -82,6 +88,13 @@ pub struct SemanticsState {
     /// indeterminate indicator: there IS no value, which is different from a value of zero, and a
     /// screen reader should say "in progress" rather than "0 percent".
     pub(crate) progress: Option<(f32, f32, f32)>,
+    /// What the field currently contains, as the reader should announce it — Compose's
+    /// `EditableText`. `None` means this is not a text field (an empty field carries `Some("")`:
+    /// "an empty edit box" and "no edit box" are different things).
+    pub(crate) editable_text: Option<String>,
+    /// Compose's `EditableText` read-only companion: the text can be read but not changed. A client
+    /// uses it to stop offering a set-value action.
+    pub(crate) read_only: Option<bool>,
 }
 
 impl SemanticsState {
@@ -116,6 +129,21 @@ impl SemanticsState {
     /// explicit so a caller can revert a disabled node to enabled.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = Some(enabled);
+        self
+    }
+
+    /// The text a field currently contains — Compose's `EditableText`. A text field always sets it,
+    /// including when empty, so a reader can tell an empty edit box from a read-only label.
+    pub fn editable_text(mut self, text: impl Into<String>) -> Self {
+        self.editable_text = Some(text.into());
+        self
+    }
+
+    /// Whether that text can be changed. Defaults to editable when a field sets text; a read-only
+    /// field says so explicitly (Compose's `Modifier.semantics { readOnly = … }` is separate for the
+    /// same reason — an empty string is a value, not a mode).
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = Some(read_only);
         self
     }
 
@@ -170,6 +198,16 @@ impl SemanticsState {
         self.enabled
     }
 
+    /// The field's text, as announced — Compose's `EditableText`.
+    pub fn editable_text_value(&self) -> Option<&str> {
+        self.editable_text.as_deref()
+    }
+
+    /// Whether the text can be changed — the read-only half of `EditableText`.
+    pub fn read_only_value(&self) -> Option<bool> {
+        self.read_only
+    }
+
     /// Whether this state says nothing at all.
     pub fn is_unspecified(&self) -> bool {
         self.selected.is_none()
@@ -178,6 +216,8 @@ impl SemanticsState {
             && self.enabled.is_none()
             && self.error.is_none()
             && self.progress.is_none()
+            && self.editable_text.is_none()
+            && self.read_only.is_none()
     }
 
     /// Fill in every field this state leaves open from `fallback` — the merge direction: a node's own
@@ -190,6 +230,8 @@ impl SemanticsState {
             enabled: self.enabled.or(fallback.enabled),
             error: self.error.or(fallback.error),
             progress: self.progress.or(fallback.progress),
+            editable_text: self.editable_text.or(fallback.editable_text),
+            read_only: self.read_only.or(fallback.read_only),
         }
     }
 }

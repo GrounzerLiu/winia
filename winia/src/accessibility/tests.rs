@@ -50,6 +50,7 @@ fn every_role_maps_to_a_control_type() {
         (SemanticsRole::ProgressBar, UIA_ProgressBarControlTypeId),
         (SemanticsRole::Dialog, UIA_PaneControlTypeId),
         (SemanticsRole::DropdownList, UIA_ListControlTypeId),
+        (SemanticsRole::TextField, UIA_EditControlTypeId),
     ];
     for (role, expected) in cases {
         let element = element(Some(role), false, SemanticsState::new());
@@ -85,6 +86,84 @@ fn a_clickable_checkbox_offers_invoke_and_toggle() {
     assert!(supports_pattern(&checkbox, UIA_InvokePatternId));
     assert!(supports_pattern(&checkbox, UIA_TogglePatternId));
     assert!(!supports_pattern(&checkbox, UIA_SelectionItemPatternId));
+}
+
+
+#[test]
+fn a_text_field_offers_value_with_its_text_and_read_only() {
+    let field = element(
+        Some(SemanticsRole::TextField),
+        false,
+        SemanticsState::new().editable_text("12.50").read_only(false),
+    );
+    assert!(supports_pattern(&field, UIA_ValuePatternId));
+    // A text field is focusable without being clickable.
+    assert!(!supports_pattern(&field, UIA_InvokePatternId));
+
+    // A read-only field still offers the pattern: its text is readable, only the write is refused.
+    let locked = element(
+        Some(SemanticsRole::TextField),
+        false,
+        SemanticsState::new().editable_text("••••").read_only(true),
+    );
+    assert!(supports_pattern(&locked, UIA_ValuePatternId));
+    // A non-field is not an edit box.
+    assert!(!supports_pattern(
+        &element(Some(SemanticsRole::Button), true, SemanticsState::new()),
+        UIA_ValuePatternId,
+    ));
+}
+
+#[test]
+fn set_value_queues_the_text_action() {
+    crate::semantics::take_actions(7777);
+    let pattern: IValueProvider = ValuePattern {
+        window_id: 7777,
+        node_id: 9,
+        value: "old".to_owned(),
+        read_only: false,
+    }
+    .into();
+    let new_text: Vec<u16> = "new\0".encode_utf16().collect();
+    // SAFETY: COM calls into the implementation above; the provider outlives the call and the
+    // string outlives the pointer.
+    unsafe {
+        pattern
+            .SetValue(windows::core::PCWSTR::from_raw(new_text.as_ptr()))
+            .expect("an editable field accepts the write")
+    };
+    assert_eq!(
+        crate::semantics::take_actions(7777),
+        vec![crate::semantics::UiAction::SetText {
+            node: 9,
+            text: "new".to_owned(),
+        }]
+    );
+    // Reading and the read-only flag come from the element, not from the queued action.
+    assert_eq!(unsafe { pattern.Value().unwrap() }.to_string(), "old");
+    assert!(!unsafe { pattern.IsReadOnly().unwrap() }.as_bool());
+}
+
+#[test]
+fn a_read_only_field_refuses_set_value() {
+    crate::semantics::take_actions(4242);
+    let pattern: IValueProvider = ValuePattern {
+        window_id: 4242,
+        node_id: 3,
+        value: "locked".to_owned(),
+        read_only: true,
+    }
+    .into();
+    let text: Vec<u16> = "nope\0".encode_utf16().collect();
+    // SAFETY: COM calls into the implementation above; the provider outlives the call.
+    let refused =
+        unsafe { pattern.SetValue(windows::core::PCWSTR::from_raw(text.as_ptr())) };
+    assert!(refused.is_err(), "S_OK would claim the text changed");
+    assert!(unsafe { pattern.IsReadOnly().unwrap() }.as_bool());
+    assert!(
+        crate::semantics::take_actions(4242).is_empty(),
+        "a refused write must not queue an action"
+    );
 }
 
 #[test]

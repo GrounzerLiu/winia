@@ -54,6 +54,11 @@ impl TextFieldValue {
                 }
                 self.selection = start..start;
             }
+            crate::layout::node::ImeEdit::Replace(text) => {
+                self.text = text.clone();
+                let end = self.text.len();
+                self.selection = end..end;
+            }
         }
         self.composing_range = None;
     }
@@ -197,6 +202,18 @@ pub(crate) fn end_composition(val: &mut TextFieldValue) {
 mod ime_edit_tests {
     use super::*;
     use crate::layout::node::ImeEdit;
+
+
+    #[test]
+    fn replace_replaces_the_whole_text_and_puts_the_caret_at_the_end() {
+        let mut value = TextFieldValue::new("hello");
+        value.selection = 1..3;
+        value.composing_range = Some(1..2);
+        value.apply_ime_edit(&ImeEdit::Replace("world!".to_owned()));
+        assert_eq!(value.text, "world!");
+        assert_eq!(value.selection, 6..6);
+        assert!(value.composing_range.is_none(), "a full replace ends the composition");
+    }
 
     #[test]
     fn commit_replaces_the_selection() {

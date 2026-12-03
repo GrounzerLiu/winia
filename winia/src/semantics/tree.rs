@@ -246,3 +246,20 @@ pub fn click_node_by_id(nodes: &[LayoutNode], node_id: u64) -> bool {
     }
     false
 }
+
+/// Replace the text of the editable element with this `LayoutNode` id — Compose's `SetText`
+/// action, and what a platform bridge's Value pattern queues.
+///
+/// Returns whether the field accepted the write. A read-only or disabled field registers no edit
+/// callback, so it reports `false` rather than pretending it changed.
+pub fn set_text_node_by_id(nodes: &[LayoutNode], node_id: u64, text: &str) -> bool {
+    let Some(node) = nodes.iter().find(|node| node.id == node_id) else {
+        return false;
+    };
+    let borrowed = node.ime_edit_callback.borrow();
+    let Some(callback) = borrowed.as_ref() else {
+        return false;
+    };
+    callback(crate::layout::node::ImeEdit::Replace(text.to_owned()));
+    true
+}

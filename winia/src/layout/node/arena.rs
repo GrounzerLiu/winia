@@ -148,6 +148,10 @@ pub(crate) enum ImeEdit {
         before_bytes: usize,
         after_bytes: usize,
     },
+    /// Replace the whole text — what a platform bridge's SetValue does (UIA's Value pattern). Not an
+    /// IME edit, but it rides the same channel so undo, composing teardown and the value
+    /// notification stay in ONE place instead of growing a parallel callback path.
+    Replace(String),
 }
 
 /// One node of the layout tree.

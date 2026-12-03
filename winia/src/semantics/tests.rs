@@ -341,6 +341,46 @@ fn the_structure_fingerprint_tracks_shape_not_content() {
     );
 }
 
+
+/// The debug snapshot is how a client (and the UI tests) see a field: its text and whether the
+/// text can be changed have to survive into the JSON, not just the model.
+#[test]
+fn a_text_field_state_reaches_the_debug_json() {
+    let node = SemanticsNode {
+        node_id: 5,
+        role: Some(SemanticsRole::TextField),
+        name: Some("Amount".into()),
+        state: SemanticsState::new()
+            .enabled(true)
+            .editable_text("12.50")
+            .read_only(false),
+        actions: Vec::new(),
+        clickable: false,
+        focused: false,
+        live_region: LiveRegionMode::Off,
+        selectable_group: false,
+        collection: None,
+        collection_item: None,
+        scroll_to_index: None,
+        index_for_key: None,
+        bounds: (0.0, 0.0, 280.0, 56.0),
+        children: Vec::new(),
+    };
+    let json = snapshot_of(vec![node]).json();
+    assert!(
+        json.contains("\"role\":\"textfield\""),
+        "the role is what tells a client this is an edit box: {json}"
+    );
+    assert!(
+        json.contains("\"text\":\"12.50\""),
+        "the text is the value a reader announces: {json}"
+    );
+    assert!(
+        json.contains("\"readOnly\":false"),
+        "read-only is what decides whether a set-value action is offered: {json}"
+    );
+}
+
 #[test]
 fn the_structure_fingerprint_notices_an_overlay() {
     let base = snapshot_of(tree_of(|ctx| {

@@ -169,6 +169,7 @@ pub(crate) fn control_type_for(element: &ElementData) -> UIA_CONTROLTYPE_ID {
         // `Role.DropdownList` — the exposed dropdown menu's anchor. UIA's closest control type is
         // List: what the anchor opens is a list of options.
         Some(SemanticsRole::DropdownList) => UIA_ListControlTypeId,
+        Some(SemanticsRole::TextField) => UIA_EditControlTypeId,
         // A named element with no role is text — the shape `Text` composes.
         None => UIA_TextControlTypeId,
     }
@@ -194,6 +195,10 @@ pub(crate) fn supports_pattern(element: &ElementData, pattern_id: UIA_PATTERN_ID
     }
     if pattern_id == UIA_RangeValuePatternId {
         return element.state.progress_value().is_some();
+    }
+    if pattern_id == UIA_ValuePatternId {
+        // What makes an element an edit box: a text value to read (and, unless read-only, to write).
+        return element.state.editable_text_value().is_some();
     }
     // ScrollItem is what a client calls to bring an ITEM into view; it needs both the item's position
     // and the collection that offers the jump, so an item outside a collection (a stray declaration)
@@ -318,6 +323,46 @@ impl IRangeValueProvider_Impl for RangeValuePattern_Impl {
 
     fn SmallChange(&self) -> WinResult<f64> {
         Ok(0.0)
+    }
+}
+
+
+/// The Value pattern: what makes an edit box readable and writable to a screen reader.
+///
+/// `Value()` reports the text the semantics tree carries (for a masked field, the mask). `SetValue()`
+/// queues the same `SetText` action the debug channel uses, and refuses on a read-only field — S_OK
+/// would tell a client the text changed when it did not.
+#[implement(IValueProvider)]
+pub(crate) struct ValuePattern {
+    pub(crate) window_id: u64,
+    pub(crate) node_id: u64,
+    pub(crate) value: String,
+    pub(crate) read_only: bool,
+}
+
+impl IValueProvider_Impl for ValuePattern_Impl {
+    fn SetValue(&self, val: &windows::core::PCWSTR) -> windows::core::Result<()> {
+        if self.read_only {
+            return Err(not_implemented());
+        }
+        // SAFETY: UIA hands us a valid NUL-terminated wide string for the duration of the call.
+        let text = unsafe { val.to_string() }.map_err(|_| not_implemented())?;
+        crate::semantics::request_action(
+            self.window_id,
+            crate::semantics::UiAction::SetText {
+                node: self.node_id,
+                text,
+            },
+        );
+        Ok(())
+    }
+
+    fn Value(&self) -> windows::core::Result<windows::core::BSTR> {
+        Ok(windows::core::BSTR::from(self.value.as_str()))
+    }
+
+    fn IsReadOnly(&self) -> windows::core::Result<windows::core::BOOL> {
+        Ok(windows::core::BOOL::from(self.read_only))
     }
 }
 
@@ -531,6 +576,13 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                     selected: element.state.selected_value().unwrap_or(false),
                 }
                 .into(),
+                UIA_ValuePatternId => ValuePattern {
+                    window_id: self.window_id,
+                    node_id: element.node_id,
+                    value: element.state.editable_text_value().unwrap_or_default().to_owned(),
+                    read_only: element.state.read_only_value().unwrap_or(false),
+                }
+                .into(),
                 UIA_RangeValuePatternId => {
                     let (current, min, max) =
                         element.state.progress_value().unwrap_or((0.0, 0.0, 1.0));
@@ -599,7 +651,22 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 _ => Ok(variant_not_supported()),
             },
             UIA_IsEnabledPropertyId => Ok(variant_bool(node.state.enabled_value().unwrap_or(true))),
-            UIA_IsKeyboardFocusablePropertyId => Ok(variant_bool(node.clickable)),
+            UIA_IsValuePatternAvailablePropertyId => Ok(variant_bool(supports_pattern(
+                &node,
+                UIA_ValuePatternId,
+            ))),
+            UIA_ValueValuePropertyId => match node.state.editable_text_value() {
+                Some(text) => Ok(variant_bstr(text)),
+                None => Ok(variant_not_supported()),
+            },
+            UIA_ValueIsReadOnlyPropertyId => Ok(variant_bool(
+                node.state.read_only_value().unwrap_or(false),
+            )),
+            // An edit box takes keyboard focus without being clickable in the semantics sense: its
+            // focus lives on the container's focusable node, not on a click action.
+            UIA_IsKeyboardFocusablePropertyId => Ok(variant_bool(
+                node.clickable || node.role == Some(SemanticsRole::TextField),
+            )),
             UIA_HasKeyboardFocusPropertyId => Ok(variant_bool(node.focused)),
             UIA_IsContentElementPropertyId | UIA_IsControlElementPropertyId => {
                 Ok(variant_bool(true))

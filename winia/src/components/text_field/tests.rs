@@ -1252,6 +1252,235 @@ fn the_resting_label_is_centred_in_the_container() {
     );
 }
 
+
+/// The field is one accessibility control: an edit box named by its label, carrying its text.
+#[test]
+fn a_text_field_declares_its_role_name_and_text() {
+    fn walk<'a>(nodes: &'a [crate::semantics::SemanticsNode], out: &mut Vec<&'a crate::semantics::SemanticsNode>) {
+        for node in nodes {
+            out.push(node);
+            walk(&node.children, out);
+        }
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new("12"));
+        composer.compose(|ctx| {
+            TextField::new(value)
+                .filled()
+                .label(|ctx| {
+                    crate::components::Text::new("Amount").build(ctx);
+                })
+                .supporting_text("USD")
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let root = composer.layout_root_idx().unwrap();
+    let tree = crate::semantics::semantics_tree(composer.arena_nodes(), root);
+    let mut all = Vec::new();
+    walk(&tree, &mut all);
+    let field = all
+        .iter()
+        .find(|node| node.role == Some(crate::semantics::SemanticsRole::TextField))
+        .expect("the field is in the semantics tree");
+    assert_eq!(field.name.as_deref(), Some("Amount"), "the label names the edit box");
+    assert_eq!(field.state.editable_text_value(), Some("12"));
+    assert_eq!(field.state.enabled_value(), Some(true));
+    assert_eq!(field.state.read_only_value(), Some(false));
+    assert!(field.bounds.2 > 0.0 && field.bounds.3 > 0.0, "the bounds are the field box");
+    assert!(
+        all.iter().all(|node| node.role != Some(crate::semantics::SemanticsRole::Image)),
+        "a decorative leading icon must not become a sibling element"
+    );
+}
+
+
+fn field_semantics(composer: &mut Composer) -> Option<crate::semantics::SemanticsNode> {
+    fn walk(
+        nodes: &[crate::semantics::SemanticsNode],
+        out: &mut Option<crate::semantics::SemanticsNode>,
+    ) {
+        for node in nodes {
+            if node.role == Some(crate::semantics::SemanticsRole::TextField) {
+                *out = Some(node.clone());
+            }
+            walk(&node.children, out);
+        }
+    }
+    let root = composer.layout_root_idx()?;
+    let tree = crate::semantics::semantics_tree(composer.arena_nodes(), root);
+    let mut out = None;
+    walk(&tree, &mut out);
+    out
+}
+
+#[test]
+fn a_read_only_field_reports_its_text_as_read_only() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new("locked"));
+        composer.compose(|ctx| {
+            TextField::new(value).filled().read_only(true).build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let field = field_semantics(&mut composer).expect("the field is in the tree");
+    assert_eq!(field.state.editable_text_value(), Some("locked"));
+    assert_eq!(field.state.read_only_value(), Some(true));
+}
+
+#[test]
+fn an_error_field_reports_its_supporting_text() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new(""));
+        composer.compose(|ctx| {
+            TextField::new(value)
+                .filled()
+                .is_error(true)
+                .supporting_text("Invalid amount")
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let field = field_semantics(&mut composer).expect("the field is in the tree");
+    assert_eq!(field.state.error_value(), Some("Invalid amount"));
+    assert_eq!(field.state.enabled_value(), Some(true));
+}
+
+/// A masked field announces what is on screen, not the secret behind it: the value a reader speaks
+/// is the transformed text (Compose exposes the raw text; recorded as a deliberate difference).
+#[test]
+fn a_password_field_reports_the_masked_text() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new("secret"));
+        composer.compose(|ctx| {
+            TextField::new(value)
+                .filled()
+                .visual_transformation(
+                    crate::text::transformation::PasswordTransformation::default(),
+                )
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let field = field_semantics(&mut composer).expect("the field is in the tree");
+    assert_eq!(
+        field.state.editable_text_value(),
+        Some("••••••"),
+        "the announced text is the mask, never the password"
+    );
+}
+
+/// UIA's Value pattern writes through the same edit channel the IME uses; a read-only field
+/// registers no edit callback, so the write is refused instead of silently ignored.
+#[test]
+fn an_accessibility_set_text_replaces_the_value() {
+    fn input_id(composer: &mut Composer) -> u64 {
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input)
+                })
+            })
+            .map(|c| nodes[c].id)
+            .expect("the input slot is a child of the container")
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("old"));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    {
+        let value = value.clone();
+        let seen = seen.clone();
+        composer.compose(|ctx| {
+            TextField::new(value)
+                .filled()
+                .on_value_change(move |v| seen.lock().unwrap().push(v.text))
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let id = input_id(&mut composer);
+    assert!(
+        crate::semantics::set_text_node_by_id(composer.arena_nodes(), id, "written"),
+        "an editable field accepts a set-text write"
+    );
+    assert_eq!(value.get().text, "written");
+    assert_eq!(value.get().selection, 7..7);
+    assert_eq!(*seen.lock().unwrap(), vec!["written".to_owned()]);
+}
+
+#[test]
+fn a_read_only_field_refuses_an_accessibility_set_text() {
+    fn input_id(composer: &mut Composer) -> u64 {
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input)
+                })
+            })
+            .map(|c| nodes[c].id)
+            .expect("the input slot is a child of the container")
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new("locked"));
+    {
+        let value = value.clone();
+        composer.compose(|ctx| {
+            TextField::new(value).filled().read_only(true).build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let id = input_id(&mut composer);
+    assert!(
+        !crate::semantics::set_text_node_by_id(composer.arena_nodes(), id, "nope"),
+        "a read-only field has no edit callback to write through"
+    );
+    assert_eq!(value.get().text, "locked");
+}
+
 /// Skip is the point of the content signature: an unchanged field must not rebuild its slots.
 #[test]
 fn an_unchanged_field_skips_recomposing_its_slots() {

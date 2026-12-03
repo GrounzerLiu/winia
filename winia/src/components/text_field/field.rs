@@ -1025,7 +1025,29 @@ impl TextField {
             show_placeholder.hash(&mut hasher);
             hasher.finish()
         };
-        let container_modifier = self.modifier;
+        // The field as ONE accessibility control: an edit box whose name comes from its label (the
+        // merge absorbs the label Text), whose value is the displayed text, and whose error is the
+        // supporting message it already draws. Declared BEFORE the caller's modifier so a caller's
+        // own semantics can override, per docs/component-authoring.md §9.
+        let field_state = {
+            let mut state = crate::semantics::SemanticsState::new()
+                .enabled(self.enabled)
+                .read_only(self.read_only)
+                .editable_text(display_content.as_str());
+            if self.is_error
+                && let Some(message) = self.supporting_text.as_deref()
+            {
+                state = state.error(message.to_owned());
+            }
+            state
+        };
+        let field_semantics = crate::semantics::SemanticsConfig::new()
+            .role(crate::semantics::SemanticsRole::TextField)
+            .merge_descendants(true)
+            .state(field_state);
+        let container_modifier = Modifier::new()
+            .semantics(field_semantics)
+            .then(self.modifier);
         // M3 padding（TextFieldLayout 用 pad_top/bottom 计算图标容器居中锚点）
         let (mut pad_top, mut pad_bottom) = (8.0, 8.0);
         // The identity mapping is rebuilt every frame (a fresh `Arc` per `filter` call), so mounting it
@@ -1153,6 +1175,9 @@ impl TextField {
         let fr = ctx.remember(crate::modifier::FocusRequester::new).get();
         let input_modifier = Modifier::new()
             .text_field_slot(TextFieldSlotRole::Input)
+            // The edit box's VALUE is the field's text state, not a child label: without this the
+            // input leaf's own text joins the merged name ("Amount 12").
+            .clear_and_set_semantics(crate::semantics::SemanticsConfig::new())
             .text_content_full(
                 display_content,
                 font_size,
@@ -1226,9 +1251,18 @@ impl TextField {
                 ($role:expr, $content:expr) => {{
                     ctx.key($role, |ctx| {
                         let sk = ctx.next_key();
+                        // Every slot except the label is decoration for this control: prefix/suffix/
+                        // placeholder text and the icons must not end up in the edit box's NAME (the
+                        // label names it). `clear_and_set_semantics` with an empty config removes the
+                        // slot and its subtree from the tree, per semantics rule 2.
+                        let mut slot_modifier = Modifier::new().text_field_slot($role);
+                        if $role != TextFieldSlotRole::Label {
+                            slot_modifier = slot_modifier
+                                .clear_and_set_semantics(crate::semantics::SemanticsConfig::new());
+                        }
                         let status = ctx.start_restartable_group(
                             sk,
-                            Modifier::new().text_field_slot($role),
+                            slot_modifier,
                             crate::layout::BoxLayout::new(),
                         );
                         if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
@@ -1334,7 +1368,12 @@ impl TextField {
                         let sk = ctx.next_key();
                         let status = ctx.start_restartable_group(
                             sk,
-                            Modifier::new().text_field_slot(TextFieldSlotRole::Placeholder),
+                            Modifier::new()
+                                .text_field_slot(TextFieldSlotRole::Placeholder)
+                                // A hint, not a name: it must not join the merged edit box.
+                                .clear_and_set_semantics(
+                                    crate::semantics::SemanticsConfig::new(),
+                                ),
                             crate::layout::BoxLayout::new(),
                         );
                         if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
@@ -1497,6 +1536,7 @@ impl TextField {
                     let registrar = registrar.clone();
                     let mapping = offset_mapping.clone();
                     let undo = undo.clone();
+                    let notify = on_change.clone();
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
                         let mut val = v.get();
                         undo.lock()
@@ -1509,7 +1549,11 @@ impl TextField {
                             mapping.original_to_transformed(val.selection.start),
                             mapping.original_to_transformed(val.selection.end),
                         );
-                        v.set(val);
+                        v.set(val.clone());
+                        // A committed edit is a value change: report it the same way typing does.
+                        // This is also what an accessibility SetText (UIA Value.SetValue) needs — the
+                        // write goes through this callback, so the observer must hear about it.
+                        (notify.lock().unwrap())(val);
                     }));
                 }
                 // 同步 composing_range 到节点（渲染画下划线用）
