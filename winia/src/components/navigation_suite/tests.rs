@@ -1297,9 +1297,12 @@ fn the_state_hides_the_suite_and_the_action_rides_the_animation() {
         c.layout(Constraints::new(0.0, 500.0, 0.0, 700.0));
         if settle {
             for _ in 0..400 {
-                if !crate::animation::update_animations() {
-                    break;
-                }
+                // `update_animations` writes the new values and then reports whether anything is
+                // STILL running. Composing before the check meant the last frame was built from the
+                // second-to-last value: the animation had settled at its target while the tree still
+                // held a sliver (measured 6.9 of an 80 dp bar against a 4.0 threshold). Compose after
+                // the update, and break only once the update reported no running animation.
+                let running = crate::animation::update_animations();
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 let st = state.clone();
                 c.compose(move |ctx| {
@@ -1313,6 +1316,9 @@ fn the_state_hides_the_suite_and_the_action_rides_the_animation() {
                         .build(ctx);
                 });
                 c.layout(Constraints::new(0.0, 500.0, 0.0, 700.0));
+                if !running {
+                    break;
+                }
             }
         }
     };
@@ -1361,8 +1367,11 @@ fn the_state_hides_the_suite_and_the_action_rides_the_animation() {
     build(&mut composer, true);
     // The tween settles within its threshold, so the container keeps a sliver rather than an exact
     // zero — the tolerance is the engine's, not the layout's.
+    // Composing after the last `update_animations` puts the tree on the animation's TARGET, not the
+    // frame before it: measured 0 every run, where the old order left a 4.7-6.9 sliver and failed
+    // under load. The threshold is now the settled value plus rounding, not a band.
     assert!(
-        probe(&composer).0 < 4.0,
+        probe(&composer).0 < 0.5,
         "hidden: the bar's container has animated away, got {}",
         probe(&composer).0
     );
