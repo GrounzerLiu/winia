@@ -352,6 +352,10 @@ pub struct LayoutNode {
     pub(crate) cursor_height: std::cell::Cell<f32>,
     /// The cursor's character index (set by TextField; the render pass locates it through TextLayout).
     pub(crate) cursor_index: std::cell::Cell<usize>,
+    /// The desired caret column for repeated Up/Down moves: `(index it was measured at, x)`. A stale
+    /// index means the caret moved by something else (typing, a click), so the column is recomputed
+    /// from the caret instead.
+    pub(crate) caret_column: std::cell::Cell<Option<(usize, f32)>>,
     /// Whether the cursor is visible (the blink toggles it; TextField sets it).
     pub(crate) cursor_visible: std::cell::Cell<bool>,
     /// A display-focus flag (the text-field-v2 container move left focus on the CONTAINER, so an
@@ -579,6 +583,7 @@ impl LayoutNode {
             cursor_x: std::cell::Cell::new(0.0),
             cursor_height: std::cell::Cell::new(0.0),
             cursor_index: std::cell::Cell::new(0),
+            caret_column: std::cell::Cell::new(None),
             cursor_visible: std::cell::Cell::new(false),
             display_focused: std::cell::Cell::new(false),
             cursor_callback: std::cell::RefCell::new(None),
@@ -690,6 +695,7 @@ impl Default for LayoutNode {
             cursor_x: std::cell::Cell::new(0.0),
             cursor_height: std::cell::Cell::new(0.0),
             cursor_index: std::cell::Cell::new(0),
+            caret_column: std::cell::Cell::new(None),
             cursor_visible: std::cell::Cell::new(false),
             display_focused: std::cell::Cell::new(false),
             cursor_callback: std::cell::RefCell::new(None),

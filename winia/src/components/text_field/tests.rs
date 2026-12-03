@@ -1598,6 +1598,21 @@ fn text_field_nav_with(
     single_line: bool,
 ) -> std::ops::Range<usize> {
     use winit::keyboard::{Key, NamedKey};
+    let key = Key::Named(if left {
+        NamedKey::ArrowLeft
+    } else {
+        NamedKey::ArrowRight
+    });
+    text_field_nav_key(direction, initial, &[key], shift, single_line)
+}
+
+fn text_field_nav_key(
+    direction: crate::layout::LayoutDirection,
+    initial: TextFieldValue,
+    keys: &[winit::keyboard::Key],
+    shift: bool,
+    single_line: bool,
+) -> std::ops::Range<usize> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1630,28 +1645,26 @@ fn text_field_nav_with(
         .expect("input leaf");
     // The focus system is not driven in this harness; mark the leaf the way a focused field is.
     nodes[input].display_focused.set(true);
-    let ke = crate::input::KbEvent {
-        key: Key::Named(if left {
-            NamedKey::ArrowLeft
-        } else {
-            NamedKey::ArrowRight
-        }),
-        event_type: crate::input::KbEventType::KeyDown,
-        is_alt_pressed: false,
-        is_ctrl_pressed: false,
-        is_shift_pressed: shift,
-        is_meta_pressed: false,
-        repeat: false,
-    };
-    assert!(
-        crate::app::dispatch_key_in_arena(
-            composer.arena_nodes(),
-            root,
-            nodes[root].id,
-            &ke
-        ),
-        "the bidi path consumes the arrow"
-    );
+    for key in keys {
+        let ke = crate::input::KbEvent {
+            key: key.clone(),
+            event_type: crate::input::KbEventType::KeyDown,
+            is_alt_pressed: false,
+            is_ctrl_pressed: false,
+            is_shift_pressed: shift,
+            is_meta_pressed: false,
+            repeat: false,
+        };
+        assert!(
+            crate::app::dispatch_key_in_arena(
+                composer.arena_nodes(),
+                root,
+                nodes[root].id,
+                &ke
+            ),
+            "the navigation path consumes the key"
+        );
+    }
     value.get().selection.clone()
 }
 
@@ -1795,6 +1808,52 @@ fn a_custom_shape_reaches_the_container_visual() {
         container_shape(&mut composer),
         Some(crate::graphics::Shape::RoundedRect { corner_radius: 12.0 }),
         "the caller's shape is what the container draws"
+    );
+}
+
+
+/// Up/Down land on the same column of the adjacent line, not at its start.
+#[test]
+fn down_keeps_the_caret_column() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    // Two equally wide lines; column 2 on line 1 is the same x as column 2 on line 2.
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: "aaaa\nbbbb".to_owned(),
+            selection: 2..2,
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowDown)],
+        false,
+        false,
+    );
+    assert_eq!(selection, 7..7, "line 2, third column");
+}
+
+/// Crossing a SHORT line must not lose the column: the second Down returns to the original x on
+/// the next full line, which is what `caret_column` remembers.
+#[test]
+fn a_short_line_does_not_lose_the_column() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let down = Key::Named(NamedKey::ArrowDown);
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: "aaaa\nb\naaaa".to_owned(),
+            selection: 3..3,
+            composing_range: None,
+        },
+        &[down.clone(), down],
+        false,
+        false,
+    );
+    assert_eq!(
+        selection,
+        10..10,
+        "back on the column the first line had, past the short line"
     );
 }
 

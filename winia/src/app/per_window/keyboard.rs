@@ -14,7 +14,7 @@ pub(crate) fn dispatch_key_to_focus(pw: &PerWindow, ke: &crate::input::KbEvent) 
 /// and place the caret there, because a logical step disagrees with the visual one inside an RTL run.
 /// Line edges wrap in reading order, `Shift+Arrow` extends the existing selection, and a key with
 /// nowhere to go is still consumed — letting it fall through would apply the wrong logical move.
-fn handle_bidi_arrow(
+fn handle_text_navigation(
     nodes: &[crate::layout::node::LayoutNode],
     _fid: u64,
     ke: &crate::input::KbEvent,
@@ -27,9 +27,18 @@ fn handle_bidi_arrow(
     {
         return false;
     }
-    let left = match &ke.key {
-        Key::Named(NamedKey::ArrowLeft) => true,
-        Key::Named(NamedKey::ArrowRight) => false,
+    #[derive(Clone, Copy)]
+    enum Nav {
+        Left,
+        Right,
+        Up,
+        Down,
+    }
+    let nav = match &ke.key {
+        Key::Named(NamedKey::ArrowLeft) => Nav::Left,
+        Key::Named(NamedKey::ArrowRight) => Nav::Right,
+        Key::Named(NamedKey::ArrowUp) => Nav::Up,
+        Key::Named(NamedKey::ArrowDown) => Nav::Down,
         _ => return false,
     };
     // The focused node is the field's CONTAINER; the input leaf is what carries the measured
@@ -41,13 +50,62 @@ fn handle_bidi_arrow(
     }) else {
         return false;
     };
+    // Up/Down in a single-line field move focus (Compose: the field does not consume them).
+    let max_lines = input
+        .modifier
+        .elements()
+        .iter()
+        .find_map(|el| match el {
+            crate::modifier::ModifierElement::TextContent { max_lines, .. } => Some(*max_lines),
+            _ => None,
+        })
+        .unwrap_or(usize::MAX);
+    if matches!(nav, Nav::Up | Nav::Down) && max_lines == 1 {
+        return false;
+    }
     let offset = input.cursor_index.get();
     let target = {
         let paragraph = input.cached_paragraph.borrow();
         let Some(paragraph) = paragraph.as_ref() else {
             return false;
         };
-        crate::text::TextLayout::new(paragraph).visual_step(offset, left)
+        let layout = crate::text::TextLayout::new(paragraph);
+        match nav {
+            Nav::Left | Nav::Right => layout.visual_step(offset, matches!(nav, Nav::Left)),
+            Nav::Up | Nav::Down => {
+                let Some((x, _, height)) = layout.get_cursor_position(offset) else {
+                    return false;
+                };
+                let line = layout.get_line_for_offset(offset);
+                let adjacent = if matches!(nav, Nav::Up) {
+                    line.checked_sub(1)
+                } else {
+                    Some(line + 1)
+                };
+                let Some(adjacent) = adjacent else {
+                    return true; // first/last line: consume, stay put
+                };
+                let Some(range) = layout.get_line_range(adjacent) else {
+                    return true;
+                };
+                // Compose keeps the caret's wanted COLUMN across consecutive Up/Down moves, which is
+                // what lets a short line be crossed without losing the column. A stale column (the
+                // caret moved by typing or a click) is ignored.
+                let column = match input.caret_column.get() {
+                    Some((at, column)) if at == offset => column,
+                    _ => x,
+                };
+                let (top, line_height) = layout
+                    .get_cursor_position(range.start)
+                    .map(|(_, y, height)| (y, height))
+                    .unwrap_or((0.0, height));
+                let target = layout
+                    .get_offset_for_position((column, top + line_height / 2.0))
+                    .clamp(range.start, range.end);
+                input.caret_column.set(Some((target, column)));
+                Some(target)
+            }
+        }
     };
     // A document edge has nowhere to go: consume the key so the field's logical step cannot move
     // the caret the wrong way in an RTL run.
@@ -62,6 +120,9 @@ fn handle_bidi_arrow(
         target,
         extend: ke.is_shift_pressed,
     });
+    // A key repeat can arrive before the next compose: keep the node's caret in step so the next
+    // navigation reads where this one left off.
+    input.cursor_index.set(target);
     true
 }
 
@@ -99,7 +160,7 @@ pub(crate) fn dispatch_key_in_arena(
 ) -> bool {
     // Bidi-aware horizontal movement runs BEFORE the field's key handler: that handler steps by
     // logical grapheme, which points the wrong way inside an RTL run.
-    if handle_bidi_arrow(nodes, fid, ke) {
+    if handle_text_navigation(nodes, fid, ke) {
         return true;
     }
     // Collect the focus path: root → ... → focused.
