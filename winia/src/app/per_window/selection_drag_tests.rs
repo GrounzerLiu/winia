@@ -243,7 +243,12 @@ fn a_click_keeps_the_caret_after_the_release_fires() {
         "a release must not collapse the caret back to 0"
     );
 }
-fn text_field_with(text: &str) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
+fn text_field_with(
+    text: &str,
+) -> (
+    PerWindow,
+    State<crate::components::text_field::TextFieldValue>,
+) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -268,7 +273,10 @@ fn text_field_with(text: &str) -> (PerWindow, State<crate::components::text_fiel
 fn narrow_text_field_with(
     text: &str,
     width: f32,
-) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
+) -> (
+    PerWindow,
+    State<crate::components::text_field::TextFieldValue>,
+) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -331,7 +339,10 @@ fn shift_press(pw: &mut PerWindow, at: (f32, f32)) -> bool {
 #[test]
 fn a_double_click_selects_the_word_in_a_text_field() {
     let (mut pw, value) = text_field_with("aaaa bbbb");
-    assert!(press(&mut pw, (65.0, 25.0)), "the press lands in the second word");
+    assert!(
+        press(&mut pw, (65.0, 25.0)),
+        "the press lands in the second word"
+    );
     refresh_click_clock(&mut pw, (65.0, 25.0), 1);
     assert!(press(&mut pw, (65.0, 25.0)));
     let selection = value.get().selection.clone();
@@ -372,10 +383,14 @@ fn shift_click_extends_the_selection_in_a_text_field() {
     assert!(value.get().text[selection].starts_with("aaa"));
 }
 
-
 // ── H3: a visual transformation must not mix editing and display offsets ──
 
-fn password_field_with(text: &str) -> (PerWindow, State<crate::components::text_field::TextFieldValue>) {
+fn password_field_with(
+    text: &str,
+) -> (
+    PerWindow,
+    State<crate::components::text_field::TextFieldValue>,
+) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -457,7 +472,6 @@ fn a_password_field_steps_one_character_at_a_time() {
     );
 }
 
-
 // ── H2: a Shift move toward the opposite edge SHRINKS the selection ──
 
 fn arrow_event(key: winit::keyboard::NamedKey, shift: bool) -> crate::input::KbEvent {
@@ -505,14 +519,16 @@ fn shift_arrows_shrink_a_selection_in_a_text_field() {
         );
     }
     assert_eq!(value.get().selection, 0..3, "three Shift+Right extend to 3");
-    super::dispatch_key_to_focus(&pw, &arrow_event(winit::keyboard::NamedKey::ArrowLeft, true));
+    super::dispatch_key_to_focus(
+        &pw,
+        &arrow_event(winit::keyboard::NamedKey::ArrowLeft, true),
+    );
     assert_eq!(
         value.get().selection,
         0..2,
         "Shift+Left moves the end back in (min/max left it at 0..3)"
     );
 }
-
 
 /// Home/End mean the START/END of the laid-out line. The field's own handler only looks for `\n`,
 /// so on a soft-wrapped multi-line value Home jumped to the paragraph start instead of the visual

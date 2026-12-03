@@ -1437,9 +1437,7 @@ impl TextField {
                             Modifier::new()
                                 .text_field_slot(TextFieldSlotRole::Placeholder)
                                 // A hint, not a name: it must not join the merged edit box.
-                                .clear_and_set_semantics(
-                                    crate::semantics::SemanticsConfig::new(),
-                                ),
+                                .clear_and_set_semantics(crate::semantics::SemanticsConfig::new()),
                             crate::layout::BoxLayout::new(),
                         );
                         if matches!(status, crate::runtime::composer::GroupStatus::Enter) {

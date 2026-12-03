@@ -9,7 +9,9 @@ Method: read-only review (three independent passes plus line-level verification)
 reviewed commit; no code was changed. Findings below are ordered by severity; every one names the code path so it can be
 re-checked after a fix.
 
-Status: open. This document records the state BEFORE the fixes.
+Status: the eight findings below were fixed on 2026-12-03 right after this review; each fix
+squashes to one commit and carries a test that fails without it. What remains open is listed in
+section 7.
 
 ## 1. High-severity bugs
 
@@ -160,10 +162,43 @@ Violations, highest first:
 6. Make callbacks comparable or declared (M2); route Home/End through the laid-out line range (M3); relax the
    read-only navigation entry condition (M4).
 
-## 6. Verification status
+## 6. Fix log (2026-12-03)
+
+| Finding | Commit | Regression test |
+| --- | --- | --- |
+| H1 single line wraps, clips, loses the caret | `d3ed0f0` nowrap + `661d7f1` horizontal window | `single_line_keeps_a_caret_position_for_long_text`, `a_long_single_line_scrolls_its_caret_into_view` |
+| H2 Shift+Arrow cannot shrink | `53c71f7` | `shift_arrows_shrink_a_selection_in_a_text_field` |
+| H3 editing vs display offsets | `fdb95a5` | `a_password_field_steps_one_character_at_a_time` |
+| H4 `shape()` ignored, Filled rounds all corners | `9f41377` | `the_painter_honours_the_container_shape` |
+| M1 unclamped `replace_range` / `end_composition` | `6efd043` | `an_out_of_range_selection_does_not_panic` |
+| M3 Home/End on `\n` | `2a29d90` | `home_lands_on_the_visual_line_start` |
+| M4 read-only navigation | `6187f92` | `a_read_only_field_moves_the_caret_but_refuses_edits`, `a_read_only_field_refuses_an_accessibility_set_text` |
+| M2 stale closure on Skip | `25eb421` | `adding_on_search_re_enters_the_group` (see the correction below) |
+
+Corrections to the review, from implementing the fixes:
+
+- **M2 was overstated.** A container group Skips only when its slot is Clean, and every harness
+  reachable from a test leaves the field's slot Dirty, so the stale-closure scenario could not be
+  reproduced end to end. `on_search`'s presence is still worth declaring (it selects between
+  "fire" and "only swallow" for a single-line Enter, and section 3.2 of the guide requires
+  flag-shaped branch controls to be declared), but the commit records it as preventive.
+- **H1 needed two changes, not one.** Nowrap alone keeps every offset addressable; the caret only
+  becomes visible once the paint origin slides, so the horizontal window is part of the fix.
+- **M4 reversed an earlier decision, deliberately.** A read-only field now registers the commit
+  channel (movement only). The earlier "read-only registers no IME callback at all" rule existed
+  because the channel was the only way to edit; the callback now refuses every edit, and
+  `set_text_node_by_id` walks to the container's visual to refuse a programmatic SetText.
+
+Still open (unchanged by this round): the Compose API gaps in section 3 (keyboardOptions/actions,
+inputTransformation, contentPadding/decorationBox, full textStyle, onTextLayout, per-state colours,
+composable supportingText, BasicTextField2 surface, password semantics, cursorBrush), the styling
+trio (section 4.1), the TEST_SERIAL coverage, and the prelude exports.
+
+## 7. Verification status
 
 - Code-verified by line reading: H1, H2, H3, H4, M1, M2, M3, M4, and all §4 violations.
-- Confirmed by running tests: the 65 `text_field` tests pass at the reviewed commit.
+- Confirmed by running tests: `text_field` 71 at `661d7f1`; every fix above has a test that fails
+  with the change reverted (recorded per commit).
 - Needs a Compose-source check before changing behavior: M5 (selection on a disabled field), error semantics with no
   supporting text (`field.rs:1074-1078`), and the default value of M3's `errorTextColor`.
 - Not reproduced end-to-end by a test during the review (mechanism is unambiguous in the cited code): H1, H3.

@@ -121,7 +121,8 @@ impl TextChange {
                 // 有选区：先删选区再插入（替换语义——旧版 v1 的
                 // Ime::Commit 先 Deleted 再 Inserted；选中文本输入
                 // 应替换选区而非保留）
-                let selection = clamped_range(&value.text, value.selection.start, value.selection.end);
+                let selection =
+                    clamped_range(&value.text, value.selection.start, value.selection.end);
                 if selection.start != selection.end {
                     value.text.replace_range(selection.clone(), "");
                     value.selection = selection.start..selection.start;
@@ -130,7 +131,9 @@ impl TextChange {
                 }
                 // 插入位置 = 删选区后的光标（传参 index 是原 selection.start——
                 // 反向选区时 > 删后长度，须以删后光标为准）；插入点同样须落在字符边界上。
-                let pos = value.text.floor_char_boundary(value.selection.start.min(*index));
+                let pos = value
+                    .text
+                    .floor_char_boundary(value.selection.start.min(*index));
                 value.text.insert_str(pos, text);
                 value.selection = (pos + text.len())..(pos + text.len());
             }
@@ -258,7 +261,6 @@ mod ime_edit_tests {
     use super::*;
     use crate::layout::node::ImeEdit;
 
-
     #[test]
     fn replace_replaces_the_whole_text_and_puts_the_caret_at_the_end() {
         let mut value = TextFieldValue::new("hello");
@@ -267,7 +269,10 @@ mod ime_edit_tests {
         value.apply_ime_edit(&ImeEdit::Replace("world!".to_owned()));
         assert_eq!(value.text, "world!");
         assert_eq!(value.selection, 6..6);
-        assert!(value.composing_range.is_none(), "a full replace ends the composition");
+        assert!(
+            value.composing_range.is_none(),
+            "a full replace ends the composition"
+        );
     }
 
     #[test]

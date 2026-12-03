@@ -259,7 +259,13 @@ fn node_read_only(nodes: &[LayoutNode], node_id: u64) -> bool {
     let mut current = nodes.iter().find(|node| node.id == node_id);
     while let Some(node) = current {
         if node.modifier.elements().iter().any(|el| {
-            matches!(el, ModifierElement::TextFieldVisual { read_only: true, .. })
+            matches!(
+                el,
+                ModifierElement::TextFieldVisual {
+                    read_only: true,
+                    ..
+                }
+            )
         }) {
             return true;
         }

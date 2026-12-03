@@ -236,8 +236,8 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 |---|---|---|---|
 | 9 | **imeAction / 键盘动作** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | 无 |
 | 10 | **inputTransformation** | 过滤用户输入（键盘/粘贴/拖放），不改程序化 setText | 仅 output（visualTransformation），无 input 过滤 |
-| 11 | **scrollState** | 内部滚动状态（超长输入水平滚动） | 无（超长溢出裁剪） |
-| 12 | **contentPadding / shape 定制** | 可定制 | 固定 4dp 圆角、padding 按变体写死 |
+| 11 | **scrollState** | 内部滚动状态（超长输入水平滚动） | 单行已按光标位置横向移动（`render/pass.rs` 的 `horizontal_window_offset`）；无公开 scrollState |
+| 12 | **contentPadding / shape 定制** | 可定制 | `shape` 已生效（Filled 默认仅上两角）；padding 仍按变体写死，无 contentPadding |
 | 13 | **labelPosition** | Inside / Cutout | 仅 Outlined cutout 风格 |
 
 ### P2（视觉细节）

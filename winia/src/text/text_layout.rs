@@ -227,7 +227,6 @@ impl<'a> TextLayout<'a> {
         Some(start..end.max(start))
     }
 
-
     /// The content offset one VISUAL step left or right of `offset` — what ArrowLeft/ArrowRight mean
     /// in a bidi layout, where a logical step and a visual step disagree inside an RTL run.
     ///
@@ -588,7 +587,6 @@ mod tests {
     }
 
     /// Hit-testing never leaves the text, for any x.
-
 
     #[test]
     fn a_hit_test_stays_inside_the_text() {

@@ -363,7 +363,6 @@ fn fire_enter(modifier: &Modifier) -> bool {
     false
 }
 
-
 /// A controlled parent can hand back a selection past the end or in the middle of a multi-byte
 /// character. Every edit path used to call `String::replace_range` with it and panic; they now
 /// clamp and align, so the edit degrades instead of crashing.
@@ -383,7 +382,11 @@ fn an_out_of_range_selection_does_not_panic() {
     let field = TextField::new(value.clone()).single_line(true);
     let m = build_field(field);
     assert!(fire_backspace(&m), "Backspace is consumed");
-    assert_eq!(value.get().text, "a", "the clamp deleted what it could reach");
+    assert_eq!(
+        value.get().text,
+        "a",
+        "the clamp deleted what it could reach"
+    );
 
     // A composition range the parent invalidated is clamped before it is removed.
     let mut val = TextFieldValue {
@@ -392,7 +395,10 @@ fn an_out_of_range_selection_does_not_panic() {
         composing_range: Some(1..200),
     };
     crate::components::text_field::end_composition(&mut val);
-    assert_eq!(val.text, "a", "a stale composing range is clamped, not fatal");
+    assert_eq!(
+        val.text, "a",
+        "a stale composing range is clamped, not fatal"
+    );
 
     // And an insert target inside a character lands on its boundary.
     let mut val = TextFieldValue {
@@ -429,7 +435,6 @@ fn on_search_fires_on_single_line_enter() {
     assert!(fire_enter(&m), "Enter must be consumed in single-line mode");
     assert_eq!(*fired.lock().unwrap(), vec!["query".to_string()]);
 }
-
 
 /// A container group compares the parameters declared through `ctx.changed`. The key handler is
 /// built from `on_search`, whose identity cannot be a parameter, so adding the callback to an
@@ -505,7 +510,6 @@ fn on_search_absent_keeps_swallow() {
     let m = build_field(field);
     assert!(fire_enter(&m), "Enter still consumed without on_search");
 }
-
 
 /// A single-line field must not soft-wrap: with wrapping enabled, `max_lines = 1` drops every line
 /// after the first, and a caret past the visible line has no position at all (it was not drawn).
@@ -1430,8 +1434,6 @@ fn the_resting_label_is_centred_in_the_container() {
     );
 }
 
-
-
 /// RTL mirrors the whole field once, at the end of measure: the leading icon moves to the right,
 /// the trailing one to the left, and the affixes swap sides of the input. LTR must not move.
 #[test]
@@ -1442,9 +1444,11 @@ fn an_rtl_field_mirrors_its_slots() {
         role: TextFieldSlotRole,
     ) -> Option<usize> {
         nodes[parent].children.iter().copied().find(|&c| {
-            nodes[c].modifier.elements().iter().any(|el| {
-                matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role)
-            })
+            nodes[c]
+                .modifier
+                .elements()
+                .iter()
+                .any(|el| matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role))
         })
     }
 
@@ -1532,7 +1536,10 @@ fn an_rtl_field_mirrors_its_slots() {
         (ltr.label_x - ltr.input_x).abs() < 0.5,
         "LTR rests the label at the text start"
     );
-    assert!(ltr.prefix_x < ltr.input_x, "LTR puts the prefix before the text");
+    assert!(
+        ltr.prefix_x < ltr.input_x,
+        "LTR puts the prefix before the text"
+    );
     assert!(
         ltr.suffix_x > ltr.input_x + ltr.input_w,
         "LTR puts the suffix after the text"
@@ -1545,7 +1552,10 @@ fn an_rtl_field_mirrors_its_slots() {
         rtl.leading_x + 24.0,
         rtl.width - pad
     );
-    assert_eq!(rtl.trailing_x, pad, "RTL mirrors the trailing icon to the left");
+    assert_eq!(
+        rtl.trailing_x, pad,
+        "RTL mirrors the trailing icon to the left"
+    );
     assert!(
         (rtl.label_x + rtl.label_w - (rtl.input_x + rtl.input_w)).abs() < 0.5,
         "RTL rests the label at the text start, which is the RIGHT edge of the input box: {} vs {}",
@@ -1556,9 +1566,11 @@ fn an_rtl_field_mirrors_its_slots() {
         rtl.prefix_x > rtl.input_x + rtl.input_w,
         "RTL puts the prefix on the right of the text"
     );
-    assert!(rtl.suffix_x < rtl.input_x, "RTL puts the suffix on the left");
+    assert!(
+        rtl.suffix_x < rtl.input_x,
+        "RTL puts the suffix on the left"
+    );
 }
-
 
 /// The ambient path — what a theme provides — reaches the field even when the caller sets no
 /// modifier of its own. Same geometry as the explicit-modifier test, through `provides`.
@@ -1571,9 +1583,9 @@ fn an_ambient_rtl_direction_mirrors_the_field() {
             role: TextFieldSlotRole,
         ) -> Option<usize> {
             nodes[parent].children.iter().copied().find(|&c| {
-                nodes[c].modifier.elements().iter().any(|el| {
-                    matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role)
-                })
+                nodes[c].modifier.elements().iter().any(
+                    |el| matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role),
+                )
             })
         }
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -1611,7 +1623,6 @@ fn an_ambient_rtl_direction_mirrors_the_field() {
         width - 12.0
     );
 }
-
 
 /// Flipping the ambient direction mid-run has to mirror the live field, not reuse the layout policy
 /// it was built with.
@@ -1691,10 +1702,12 @@ fn flipping_the_direction_mirrors_a_live_field() {
     );
 }
 
-
 #[test]
 fn a_disabled_field_refuses_an_accessibility_set_text() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let _guard = rt.enter();
     let mut composer = Composer::new();
     let value = State::new(TextFieldValue::new("old"));
@@ -1717,15 +1730,15 @@ fn a_disabled_field_refuses_an_accessibility_set_text() {
     assert_eq!(value.get().text, "old");
 }
 
-
-
-
 /// Compose reports composition through `onValueChange`, not only the committed text: a controlled
 /// observer has to see the preedit or it cannot render/validate the field while IME is composing.
 #[test]
 fn a_preedit_reports_through_on_value_change() {
     use std::sync::{Arc, Mutex};
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let _guard = rt.enter();
     let mut composer = Composer::new();
     let value = State::new(TextFieldValue::new(""));
@@ -1748,7 +1761,9 @@ fn a_preedit_reports_through_on_value_change() {
     }).unwrap();
     {
         let callback = nodes[input].ime_callback.borrow();
-        let callback = callback.as_ref().expect("an editable field registers a preedit callback");
+        let callback = callback
+            .as_ref()
+            .expect("an editable field registers a preedit callback");
         callback("拼", Some((0, 1)));
     }
     assert_eq!(value.get().text, "拼");
@@ -1758,7 +1773,6 @@ fn a_preedit_reports_through_on_value_change() {
         "the preedit is a value change Compose reports"
     );
 }
-
 
 fn text_field_nav(
     direction: crate::layout::LayoutDirection,
@@ -1834,12 +1848,7 @@ fn text_field_nav_key(
             repeat: false,
         };
         assert!(
-            crate::app::dispatch_key_in_arena(
-                composer.arena_nodes(),
-                root,
-                nodes[root].id,
-                &ke
-            ),
+            crate::app::dispatch_key_in_arena(composer.arena_nodes(), root, nodes[root].id, &ke),
             "the navigation path consumes the key"
         );
     }
@@ -1899,7 +1908,6 @@ fn ltr_arrows_keep_their_logical_steps() {
     assert_eq!(forward, 2..2);
 }
 
-
 /// Shift+Arrow extends the selection along the VISUAL direction, so an RTL run grows toward the
 /// logical end when the user holds Shift and presses Left.
 #[test]
@@ -1935,17 +1943,24 @@ fn a_multiline_field_wraps_left_at_the_line_start() {
         false,
         false,
     );
-    assert_eq!(selection, 2..2, "ArrowLeft at a line start wraps to the previous end");
+    assert_eq!(
+        selection,
+        2..2,
+        "ArrowLeft at a line start wraps to the previous end"
+    );
 }
-
 
 fn container_shape(composer: &mut Composer) -> Option<crate::graphics::Shape> {
     let root = composer.layout_root_idx()?;
     let nodes = composer.arena_nodes();
-    nodes[root].modifier.elements().iter().find_map(|el| match el {
-        ModifierElement::TextFieldVisual { shape, .. } => Some(shape.eval()),
-        _ => None,
-    })
+    nodes[root]
+        .modifier
+        .elements()
+        .iter()
+        .find_map(|el| match el {
+            ModifierElement::TextFieldVisual { shape, .. } => Some(shape.eval()),
+            _ => None,
+        })
 }
 
 /// A single-line field is a NOWRAP line in a moving window: typing past the right edge has to keep
@@ -1985,7 +2000,8 @@ fn a_long_single_line_scrolls_its_caret_into_view() {
             .expect("the input leaf");
         leaf.display_focused.set(true);
         leaf.cursor_visible.set(true);
-        leaf.cursor_index.set(if caret_at_end { text.len() } else { 0 });
+        leaf.cursor_index
+            .set(if caret_at_end { text.len() } else { 0 });
         let mut surface = skia_safe::surfaces::raster_n32_premul((200, 60)).unwrap();
         let canvas = surface.canvas();
         canvas.clear(skia_safe::Color::WHITE);
@@ -1997,7 +2013,9 @@ fn a_long_single_line_scrolls_its_caret_into_view() {
         let mut hash = 0u64;
         for y in 0..40 {
             for x in 16..40 {
-                hash = hash.wrapping_mul(31).wrapping_add(px[y * 200 + x][2] as u64);
+                hash = hash
+                    .wrapping_mul(31)
+                    .wrapping_add(px[y * 200 + x][2] as u64);
             }
         }
         hash
@@ -2011,7 +2029,10 @@ fn a_long_single_line_scrolls_its_caret_into_view() {
 
 #[test]
 fn the_default_shape_is_the_m3_rounded_rectangle() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let _guard = rt.enter();
     let mut composer = Composer::new();
     {
@@ -2027,7 +2048,6 @@ fn the_default_shape_is_the_m3_rounded_rectangle() {
         "a field that sets no shape uses the M3 default"
     );
 }
-
 
 /// The painter used to ignore the shape and always draw a 4 dp all-corner rectangle, so a custom
 /// shape reached the visual element but changed nothing on screen.
@@ -2063,11 +2083,7 @@ fn the_painter_honours_the_container_shape() {
         (p[2] as i32, p[1] as i32, p[0] as i32)
     };
     let container = crate::text::field::TextFieldDefaults::filled_colors(&theme).container;
-    let container = (
-        container.r as i32,
-        container.g as i32,
-        container.b as i32,
-    );
+    let container = (container.r as i32, container.g as i32, container.b as i32);
     let square = sample(crate::graphics::Shape::RoundedRect { corner_radius: 0.0 });
     assert!(
         (square.0 - container.0).abs() <= 8
@@ -2084,7 +2100,10 @@ fn the_painter_honours_the_container_shape() {
 
 #[test]
 fn a_custom_shape_reaches_the_container_visual() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let _guard = rt.enter();
     let mut composer = Composer::new();
     {
@@ -2092,18 +2111,21 @@ fn a_custom_shape_reaches_the_container_visual() {
         composer.compose(move |ctx| {
             TextField::new(value)
                 .outlined()
-                .shape(crate::graphics::Shape::RoundedRect { corner_radius: 12.0 })
+                .shape(crate::graphics::Shape::RoundedRect {
+                    corner_radius: 12.0,
+                })
                 .build(ctx);
         });
     }
     composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
     assert_eq!(
         container_shape(&mut composer),
-        Some(crate::graphics::Shape::RoundedRect { corner_radius: 12.0 }),
+        Some(crate::graphics::Shape::RoundedRect {
+            corner_radius: 12.0
+        }),
         "the caller's shape is what the container draws"
     );
 }
-
 
 /// Up/Down land on the same column of the adjacent line, not at its start.
 #[test]
@@ -2153,7 +2175,10 @@ fn a_short_line_does_not_lose_the_column() {
 /// The field is one accessibility control: an edit box named by its label, carrying its text.
 #[test]
 fn a_text_field_declares_its_role_name_and_text() {
-    fn walk<'a>(nodes: &'a [crate::semantics::SemanticsNode], out: &mut Vec<&'a crate::semantics::SemanticsNode>) {
+    fn walk<'a>(
+        nodes: &'a [crate::semantics::SemanticsNode],
+        out: &mut Vec<&'a crate::semantics::SemanticsNode>,
+    ) {
         for node in nodes {
             out.push(node);
             walk(&node.children, out);
@@ -2186,17 +2211,24 @@ fn a_text_field_declares_its_role_name_and_text() {
         .iter()
         .find(|node| node.role == Some(crate::semantics::SemanticsRole::TextField))
         .expect("the field is in the semantics tree");
-    assert_eq!(field.name.as_deref(), Some("Amount"), "the label names the edit box");
+    assert_eq!(
+        field.name.as_deref(),
+        Some("Amount"),
+        "the label names the edit box"
+    );
     assert_eq!(field.state.editable_text_value(), Some("12"));
     assert_eq!(field.state.enabled_value(), Some(true));
     assert_eq!(field.state.read_only_value(), Some(false));
-    assert!(field.bounds.2 > 0.0 && field.bounds.3 > 0.0, "the bounds are the field box");
     assert!(
-        all.iter().all(|node| node.role != Some(crate::semantics::SemanticsRole::Image)),
+        field.bounds.2 > 0.0 && field.bounds.3 > 0.0,
+        "the bounds are the field box"
+    );
+    assert!(
+        all.iter()
+            .all(|node| node.role != Some(crate::semantics::SemanticsRole::Image)),
         "a decorative leading icon must not become a sibling element"
     );
 }
-
 
 fn field_semantics(composer: &mut Composer) -> Option<crate::semantics::SemanticsNode> {
     fn walk(
