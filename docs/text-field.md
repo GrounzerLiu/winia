@@ -240,6 +240,19 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 | 18 | label 行高插值 | lerp(24, 16, progress) | 字号动画已实现，行高未单独插值 |
 | 19 | 拖拽自动滚动 | 拖动超边界自动滚 | 无 |
 
+### Audit follow-ups (2026-12-03)
+
+- Bidi navigation: Left/Right move one logical grapheme, so inside an RTL run they move the caret the
+  wrong way visually, and Home/End park at byte 0 / len instead of the line's visual ends. Compose asks
+  the TextLayoutResult. Up/Down are the documented line-start approximation.
+- IME preedit updates the value but never calls `on_value_change` (only a commit does), so a controlled
+  observer sees no composing text; Compose reports composition through `onValueChange`.
+- Copy/cut copy the RAW text of a masked field (`field.rs` clipboard branches), because
+  `visual_transformation` is display-only. Compose has the same behaviour, but on a desktop clipboard a
+  password field should probably refuse or mask the copy.
+- `max_lines(0)` and `min_lines > max_lines` are accepted without validation; a zero-line paragraph
+  composes (no panic) but renders nothing.
+
 ### 已知限制（设计取舍）
 
 - ↑/↓ 无 TextLayoutResult（winia 无公开布局查询 API）——近似行首。
