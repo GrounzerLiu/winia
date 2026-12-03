@@ -4,6 +4,25 @@
 > 对标：Jetpack Compose `material3.TextField` / `OutlinedTextField`（底层 foundation `BasicTextField`）
 > 状态：**可用**（输入/光标/选区/IME/撤销/视觉变换/错误态均可用），待完善项见 §5
 
+## Sources
+
+- `androidx.compose.material3.TextField` / `OutlinedTextField` / `TextFieldDefaults` (`TextField.kt`,
+  `TextFieldDefaults.kt` in the material3 reference tree): the container, the 7 slots, the state
+  colour precedence and the two shapes this component builds.
+- `androidx.compose.foundation.text.BasicTextField` (`BasicTextField.kt`, `CoreTextField.kt`): the
+  edit commands the keyboard table maps, the single-line nowrap semantics and the caret rule
+  (`showCursor = enabled && !readOnly`).
+- `androidx.compose.foundation.text.TextFieldValue` and the `TextFieldPreparedSelection` command set:
+  what Home/End, Shift+Arrow and the word commands mean.
+
+## Variants
+
+| Variant | Constructor | Container | Shape default | Notes |
+| --- | --- | --- | --- | --- |
+| Filled | `.filled()` (the default) | `surfaceContainerHighest` fill plus a 1/2 dp bottom indicator | `TextFieldDefaults::filled_shape()` — 4 dp on the TOP corners only | label floats inside the container |
+| Outlined | `.outlined()` | transparent with an outline that breaks around the label | `TextFieldDefaults::outlined_shape()` — 4 dp on all corners | the label's gap follows the label child's placement |
+| Bare | `.no_container()` | none | the caller's own modifier chain | still carries the offset mapping element, so a visual transformation keeps working |
+
 ## 1. API
 
 ```rust
@@ -293,3 +312,21 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 5. **P1-9 imeAction**：kb_handler 暴露 Enter/action 回调 + `keyboard_actions`
    setter。
 6. **P2-14/15 视觉**：光标 2dp、选区色 token 化。
+
+## 6. Tests
+
+`cargo test -p winia --lib components::text_field` (73 cases). What the suite pins, by area:
+
+| Area | Representative test |
+| --- | --- |
+| Layout geometry | `min_lines_height_grows_with_content`, `wrapped_text_grows_height` |
+| Caret and selection | `a_click_keeps_the_caret_after_the_release_fires`, `a_double_click_selects_the_word_in_a_text_field`, `shift_arrows_shrink_a_selection_in_a_text_field` |
+| Keyboard commands | `ltr_arrows_keep_their_logical_steps`, `home_lands_on_the_visual_line_start`, `word_boundaries_prev_next` |
+| Visual transformation | `a_password_field_steps_one_character_at_a_time`, `the_caret_of_a_long_single_line_stays_in_the_box` |
+| Single line | `single_line_keeps_a_caret_position_for_long_text`, `on_search_fires_on_single_line_enter` |
+| Semantics | `a_text_field_declares_its_role_name_and_text`, `a_read_only_field_reports_its_text_as_read_only` |
+| Styling | `a_text_field_styling_reaches_the_container`, `the_build_resolves_its_colours_through_the_styling` |
+| RTL | the `rtl_*` cases in section 3.10 |
+
+Fixtures: `examples/text_field_demo.rs` is the manual harness (20 fields, each with its own state);
+it is not wired into `ui_fixtures/fixture_all.rs`.

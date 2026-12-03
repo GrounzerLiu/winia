@@ -46,8 +46,22 @@ fn has_focusable(modifier: &Modifier) -> bool {
         .any(|el| matches!(el, ModifierElement::Focusable { .. }))
 }
 
+/// The animation registry is process-wide: a component that pushes animations during `build` has
+/// to serialise those pushes with every other test that drives it
+/// (docs/component-authoring.md section 10). Compose is where the push happens, so the guard is
+/// held for the compose itself in every shared helper below.
+///
+/// The mutex is NOT reentrant: a test that already holds it (an animation-driving case) has to
+/// compose inline rather than call these helpers.
+fn compose_guard() -> std::sync::MutexGuard<'static, ()> {
+    crate::animation::tests::TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 /// 构建 TextField 并取根节点 modifier（text-field-v2 容器化：root = 容器）
 fn build_field(field: TextField) -> Modifier {
+    let _serial = compose_guard();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -64,6 +78,7 @@ fn build_field(field: TextField) -> Modifier {
 
 /// 遍历树找带指定角色标记的节点 modifier
 fn find_slot_modifier(field: TextField, role: TextFieldSlotRole) -> Option<Modifier> {
+    let _serial = compose_guard();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -101,6 +116,7 @@ fn find_slot_modifier(field: TextField, role: TextFieldSlotRole) -> Option<Modif
 /// 容器节点 modifier（TextField build 的根——start_restartable_group 即
 /// 容器本身，无角色标记；子节点带 TextFieldSlot 标记）
 fn container_modifier(field: TextField) -> Option<Modifier> {
+    let _serial = compose_guard();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

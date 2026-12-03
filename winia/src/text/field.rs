@@ -18,8 +18,8 @@ pub enum TextFieldVariant {
 pub struct TextFieldDefaults;
 
 impl TextFieldDefaults {
-    /// `TextFieldDefaults.shape`: M3's filled shape — 4 dp on the TOP corners only, so the field's
-    /// bottom edge squares up against its indicator.
+    /// `TextFieldDefaults.shape` (`material3/TextFieldDefaults.kt`, `FilledShape`): M3's filled shape
+    /// — 4 dp on the TOP corners only, so the field's bottom edge squares up against its indicator.
     pub fn shape() -> crate::graphics::Shape {
         Self::filled_shape()
     }
