@@ -306,6 +306,13 @@ impl Slider {
         // one. Without `steps` this is the plain clamp.
         let value = snap_value(self.value.clamp(min, max), steps, min, max);
         let enabled = self.enabled;
+        // The end side: RTL puts value 0 on the right and mirrors the pointer's x.
+        let rtl = self
+            .modifier
+            .get_layout_direction()
+            .unwrap_or_else(crate::layout::direction::current)
+            == crate::layout::LayoutDirection::Rtl;
+        ctx.changed(&rtl);
 
         // 交互状态：拇指宽度减半（press/drag/focus——对齐 ThumbContent）
         let st = interaction.state(enabled);
@@ -323,6 +330,8 @@ impl Slider {
         // 值换算闭包（拖动/点击共用）
         let set_value = self.on_value_change.clone();
         let finished = self.on_value_change_finished.clone();
+        // Pointer x arrives in LTR-local space; the value axis starts at the right in RTL.
+        let to_x = move |pos: f32, width: f32| if rtl { (width - pos).max(0.0) } else { pos };
 
         let mut m = Modifier::new()
             .fill_max_width()
@@ -342,6 +351,7 @@ impl Slider {
                 max,
                 steps,
                 thumb_active,
+                rtl,
             });
 
         if enabled {
@@ -353,7 +363,8 @@ impl Slider {
             m = m.on_press(move |pos| {
                 src.emit_press_at(pos);
                 if let Some(cb) = &v_press {
-                    cb(value_at_x(pos.0, tw_press.get(), min, max, steps));
+                    let width = tw_press.get();
+                    cb(value_at_x(to_x(pos.0, width), width, min, max, steps));
                 }
             });
             // 点击跳转（TapOnTap——点击位置即新值，对齐 Compose onTap）+ 释放
@@ -364,7 +375,8 @@ impl Slider {
             m = m.on_tap(move |pos| {
                 src2.emit_release();
                 if let Some(cb) = &v {
-                    cb(value_at_x(pos.0, tw.get(), min, max, steps));
+                    let width = tw.get();
+                    cb(value_at_x(to_x(pos.0, width), width, min, max, steps));
                 }
                 if let Some(cb) = &f {
                     cb();
@@ -379,13 +391,15 @@ impl Slider {
             m = m.on_drag_start(move |pos| {
                 src3.emit_drag_start();
                 if let Some(cb) = &v2 {
-                    cb(value_at_x(pos.0, tw2.get(), min, max, steps));
+                    let width = tw2.get();
+                    cb(value_at_x(to_x(pos.0, width), width, min, max, steps));
                 }
             });
             let v3 = set_value.clone();
             m = m.on_drag(move |pos, _delta| {
                 if let Some(cb) = &v3 {
-                    cb(value_at_x(pos.0, tw_drag.get(), min, max, steps));
+                    let width = tw_drag.get();
+                    cb(value_at_x(to_x(pos.0, width), width, min, max, steps));
                 }
             });
             let src4 = interaction.clone();
@@ -408,7 +422,9 @@ impl Slider {
             let f4 = finished.clone();
             m = m
                 .focusable_with_source(&interaction)
-                .on_key_event(move |ke| handle_key(ke, value, min, max, steps, &v4, &f4));
+                .on_key_event(move |ke| {
+                    handle_key_rtl(ke, value, min, max, steps, &v4, &f4, rtl)
+                });
         }
         m = m.then(self.modifier);
 
@@ -435,6 +451,29 @@ pub(crate) fn handle_key(
     on_value_change: &Option<Arc<dyn Fn(f32) + Send + Sync>>,
     on_value_change_finished: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> bool {
+    handle_key_rtl(
+        ke,
+        value,
+        min,
+        max,
+        steps,
+        on_value_change,
+        on_value_change_finished,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_key_rtl(
+    ke: &KbEvent,
+    value: f32,
+    min: f32,
+    max: f32,
+    steps: i32,
+    on_value_change: &Option<Arc<dyn Fn(f32) + Send + Sync>>,
+    on_value_change_finished: &Option<Arc<dyn Fn() + Send + Sync>>,
+    rtl: bool,
+) -> bool {
     use winit::keyboard::{Key, NamedKey};
     let range_len = max - min;
     let actual_steps = if steps > 0 {
@@ -460,11 +499,12 @@ pub(crate) fn handle_key(
                 true
             }
             Key::Named(NamedKey::ArrowRight) => {
-                call(value + delta);
+                // RTL: the visual right side is the LOWER end of the value axis.
+                call(if rtl { value - delta } else { value + delta });
                 true
             }
             Key::Named(NamedKey::ArrowLeft) => {
-                call(value - delta);
+                call(if rtl { value + delta } else { value - delta });
                 true
             }
             Key::Named(NamedKey::PageUp) => {
@@ -518,6 +558,8 @@ pub(crate) struct SliderTrackNode {
     pub(crate) max: f32,
     pub(crate) steps: i32,
     pub(crate) thumb_active: bool,
+    /// RTL mirrors the whole track: value 0 sits at the right edge and the gesture x is flipped.
+    pub(crate) rtl: bool,
 }
 
 impl crate::modifier::DrawNode for SliderTrackNode {
@@ -528,6 +570,13 @@ impl crate::modifier::DrawNode for SliderTrackNode {
         // 为瞬态动画值故意不进 key（见 node_key 注释）。
         let focused = self.interaction.is_focused_value();
         let focus_alpha = self.interaction.focus_indicator_alpha_value();
+        if self.rtl {
+            // Mirror the entire drawing in one place instead of branch-per-geometry: the track,
+            // ticks, stop indicators, thumb and focus ring are all symmetric.
+            canvas.save();
+            canvas.translate(skia_safe::Point::new(rect.left + rect.right, 0.0));
+            canvas.scale((-1.0, 1.0));
+        }
         draw_slider(
             canvas,
             rect,
@@ -541,6 +590,9 @@ impl crate::modifier::DrawNode for SliderTrackNode {
             focused,
             focus_alpha,
         );
+        if self.rtl {
+            canvas.restore();
+        }
     }
     fn node_key(&self) -> String {
         // 静态视觉参数进 key（颜色/开关/值域/步数/thumb 状态/源身份）；
@@ -551,7 +603,7 @@ impl crate::modifier::DrawNode for SliderTrackNode {
         // -0.0/0.0 key 不同但同画（保守多 Enter，无害）；NaN 下 changed 本就恒
         // dirty（P2-3）。value 由 build 侧 clamp，min<=max 归一亦在 build 侧。
         format!(
-            "slidertrack:{:?}:{}:{}:{}:{}:{}:{}:{}",
+            "slidertrack:{:?}:{}:{}:{}:{}:{}:{}:{}:{}",
             self.colors,
             self.enabled,
             self.value.to_bits(),
@@ -559,6 +611,7 @@ impl crate::modifier::DrawNode for SliderTrackNode {
             self.max.to_bits(),
             self.steps,
             self.thumb_active,
+            self.rtl,
             self.interaction.source_id(),
         )
     }

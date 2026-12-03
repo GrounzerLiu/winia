@@ -149,6 +149,83 @@ fn keyboard_steps_and_pages() {
     ));
 }
 
+
+// ── RTL: value 0 sits on the right and the gesture x is mirrored ──
+
+#[test]
+fn rtl_press_mirrors_the_pointer() {
+    use crate::layout::LayoutDirection;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let theme = ThemeColors::light_from_seed(0x6750A4);
+    let got = Arc::new(AtomicI32::new(-1));
+    let mut composer = crate::runtime::composer::Composer::new();
+    let scene = |ctx: &mut ComposeCtx| {
+        let g = got.clone();
+        WiniaTheme::with_theme(theme.clone(), ctx, |ctx| {
+            crate::layout::direction::provides(LayoutDirection::Rtl, || {
+                Slider::new(0.0)
+                    .value_range(0.0, 10.0)
+                    .on_value_change(move |v| g.store((v * 100.0) as i32, Ordering::Relaxed))
+                    .build(ctx);
+            });
+        });
+    };
+    composer.compose(scene);
+    composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 300.0));
+    let mut surface = skia_safe::surfaces::raster_n32_premul((200, 300)).unwrap();
+    let canvas = surface.canvas();
+    let root = composer.layout_root_idx().expect("root");
+    let nodes = composer.arena_nodes();
+    crate::render::render(nodes, root, canvas);
+    let mut press: Option<Arc<dyn Fn((f32, f32)) + Send + Sync>> = None;
+    for n in composer.arena_nodes() {
+        for el in n.modifier.elements() {
+            if let crate::modifier::ModifierElement::TapOnPress { cb } = el {
+                press = Some(cb.clone());
+            }
+        }
+    }
+    let press = press.expect("TapOnPress");
+    // x=150 in LTR would be 7.717; mirrored to 50 it is (50-8)/184 → 2.282.
+    press((150.0, 24.0));
+    assert_eq!(got.load(Ordering::Relaxed), 228, "RTL mirrors the press x");
+}
+
+#[test]
+fn rtl_mirrors_the_thumb_position() {
+    use crate::layout::LayoutDirection;
+    let theme = ThemeColors::light_from_seed(0x6750A4);
+    let (px, w) = render_slider_px(|ctx| {
+        crate::layout::direction::provides(LayoutDirection::Rtl, || {
+            Slider::new(0.25)
+                .value_range(0.0, 1.0)
+                .on_value_change(|_| {})
+                .build(ctx);
+        });
+    });
+    let prim = (
+        theme.primary.r as i32,
+        theme.primary.g as i32,
+        theme.primary.b as i32,
+    );
+    let sec = (
+        theme.secondary_container.r as i32,
+        theme.secondary_container.g as i32,
+        theme.secondary_container.b as i32,
+    );
+    // RTL: 0.25 sits a quarter in from the RIGHT (300 - 8 - 0.25*284 = 221), where LTR would
+    // put it at 79.
+    assert!(
+        close(at(&px, w, 221.0, 24.0), prim),
+        "RTL mirrors the thumb position: {:?}",
+        at(&px, w, 221.0, 24.0)
+    );
+    assert!(
+        close(at(&px, w, 79.0, 24.0), sec),
+        "and the LTR thumb position is inactive track"
+    );
+}
+
 // ── 像素测试：track/thumb 渲染 ──
 fn render_slider_px(build: impl FnOnce(&mut ComposeCtx)) -> (Vec<[u8; 4]>, usize) {
     use skia_safe::{Color as SkColor, surfaces};
@@ -726,6 +803,7 @@ fn slider_track_node_key_covers_all_visual_params() {
               max: f32,
               steps: i32| {
         SliderTrackNode {
+            rtl: false,
             track_width: shared_tw.clone(),
             interaction: shared_src.clone(),
             colors,
@@ -789,6 +867,7 @@ fn slider_track_node_key_covers_all_visual_params() {
     );
     // 换源 → 不等（重建绑定）
     let other = SliderTrackNode {
+        rtl: false,
         track_width: crate::runtime::state::Backchannel::new(300.0),
         interaction: MutableInteractionSource::new(), // 新源 id 不同
         colors,

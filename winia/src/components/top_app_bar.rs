@@ -933,6 +933,37 @@ mod tests {
         ctx.start_leaf(k, Modifier::new().size(w, h));
         ctx.end_node();
     }
+
+    /// RTL mirrors the bar: navigation icon on the right, actions on the left, title against the
+    /// start edge (Compose's `TopAppBar` reads `LocalLayoutDirection` for all three).
+    #[test]
+    fn rtl_mirrors_the_navigation_icon_actions_and_title() {
+        let bar = TopAppBar::new(|ctx| leaf(ctx, 100.0, 20.0))
+            .navigation_icon(|ctx| leaf(ctx, 24.0, 24.0))
+            .actions(|ctx| leaf(ctx, 48.0, 24.0));
+        let c = crate::layout::direction::provides(LayoutDirection::Rtl, || layout(bar, 400.0));
+        let root = c.layout_root_idx().unwrap();
+        let nodes = c.arena_nodes();
+        let children = &nodes[root].children;
+        let nav = &nodes[children[0]];
+        let title = &nodes[children[1]];
+        let actions = &nodes[children[3]];
+        assert_eq!(
+            nav.position.x + nav.measured_size.width,
+            400.0 - TOP_APP_BAR_HORIZONTAL_PADDING,
+            "the navigation icon hugs the right edge"
+        );
+        assert_eq!(
+            actions.position.x, TOP_APP_BAR_HORIZONTAL_PADDING,
+            "the actions hug the left edge"
+        );
+        assert_eq!(
+            title.position.x + title.measured_size.width,
+            400.0 - (TOP_APP_BAR_HORIZONTAL_PADDING + nav.measured_size.width.max(12.0)),
+            "the title starts at the (mirrored) start edge"
+        );
+    }
+
     #[test]
     fn variants_have_expected_heights() {
         for (bar, h) in [
