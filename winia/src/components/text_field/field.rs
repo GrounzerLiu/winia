@@ -1116,9 +1116,14 @@ impl TextField {
                     field_min.max(self.min_lines as f32 * input_line_height + pad_top + pad_bottom);
             }
             let inner_min = field_min + supporting_h;
-            let shape = self
-                .shape
-                .unwrap_or_else(crate::components::TextFieldDefaults::shape);
+            // The default follows the VARIANT: M3 squares a filled field's bottom edge and rounds
+            // all four corners of an outlined one.
+            let shape = self.shape.unwrap_or_else(|| match visual {
+                Some(TextFieldVariant::Outlined) => {
+                    crate::components::TextFieldDefaults::outlined_shape()
+                }
+                _ => crate::components::TextFieldDefaults::filled_shape(),
+            });
             // 支持文本：容器底部外侧 12sp（M3 supporting 色）
             let supporting_visual =
                 self.supporting_text

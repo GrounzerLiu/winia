@@ -1834,6 +1834,60 @@ fn the_default_shape_is_the_m3_rounded_rectangle() {
     );
 }
 
+
+/// The painter used to ignore the shape and always draw a 4 dp all-corner rectangle, so a custom
+/// shape reached the visual element but changed nothing on screen.
+#[test]
+fn the_painter_honours_the_container_shape() {
+    let theme = crate::theme::ThemeColors::light_from_seed(0x6750A4);
+    let sample = |shape: crate::graphics::Shape| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        {
+            let value = State::new(TextFieldValue::new("a"));
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .filled()
+                    .shape(shape)
+                    .modifier(Modifier::new().width(200.0).height(56.0))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 120.0));
+        let mut surface = skia_safe::surfaces::raster_n32_premul((300, 120)).unwrap();
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::WHITE);
+        let root = composer.layout_root_idx().expect("root");
+        crate::render::render(composer.arena_nodes(), root, canvas);
+        let pm = surface.peek_pixels().expect("pixmap");
+        let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+        let p = px[1 * 300 + 1];
+        (p[2] as i32, p[1] as i32, p[0] as i32)
+    };
+    let container = crate::text::field::TextFieldDefaults::filled_colors(&theme).container;
+    let container = (
+        container.r as i32,
+        container.g as i32,
+        container.b as i32,
+    );
+    let square = sample(crate::graphics::Shape::RoundedRect { corner_radius: 0.0 });
+    assert!(
+        (square.0 - container.0).abs() <= 8
+            && (square.1 - container.1).abs() <= 8
+            && (square.2 - container.2).abs() <= 8,
+        "a square shape fills its own top-left corner: {square:?} vs {container:?}"
+    );
+    let rounded = sample(crate::graphics::Shape::TopRoundedRect { radius: 12.0 });
+    assert!(
+        (rounded.0 - container.0).abs() > 8 || (rounded.1 - container.1).abs() > 8,
+        "a rounded shape leaves the corner to the background: {rounded:?} vs {container:?}"
+    );
+}
+
 #[test]
 fn a_custom_shape_reaches_the_container_visual() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

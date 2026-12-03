@@ -1,3 +1,4 @@
+use super::helpers::paint_shape;
 use super::paint::*;
 use super::*;
 
@@ -14,7 +15,7 @@ pub(super) fn draw_text_field_container(
     canvas: &Canvas,
     rect: Rect,
     variant: &crate::text::field::TextFieldVariant,
-    _shape: &crate::graphics::Shape,
+    shape: &crate::graphics::Shape,
     colors: &crate::text::field::TextFieldColors,
     indicator: &crate::graphics::Color,
     focus_p: f32,
@@ -23,12 +24,13 @@ pub(super) fn draw_text_field_container(
     let stroke_w = 1.0 + focus_p.clamp(0.0, 1.0);
     match variant {
         crate::text::field::TextFieldVariant::Filled => {
-            // The container fill (surfaceContainerHighest, with M3's 4 dp top corners).
+            // The container fill, following the component's shape (M3's default is 4 dp on the
+            // TOP corners only: a filled field squares its bottom edge against the indicator).
             if colors.container.a > 0 {
                 let mut bg = Paint::default();
                 bg.set_color4f(Color4f::from(&colors.container), None);
                 bg.set_anti_alias(true);
-                canvas.draw_rrect(RRect::new_rect_xy(rect, 4.0, 4.0), &bg);
+                paint_shape(canvas, rect, &bg, shape);
             }
             // The bottom indicator: 1 or 2 px against the bottom edge, thicker when focused.
             let w = stroke_w;
@@ -59,10 +61,10 @@ pub(super) fn draw_text_field_container(
                 // The gap: clip out the label's area (Difference) before stroking the outline.
                 canvas.save();
                 canvas.clip_rect(cut, Some(skia_safe::ClipOp::Difference), None);
-                canvas.draw_rrect(RRect::new_rect_xy(border_rect, 4.0, 4.0), &bp);
+                paint_shape(canvas, border_rect, &bp, shape);
                 canvas.restore();
             } else {
-                canvas.draw_rrect(RRect::new_rect_xy(border_rect, 4.0, 4.0), &bp);
+                paint_shape(canvas, border_rect, &bp, shape);
             }
         }
     }

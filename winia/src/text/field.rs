@@ -18,8 +18,19 @@ pub enum TextFieldVariant {
 pub struct TextFieldDefaults;
 
 impl TextFieldDefaults {
-    /// `TextFieldDefaults.shape`: a 4 dp rounded rectangle for both variants.
+    /// `TextFieldDefaults.shape`: M3's filled shape — 4 dp on the TOP corners only, so the field's
+    /// bottom edge squares up against its indicator.
     pub fn shape() -> crate::graphics::Shape {
+        Self::filled_shape()
+    }
+
+    /// The filled variant's container shape (M3 `FilledShape`).
+    pub fn filled_shape() -> crate::graphics::Shape {
+        crate::graphics::Shape::TopRoundedRect { radius: 4.0 }
+    }
+
+    /// The outlined variant's shape (M3 `OutlinedTextFieldDefaults.shape`): 4 dp on all corners.
+    pub fn outlined_shape() -> crate::graphics::Shape {
         crate::graphics::Shape::RoundedRect { corner_radius: 4.0 }
     }
 
