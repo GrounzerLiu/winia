@@ -316,6 +316,29 @@ fn placeholder_builds_without_visual() {
 
 /// Drive the container KbEvent handler with a synthetic Enter (no app loop).
 /// Returns true if some handler consumed it.
+fn fire_backspace(modifier: &Modifier) -> bool {
+    use winit::keyboard::{Key, NamedKey};
+    let ev = crate::input::KbEvent {
+        key: Key::Named(NamedKey::Backspace),
+        event_type: crate::input::KbEventType::KeyDown,
+        is_alt_pressed: false,
+        is_ctrl_pressed: false,
+        is_shift_pressed: false,
+        is_meta_pressed: false,
+        repeat: false,
+    };
+    for el in modifier.elements() {
+        if let ModifierElement::KbEvent {
+            on_key: Some(h), ..
+        } = el
+            && h(&ev)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn fire_enter(modifier: &Modifier) -> bool {
     use winit::keyboard::{Key, NamedKey};
     let ev = crate::input::KbEvent {
@@ -338,6 +361,54 @@ fn fire_enter(modifier: &Modifier) -> bool {
         }
     }
     false
+}
+
+
+/// A controlled parent can hand back a selection past the end or in the middle of a multi-byte
+/// character. Every edit path used to call `String::replace_range` with it and panic; they now
+/// clamp and align, so the edit degrades instead of crashing.
+#[test]
+fn an_out_of_range_selection_does_not_panic() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    // "é" is two bytes: 3 is inside it and 99 is past the end.
+    let value = State::new(TextFieldValue {
+        text: "aé".to_owned(),
+        selection: 3..99,
+        composing_range: None,
+    });
+    let field = TextField::new(value.clone()).single_line(true);
+    let m = build_field(field);
+    assert!(fire_backspace(&m), "Backspace is consumed");
+    assert_eq!(value.get().text, "a", "the clamp deleted what it could reach");
+
+    // A composition range the parent invalidated is clamped before it is removed.
+    let mut val = TextFieldValue {
+        text: "aé".to_owned(),
+        selection: 0..0,
+        composing_range: Some(1..200),
+    };
+    crate::components::text_field::end_composition(&mut val);
+    assert_eq!(val.text, "a", "a stale composing range is clamped, not fatal");
+
+    // And an insert target inside a character lands on its boundary.
+    let mut val = TextFieldValue {
+        text: "aé".to_owned(),
+        selection: 2..2,
+        composing_range: None,
+    };
+    crate::components::text_field::TextChange::Inserted {
+        index: 3,
+        text: "b".into(),
+    }
+    .apply_to(&mut val);
+    assert_eq!(
+        val.text, "abé",
+        "insert at a mid-character index lands on the character's start"
+    );
 }
 
 #[test]

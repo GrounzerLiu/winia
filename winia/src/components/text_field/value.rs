@@ -121,24 +121,16 @@ impl TextChange {
                 // 有选区：先删选区再插入（替换语义——旧版 v1 的
                 // Ime::Commit 先 Deleted 再 Inserted；选中文本输入
                 // 应替换选区而非保留）
-                if value.selection.start != value.selection.end {
-                    let (s, e) = (
-                        value.selection.start.min(value.selection.end),
-                        value.selection.start.max(value.selection.end),
-                    );
-                    // 防御 clamp（选区可能越界——IME 删 composing 后）
-                    let len = value.text.len();
-                    let (s, e) = (s.min(len), e.min(len));
-                    if s < e {
-                        value.text.replace_range(s..e, "");
-                        value.selection = s..s;
-                    } else {
-                        value.selection = s.min(len)..s.min(len);
-                    }
+                let selection = clamped_range(&value.text, value.selection.start, value.selection.end);
+                if selection.start != selection.end {
+                    value.text.replace_range(selection.clone(), "");
+                    value.selection = selection.start..selection.start;
+                } else {
+                    value.selection = selection.start..selection.start;
                 }
                 // 插入位置 = 删选区后的光标（传参 index 是原 selection.start——
-                // 反向选区时 > 删后长度，须以删后光标为准）
-                let pos = value.selection.start.min(*index);
+                // 反向选区时 > 删后长度，须以删后光标为准）；插入点同样须落在字符边界上。
+                let pos = value.text.floor_char_boundary(value.selection.start.min(*index));
                 value.text.insert_str(pos, text);
                 value.selection = (pos + text.len())..(pos + text.len());
             }
@@ -230,6 +222,9 @@ impl UndoManager {
 /// 拼音 Commit 时 preedit 文本残留在正文中）。clamp 防删组合后越界。
 pub(crate) fn end_composition(val: &mut TextFieldValue) {
     if let Some(comp) = val.composing_range.clone() {
+        // A controlled parent can rewrite the text on every `on_value_change` (preedit notifies
+        // each update), so the stored range may already be stale: clamp and align BEFORE deleting.
+        let comp = clamped_range(&val.text, comp.start, comp.end);
         let len = comp.len();
         val.text.replace_range(comp.clone(), "");
         let shift = len.min(val.selection.start.saturating_sub(comp.start));
@@ -237,8 +232,25 @@ pub(crate) fn end_composition(val: &mut TextFieldValue) {
             (val.selection.start - shift)..(val.selection.end - shift.min(val.selection.end));
         val.composing_range = None;
         let text_len = val.text.len();
-        val.selection = val.selection.start.min(text_len)..val.selection.end.min(text_len);
+        val.selection = clamped_range(&val.text, val.selection.start, val.selection.end);
+        debug_assert!(val.selection.end <= text_len);
     }
+}
+
+/// One byte range inside `text`, on character boundaries, ordered and clamped.
+///
+/// `String::replace_range`/`drain` panic on an out-of-range or mid-character index, and a text
+/// field's ranges come from several sources (a stale selection, the registrar, IME composition, a
+/// controlled parent's rewrite). Every mutation goes through this shape so a stale range degrades
+/// to an edit instead of a crash.
+pub(crate) fn clamped_range(text: &str, start: usize, end: usize) -> Range<usize> {
+    let len = text.len();
+    // A selection may be REVERSED (anchor after caret); normalise before clamping, or a reversed
+    // range would collapse to the empty range at its end.
+    let (start, end) = (start.min(end), start.max(end));
+    let a = text.floor_char_boundary(start.min(len));
+    let b = text.floor_char_boundary(end.min(len));
+    a..b.max(a)
 }
 
 #[cfg(test)]

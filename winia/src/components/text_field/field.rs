@@ -672,15 +672,16 @@ impl TextField {
                         val.selection.start.min(val.selection.end),
                         val.selection.start.max(val.selection.end),
                     );
-                    if s != e {
+                    let range = clamped_range(&val.text, s, e);
+                    if range.start != range.end {
                         crate::clipboard::copy_selection_text(display_slice(
                             &display,
                             mapping.as_ref(),
-                            s,
-                            e,
+                            range.start,
+                            range.end,
                         ));
-                        val.text.replace_range(s..e, "");
-                        val.selection = s..s;
+                        val.text.replace_range(range.clone(), "");
+                        val.selection = range.start..range.start;
                         commit!(val.clone());
                         if let Ok(cb) = cb.lock() {
                             cb(val);
@@ -707,8 +708,9 @@ impl TextField {
                         val.selection.start.min(val.selection.end),
                         val.selection.start.max(val.selection.end),
                     );
-                    val.text.replace_range(s..e, &clip);
-                    let caret = s + clip.len();
+                    let range = clamped_range(&val.text, s, e);
+                    val.text.replace_range(range.clone(), &clip);
+                    let caret = range.start + clip.len();
                     val.selection = caret..caret;
                     commit!(val.clone());
                     if let Ok(cb) = cb.lock() {
@@ -717,6 +719,10 @@ impl TextField {
                     return true;
                 }
                 let mut val = v.get();
+                // One clamp for the whole key: every edit below derives its range from the selection,
+                // so an out-of-range or mid-character selection (a controlled parent can rewrite the
+                // text at any time) degrades to a valid caret instead of panicking in replace_range.
+                val.selection = clamped_range(&val.text, val.selection.start, val.selection.end);
                 // 每次键处理前快照（对齐 Compose forceNextSnapshot：
                 // 编辑与移动都会记录——同文本合并 selection）
                 undo.lock()
@@ -1537,14 +1543,11 @@ impl TextField {
                                 val.selection.start.min(val.selection.end),
                                 val.selection.start.max(val.selection.end),
                             );
-                            let len = val.text.len();
-                            let (s, e) = (s.min(len), e.min(len));
-                            if s < e {
-                                val.text.replace_range(s..e, "");
-                                val.selection = s..s;
-                            } else {
-                                val.selection = s.min(len)..s.min(len);
+                            let range = clamped_range(&val.text, s, e);
+                            if range.start != range.end {
+                                val.text.replace_range(range.clone(), "");
                             }
+                            val.selection = range.start..range.start;
                         }
                         // 插入新的预输入文本
                         if !text.is_empty() {
