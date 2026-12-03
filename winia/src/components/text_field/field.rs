@@ -484,6 +484,8 @@ impl TextField {
             let undo = undo.clone();
             let registrar = registrar.clone();
             let mapping = offset_mapping.clone();
+            // What the user SEES, for the clipboard: a masked field copies the mask, not the secret.
+            let display = display_content.clone();
             let blink_reset = blink_reset.clone();
             // 编辑提交：value 更新后同步 reg（防 build 的 reg_leads 用旧选区
             // 拉回——Preedit/键盘删选区后 reg 残留旧选区 → 组合期间误删）
@@ -558,7 +560,12 @@ impl TextField {
                         val.selection.start.max(val.selection.end),
                     );
                     if s != e {
-                        crate::clipboard::copy_selection_text(&val.text[s..e]);
+                        crate::clipboard::copy_selection_text(display_slice(
+                            &display,
+                            mapping.as_ref(),
+                            s,
+                            e,
+                        ));
                     }
                     return true;
                 }
@@ -649,7 +656,12 @@ impl TextField {
                         val.selection.start.max(val.selection.end),
                     );
                     if s != e {
-                        crate::clipboard::copy_selection_text(&val.text[s..e]);
+                        crate::clipboard::copy_selection_text(display_slice(
+                            &display,
+                            mapping.as_ref(),
+                            s,
+                            e,
+                        ));
                         val.text.replace_range(s..e, "");
                         val.selection = s..s;
                         commit!(val.clone());

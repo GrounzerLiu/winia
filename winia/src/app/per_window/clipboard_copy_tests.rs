@@ -24,6 +24,15 @@ fn ctrl_c() -> KbEvent {
 
 /// Build the window, focus the field, and hand back its value so a test can set a selection.
 fn focused_field(text: &str) -> (PerWindow, State<TextFieldValue>) {
+    focused_field_maybe_masked(text, false)
+}
+
+/// The same field with a password transformation: the display is masked, the value is not.
+fn focused_masked_field(text: &str) -> (PerWindow, State<TextFieldValue>) {
+    focused_field_maybe_masked(text, true)
+}
+
+fn focused_field_maybe_masked(text: &str, masked: bool) -> (PerWindow, State<TextFieldValue>) {
     // A TextField's effects need an active tokio runtime, exactly as every other TextField test
     // notes; `run_app` provides one in the real app. Per test, so each keeps its own.
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -36,9 +45,14 @@ fn focused_field(text: &str) -> (PerWindow, State<TextFieldValue>) {
     let value_in = value.clone();
     pw.content = Box::new(move |ctx| {
         let v = value_in.clone();
-        crate::components::TextField::new(v)
-            .modifier(crate::modifier::Modifier::new().width(300.0))
-            .build(ctx);
+        let mut field = crate::components::TextField::new(v)
+            .modifier(crate::modifier::Modifier::new().width(300.0));
+        if masked {
+            field = field.visual_transformation(
+                crate::text::transformation::PasswordTransformation::default(),
+            );
+        }
+        field.build(ctx);
     });
     let content = std::mem::replace(&mut pw.content, Box::new(|_| {}));
     pw.composer.recompose(|ctx| content(ctx));
@@ -73,6 +87,36 @@ fn a_copy_in_a_text_field_asks_the_clipboard_for_the_selected_text() {
         vec!["hello".to_string()],
         "Ctrl+C queues exactly the selected text"
     );
+}
+
+
+/// A masked field copies what is on screen, not the secret behind it: the visual transformation is
+/// display-only, so a raw copy would hand the password to every other application.
+#[test]
+fn a_copy_in_a_masked_field_queues_the_mask() {
+    crate::clipboard::take_pending();
+    let (mut pw, value) = focused_masked_field("secret");
+    value.update(|val| val.selection = 0..6);
+    dispatch_key_to_focus(&mut pw, &ctrl_c());
+    assert_eq!(
+        crate::clipboard::take_pending(),
+        vec!["••••••".to_string()],
+        "the clipboard gets the mask, never the password"
+    );
+}
+
+/// Cut still removes the selected characters from the value; only what lands on the clipboard is
+/// masked.
+#[test]
+fn a_cut_in_a_masked_field_queues_the_mask_and_removes_the_secret() {
+    crate::clipboard::take_pending();
+    let (mut pw, value) = focused_masked_field("secret");
+    value.update(|val| val.selection = 0..6);
+    let mut cut = ctrl_c();
+    cut.key = winit::keyboard::Key::Character("x".into());
+    dispatch_key_to_focus(&mut pw, &cut);
+    assert_eq!(crate::clipboard::take_pending(), vec!["••••••".to_string()]);
+    assert_eq!(value.get().text, "", "the cut removed the secret from the field");
 }
 
 /// A copy with a collapsed caret queues nothing: an empty write would wipe what the user had.

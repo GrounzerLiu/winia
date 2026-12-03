@@ -251,9 +251,9 @@ cargo test -p winia --features debug-server --test ui_test text_field_
   extension, and Up/Down are the documented line-start approximation.
 - IME preedit updates the value but never calls `on_value_change` (only a commit does), so a controlled
   observer sees no composing text; Compose reports composition through `onValueChange`.
-- Copy/cut copy the RAW text of a masked field (`field.rs` clipboard branches), because
-  `visual_transformation` is display-only. Compose has the same behaviour, but on a desktop clipboard a
-  password field should probably refuse or mask the copy.
+- Copy/cut in a masked field put the MASK on the clipboard (`display_slice` maps the selection into
+  the transformed text). Cut still removes the underlying characters, so the field loses the secret
+  while the clipboard never sees it. Compose copies the raw text; this is a deliberate difference.
 - `max_lines(0)` and `min_lines > max_lines` are accepted without validation; a zero-line paragraph
   composes (no panic) but renders nothing.
 

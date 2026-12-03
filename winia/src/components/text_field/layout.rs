@@ -11,6 +11,26 @@ pub(crate) fn text_style_line_height(style: &TextStyle, font_size: f32) -> f32 {
         .unwrap_or(font_size * 1.4)
 }
 
+/// The DISPLAY text under a content range — what the user sees, and therefore what a copy should
+/// put on the clipboard. A masked field's `visual_transformation` is display-only, so copying the
+/// raw text would hand the secret to every other application.
+pub(crate) fn display_slice<'a>(
+    display: &'a str,
+    mapping: &dyn crate::text::transformation::OffsetMapping,
+    start: usize,
+    end: usize,
+) -> &'a str {
+    let ds = mapping
+        .original_to_transformed(start)
+        .min(display.len());
+    let de = mapping
+        .original_to_transformed(end)
+        .min(display.len());
+    let ds = display.floor_char_boundary(ds);
+    let de = display.floor_char_boundary(de);
+    display.get(ds..de).unwrap_or("")
+}
+
 pub(crate) fn interpolate_text_style(
     from: &TextStyle,
     to: &TextStyle,
