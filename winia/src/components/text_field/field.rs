@@ -1474,6 +1474,7 @@ impl TextField {
                     let registrar = registrar.clone();
                     let mapping = offset_mapping.clone();
                     let undo = undo.clone();
+                    let notify = on_change.clone();
                     ctx.set_current_node_ime_callback(Box::new(move |text, cursor| {
                         let mut val = v.get();
                         // 首次 Preedit（进入新组合，此前无 composing）：删用户选区
@@ -1540,7 +1541,10 @@ impl TextField {
                             mapping.original_to_transformed(val.selection.start),
                             mapping.original_to_transformed(val.selection.end),
                         );
-                        v.set(val);
+                        // Compose reports composition through `onValueChange`: a controlled observer
+                        // has to see the preedit, not only the text that survives a commit.
+                        v.set(val.clone());
+                        (notify.lock().unwrap())(val);
                     }));
                 }
                 // IME committed edits (Commit and DeleteSurrounding). Preedit is handled above; this
@@ -1556,8 +1560,14 @@ impl TextField {
                     let notify = on_change.clone();
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
                         let mut val = v.get();
-                        undo.lock()
-                            .push(&val.text, &val.selection, val.composing_range.clone());
+                        // A caret move is not an edit: it must not create an undo entry.
+                        if !matches!(&edit, crate::layout::node::ImeEdit::SetSelection { .. }) {
+                            undo.lock().push(
+                                &val.text,
+                                &val.selection,
+                                val.composing_range.clone(),
+                            );
+                        }
                         if val.composing_range.is_some() {
                             end_composition(&mut val);
                         }

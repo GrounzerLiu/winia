@@ -1541,6 +1541,163 @@ fn a_disabled_field_refuses_an_accessibility_set_text() {
 
 
 
+
+/// Compose reports composition through `onValueChange`, not only the committed text: a controlled
+/// observer has to see the preedit or it cannot render/validate the field while IME is composing.
+#[test]
+fn a_preedit_reports_through_on_value_change() {
+    use std::sync::{Arc, Mutex};
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(TextFieldValue::new(""));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    {
+        let value = value.clone();
+        let seen = seen.clone();
+        composer.compose(move |ctx| {
+            TextField::new(value)
+                .filled()
+                .on_value_change(move |v| seen.lock().unwrap().push(v.text.clone()))
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let root = composer.layout_root_idx().unwrap();
+    let nodes = composer.arena_nodes();
+    let input = nodes[root].children.iter().copied().find(|&c| {
+        nodes[c].modifier.elements().iter().any(|el| matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input))
+    }).unwrap();
+    {
+        let callback = nodes[input].ime_callback.borrow();
+        let callback = callback.as_ref().expect("an editable field registers a preedit callback");
+        callback("拼", Some((0, 1)));
+    }
+    assert_eq!(value.get().text, "拼");
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        &["拼".to_owned()],
+        "the preedit is a value change Compose reports"
+    );
+}
+
+
+fn text_field_nav(
+    direction: crate::layout::LayoutDirection,
+    initial: TextFieldValue,
+    left: bool,
+) -> std::ops::Range<usize> {
+    use winit::keyboard::{Key, NamedKey};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    let value = State::new(initial);
+    {
+        let value = value.clone();
+        composer.compose(move |ctx| {
+            TextField::new(value)
+                .filled()
+                .single_line(true)
+                .modifier(Modifier::new().layout_direction(direction))
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let root = composer.layout_root_idx().unwrap();
+    let nodes = composer.arena_nodes();
+    let input = nodes[root]
+        .children
+        .iter()
+        .copied()
+        .find(|&c| {
+            nodes[c].modifier.elements().iter().any(|el| {
+                matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input)
+            })
+        })
+        .expect("input leaf");
+    // The focus system is not driven in this harness; mark the leaf the way a focused field is.
+    nodes[input].display_focused.set(true);
+    let ke = crate::input::KbEvent {
+        key: Key::Named(if left {
+            NamedKey::ArrowLeft
+        } else {
+            NamedKey::ArrowRight
+        }),
+        event_type: crate::input::KbEventType::KeyDown,
+        is_alt_pressed: false,
+        is_ctrl_pressed: false,
+        is_shift_pressed: false,
+        is_meta_pressed: false,
+        repeat: false,
+    };
+    assert!(
+        crate::app::dispatch_key_in_arena(
+            composer.arena_nodes(),
+            root,
+            nodes[root].id,
+            &ke
+        ),
+        "the bidi path consumes the arrow"
+    );
+    value.get().selection.clone()
+}
+
+#[test]
+fn rtl_arrows_move_the_caret_visually() {
+    use crate::layout::LayoutDirection;
+    // "مرحبا": every character is two bytes, so the first logical boundary after 0 is 2.
+    let into = text_field_nav(
+        LayoutDirection::Rtl,
+        TextFieldValue {
+            text: "مرحبا".to_owned(),
+            selection: 0..0,
+            composing_range: None,
+        },
+        true,
+    );
+    assert_eq!(into, 2..2, "ArrowLeft at the RTL start moves into the run");
+
+    let back = text_field_nav(
+        LayoutDirection::Rtl,
+        TextFieldValue {
+            text: "مرحبا".to_owned(),
+            selection: 2..2,
+            composing_range: None,
+        },
+        false,
+    );
+    assert_eq!(back, 0..0, "ArrowRight steps back to the start");
+}
+
+#[test]
+fn ltr_arrows_keep_their_logical_steps() {
+    use crate::layout::LayoutDirection;
+    let back = text_field_nav(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: "abc".to_owned(),
+            selection: 1..1,
+            composing_range: None,
+        },
+        true,
+    );
+    assert_eq!(back, 0..0);
+
+    let forward = text_field_nav(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: "abc".to_owned(),
+            selection: 1..1,
+            composing_range: None,
+        },
+        false,
+    );
+    assert_eq!(forward, 2..2);
+}
+
 /// The field is one accessibility control: an edit box named by its label, carrying its text.
 #[test]
 fn a_text_field_declares_its_role_name_and_text() {

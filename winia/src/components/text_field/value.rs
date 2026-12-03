@@ -59,6 +59,11 @@ impl TextFieldValue {
                 let end = self.text.len();
                 self.selection = end..end;
             }
+            crate::layout::node::ImeEdit::SetSelection { start, end } => {
+                let start = self.text.floor_char_boundary((*start).min(len));
+                let end = self.text.floor_char_boundary((*end).min(len));
+                self.selection = start.min(end)..start.max(end);
+            }
         }
         self.composing_range = None;
     }

@@ -152,6 +152,10 @@ pub(crate) enum ImeEdit {
     /// IME edit, but it rides the same channel so undo, composing teardown and the value
     /// notification stay in ONE place instead of growing a parallel callback path.
     Replace(String),
+    /// Place the caret/selection at a CONTENT offset the layout computed — bidi arrow movement, where
+    /// the visual neighbour is not the logical one. It carries no text: the caller resolved the
+    /// target against the laid-out paragraph.
+    SetSelection { start: usize, end: usize },
 }
 
 /// One node of the layout tree.

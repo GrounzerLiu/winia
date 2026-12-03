@@ -10,6 +10,63 @@ pub(crate) fn dispatch_key_to_focus(pw: &PerWindow, ke: &crate::input::KbEvent) 
     dispatch_key_in_arena(pw.composer.arena_nodes(), r, fid, ke)
 }
 
+/// ArrowLeft/ArrowRight on a single-line text field: resolve the VISUAL neighbour against the
+/// laid-out paragraph and place the caret there, because a logical step disagrees with the visual
+/// one inside an RTL run.
+///
+/// Multi-line fields keep their logical approximation at line edges, `Shift+Arrow` keeps the field's
+/// extension logic (the anchor lives in its value), and a key that would not move the caret is still
+/// consumed — letting it fall through would apply the wrong logical move.
+fn handle_bidi_arrow(
+    nodes: &[crate::layout::node::LayoutNode],
+    _fid: u64,
+    ke: &crate::input::KbEvent,
+) -> bool {
+    use winit::keyboard::{Key, NamedKey};
+    if ke.event_type != crate::input::KbEventType::KeyDown
+        || ke.is_ctrl_pressed
+        || ke.is_alt_pressed
+        || ke.is_meta_pressed
+        || ke.is_shift_pressed
+    {
+        return false;
+    }
+    let left = match &ke.key {
+        Key::Named(NamedKey::ArrowLeft) => true,
+        Key::Named(NamedKey::ArrowRight) => false,
+        _ => return false,
+    };
+    // The focused node is the field's CONTAINER; the input leaf is what carries the measured
+    // paragraph and the edit callback, and it is the one marked display-focused.
+    let Some(input) = nodes.iter().find(|node| {
+        node.display_focused.get()
+            && node.ime_edit_callback.borrow().is_some()
+            && node.cached_paragraph.borrow().is_some()
+            && node.modifier.elements().iter().any(|el| {
+                matches!(el, crate::modifier::ModifierElement::TextContent { max_lines, .. } if *max_lines == 1)
+            })
+    }) else {
+        return false;
+    };
+    let offset = input.cursor_index.get();
+    let target = {
+        let paragraph = input.cached_paragraph.borrow();
+        let Some(paragraph) = paragraph.as_ref() else {
+            return false;
+        };
+        crate::text::TextLayout::new(paragraph).visual_step(offset, left)
+    };
+    let callback = input.ime_edit_callback.borrow();
+    let Some(callback) = callback.as_ref() else {
+        return false;
+    };
+    callback(crate::layout::node::ImeEdit::SetSelection {
+        start: target,
+        end: target,
+    });
+    true
+}
+
 /// Dispatch a key event to the topmost focused overlay first (overlays own
 /// independent composers — the main-tree focus path can never reach them).
 /// Falls through (returns false) when no overlay has focus, so callers can
@@ -42,6 +99,11 @@ pub(crate) fn dispatch_key_in_arena(
     fid: u64,
     ke: &crate::input::KbEvent,
 ) -> bool {
+    // Bidi-aware horizontal movement runs BEFORE the field's key handler: that handler steps by
+    // logical grapheme, which points the wrong way inside an RTL run.
+    if handle_bidi_arrow(nodes, fid, ke) {
+        return true;
+    }
     // Collect the focus path: root → ... → focused.
     let mut path: Vec<usize> = Vec::new();
     if let Some(idx) = crate::layout::node::find_node_by_id(nodes, r, fid) {

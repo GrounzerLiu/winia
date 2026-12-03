@@ -198,6 +198,9 @@ cargo test -p winia --features debug-server --test ui_test text_field_
   `TextAlign::Start/End` are resolved against the direction at the paragraph layer too.
 - Caret, selection and hit-testing follow node positions and glyph positions, so they need no direction
   branch. The debug server's `dir rtl` drives the same path through its debug override.
+- Bidi arrows: a single-line field asks the laid-out paragraph for the VISUAL neighbour
+  (`TextLayout::visual_step`) and moves the caret through `ImeEdit::SetSelection`; the field's logical
+  grapheme step only runs for Shift+Arrow and at multi-line line edges.
 
 - UndoManager：双栈 + 同文本 selection 合并 + 上限 100 条 + 新编辑清 redo。
 - 剪贴板：arboard（临时打开、无长驻句柄）。
@@ -242,9 +245,10 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 
 ### Audit follow-ups (2026-12-03)
 
-- Bidi navigation: Left/Right move one logical grapheme, so inside an RTL run they move the caret the
-  wrong way visually, and Home/End park at byte 0 / len instead of the line's visual ends. Compose asks
-  the TextLayoutResult. Up/Down are the documented line-start approximation.
+- Bidi navigation: a single-line field resolves Left/Right against the laid-out paragraph
+  (`TextLayout::visual_step`) and places the caret through `ImeEdit::SetSelection`, so an RTL run moves
+  visually. Multi-line fields still step logically at line edges, Shift+Arrow keeps the field's logical
+  extension, and Up/Down are the documented line-start approximation.
 - IME preedit updates the value but never calls `on_value_change` (only a commit does), so a controlled
   observer sees no composing text; Compose reports composition through `onValueChange`.
 - Copy/cut copy the RAW text of a masked field (`field.rs` clipboard branches), because

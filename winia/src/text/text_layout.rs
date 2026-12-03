@@ -209,6 +209,43 @@ impl<'a> TextLayout<'a> {
         Some(start..end.max(start))
     }
 
+
+    /// The content offset one VISUAL step left or right of `offset` — what ArrowLeft/ArrowRight mean
+    /// in a bidi layout, where a logical step and a visual step disagree inside an RTL run.
+    ///
+    /// It probes along the caret's own line and asks the paragraph's hit test, which is direction
+    /// aware (the same path a pointer click uses). It never wraps to another line: a multi-line
+    /// field keeps its documented logical approximation at line edges, and this returns `offset`
+    /// when there is no neighbour on this line.
+    pub fn visual_step(&self, offset: usize, left: bool) -> usize {
+        let Some((x, y, height)) = self.get_cursor_position(offset) else {
+            return offset;
+        };
+        let y = y + height / 2.0;
+        let direction = if left { -1.0 } else { 1.0 };
+        let mut probe = x;
+        for _ in 0..512 {
+            probe += direction;
+            if (probe - x).abs() > 400.0 {
+                break;
+            }
+            let candidate = self.get_offset_for_position((probe, y));
+            if candidate == offset {
+                continue;
+            }
+            // The hit test answers in the paragraph's direction: in an RTL run, moving the point
+            // LEFT lands on a HIGHER logical index. Accept a candidate only when its caret really
+            // sits on the side we are walking toward (a cluster boundary can report the same
+            // offset at the edge).
+            if let Some((cx, _, _)) = self.get_cursor_position(candidate) {
+                if (left && cx < x - 0.01) || (!left && cx > x + 0.01) {
+                    return candidate;
+                }
+            }
+        }
+        offset
+    }
+
     /// The visual box of a CONTENT range (Compose's `getBoundingBox`).
     pub fn get_bounding_box(&self, range: Range<usize>) -> Option<Rect> {
         let rects = self.paragraph.get_rects_for_range(
@@ -358,6 +395,51 @@ mod tests {
             "the live word stays inside the tail: {visible:?}"
         );
     }
+    /// The caret steps VISUALLY, not logically: inside an RTL run ArrowLeft moves to a HIGHER
+    /// logical index, which is what the paragraph's direction-aware hit test answers.
+    #[test]
+    fn visual_steps_follow_the_paragraph_direction() {
+        let mut ltr = crate::text::build_plain_paragraph("abc", 16.0, Color::BLACK, 400.0);
+        ltr.layout(400.0);
+        let tl = TextLayout::new(&ltr);
+        assert_eq!(tl.visual_step(1, true), 0, "ArrowLeft in LTR goes back one cluster");
+        assert_eq!(tl.visual_step(1, false), 2, "ArrowRight goes forward");
+
+        let mut rtl = crate::layout::node::build_plain_paragraph(
+            "مرحبا",
+            16.0,
+            &Color::BLACK,
+            crate::text::FontWeight::NORMAL,
+            crate::text::FontSlant::Upright,
+            usize::MAX,
+            crate::text::TextAlign::Right,
+            crate::text::TextOverflow::Clip,
+            true,
+            0.0,
+            None,
+            false,
+            false,
+            None,
+            None,
+            400.0,
+            crate::layout::LayoutDirection::Rtl,
+        );
+        rtl.layout(400.0);
+        let tl = TextLayout::new(&rtl);
+        assert_eq!(
+            tl.visual_step(0, true),
+            2,
+            "ArrowLeft at the RTL start moves INTO the text"
+        );
+        assert_eq!(
+            tl.visual_step(0, false),
+            0,
+            "nothing is visually right of the RTL start"
+        );
+        assert_eq!(tl.visual_step(2, false), 0, "ArrowRight steps back out");
+        assert_eq!(tl.visual_step(2, true), 4, "ArrowLeft continues into the run");
+    }
+
     /// The FIRST kept tail byte is not the marker. `display_offset` used `content <= tail_start_byte`
     /// for "dropped", which put that byte on the elision marker — measured on a start-ellipsized
     /// run: content 14 (the first visible byte) reported caret x=0.0, the marker's own x.
@@ -460,6 +542,8 @@ mod tests {
     }
 
     /// Hit-testing never leaves the text, for any x.
+
+
     #[test]
     fn a_hit_test_stays_inside_the_text() {
         let p = paragraph("abc");
