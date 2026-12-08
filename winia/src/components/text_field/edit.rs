@@ -66,4 +66,27 @@ pub(crate) fn line_end(text: &str, pos: usize) -> usize {
         .unwrap_or(bytes.len())
 }
 
+/// Compose `moveCursorPrevByParagraph`: the paragraph's start, or the previous paragraph's start
+/// when the caret already sits on one. Paragraphs are separated by `\n` (`findParagraphStart`);
+/// the fallback path has no layout query, so a soft-wrapped line is not its own paragraph here.
+pub(crate) fn paragraph_prev(text: &str, pos: usize) -> usize {
+    let start = line_start(text, pos);
+    if start == pos && start != 0 {
+        line_start(text, start - 1)
+    } else {
+        start
+    }
+}
+
+/// Compose `moveCursorNextByParagraph`: the paragraph's end, or the next paragraph's end when the
+/// caret already sits on one (`findParagraphEnd`).
+pub(crate) fn paragraph_next(text: &str, pos: usize) -> usize {
+    let end = line_end(text, pos);
+    if end == pos && end != text.len() {
+        line_end(text, end + 1)
+    } else {
+        end
+    }
+}
+
 // Clipboard reads and writes live in `crate::clipboard`.

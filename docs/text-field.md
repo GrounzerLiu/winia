@@ -128,6 +128,9 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 | Ctrl+Backspace / Ctrl+Delete | delete the previous/next **word** | DELETE_PREV/NEXT_WORD |
 | ← / → | move to the previous/next grapheme; Shift extends | LEFT/RIGHT_CHAR, SELECT_* |
 | Ctrl+← / Ctrl+→ | jump to the word start/end; Shift extends | LEFT/RIGHT_WORD, SELECT_* |
+| Ctrl+↑ / Ctrl+↓ | previous/next paragraph edge (`\n` approximation); Shift extends | PREV_PARAGRAPH, NEXT_PARAGRAPH, SELECT_* |
+| Ctrl+H | delete the previous grapheme (the same helper as Backspace) | DELETE_PREV_CHAR |
+| Alt+Delete | delete the selection, or to the end of the `\n` line | DELETE_TO_LINE_END |
 | ↑ / ↓ | the previous/next line start (`\n` approximation); single line hands off to focus navigation | UP/DOWN |
 | Home / End | line start/end; Ctrl = document start/end | LINE_START/END, HOME/END |
 | Enter | insert a newline; swallowed in single line | NEW_LINE |
@@ -246,10 +249,10 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | 2 | **Shift+click selection extension** | extends from the anchor as soon as pressed | none (Shift extends only via keyboard) |
 | 3 | **↑/↓ caret column alignment** | keeps the horizontal offset via TextLayoutResult | `\n` approximation (jumps to line start), no layout info |
 | 4 | **deletion by code point** | emoji/surrogate-pair boundaries | grapheme (close, but conservative for combining characters) |
-| 5 | **undo merging semantics** | staging merge (consecutive inserts/same-direction deletes/newlines do not merge/5s timeout) | only "same-text updates the selection" |
-| 6 | **Ctrl+H** | DELETE_PREV_CHAR | unmapped (H is input as a character) |
-| 7 | **Alt+Delete / Ctrl+Shift+Backspace** | DELETE_TO_LINE_END / delete previous word | unmapped |
-| 8 | **PageUp/PageDown, Ctrl+↑/↓ (paragraph)** | PAGE_UP/DOWN, PREV/NEXT_PARAGRAPH | unmapped |
+| 5 | **undo merging semantics** | staging merge (consecutive inserts/same-direction deletes/newlines do not merge/5s timeout) | staging merge for typing runs (same kind/direction, contiguous, no newline, 5 s window); a selection-replacing edit stays its own entry |
+| 6 | **Ctrl+H** | DELETE_PREV_CHAR | mapped (shared `delete_prev_char` with Backspace) |
+| 7 | **Alt+Delete / Ctrl+Shift+Backspace** | DELETE_TO_LINE_END / delete previous word | Alt+Delete mapped over the `\n` line; Ctrl+Shift+Backspace already deleted the previous word |
+| 8 | **PageUp/PageDown, Ctrl+↑/↓ (paragraph)** | PAGE_UP/DOWN, PREV/NEXT_PARAGRAPH | Ctrl+↑/↓ mapped (`\n` approximation); PageUp/PageDown still unmapped — they need the visible line height the fallback path does not have |
 
 ### P1 (API surface)
 
@@ -292,12 +295,25 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 - Up/Down keep the caret's wanted column across lines (`LayoutNode::caret_column`); single-line fields
   still leave them to focus navigation.
 
+### Key commands added 2026-12-08
+
+- Ctrl+H maps to `DELETE_PREV_CHAR` and shares `delete_prev_char` with Backspace.
+- Alt+Delete maps to `DELETE_TO_LINE_END` (`delete_to_line_end`).
+- Ctrl+↑/↓ map to Compose's paragraph commands (`paragraph_prev` / `paragraph_next`).
+- Undo groups a typing run into one entry (Compose's staging merge): same kind and direction,
+  contiguous with the previous edit, no newline insertion, 5 s window.
+- Backspace and Delete route through the same clamped helpers as the new keys, so a stale
+  selection degrades to an edit there too instead of reaching `replace_range` unclamped.
+
 ### Known limitations (design trade-offs)
 
 - ↑/↓ have no TextLayoutResult (winia has no public layout query API) — line-start approximation.
 - No selection handles (desktop touch scenarios not done).
-- Compose's advanced undo semantics (snapshot interval, no merging across newlines) are not fully implemented.
+- Undo merging covers typing runs only (character insert, Backspace, Delete): word deletes and menu commands each record a standalone entry, and the 5 s window is not reset by a mouse caret move.
 - With `single_line`, Up/Down are handed to framework focus navigation (same as Compose).
+- Alt+Delete deletes to the end of the `\n` line rather than the laid-out soft-wrapped line: the
+  fallback keyboard path has no layout query (the same approximation Home/End used before the
+  visual path was added). PageUp/PageDown stay unmapped for the same reason.
 - The container group now checks `GroupStatus`: when neither the parameters nor the content signature changed it Skips, and slot closures do not re-run. The content signature (`TextFieldContentSignature`) covers the displayed text, selection, composition range, caret visibility, focus, and placeholder visibility — without those in the signature, Skip would freeze input.
 - A field with a custom `visual_transformation` builds a fresh offset mapping every frame (a new `Arc`), unequal on the chain, so it does not participate in Skip; behavior is identical to before the optimization, just without the benefit.
 

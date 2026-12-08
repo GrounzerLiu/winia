@@ -974,7 +974,244 @@ fn line_start_end_targets() {
     assert_eq!(line_start(cjk, 4), 2, "‘中’字内部 → 第二行行首 2");
 }
 
+// ── Key commands added after the 2026-12 audit (Compose parity) ──
+
+#[test]
+fn ctrl_h_deletes_the_previous_character() {
+    let value = State::new(TextFieldValue::new("abc"));
+    let m = build_field(TextField::new(value.clone()));
+    assert!(
+        fire_key(
+            &m,
+            winit::keyboard::Key::Character("h".into()),
+            true,
+            false,
+            false
+        ),
+        "Ctrl+H is consumed"
+    );
+    assert_eq!(value.get().text, "ab");
+    assert_eq!(value.get().selection, 2..2);
+}
+
+#[test]
+fn alt_delete_deletes_to_the_end_of_the_line() {
+    let value = State::new(TextFieldValue {
+        text: "abc\ndef".to_owned(),
+        selection: 1..1,
+        composing_range: None,
+    });
+    let m = build_field(TextField::new(value.clone()));
+    assert!(
+        fire_key(
+            &m,
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete),
+            false,
+            true,
+            false,
+        ),
+        "Alt+Delete is consumed"
+    );
+    assert_eq!(
+        value.get().text,
+        "a\ndef",
+        "only the caret's line is cleared"
+    );
+    assert_eq!(value.get().selection, 1..1);
+}
+
+#[test]
+fn ctrl_arrows_move_between_paragraphs() {
+    let value = State::new(TextFieldValue {
+        text: "ab\ncd\nef".to_owned(),
+        selection: 4..4,
+        composing_range: None,
+    });
+    let m = build_field(TextField::new(value.clone()));
+    let up = winit::keyboard::NamedKey::ArrowUp;
+    let down = winit::keyboard::NamedKey::ArrowDown;
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(up),
+        true,
+        false,
+        false
+    ));
+    assert_eq!(value.get().selection, 3..3, "the second paragraph's start");
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(up),
+        true,
+        false,
+        false
+    ));
+    assert_eq!(
+        value.get().selection,
+        0..0,
+        "already at a paragraph start: the previous one"
+    );
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(down),
+        true,
+        false,
+        false
+    ));
+    assert_eq!(value.get().selection, 2..2, "the first paragraph's end");
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(down),
+        true,
+        false,
+        false
+    ));
+    assert_eq!(value.get().selection, 5..5, "the second paragraph's end");
+}
+
+#[test]
+fn ctrl_shift_up_extends_the_selection_to_the_paragraph_edge() {
+    let value = State::new(TextFieldValue {
+        text: "ab\ncd".to_owned(),
+        selection: 4..4,
+        composing_range: None,
+    });
+    let m = build_field(TextField::new(value.clone()));
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowUp),
+        true,
+        false,
+        true
+    ));
+    assert_eq!(
+        value.get().selection,
+        3..4,
+        "keeps the anchor, moves the other edge"
+    );
+}
+
 // ── UndoManager（Ctrl+Z / Ctrl+Shift+Z）──
+
+// Typing runs: Compose merges consecutive edits of one kind into the run's first snapshot
+// (`TextUndoOperation::merge`). The clock is injected so the 5 s boundary is testable.
+
+#[test]
+fn undo_merges_a_typing_run() {
+    use std::time::{Duration, Instant};
+    let mut um = UndoManager::new();
+    let t0 = Instant::now();
+    um.push_typing_at("", &(0..0), None, UndoRunKind::Insert, t0);
+    um.push_typing_at(
+        "a",
+        &(1..1),
+        None,
+        UndoRunKind::Insert,
+        t0 + Duration::from_millis(100),
+    );
+    um.push_typing_at(
+        "ab",
+        &(2..2),
+        None,
+        UndoRunKind::Insert,
+        t0 + Duration::from_millis(200),
+    );
+    assert_eq!(um.undo_stack.len(), 1, "one typing run is one entry");
+    let (text, selection, _) = um.undo(("abc".into(), 3..3, None)).expect("undo");
+    assert_eq!(
+        (text.as_str(), selection),
+        ("", 0..0),
+        "undo restores the run's start"
+    );
+}
+
+#[test]
+fn undo_merges_a_backspace_run() {
+    use std::time::{Duration, Instant};
+    let mut um = UndoManager::new();
+    let t0 = Instant::now();
+    um.push_typing_at("abc", &(3..3), None, UndoRunKind::DeleteBackward, t0);
+    um.push_typing_at(
+        "ab",
+        &(2..2),
+        None,
+        UndoRunKind::DeleteBackward,
+        t0 + Duration::from_millis(100),
+    );
+    um.push_typing_at(
+        "a",
+        &(1..1),
+        None,
+        UndoRunKind::DeleteBackward,
+        t0 + Duration::from_millis(200),
+    );
+    assert_eq!(um.undo_stack.len(), 1, "one deletion run is one entry");
+    let (text, selection, _) = um.undo(("".into(), 0..0, None)).expect("undo");
+    assert_eq!((text.as_str(), selection), ("abc", 3..3));
+}
+
+#[test]
+fn undo_breaks_the_run_on_a_newline_or_a_kind_change() {
+    use std::time::{Duration, Instant};
+    let mut um = UndoManager::new();
+    let t0 = Instant::now();
+    um.push_typing_at("", &(0..0), None, UndoRunKind::Insert, t0);
+    um.push_typing_at(
+        "a",
+        &(1..1),
+        None,
+        UndoRunKind::Insert,
+        t0 + Duration::from_millis(100),
+    );
+    // Enter is a standalone snapshot: the caller does not mark it as a typing edit.
+    um.push("a", &(1..1), None);
+    // The next edit's diff against the previous snapshot is a newline: never merged.
+    um.push_typing_at(
+        "a\n",
+        &(2..2),
+        None,
+        UndoRunKind::Insert,
+        t0 + Duration::from_millis(300),
+    );
+    assert_eq!(um.undo_stack.len(), 3, "newline starts a new entry");
+    // A different kind (backspace after typing) also starts a new entry. The push carries the
+    // PRE-edit text, so the typed character must already be in it for the run to be observed.
+    um.push_typing_at(
+        "a\nb",
+        &(3..3),
+        None,
+        UndoRunKind::DeleteBackward,
+        t0 + Duration::from_millis(400),
+    );
+    assert_eq!(um.undo_stack.len(), 4, "a kind change starts a new entry");
+}
+
+#[test]
+fn undo_breaks_the_run_after_the_five_second_window() {
+    use std::time::{Duration, Instant};
+    let mut um = UndoManager::new();
+    let t0 = Instant::now();
+    um.push_typing_at("", &(0..0), None, UndoRunKind::Insert, t0);
+    um.push_typing_at(
+        "a",
+        &(1..1),
+        None,
+        UndoRunKind::Insert,
+        t0 + Duration::from_secs(4),
+    );
+    assert_eq!(um.undo_stack.len(), 1, "within the window the run merges");
+    um.push_typing_at(
+        "ab",
+        &(2..2),
+        None,
+        UndoRunKind::Insert,
+        t0 + Duration::from_secs(10),
+    );
+    assert_eq!(
+        um.undo_stack.len(),
+        2,
+        "six seconds after the last edit starts a new entry"
+    );
+}
 
 #[test]
 fn undo_redo_basic_flow() {
@@ -3149,11 +3386,19 @@ fn a_read_only_field_registers_no_preedit_callback() {
     );
 }
 
-fn fire_key(modifier: &Modifier, key: winit::keyboard::Key, ctrl: bool, shift: bool) -> bool {
+/// Drive a container KbEvent handler with a synthetic key (no app loop); returns whether a
+/// handler consumed it.
+fn fire_key(
+    modifier: &Modifier,
+    key: winit::keyboard::Key,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+) -> bool {
     let ev = crate::input::KbEvent {
         key,
         event_type: crate::input::KbEventType::KeyDown,
-        is_alt_pressed: false,
+        is_alt_pressed: alt,
         is_ctrl_pressed: ctrl,
         is_shift_pressed: shift,
         is_meta_pressed: false,
@@ -3200,6 +3445,7 @@ fn a_selection_change_reaches_on_value_change() {
             &modifier,
             winit::keyboard::Key::Character("a".into()),
             true,
+            false,
             false
         ),
         "Ctrl+A is handled"
@@ -3209,6 +3455,7 @@ fn a_selection_change_reaches_on_value_change() {
         fire_key(
             &modifier,
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::End),
+            false,
             false,
             false
         ),

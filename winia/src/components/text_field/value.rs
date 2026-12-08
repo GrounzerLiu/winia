@@ -157,8 +157,23 @@ impl TextChange {
 // UndoManager — undo/redo (aligned with a simplified Compose UndoManager)
 // ═══════════════════════════════════════════════════════════
 
+/// The kind of edit a typing run consists of. Compose merges only same-type edits; deletions also
+/// have a direction (Backspace deletes backward, Delete forward).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UndoRunKind {
+    Insert,
+    DeleteBackward,
+    DeleteForward,
+}
+
+/// Compose `SNAPSHOTS_INTERVAL_MILLIS`: edits further apart than this start a new undo entry.
+const UNDO_MERGE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Undo/redo (aligned with Compose UndoManager core semantics, implemented as a dual stack:
 /// - `push` records the pre-edit state; for identical text it only updates the selection (cursor moves merge)
+/// - `push_typing` also merges a contiguous run of one kind of typing edit into the run's first
+///   snapshot (Compose's staging `TextUndoOperation::merge`: same kind and direction, caret still at
+///   the previous edit's edge, no newline insertion, within `UNDO_MERGE_INTERVAL`)
 /// - A new edit clears the redo stack (typing after undo discards the redo branch)
 /// - undo/redo requires the caller to pass in the "current state" (the current state lives in the caller, not in the stacks —
 ///   the dual stack lets redo return exactly to the pre-undo state)
@@ -167,6 +182,8 @@ impl TextChange {
 pub(crate) struct UndoManager {
     pub(crate) undo_stack: Vec<(String, Range<usize>, Option<Range<usize>>)>,
     pub(crate) redo_stack: Vec<(String, Range<usize>, Option<Range<usize>>)>,
+    /// The open typing run and the time of its last edit.
+    run: Option<(UndoRunKind, std::time::Instant)>,
 }
 
 pub(crate) const UNDO_MAX_SNAPSHOTS: usize = 100;
@@ -176,8 +193,57 @@ impl UndoManager {
         Self::default()
     }
 
-    /// Call before an edit: records a (text, selection, composing_range) snapshot; a new edit discards the redo branch
+    /// Call before an edit that must not merge (paste, cut, IME completion, a menu command):
+    /// records a (text, selection, composing_range) snapshot and closes any open typing run.
     pub(crate) fn push(
+        &mut self,
+        text: &str,
+        selection: &Range<usize>,
+        composing: Option<Range<usize>>,
+    ) {
+        self.push_snapshot(text, selection, composing);
+        self.run = None;
+    }
+
+    /// Call before a typing edit (character insert, Backspace, Delete). A run of the same kind
+    /// that continues the previous edit merges into the run's first snapshot; anything else
+    /// records a new entry.
+    pub(crate) fn push_typing(
+        &mut self,
+        text: &str,
+        selection: &Range<usize>,
+        composing: Option<Range<usize>>,
+        kind: UndoRunKind,
+    ) {
+        self.push_typing_at(text, selection, composing, kind, std::time::Instant::now());
+    }
+
+    /// `push_typing` with an injectable clock, so a test can prove the interval boundary.
+    pub(crate) fn push_typing_at(
+        &mut self,
+        text: &str,
+        selection: &Range<usize>,
+        composing: Option<Range<usize>>,
+        kind: UndoRunKind,
+        now: std::time::Instant,
+    ) {
+        let merges = match (self.run, self.undo_stack.last()) {
+            (Some((run_kind, at)), Some(last)) => {
+                run_kind == kind
+                    && now.saturating_duration_since(at) < UNDO_MERGE_INTERVAL
+                    && continues_last_edit(last, text, selection, kind)
+            }
+            _ => false,
+        };
+        if merges {
+            self.run = Some((kind, now));
+        } else {
+            self.push_snapshot(text, selection, composing);
+            self.run = Some((kind, now));
+        }
+    }
+
+    fn push_snapshot(
         &mut self,
         text: &str,
         selection: &Range<usize>,
@@ -204,6 +270,7 @@ impl UndoManager {
         &mut self,
         current: (String, Range<usize>, Option<Range<usize>>),
     ) -> Option<(String, Range<usize>, Option<Range<usize>>)> {
+        self.run = None;
         let s = self.undo_stack.pop()?;
         self.redo_stack.push(current);
         Some(s)
@@ -214,9 +281,76 @@ impl UndoManager {
         &mut self,
         current: (String, Range<usize>, Option<Range<usize>>),
     ) -> Option<(String, Range<usize>, Option<Range<usize>>)> {
+        self.run = None;
         let s = self.redo_stack.pop()?;
         self.undo_stack.push(current);
         Some(s)
+    }
+}
+
+/// Whether `text` is the last snapshot's text plus this run's previous edit, i.e. the edit
+/// continues contiguously (Compose: an insertion must continue from the insertion end; a deletion
+/// must keep its direction and boundary).
+fn continues_last_edit(
+    last: &(String, Range<usize>, Option<Range<usize>>),
+    text: &str,
+    selection: &Range<usize>,
+    kind: UndoRunKind,
+) -> bool {
+    let previous = &last.0;
+    // A replace (the edit deletes a selection) is never mergeable, and a run starts from a caret.
+    if last.1.start != last.1.end || selection.start != selection.end {
+        return false;
+    }
+    let caret = last.1.start;
+    let Some(prefix) = previous.get(..caret) else {
+        return false;
+    };
+    match kind {
+        UndoRunKind::Insert => {
+            if text.len() <= previous.len() {
+                return false;
+            }
+            let inserted = text.len() - previous.len();
+            let Some(added) = text.get(caret..caret + inserted) else {
+                return false;
+            };
+            // Compose never merges a hard line break into a typing run.
+            if added.contains('\n') {
+                return false;
+            }
+            selection.start == caret + inserted
+                && text.starts_with(prefix)
+                && text.get(caret + inserted..) == previous.get(caret..)
+        }
+        UndoRunKind::DeleteBackward => {
+            if text.len() >= previous.len() {
+                return false;
+            }
+            let removed = previous.len() - text.len();
+            let Some(boundary) = caret.checked_sub(removed) else {
+                return false;
+            };
+            let (Some(before), Some(after)) = (previous.get(..boundary), previous.get(caret..))
+            else {
+                return false;
+            };
+            selection.start == boundary && text == format!("{before}{after}")
+        }
+        UndoRunKind::DeleteForward => {
+            if text.len() >= previous.len() {
+                return false;
+            }
+            let removed = previous.len() - text.len();
+            let Some(boundary) = caret.checked_add(removed) else {
+                return false;
+            };
+            let (Some(before), Some(after)) = (previous.get(..caret), previous.get(boundary..))
+            else {
+                return false;
+            };
+            selection.start == caret && text == format!("{before}{after}")
+        }
     }
 }
 
@@ -254,6 +388,70 @@ pub(crate) fn clamped_range(text: &str, start: usize, end: usize) -> Range<usize
     let a = text.floor_char_boundary(start.min(len));
     let b = text.floor_char_boundary(end.min(len));
     a..b.max(a)
+}
+
+/// Delete the selection, or one grapheme before the caret.
+///
+/// Compose's `DELETE_PREV_CHAR` steps by code point or emoji; the grapheme step is winia's
+/// conservative approximation (it never splits a combining sequence), recorded in
+/// `docs/text-field.md` section 4.
+pub(crate) fn delete_prev_char(val: &mut TextFieldValue) {
+    let selection = clamped_range(&val.text, val.selection.start, val.selection.end);
+    if selection.start != selection.end {
+        val.text.replace_range(selection.clone(), "");
+        val.selection = selection.start..selection.start;
+        return;
+    }
+    let caret = selection.start;
+    if caret == 0 {
+        return;
+    }
+    let prev = val.text[..caret]
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .next_back()
+        .unwrap_or(0);
+    val.text.replace_range(prev..caret, "");
+    val.selection = prev..prev;
+}
+
+/// Delete the selection, or one grapheme after the caret (Compose `DELETE_NEXT_CHAR`).
+pub(crate) fn delete_next_char(val: &mut TextFieldValue) {
+    let selection = clamped_range(&val.text, val.selection.start, val.selection.end);
+    if selection.start != selection.end {
+        val.text.replace_range(selection.clone(), "");
+        val.selection = selection.start..selection.start;
+        return;
+    }
+    let caret = selection.start;
+    if caret >= val.text.len() {
+        return;
+    }
+    let next = val.text[caret..]
+        .grapheme_indices(true)
+        .map(|(index, _)| caret + index)
+        .nth(1)
+        .unwrap_or(val.text.len());
+    val.text.replace_range(caret..next, "");
+    val.selection = caret..caret;
+}
+
+/// Delete the selection, or everything from the caret to the end of its `\n` line.
+///
+/// Compose's `DELETE_TO_LINE_END` uses the laid-out line; this fallback path has no layout, so a
+/// soft-wrapped line is deleted to its paragraph end (the same approximation as Home/End here).
+pub(crate) fn delete_to_line_end(val: &mut TextFieldValue) {
+    let selection = clamped_range(&val.text, val.selection.start, val.selection.end);
+    if selection.start != selection.end {
+        val.text.replace_range(selection.clone(), "");
+        val.selection = selection.start..selection.start;
+        return;
+    }
+    let end = line_end(&val.text, selection.start);
+    if end > selection.start {
+        val.text.replace_range(selection.start..end, "");
+        val.selection = selection.start..selection.start;
+    }
 }
 
 #[cfg(test)]

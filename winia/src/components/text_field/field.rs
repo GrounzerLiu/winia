@@ -779,9 +779,40 @@ impl TextField {
                 // text at any time) degrades to a valid caret instead of panicking in replace_range.
                 val.selection = clamped_range(&val.text, val.selection.start, val.selection.end);
                 // Snapshot before every key handling (aligned with Compose forceNextSnapshot:
-                // both edits and moves record — identical text merges the selection)
-                undo.lock()
-                    .push(&val.text, &val.selection, val.composing_range.clone());
+                // both edits and moves record — identical text merges the selection). A plain
+                // insert / Backspace / Delete is a typing run and merges with the previous edit
+                // of the same kind; everything else records a standalone entry.
+                let run_kind = match key {
+                    winit::keyboard::Key::Character(c) if ctrl && c.eq_ignore_ascii_case("h") => {
+                        Some(UndoRunKind::DeleteBackward)
+                    }
+                    winit::keyboard::Key::Character(_) if !ctrl && !alt => {
+                        Some(UndoRunKind::Insert)
+                    }
+                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) if !ctrl => {
+                        Some(UndoRunKind::DeleteBackward)
+                    }
+                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete)
+                        if !ctrl && !alt =>
+                    {
+                        Some(UndoRunKind::DeleteForward)
+                    }
+                    _ => None,
+                };
+                {
+                    let mut undo = undo.lock();
+                    match run_kind {
+                        Some(kind) => undo.push_typing(
+                            &val.text,
+                            &val.selection,
+                            val.composing_range.clone(),
+                            kind,
+                        ),
+                        None => {
+                            undo.push(&val.text, &val.selection, val.composing_range.clone());
+                        }
+                    }
+                }
                 // Word-level moves (Ctrl+←/→; Shift extends the selection)
                 match key {
                     winit::keyboard::Key::Named(named) if ctrl => match named {
@@ -797,6 +828,33 @@ impl TextField {
                         }
                         winit::keyboard::NamedKey::ArrowRight => {
                             let target = word_next(&val.text, val.selection.start);
+                            if shift {
+                                val.selection = extend_toward(&val.selection, target, false);
+                            } else {
+                                val.selection = target..target;
+                            }
+                            commit_and_notify!(val);
+                            return true;
+                        }
+                        // Compose PREV_PARAGRAPH / NEXT_PARAGRAPH (Ctrl+Arrow, Shift extends).
+                        winit::keyboard::NamedKey::ArrowUp => {
+                            let target = paragraph_prev(
+                                &val.text,
+                                val.selection.start.min(val.selection.end),
+                            );
+                            if shift {
+                                val.selection = extend_toward(&val.selection, target, true);
+                            } else {
+                                val.selection = target..target;
+                            }
+                            commit_and_notify!(val);
+                            return true;
+                        }
+                        winit::keyboard::NamedKey::ArrowDown => {
+                            let target = paragraph_next(
+                                &val.text,
+                                val.selection.start.max(val.selection.end),
+                            );
                             if shift {
                                 val.selection = extend_toward(&val.selection, target, false);
                             } else {
@@ -865,60 +923,26 @@ impl TextField {
                 match key {
                     winit::keyboard::Key::Named(named) => match named {
                         winit::keyboard::NamedKey::Backspace => {
-                            if val.selection.start != val.selection.end {
-                                // With a selection: delete it
-                                let s = val.selection.start.min(val.selection.end);
-                                let e = val.selection.start.max(val.selection.end);
-                                val.text.replace_range(s..e, "");
-                                val.selection = s..s;
-                                commit!(val.clone());
-                                if let Ok(cb) = cb.lock() {
-                                    cb(val);
-                                }
-                            } else if val.selection.start > 0 {
-                                let prev = val
-                                    .text
-                                    .as_str()
-                                    .grapheme_indices(true)
-                                    .map(|(i, _)| i)
-                                    .rev()
-                                    .find(|&pos| pos < val.selection.start)
-                                    .unwrap_or(0);
-                                let range = prev..val.selection.start;
-                                val.text.replace_range(range.clone(), "");
-                                val.selection = prev..prev;
-                                commit!(val.clone());
-                                if let Ok(cb) = cb.lock() {
-                                    cb(val);
-                                }
+                            // Compose DELETE_PREV_CHAR: the selection, or one grapheme back
+                            // (Ctrl+H is the same command and shares this helper).
+                            delete_prev_char(&mut val);
+                            commit!(val.clone());
+                            if let Ok(cb) = cb.lock() {
+                                cb(val);
                             }
                             return true;
                         }
                         winit::keyboard::NamedKey::Delete => {
-                            if val.selection.start != val.selection.end {
-                                let s = val.selection.start.min(val.selection.end);
-                                let e = val.selection.start.max(val.selection.end);
-                                val.text.replace_range(s..e, "");
-                                val.selection = s..s;
-                                commit!(val.clone());
-                                if let Ok(cb) = cb.lock() {
-                                    cb(val);
-                                }
-                            } else if val.selection.start < val.text.len() {
-                                let next = val
-                                    .text
-                                    .as_str()
-                                    .grapheme_indices(true)
-                                    .map(|(i, _)| i)
-                                    .find(|&pos| pos > val.selection.start)
-                                    .unwrap_or(val.text.len());
-                                let range = val.selection.start..next;
-                                val.text.replace_range(range.clone(), "");
-                                val.selection = val.selection.start..val.selection.start;
-                                commit!(val.clone());
-                                if let Ok(cb) = cb.lock() {
-                                    cb(val);
-                                }
+                            // Compose Alt+Delete is DELETE_TO_LINE_END; plain Delete is
+                            // DELETE_NEXT_CHAR. Both delete a selection first.
+                            if alt {
+                                delete_to_line_end(&mut val);
+                            } else {
+                                delete_next_char(&mut val);
+                            }
+                            commit!(val.clone());
+                            if let Ok(cb) = cb.lock() {
+                                cb(val);
                             }
                             return true;
                         }
@@ -1044,6 +1068,15 @@ impl TextField {
                         _ => {}
                     },
                     winit::keyboard::Key::Character(c) => {
+                        // Compose Ctrl+H is DELETE_PREV_CHAR, the same command as Backspace.
+                        if ctrl && c.eq_ignore_ascii_case("h") {
+                            delete_prev_char(&mut val);
+                            commit!(val.clone());
+                            if let Ok(cb) = cb.lock() {
+                                cb(val);
+                            }
+                            return true;
+                        }
                         // Ctrl/Alt combos do not insert characters (unmapped commands pass through — Compose semantics)
                         if ctrl || alt {
                             return false;
