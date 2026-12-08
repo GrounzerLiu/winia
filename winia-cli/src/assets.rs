@@ -87,7 +87,7 @@ pub fn collect(root: &Path, config: &WiniaConfig) -> Result<AssetManifest> {
             packaged: relative.clone(),
             path: relative.clone(),
             bytes,
-            sha256: hex::encode(&digest),
+            sha256: hex::encode(digest),
             density,
         });
     }
