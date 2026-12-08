@@ -19,8 +19,8 @@ re-uploaded once it is out.
 | `winia-material-symbols-sharp` | winia | 0.1.0 | — |
 | `winia` | winia | 0.1.0 | 2026-11-06 03:27 UTC |
 | `winia-winit` | separate | 0.31.0-beta.4 | — (fork of winit) |
-| `winia-pack` | winia-forge | 0.1.0 | 2026-11-06 08:07 UTC |
-| `winia-cli` | winia-forge | 0.1.0 | 2026-11-06 08:08 UTC |
+| `winia-pack` | winia | 0.1.0 | 2026-11-06 08:07 UTC |
+| `winia-cli` | winia | 0.1.0 | 2026-11-06 08:08 UTC |
 
 `winia-winit` is the Android IME bridge and a published fork of winit. It lives outside both
 workspaces; the `winia` workspace depends on it as `winit = { package = "winia-winit", version =
@@ -39,7 +39,7 @@ The order is forced by the dependency graph, and the 0.1.0 timestamps confirm it
 5. `winia` — depends on `skiwin`, `winia-macros` and the three symbol crates, all with explicit
    `version = "0.1.0"` in the path dependency, which is what makes them resolvable from crates.io.
 
-**winia-forge workspace**
+**The forge toolchain crates (same workspace since the merge into the winia repository)**
 
 1. `winia-pack` — no local dependencies.
 2. `winia-cli` — depends on `winia-pack`; publishing it first would fail because the registry cannot
@@ -54,8 +54,9 @@ optional.
 Versions are declared in three places and all of them have to move together:
 
 - `winia/Cargo.toml`: `[package].version` per crate (the workspace itself is unversioned).
-- `winia-forge/Cargo.toml`: `[workspace.package].version`, which both crates inherit through
-  `version.workspace = true`.
+- `winia-pack/Cargo.toml` and `winia-cli/Cargo.toml`: `[package].version` per crate. `winia-cli`
+  pins its own version on purpose (see the comment in its manifest) so bumping it does not force a
+  republish of the unchanged `winia-pack`.
 - The `version` field of every path dependency. `winia/Cargo.toml` pins
   `skiwin = { path = "../skiwin", version = "0.1.0" }` and similar; if the sibling moves to 0.1.1 and
   this string does not, `cargo publish` rejects the package.
@@ -106,7 +107,7 @@ cargo publish -p winia-material-symbols-rounded
 cargo publish -p winia-material-symbols-sharp
 cargo publish -p winia
 
-# winia-forge
+# the forge toolchain crates, same repository
 cargo publish -p winia-pack
 cargo publish -p winia-cli
 ```
@@ -136,8 +137,8 @@ Before tagging a release:
 - [ ] `cargo publish --dry-run` clean for each crate.
 - [ ] `cargo package --list` contains no stray file and no missing asset.
 - [ ] The README's version references still match (for example "winia 0.1 is published on crates.io").
-- [ ] Docs that claim a publish state updated. `winia-forge/docs/04-architecture.md` still says
+- [ ] Docs that claim a publish state updated. `docs/forge/04-architecture.md` still says
       `winia-cli` is not published, which contradicts the published 0.1.0; fix it as part of the
       release rather than carrying the contradiction forward.
 - [ ] Publish in dependency order, waiting for the index between steps.
-- [ ] Tag both repositories and push.
+- [ ] Tag and push.

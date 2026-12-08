@@ -6,25 +6,24 @@
 ## 1. Workspace structure
 
 ```text
-winia-forge/
-├── Cargo.toml                 # workspace, shared version and dependencies
-├── crates/
-│   ├── winia-cli/             # library + binary winia
-│   │   ├── src/
-│   │   │   ├── main.rs
-│   │   │   ├── lib.rs
-│   │   │   ├── cli.rs         # clap command surface
-│   │   │   ├── config.rs      # winia.toml model
-│   │   │   ├── icons.rs       # per-platform icon sets
-│   │   │   ├── assets.rs      # asset collection, hashing, staging
-│   │   │   ├── hooks.rs       # project hooks
-│   │   │   ├── platform/      # ABI table, build-tools discovery
-│   │   │   ├── commands/      # one module per command
-│   │   │   └── templates/     # embedded blank template
-│   │   ├── tests/help.rs      # command-surface guard
-│   │   └── Cargo.toml
-│   └── winia-pack/            # NSIS, MSI (WiX), deb
-└── docs/
+winia/                       # repository root, one workspace for framework + toolchain
+├── Cargo.toml               # workspace: framework members plus winia-cli and winia-pack
+├── winia-cli/               # library + binary winia
+│   ├── src/
+│   │   ├── main.rs
+│   │   ├── lib.rs
+│   │   ├── cli.rs           # clap command surface
+│   │   ├── config.rs        # winia.toml model
+│   │   ├── icons.rs         # per-platform icon sets
+│   │   ├── assets.rs        # asset collection, hashing, staging
+│   │   ├── hooks.rs         # project hooks
+│   │   ├── platform/        # ABI table, build-tools discovery
+│   │   ├── commands/        # one module per command
+│   │   └── templates/       # embedded blank template
+│   ├── tests/help.rs        # command-surface guard
+│   └── Cargo.toml
+├── winia-pack/              # NSIS, MSI (WiX), deb
+└── docs/forge/              # this document set
 ```
 
 ### 1.1 Crate responsibilities
@@ -171,7 +170,7 @@ Process-management notes:
 
 - Unit tests: configuration parsing and validation, command argument assembly, path computation,
   icon/asset rules, installer script generation (`cargo test --workspace`).
-- Command-surface test (`crates/winia-cli/tests/help.rs`): every command is registered and has a
+- Command-surface test (`winia-cli/tests/help.rs`): every command is registered and has a
   description, and `upgrade` stays absent.
 - CI (GitHub Actions, three platforms) builds the CLI, then packages a fixture app
   (`.github/fixtures/ci-app`) with zip, NSIS, MSI, dmg/codesign and deb/dpkg to prove the packaging

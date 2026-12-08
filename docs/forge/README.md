@@ -1,6 +1,6 @@
 # Winia Forge
 
-[![CI](https://github.com/GrounzerLiu/winia-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/GrounzerLiu/winia-forge/actions/workflows/ci.yml)
+[![Forge CI](https://github.com/GrounzerLiu/winia/actions/workflows/forge.yml/badge.svg)](https://github.com/GrounzerLiu/winia/actions/workflows/forge.yml)
 
 The official project toolchain for Winia: create, build, run, and package Winia applications.
 
@@ -30,34 +30,37 @@ cargo install winia-cli
 winia new my-app
 ```
 
-## Workspace
+## Layout
+
+The toolchain lives inside the [winia repository](https://github.com/GrounzerLiu/winia) as two
+workspace members alongside the framework:
 
 ```text
-winia-forge/
-├── crates/
-│   ├── winia-cli/      # CLI entry point, binary `winia`
-│   └── winia-pack/     # NSIS, MSI (WiX) and deb generation
-└── docs/
+winia/
+├── winia-cli/          # CLI entry point, binary `winia`
+├── winia-pack/         # NSIS, MSI (WiX) and deb generation
+└── docs/forge/         # this document set
     ├── 01-naming.md
     ├── 02-feature-spec.md
     ├── 03-android-support.md
     ├── 04-architecture.md
     ├── 05-roadmap.md
     ├── 06-android-ime-and-apk.md
-    └── 07-improvement-plan.md
+    ├── 07-improvement-plan.md
+    └── 08-releasing.md
 ```
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
-| [01-naming.md](docs/01-naming.md) | Naming decision, alternative names, brand check |
-| [02-feature-spec.md](docs/02-feature-spec.md) | Full feature list, command model, winia.toml configuration |
-| [03-android-support.md](docs/03-android-support.md) | Android support design, project layout, build pipeline, framework gaps |
-| [04-architecture.md](docs/04-architecture.md) | Crate layout, implementation conventions, extension points |
-| [05-roadmap.md](docs/05-roadmap.md) | P0–P4 roadmap and acceptance criteria |
-| [06-android-ime-and-apk.md](docs/06-android-ime-and-apk.md) | GameActivity IME requirements, APK build pitfalls, verification checklist |
-| [07-improvement-plan.md](docs/07-improvement-plan.md) | Prioritised follow-up plan: doctor, Android toolchain, ABI model, config boundary, docs |
+| [01-naming.md](01-naming.md) | Naming decision, alternative names, brand check |
+| [02-feature-spec.md](02-feature-spec.md) | Full feature list, command model, winia.toml configuration |
+| [03-android-support.md](03-android-support.md) | Android support design, project layout, build pipeline, framework gaps |
+| [04-architecture.md](04-architecture.md) | Crate layout, implementation conventions, extension points |
+| [05-roadmap.md](05-roadmap.md) | P0–P4 roadmap and acceptance criteria |
+| [06-android-ime-and-apk.md](06-android-ime-and-apk.md) | GameActivity IME requirements, APK build pitfalls, verification checklist |
+| [07-improvement-plan.md](07-improvement-plan.md) | Prioritised follow-up plan: doctor, Android toolchain, ABI model, config boundary, docs |
 
 ## Current implementation
 

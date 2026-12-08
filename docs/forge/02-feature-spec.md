@@ -783,7 +783,7 @@ with the defaults.
   The Android job installs JDK 21, the Android SDK packages, and packaging uses the built-in NDK driver.
 - GitLab: a `.desktop` template extended per platform, plus an Android job.
 - The CLI is installed from `--winia-source` (default
-  `https://github.com/GrounzerLiu/winia-forge`) because it is not published on crates.io yet.
+  `https://github.com/GrounzerLiu/winia`).
 - Not generated yet: signing/notarisation steps, sccache, and Gradle caching.
 
 ## 10. Extension mechanisms

@@ -1,13 +1,13 @@
 //! 'winia ci' — write a CI workflow for the current project.
 //!
 //! Only the GitHub and GitLab shapes are generated. The workflow installs Winia Forge from the
-//! configured source (a git URL by default) because the CLI is not published on crates.io yet.
+//! configured source (the winia repository by default).
 
 use crate::cli::{CiArgs, CiCommand, CiInitArgs};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
-const DEFAULT_SOURCE: &str = "https://github.com/GrounzerLiu/winia-forge";
+const DEFAULT_SOURCE: &str = "https://github.com/GrounzerLiu/winia";
 
 pub fn run(args: CiArgs) -> Result<()> {
     let init = match args.command {

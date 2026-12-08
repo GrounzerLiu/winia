@@ -3,12 +3,12 @@ name = "winia-cli"
 # Pinned rather than inherited: winia-cli changes far more often than winia-pack, and a shared
 # workspace version would force a republish of the unchanged crate on every release.
 version = "0.1.1"
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-authors.workspace = true
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+authors = ["Winia contributors"]
 description = "Winia Forge — create, build, run, and package Winia applications"
-repository.workspace = true
+repository = "https://github.com/GrounzerLiu/winia"
 
 [[bin]]
 name = "winia"

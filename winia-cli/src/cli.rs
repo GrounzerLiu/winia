@@ -454,8 +454,8 @@ pub struct CiInitArgs {
     /// Target platforms for the matrix.
     #[arg(long, value_delimiter = ',')]
     pub platforms: Vec<String>,
-    /// Where to install Winia Forge from until it is published on crates.io.
-    #[arg(long, default_value = "https://github.com/GrounzerLiu/winia-forge")]
+    /// Where to install Winia Forge from (the winia repository by default).
+    #[arg(long, default_value = "https://github.com/GrounzerLiu/winia")]
     pub winia_source: String,
     /// Overwrite an existing workflow file.
     #[arg(long)]
