@@ -1,19 +1,19 @@
-# Image 组件：API、实现细节与未实现项
+# Image Component: API, Implementation Details, and Unimplemented Items
 
-> 目标：对标 Compose foundation `Image`，在 winia 上提供等价的声明式 API
-> 与布局/绘制语义。
-> 本文档随实现演进，改动 API 或行为时同步更新。
+> Goal: match Compose foundation `Image`, providing an equivalent declarative API on winia
+> with matching layout/draw semantics.
+> This document evolves with the implementation; update it whenever the API or behavior changes.
 
-## 1. API 总览
+## 1. API Overview
 
-### 1.1 构造
+### 1.1 Constructors
 
-| 构造 | 等价 Compose | 说明 |
+| Constructor | Compose equivalent | Description |
 |---|---|---|
-| `Image::new(source: IconSource)` | `Image(bitmap/painter)` | 复用 `IconSource`（统一解码缓存） |
-| `Image::file(path)` | `Image(ImageBitmap)` | 图片文件（png/jpg/jpeg/webp/bmp/svg，按扩展名解码） |
-| `Image::asset(path)` | `Image(ImageBitmap)` | 通过应用 AssetBundle 的逻辑路径加载 |
-| `Image::svg(data)` | `Image(ImageVector)` | SVG 文档字符串 |
+| `Image::new(source: IconSource)` | `Image(bitmap/painter)` | Reuses `IconSource` (unified decode cache) |
+| `Image::file(path)` | `Image(ImageBitmap)` | Image file (png/jpg/jpeg/webp/bmp/svg, decoded by extension) |
+| `Image::asset(path)` | `Image(ImageBitmap)` | Loaded via the app AssetBundle logical path |
+| `Image::svg(data)` | `Image(ImageVector)` | SVG document string |
 
 ### 1.1.1 Density variants
 
@@ -31,70 +31,70 @@ an exact match first, then the smallest density at or above the target, then the
 available density. SVG assets are not density-selected. The decoded cache key includes the
 selected density.
 
-### 1.2 链式参数
+### 1.2 Chained Parameters
 
-| 方法 | 对标 | 说明 |
+| Method | Compose counterpart | Description |
 |---|---|---|
-| `modifier(Modifier)` | `modifier` | 尺寸覆盖（size/fillMaxWidth 等）；未指定维度按固有尺寸 |
-| `content_scale(ContentScale)` | `contentScale` | 缩放模式（默认 Fit） |
-| `alignment(ImageAlignment)` | `alignment` | 内容在 bounds 内对齐（默认 Center，Start/End 随 RTL 镜像） |
-| `alpha(f32)` | `alpha` | 整体透明度（默认 1.0；越界自动 clamp 0..1） |
-| `content_description(String)` | `contentDescription` | a11y 描述（winia 无 semantics 树——预留参数，不影响渲染） |
+| `modifier(Modifier)` | `modifier` | Size overrides (size/fillMaxWidth etc.); unspecified dimensions fall back to intrinsic size |
+| `content_scale(ContentScale)` | `contentScale` | Scale mode (default Fit) |
+| `alignment(ImageAlignment)` | `alignment` | Content alignment within bounds (default Center; Start/End mirror with RTL) |
+| `alpha(f32)` | `alpha` | Overall opacity (default 1.0; out-of-range values are clamped to 0..1) |
+| `content_description(String)` | `contentDescription` | a11y description (winia has no semantics tree — reserved parameter; does not affect rendering) |
 
-### 1.3 值类型
+### 1.3 Value Types
 
-- `ContentScale`（对标 Compose `ContentScale`）：
-  - `None`：拉伸填满（不保持宽高比）；
-  - `Fit`：完整放入（默认）；
-  - `Crop`：覆盖 bounds（超出裁剪）；
-  - `Inside`：保持比例且不超过 bounds（缩小不放大）；
-  - `FillWidth`：宽填满、高按比例（可超出，裁剪）；
-  - `FillHeight`：高填满、宽按比例（可超出，裁剪）。
-- `ImageAlignment`（对标 Compose `Alignment` 9 值）：
+- `ContentScale` (mirrors Compose `ContentScale`):
+  - `None`: stretch to fill (aspect ratio not preserved);
+  - `Fit`: fit entirely inside (default);
+  - `Crop`: cover the bounds (overflow cropped);
+  - `Inside`: preserve aspect ratio without exceeding the bounds (scales down, never up);
+  - `FillWidth`: width fills, height scales proportionally (may overflow, cropped);
+  - `FillHeight`: height fills, width scales proportionally (may overflow, cropped).
+- `ImageAlignment` (mirrors the 9 Compose `Alignment` values):
   TopStart / TopCenter / TopEnd / CenterStart / Center / CenterEnd /
-  BottomStart / BottomCenter / BottomEnd；Start/End 随布局方向镜像。
+  BottomStart / BottomCenter / BottomEnd; Start/End mirror with the layout direction.
 
-## 2. 实现细节
+## 2. Implementation Details
 
-### 2.1 布局语义
+### 2.1 Layout Semantics
 
-- **固有尺寸布局**：叶子节点测量 = 位图固有像素尺寸 / SVG viewBox 尺寸，
-  受 incoming 约束钳制（与 Text 测量同构）；modifier 的 size/fillMax 覆盖。
-- 布局尺寸不含 padding 内边距（与其他叶子一致，测量回加）。
+- **Intrinsic-size layout**: leaf node measurement = intrinsic bitmap pixel size / SVG viewBox size,
+  clamped by incoming constraints (same shape as Text measurement); modifier size/fillMax overrides.
+- Layout size excludes padding insets (consistent with other leaves; added back in measurement).
 
-### 2.2 渲染
+### 2.2 Rendering
 
-- 位图/SVG 统一走 `content_scale_rect`（缩放 + 对齐，单一事实来源）→
-  采样质量（`filterQuality`）→ alpha → colorFilter。
-- **clipToBounds**：内容超出 bounds（Crop/FillWidth/FillHeight 等比放大）
-  时按几何判断裁剪（Fit/Inside 不超出则零开销）——对齐 Compose `clipToBounds()`；
-  位图与 SVG 一致。
-- **colorFilter**：Tint（`color_filters::blend`，BlendMode 全 29 值）/ Matrix
-  （`matrix_row_major`，clamp 关闭——对齐 Compose colorMatrix）/ Lighting
-  （`color_filters::lighting`）。位图直接挂 paint；SVG 经 saveLayer 颜色滤镜
-  （与 alpha 合并图层）。
-- **filterQuality**：None（最近邻）/ Low（双线性，默认）/ Medium（+最近
-  mipmap）/ High（三线性）→ `SamplingOptions`。
-- 绘制于内容区域（padding 内缩——与其他叶子内容一致）。
+- Bitmap/SVG both go through `content_scale_rect` (scale + align, single source of truth) →
+  sampling quality (`filterQuality`) → alpha → colorFilter.
+- **clipToBounds**: when content exceeds the bounds (Crop/FillWidth/FillHeight proportional
+  upscaling), clipping is decided geometrically (zero cost for Fit/Inside, which do not overflow) —
+  aligned with Compose `clipToBounds()`; identical for bitmap and SVG.
+- **colorFilter**: Tint (`color_filters::blend`, all 29 BlendMode values) / Matrix
+  (`matrix_row_major`, clamping off — aligned with the Compose colorMatrix) / Lighting
+  (`color_filters::lighting`). Bitmaps attach it directly to the paint; SVG goes through a saveLayer
+  color filter (the layer merged with alpha).
+- **filterQuality**: None (nearest neighbor) / Low (bilinear, default) / Medium (+nearest
+  mipmap) / High (trilinear) → `SamplingOptions`.
+- Drawn in the content area (padding insets — consistent with other leaf content).
 
-### 2.3 增量重组
+### 2.3 Incremental Recomposition
 
-- `ctx.changed(&self.source)`：source 变化 → 重测；content_scale/alignment/
-  alpha/color_filter/filter_quality 仅影响绘制（渲染每帧全量执行），不声明
-  changed。
-- `ImageContent` 参与 `param_eq`（六字段全比较）与 Debug。
+- `ctx.changed(&self.source)`: a source change → re-measure; content_scale/alignment/
+  alpha/color_filter/filter_quality only affect drawing (rendering runs in full every frame)
+  and are not declared as changed.
+- `ImageContent` participates in `param_eq` (full six-field comparison) and Debug.
 
-## 3. 与 Compose foundation Image 的差距
+## 3. Gaps vs. Compose foundation Image
 
-- **`contentDescription`**：winia 无 semantics 树（全框架缺口），参数预留。
-- **Painter 抽象**：无（Compose 的 Painter 接口）；winia 用 `IconSource` 表达。
-- **Icon 复用**：`draw_icon` 的 SVG tint 现通过 `ColorFilter::Tint`（SrcIn）表达
-  （行为不变）。
+- **`contentDescription`**: winia has no semantics tree (a framework-wide gap); the parameter is reserved.
+- **Painter abstraction**: none (Compose's Painter interface); winia expresses it with `IconSource`.
+- **Icon reuse**: `draw_icon`'s SVG tint is now expressed via `ColorFilter::Tint` (SrcIn)
+  (behavior unchanged).
 
-## 4. 维护约定
+## 4. Maintenance Conventions
 
-- 新增参数：默认值放 builder；绘制类参数（scale/alignment/alpha/color_filter/
-  filter_quality）不声明 `changed`；同步补 getter、单元测试与本文档。
-- 修改缩放/裁剪语义时保持"对齐 Compose `ContentScale`/`clipToBounds` 优先"。
-- 新增 `BlendMode`/`ColorFilter`/`FilterQuality` 枚举变体时同步 `render.rs`
-  映射（`to_skia_blend_mode`/`to_skia_color_filter`/`sampling_options_for`）。
+- New parameters: defaults go in the builder; draw-related parameters (scale/alignment/alpha/color_filter/
+  filter_quality) declare no `changed`; add getter, unit tests, and this document in sync.
+- When changing scale/crop semantics, keep "align with Compose `ContentScale`/`clipToBounds` first" as the priority.
+- When adding `BlendMode`/`ColorFilter`/`FilterQuality` enum variants, update the `render.rs`
+  mappings (`to_skia_blend_mode`/`to_skia_color_filter`/`sampling_options_for`) in sync.

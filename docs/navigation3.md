@@ -1,22 +1,22 @@
-# winia 导航层（Navigation3 风格）
+# winia navigation layer (Navigation3 style)
 
-> 对标 Jetpack Navigation 3（androidx.navigation3，2025-11 稳定 1.0）的状态驱动导航设计，
-> 在 winia 的命令式组合架构下的适配实现。
-> 实现位置：`winia/src/nav.rs`（`NavKey` / `NavBackStack` / `NavEntry` / `NavDisplay`）
+> Benchmarks the state-driven navigation design of Jetpack Navigation 3 (androidx.navigation3, stable 1.0 as of 2025-11),
+> adapted to winia's imperative composition architecture.
+> Implementation location: `winia/src/nav.rs` (`NavKey` / `NavBackStack` / `NavEntry` / `NavDisplay`)
 
-## 一、Navigation3 源码核心设计（研究结论）
+## 1. Core design of the Navigation3 source (research findings)
 
-来源：AOSP `navigation3/`（androidx-main 分支，稀疏克隆研究）。
+Source: AOSP `navigation3/` (androidx-main branch, sparse-clone study).
 
-> ⚠ **对标基准更新（2026-08-30）**：本文 §一 最初基于 2025-11 的 Nav3 1.0。主线此后
-> 经一轮大重构：**Scene/SceneStrategy 拆到独立包 `androidx.navigation3.scene`**（仍在
-> navigation3-ui 模块内），NavDisplay 重写为 SeekableTransitionState 驱动的 scene 级
-> AnimatedContent，新增 OverlayScene/预测性返回/Scene 生命周期/共享元素过渡/多
-> back stack 拼接等能力。模块现为：navigation3-runtime（entry/backstack/decorator/
-> metadata/entryProvider）+ navigation3-ui（NavDisplay + scene 包）+ navigation3-appstate
-> （新占位）。与 winia 的完整差距见 **§七**，路线图已按差距重排（§五）。
+> ⚠ **Benchmark baseline update (2026-08-30)**: §1 of this doc was originally based on Nav3 1.0 from 2025-11. The mainline has since
+> gone through a major refactor: **Scene/SceneStrategy were split into a standalone package `androidx.navigation3.scene`** (still
+> inside the navigation3-ui module), and NavDisplay was rewritten as a SeekableTransitionState-driven scene-level
+> AnimatedContent, adding OverlayScene/predictive back/Scene lifecycle/shared-element transitions/multi-
+> back stack stitching and more. The modules are now: navigation3-runtime (entry/backstack/decorator/
+> metadata/entryProvider) + navigation3-ui (NavDisplay + the scene package) + navigation3-appstate
+> (a new placeholder). See **§7** for the complete gap vs winia; the roadmap has been re-prioritized around the gap (§5).
 
-### 1. NavBackStack = SnapshotStateList 包装
+### 1. NavBackStack = SnapshotStateList wrapper
 
 ```kotlin
 @Serializable(with = NavBackStackSerializer::class)
@@ -24,16 +24,16 @@ public class NavBackStack<T : NavKey> public constructor(internal val base: Snap
     MutableList<T> by base, StateObject by base, RandomAccess by base
 ```
 
-- 包装 `SnapshotStateList<T>`——更新自动触发观察者重组
-- 实现 `StateObject`——直接参与 Compose snapshot 系统
-- **导航 = 改列表**：`backStack.add(key)` / `backStack.removeLastOrNull()`
+- Wraps `SnapshotStateList<T>` — updates automatically trigger observer recomposition
+- Implements `StateObject` — participates directly in the Compose snapshot system
+- **Navigation = mutating the list**: `backStack.add(key)` / `backStack.removeLastOrNull()`
 
-### 2. NavKey = 标记接口
+### 2. NavKey = marker interface
 
 ```kotlin
-public interface NavKey  // 需 @Serializable（持久化用）
+public interface NavKey  // requires @Serializable (for persistence)
 ```
-类型安全路由，取代 Nav2 的字符串路由。
+Type-safe routing, replacing Nav2's string routes.
 
 ### 3. NavEntry = key + contentKey + metadata + content
 
@@ -46,7 +46,7 @@ public class NavEntry<T : Any>(
 )
 ```
 
-### 4. NavDisplay = 观察 List + entryProvider + sceneStrategy
+### 4. NavDisplay = observes List + entryProvider + sceneStrategy
 
 ```kotlin
 @Composable
@@ -59,16 +59,16 @@ public fun <T : Any> NavDisplay(
     entryProvider: (key: T) -> NavEntry<T>,
 )
 ```
-- NavDisplay **观察 back stack 列表**，变化时更新 UI
-- entryProvider：路由 → NavEntry 的映射
-- sceneStrategy：计算 Scene（SinglePane 默认；Scene 可渲染多 entry——多栏/自适应）
+- NavDisplay **observes the back stack list** and updates the UI on change
+- entryProvider: mapping from route → NavEntry
+- sceneStrategy: computes the Scene (SinglePane by default; a Scene can render multiple entries — multi-pane/adaptive)
 
 ### 5. Scene = key + entries + content
 
 ```kotlin
 public interface Scene<T : Any> {
     public val key: Any
-    public val entries: List<NavEntry<T>>   // 可渲染多个 entry
+    public val entries: List<NavEntry<T>>   // can render multiple entries
     public val content: @Composable () -> Unit
 }
 ```
@@ -81,42 +81,42 @@ public class SinglePaneSceneStrategy<T : Any> : SceneStrategy<T> {
         return SinglePaneScene(
             key = entries.last().contentKey,
             entry = entries.last(),
-            previousEntries = entries.dropLast(1),  // 过渡用
+            previousEntries = entries.dropLast(1),  // for transitions
         )
     }
 }
 ```
-取栈顶渲染，previousEntries 用于过渡动画。
+Renders the stack top; previousEntries is for transition animations.
 
-## 二、winia 适配设计决策
+## 2. winia adaptation design decisions
 
-| 概念 | Nav3（Compose） | winia 实现 | 决策理由 |
+| Concept | Nav3 (Compose) | winia implementation | Rationale |
 |------|-----------------|-----------|---------|
-| 路由标识 | `NavKey` 接口 + `@Serializable` | `NavKey` trait（`Clone + PartialEq + Eq + Hash + Debug + 'static`，空实现自动派生） | winia 无序列化要求；trait 约束即可（Hash 用于状态保持装饰器的固定组合 key） |
-| back stack | `SnapshotStateList` 包装（细粒度 add/remove 通知） | `State<Vec<K>>` 包装（整体替换 + PartialEq 去重） | winia State 系统无细粒度列表；导航频率低，整体通知代价可接受 |
-| 导航操作 | `add` / `removeLastOrNull` | `push` / `pop` / `remove_last` / `clear` / `set_stack` | 语义对齐，命名更明确 |
-| 条目 | `NavEntry(key, contentKey, metadata, content)` | `NavEntry<K>(key, content: Box<dyn Fn(&mut ComposeCtx, &K)>)` | 去 metadata/contentKey（按需加）；content 为 `'static` 闭包（捕获 owned 数据） |
-| 显示 | `NavDisplay(backStack, entryProvider, sceneStrategy, ...)` | `NavDisplay::new(&back_stack, entry_provider).build(ctx)` | `#[composable]` build；读 back_stack 注册依赖 → 变化自动重组 |
-| Scene | Scene 可渲染多 entry（多栏；角色由 entry metadata 标注） | SinglePane（默认渲染栈顶）/ ListDetail（双栏，位置启发：倒数第二=list、栈顶=detail） | SceneStrategy trait 对标；角色标注（metadata）后续接 |
-| 过渡动画 | AnimatedContent + transitionSpec/popTransitionSpec（ContentTransform = enter togetherWith exit；默认 fade） | `NavDisplay::transition_spec` / `pop_transition_spec` + NavTransitionSpec：`NavEnter`/`NavExit` 原语（None/Fade/Slide/Slide+Fade）成对组合，位移用 `SlideOffset::Fraction`(对标 `{ it }` 全宽闭包)/`Px` 表达；默认 **300 ms + fast-out 曲线（`EaseOutCubic`）**——改成 fast-out 是因为一次场景切换就是交叉淡化（进入层 alpha 为 `1-p`、离场层为 `p`），ease-in-out 会让进入层在过渡开头几乎不可见（winia 自己的 `EaseInOutCubic` 查表在这些进度点上为 0.0002/0.0102/0.0409/0.1038/0.2223/0.4321/0.6816，即前 29% 时长里低于 10%），看起来像"先没反应再突然出现"；该默认由 `nav::tests::default_transition_spec_is_a_fast_out_300ms_fade` 钉住；**spec 在过渡启动时快照固化**（对标 Nav3 求值时机）；层序对标 Nav3 方向 z 序（push 新页上/pop 旧页上，不支持用户 zIndex——androidx 亦忽略）；输入屏蔽层只对**真正位移**的原语（Slide*/Scale*）生效（fade 不安插，否则过渡期整屏失去响应） | graphics_layer 渲染期 peek 零重组；自定义时长/曲线、per-entry metadata 覆盖、predictivePop 后续接。**记录的偏差**：winia 用同一个 spec 同时驱动淡化与位移，而 Compose 的 `slideInHorizontally`/`scaleIn` 默认是弹簧（`fadeIn`/`fadeOut` 才是 tween），所以 fast-out 曲线下离场层前 20% 走完约 49% 行程；拆分成两个 spec 是待办，此处只是记录 |
+| Route identity | `NavKey` interface + `@Serializable` | `NavKey` trait (`Clone + PartialEq + Eq + Hash + Debug + 'static`, empty impl auto-derived) | winia has no serialization requirement; trait bounds suffice (Hash is used for the stable composition key of the state-preserving decorator) |
+| back stack | `SnapshotStateList` wrapper (fine-grained add/remove notifications) | `State<Vec<K>>` wrapper (whole-list replacement + PartialEq dedup) | winia's State system has no fine-grained lists; navigation is infrequent, so whole-list notification cost is acceptable |
+| Navigation ops | `add` / `removeLastOrNull` | `push` / `pop` / `remove_last` / `clear` / `set_stack` | Same semantics, clearer naming |
+| Entry | `NavEntry(key, contentKey, metadata, content)` | `NavEntry<K>(key, content: Box<dyn Fn(&mut ComposeCtx, &K)>)` | Drops metadata/contentKey (add on demand); content is a `'static` closure (captures owned data) |
+| Display | `NavDisplay(backStack, entryProvider, sceneStrategy, ...)` | `NavDisplay::new(&back_stack, entry_provider).build(ctx)` | `#[composable]` build; reading back_stack registers a dependency → changes recompose automatically |
+| Scene | A Scene can render multiple entries (multi-pane; roles annotated via entry metadata) | SinglePane (renders the stack top by default) / ListDetail (two columns, positional heuristic: second-to-last=list, top=detail) | Mirrors the SceneStrategy trait; role annotation (metadata) to come later |
+| Transition animation | AnimatedContent + transitionSpec/popTransitionSpec (ContentTransform = enter togetherWith exit; default fade) | `NavDisplay::transition_spec` / `pop_transition_spec` + NavTransitionSpec: `NavEnter`/`NavExit` primitives (None/Fade/Slide/Slide+Fade) composed in pairs; offsets are expressed via `SlideOffset::Fraction` (mirroring the `{ it }` full-width closure)/`Px`; default is **300 ms + a fast-out curve (`EaseOutCubic`)** — fast-out was chosen because a scene switch is a cross-fade (incoming layer alpha `1-p`, outgoing layer alpha `p`), and ease-in-out would leave the incoming layer nearly invisible at the start of the transition (winia's own `EaseInOutCubic` lookup table gives 0.0002/0.0102/0.0409/0.1038/0.2223/0.4321/0.6816 at those progress points, i.e. below 10% for the first 29% of the duration), which looks like "nothing happens, then it suddenly appears"; this default is pinned by `nav::tests::default_transition_spec_is_a_fast_out_300ms_fade`; **the spec is snapshotted when the transition starts** (matching Nav3's evaluation timing); layer order mirrors Nav3's directional z-order (push: new page on top / pop: old page on top; user zIndex not supported — androidx ignores it too); the input-blocking layer only takes effect for primitives that **actually displace** (Slide*/Scale*) (fade does not install one, otherwise the whole screen would lose responsiveness during the transition) | graphics_layer is peeked at render time with zero recomposition; custom duration/curve, per-entry metadata override, and predictivePop come later. **Recorded deviation**: winia drives both the fade and the offset with the same spec, while Compose's `slideInHorizontally`/`scaleIn` default to spring (`fadeIn`/`fadeOut` are the tweens), so under the fast-out curve the outgoing layer covers about 49% of its travel in the first 20%; splitting into two specs is a TODO, recorded here for now |
 
-## 三、关键实现细节
+## 3. Key implementation details
 
-### NavBackStack（winia）
+### NavBackStack (winia)
 
 ```rust
 #[derive(Clone)]
 pub struct NavBackStack<K: NavKey> {
-    state: State<Vec<K>>,   // Clone 共享内部 State
+    state: State<Vec<K>>,   // Clone shares the internal State
 }
 ```
 
-- **Clone 共享**：`State<Vec<K>>` 是 Arc 句柄，NavBackStack clone 后内部同一 State——
-  按钮闭包可持有 clone 触发导航，NavDisplay 观察原栈，双方同步
-- **push/pop 用 `state.update()`**：始终通知（无需 PartialEq 比较——栈内容变了）
-- **观察者自动重组**：NavDisplay build 里 `back_stack.stack()`（`.get()`）注册依赖
+- **Clone shares state**: `State<Vec<K>>` is an Arc handle; a cloned NavBackStack shares the same internal State —
+  button closures can hold a clone to trigger navigation while NavDisplay observes the original stack; both stay in sync
+- **push/pop use `state.update()`**: always notifies (no PartialEq comparison needed — the stack content changed)
+- **Observers recompose automatically**: NavDisplay's build calls `back_stack.stack()` (`.get()`), registering the dependency
 
-### NavDisplay（winia）
+### NavDisplay (winia)
 
 ```rust
 pub struct NavDisplay<'a, K: NavKey> {
@@ -124,249 +124,249 @@ pub struct NavDisplay<'a, K: NavKey> {
     entry_provider: Box<dyn Fn(&mut ComposeCtx, &K) -> NavEntry<K> + 'a>,
     scene_strategy: Box<dyn SceneStrategy<K>>,
     entry_decorators: Vec<Box<dyn NavEntryDecorator<K>>>,
-    transition_spec: NavTransitionSpec,      // 默认 fade（对标 Nav3 默认）
-    pop_transition_spec: NavTransitionSpec,  // pop 方向独立默认
+    transition_spec: NavTransitionSpec,      // default fade (matches the Nav3 default)
+    pop_transition_spec: NavTransitionSpec,  // independent default for the pop direction
 }
 
 #[composable]
 pub fn build(self, ctx: &mut ComposeCtx) {
-    let stack = self.back_stack.stack();   // 观察——变化触发重组
+    let stack = self.back_stack.stack();   // observe — changes trigger recomposition
     match self.scene_strategy.plan(&stack) {
         ScenePlan::Single => {
-            // NavTransition 双页过渡：spec 在启动时快照固化
+            // NavTransition two-page transition: the spec is snapshotted at startup
             let transition = NavTransition::init(ctx, Some(top.clone()));
             let forward = stack.len() > prev.len();
             let spec = if forward { self.transition_spec } else { self.pop_transition_spec };
             transition.detect(&Some(top.clone()), forward, &spec);
             transition.render(ctx, provider, |ctx, key, entry, is_prev| {
-                // EntryStateScope：draining=is_prev（滑出层只读）
+                // EntryStateScope: draining=is_prev (slide-out layer is read-only)
                 ENTRY_STATE_SCOPE.provides(scope, || wrap_entry(ctx, key, entry, decorators));
             }, &spec);
         }
-        ScenePlan::ListDetail => { /* 双栏 Row：list（weight 2）+ detail（weight 3） */ }
+        ScenePlan::ListDetail => { /* two-column Row: list (weight 2) + detail (weight 3) */ }
         ScenePlan::Empty => {}
     }
 }
 ```
 
-## 四、验证
+## 4. Verification
 
-- 单元测试（nav.rs，17 个）：
-  - `back_stack_push_pop_works`、`back_stack_remove_last_and_clear`（back stack 操作）
-  - `nav_display_renders_top_entry`（Home → push Detail7 → pop 回 Home，含过渡动画推进）
-  - `list_detail_scene_renders_both_entries`（ListDetail 双栏：栈 2 项时 list+detail 同渲染；pop 回 1 项退化为 SinglePane）
-  - `remember_state_decorator_preserves_entry_state`（状态池：覆盖返回保持 + pop 清理双场景）
-  - `transition_midframe_renders_both_pages`（过渡中间帧：新旧两页同树，完成后旧页移除）
-  - `pop_slideout_does_not_repollute_entry_state_pool`（滑出层 draining 只读——池不被重污染）
-  - `transition_spec_fade_and_none`（默认 fade 中间帧；`Spec::none()` 瞬时切换）
-  - `transition_shared_axis_midframe`（shared_axis + `SlideOffset::Px` 路径）
-  - `transition_specs_selected_per_direction`（push 用 transition_spec / pop 用 pop_transition_spec）
-  - `is_pop_direction_diffing`（isPop 列表差分：前缀子集=pop、整栈替换/发散/更长=navigate）
-  - `content_key_shares_state_across_routes`（同 contentKey 共享池槽、最后实例才清理、默认独立）
-  - `entry_transition_override_wins_over_display_default`（entry 过渡覆盖优先级：push/pop 前景判别）
-  - `scene_strategy_chain_priority_and_fallback`（自定义 Scene/策略链优先级 + SinglePane 兜底）
-  - `scene_strategy_switch_converges`（策略链切换：entries 未变 → 瞬时切（防 dup-key），可反复切换无冻结）
-  - `dialog_entry_renders_as_overlay`（as_dialog 标记：主树不渲染 dialog 内容、base 恒定、pop 生命周期）
+- Unit tests (nav.rs, 17 of them):
+  - `back_stack_push_pop_works`, `back_stack_remove_last_and_clear` (back stack operations)
+  - `nav_display_renders_top_entry` (Home → push Detail7 → pop back to Home, including transition animation progress)
+  - `list_detail_scene_renders_both_entries` (ListDetail two columns: with 2 stack entries list+detail render together; popping back to 1 degrades to SinglePane)
+  - `remember_state_decorator_preserves_entry_state` (state pool: both covered-return preservation and pop cleanup scenarios)
+  - `transition_midframe_renders_both_pages` (transition mid-frame: old and new pages in the same tree; the old page is removed after completion)
+  - `pop_slideout_does_not_repollute_entry_state_pool` (slide-out layer draining is read-only — the pool is not re-polluted)
+  - `transition_spec_fade_and_none` (default fade mid-frame; `Spec::none()` switches instantly)
+  - `transition_shared_axis_midframe` (shared_axis + the `SlideOffset::Px` path)
+  - `transition_specs_selected_per_direction` (push uses transition_spec / pop uses pop_transition_spec)
+  - `is_pop_direction_diffing` (isPop list diffing: prefix subset=pop; whole-stack replacement/divergence/longer=navigate)
+  - `content_key_shares_state_across_routes` (same contentKey shares a pool slot, cleanup only at the last instance, independent by default)
+  - `entry_transition_override_wins_over_display_default` (entry transition override priority: push/pop foreground detection)
+  - `scene_strategy_chain_priority_and_fallback` (custom Scene/strategy chain priority + SinglePane fallback)
+  - `scene_strategy_switch_converges` (strategy chain switching: entries unchanged → instant switch (prevents dup-key), repeatedly switchable without freezing)
+  - `dialog_entry_renders_as_overlay` (as_dialog marker: the main tree does not render dialog content, base stays constant, pop lifecycle)
 - The full `cargo test -p winia --lib` suite passes, 657 tests (the timing-sensitive flaky ones in animated_size / lazy are unrelated to nav)
-- 真实 demo（`examples/nav_demo.rs`，debug-server 实操）：
-  - Home → 点「打开 Detail 42」→ `[Home, Detail(42)]` + Detail 页面 ✓
-  - Detail → 点「返回」→ `[Home]` + Home 页面 ✓
-  - **ListDetail 模式**：双栏渲染（Home 左栏 x=16 / Detail 右栏 x=243）✓
-  - **模式切换**：SinglePane ↔ ListDetail 实时生效（Detail 从右栏 x=243 变单栏 x=16）✓
-  - 多次导航循环稳定 ✓；动画埋点日志确认 push/pop 方向、完成清理、静置归零 ✓
+- Real demo (`examples/nav_demo.rs`, hands-on via the debug server):
+  - Home → click "Open Detail 42" → `[Home, Detail(42)]` + Detail page ✓
+  - Detail → click "Back" → `[Home]` + Home page ✓
+  - **ListDetail mode**: two-column rendering (Home left column x=16 / Detail right column x=243) ✓
+  - **Mode switching**: SinglePane ↔ ListDetail takes effect live (Detail moves from right column x=243 to single-column x=16) ✓
+  - Stable across repeated navigation loops ✓; animation instrumentation logs confirm push/pop direction, completion cleanup, and zeroing at idle ✓
 
 
-## 五、路线图（按差距分级，2026-08-30 重排）
+## 5. Roadmap (graded by gap, re-prioritized 2026-08-30)
 
-已完成的基础层（1.0 基准时期）：SceneStrategy trait（ScenePlan 简化版）、NavTransition
-spec 过渡、NavEntryDecorator（on_pop 广播 + wrap 链式）、remember_entry_state 状态池。
-以下按 §七 差距分析重排：
+Completed base layer (1.0-baseline era): SceneStrategy trait (simplified ScenePlan), NavTransition
+spec transitions, NavEntryDecorator (on_pop broadcast + chained wrap), the remember_entry_state state pool.
+Re-prioritized below per the §7 gap analysis:
 
-**P0——核心语义差距（低成本高收益，先做）**
-1. [x] **contentKey**：NavEntry 稳定内容 id（默认 = key 的确定性 hash，可经
-   `NavEntry::with_content_key` 覆盖）——状态池槽、组合 key、on_pop 清理全部改按
-   contentKey 关联。解锁 Nav3 语义：同 contentKey 的不同路由共享状态（如
-   `Detail(id)` 全部共享一个编辑态）；同 key 不同 contentKey 也可共存
-2. [x] **isPop 列表差分**：方向判定替换长度启发——首元素不同 = 整栈替换（非 pop）、
-   新栈为旧栈前缀子集 = pop（对标 `NavDisplay.isPop`）；`set_stack` 整栈替换、
-   等长替换不再误判方向/选错过渡规格。空栈侧扩展：旧栈空 = push、清空 = pop
-   （winia 允许空栈，Nav3 require 非空）
-3. [x] **entry 过渡覆盖**：`NavEntry::transition_spec` / `pop_transition_spec`
-   builder（对标 Nav3 NavDisplay.TransitionKey/PopTransitionKey metadata 的类型化
-   等价——typed 字段替代 Map<String,Any> 擦除）；优先级 = 过渡中 entry > NavDisplay
-   默认（push 前景=新栈顶 / pop 前景=被弹旧条目，被弹条目覆盖取上一帧 route 元信息
-   映射）
-4. [x] **onPop 时机**——以 draining 方案等效解决并关闭：pop 帧清理 + 滑出层只读
-   作用域已杜绝池重污染；Nav3 延迟到"离开组合"清理是因为 Compose 退出内容仍被
-   组合，winia 的 draining 语义等价且更简单（见 §六 踩坑 7）
+**P0 — core semantic gaps (low cost, high value; do first)**
+1. [x] **contentKey**: stable content id for NavEntry (default = deterministic hash of the key; overridable via
+   `NavEntry::with_content_key`) — state pool slots, composition keys, and on_pop cleanup all switch to
+   being keyed by contentKey. Unlocks Nav3 semantics: different routes with the same contentKey share state (e.g.
+   all `Detail(id)` share a single edit state); the same key with different contentKeys can also coexist
+2. [x] **isPop list diffing**: direction detection replaces the length heuristic — different first element = whole-stack replacement (not pop),
+   new stack a prefix subset of the old = pop (mirrors `NavDisplay.isPop`); `set_stack` whole-stack replacement and
+   equal-length replacement no longer misjudge direction/pick the wrong transition spec. Empty-stack extension: empty old stack = push, cleared = pop
+   (winia allows an empty stack; Nav3 requires non-empty)
+3. [x] **entry transition override**: `NavEntry::transition_spec` / `pop_transition_spec`
+   builders (a typed equivalent of Nav3's NavDisplay.TransitionKey/PopTransitionKey metadata —
+   typed fields replacing the Map<String,Any> erasure); priority = in-transition entry > NavDisplay
+   default (push foreground = new stack top / pop foreground = the popped old entry; the popped entry's override is taken from the previous frame's route metadata
+   mapping)
+4. [x] **onPop timing** — equivalently solved and closed via the draining approach: pop-frame cleanup + read-only slide-out
+   scope eliminates pool re-pollution; Nav3 defers cleanup to "leaving composition" because Compose's exiting content is still
+   being composed; winia's draining semantics are equivalent and simpler (see §6 pitfall 7)
 
-**P1——架构级差距（按需逐个对标）**
-5. [x] **Scene trait + SceneStrategy 策略链**：`Scene` trait（scene_key/entries/
-   content——自定义场景形态开放）+ 策略列表依次尝试、SinglePane 兜底（对标
-   calculateSceneWithSinglePaneFallback）；ListDetail 转为内置策略（<2 条返回
-   None 落空）；NavTransition 换 scene key 维度，旧场景由 entry keys 经策略链
-   确定性重建；scene key 须含实现类型区分（对标 AnimatedSceneKey(KClass, key)）。
-   **双栏动画（设计决断 2026-08-30）**：ListDetail 场景 key 含 list/detail 的
-   contentKey——detail 变化即场景变化，走场景级过渡（按设置的 transition_spec；
-   列表栏随场景参与过渡）。Compose 的 pane 级方案（sceneKey 恒定 + AnimatedPane，
-   material3-adaptive）依赖 movableContentOf 与 contentKey 去重渲染——winia 槽表
-   暂缺该基建（dup-key fail-fast / 非 composable 路径 remember 逐帧漂移，实测），
-   pane 级 deferred 至 P1-9 落地后重评
-6. [x] **对话框导航**（对标 Nav3 OverlayScene/DialogScene 的 winia 形）：
-   `NavEntry::as_dialog()` 标记（类型化等价 `dialog()` metadata）——栈顶连续
-   dialog entry 经 winia 顶层 overlay 基建（`overlay::overlay::Dialog`）渲染为模态
-   覆盖层（主树不渲染其内容、base 场景不变 → 对话框开/关无场景级过渡、
-   dismiss = 弹栈）；偏差：单层覆盖（winia overlay v1）、无退出动画、
-   覆盖层内容 plain remember 不跨帧持久（remember_entry_state 池化不受影响）
-7. [ ] **rememberNavBackStack 持久化**：进程死亡/配置变更恢复（对标
-   rememberSerializable + NavBackStackSerializer 开放多态——需 winia 序列化基建）
-   ——**已评估不做（2026-09）**：需 NavKey Serialize + 开放多态 serializer 全套
-   基建；桌面进程死亡恢复需求弱。待有真实需求再立项。
-8. [ ] **Scene/entry 生命周期**：过渡期封顶 STARTED、落定 RESUMED、离栈 CREATED
-   （需 winia Lifecycle 等价物；`BackStackAwareDecorator` 占位转正）
-   ——**已评估不做（2026-09）**：为导航单引入 Lifecycle 系统不值；过渡期
-   draining 只读已覆盖核心语义（滑出层不污染状态池）。
-9. [ ] **movableContentOf 等价物**：槽表跨位置身份——entry 在组合树任意位置间移动
-   状态不丢（plain remember 跨 pop/push 限制的根解，框架级工作）
-   ——**已评估不做（2026-09）**：槽表跨位置身份是架构级重构；`remember_entry_state`
-   池已覆盖"覆盖返回保持"主场景，无倒逼需求。
-10. [ ] **预测性返回**：手势 seek + 取消/完成回放 + predictivePopTransitionSpec
-    （桌面相关性低；seekable 过渡思想可单独借鉴）
-    ——**已评估不做（2026-09）**：Android back 手势，桌面平台不对。
+**P1 — architecture-level gaps (matched one by one as needed)**
+5. [x] **Scene trait + SceneStrategy strategy chain**: the `Scene` trait (scene_key/entries/
+   content — open for custom scene shapes) + the strategy list is tried in order with a SinglePane fallback (mirrors
+   calculateSceneWithSinglePaneFallback); ListDetail became a built-in strategy (returns
+   None with <2 entries); NavTransition moved to the scene-key dimension, with the old scene rebuilt from entry keys via the strategy
+   chain deterministically; the scene key must distinguish implementation types (mirrors AnimatedSceneKey(KClass, key)).
+   **Two-column animation (design decision 2026-08-30)**: the ListDetail scene key includes the contentKey of
+   list/detail — a detail change is a scene change, going through a scene-level transition (using the configured transition_spec;
+   the list column joins the transition as part of the scene). Compose's pane-level approach (constant sceneKey + AnimatedPane,
+   material3-adaptive) relies on movableContentOf and contentKey-based dedup rendering — winia's slot table
+   currently lacks that infrastructure (dup-key fail-fast / remember drifting per frame on non-composable paths, verified in testing),
+   the pane-level approach is deferred until P1-9 lands, then re-evaluated
+6. [x] **Dialog navigation** (winia's take on Nav3's OverlayScene/DialogScene):
+   the `NavEntry::as_dialog()` marker (typed equivalent of the `dialog()` metadata) — consecutive
+   dialog entries at the stack top are rendered as modal
+   overlays via winia's top-level overlay infrastructure (`overlay::overlay::Dialog`) (the main tree does not render their content, the base scene unchanged → no scene-level transition on dialog open/close,
+   dismiss = pop); deviations: single-layer overlay (winia overlay v1), no exit animation,
+   plain remember in overlay content does not persist across frames (remember_entry_state pooling is unaffected)
+7. [ ] **rememberNavBackStack persistence**: recovery across process death/configuration changes (mirrors
+   rememberSerializable + NavBackStackSerializer open polymorphism — requires winia serialization infrastructure)
+   — **evaluated and declined (2026-09)**: needs the full set of NavKey Serialize + open-polymorphism serializer
+   infrastructure; desktop process-death recovery demand is weak. Will revisit when a real need appears.
+8. [ ] **Scene/entry lifecycle**: capped at STARTED during transitions, RESUMED when settled, CREATED off-stack
+   (requires a winia Lifecycle equivalent; `BackStackAwareDecorator` placeholder to be promoted)
+   — **evaluated and declined (2026-09)**: introducing a Lifecycle system just for navigation is not worth it; during
+   transitions the read-only draining already covers the core semantics (the slide-out layer does not pollute the state pool).
+9. [ ] **movableContentOf equivalent**: cross-position slot-table identity — an entry moving between arbitrary positions in the composition tree
+   keeps its state (the root fix for the plain remember limitation across pop/push; framework-level work)
+   — **evaluated and declined (2026-09)**: cross-position slot-table identity is an architecture-level refactor; the `remember_entry_state`
+   pool already covers the main "covered-return preservation" scenario; no forcing need.
+10. [ ] **Predictive back**: gesture seek + cancel/commit replay + predictivePopTransitionSpec
+    (low desktop relevance; the seekable-transition idea can be borrowed on its own)
+    — **evaluated and declined (2026-09)**: an Android back gesture; a poor fit for the desktop platform.
 
-**P2——外围**
-11. [~] 共享元素过渡（SharedTransitionScope）/sizeTransform
-    ——**2026-09 评估"不做"后，`exp/nav-shared-transition` 分支已实现第一部分**：nav 过渡层现在
-    发布"场景"（每个层一个 id——按宿主与层角色命名空间化，避免同一路由的多个 display 撞 id——
-    外加一个可见度闭包与"是否离场"标记），框架据此在两端都活着时判定 Source/Target（**每个被标记的
-    key 一次跳转恰好一次飞行**：demo 里 hero 与 badge 各一次；修复前是每个 key 2 次），透明度归场景、
-    矩形归飞行；并补了 `SharedEntryInSceneDecorator`（实测在当前 demo 的所有流程里都是 inert，原因见
-    该文档 §6）。细节、Compose 对照与实测数字见 `docs/nav-shared-transition.md`。`sizeTransform` 仍未做。
-12. [x] 多 back stack——NavBackStack 为普通值天然多实例；entries 拼接显示按需再加
-13. [x] EntryProvider 类型化 DSL——winia 用 match 闭包（Rust 惯用，不追）
+**P2 — peripheral**
+11. [~] Shared-element transitions (SharedTransitionScope)/sizeTransform
+    — **after the 2026-09 "declined" evaluation, the `exp/nav-shared-transition` branch has implemented the first part**: the nav transition layer now
+    publishes "scenes" (one id per layer — namespaced by host and layer role to avoid multiple displays of the same route colliding on ids —
+    plus a visibility closure and an "is leaving" flag); the framework uses this to decide Source/Target when both ends are alive (**each marked
+    key flies exactly once per jump**: in the demo hero and badge fly once each; before the fix it was 2 per key), alpha belongs to the scene,
+    rectangles to the flight; also added `SharedEntryInSceneDecorator` (verified inert in every flow of the current demo; for the reason see
+    §6 of that doc). For details, the Compose comparison, and measured numbers see `docs/nav-shared-transition.md`. `sizeTransform` is still not done.
+12. [x] Multiple back stacks — NavBackStack is a plain value and naturally multi-instance; stitched entries display can be added on demand
+13. [x] Typed EntryProvider DSL — winia uses match closures (idiomatic Rust; not chasing it)
 
-**补充缺口（2026-09-02 源码复核新增）**——此前文档未列：
-14. [x] **result API**（Nav3 ResultEffect/ResultEventBus/ResultEventBusNavEntryDecorator）：
-    页面返回结果传递（A → B → 返回 → A 收 B 的结果）。winia 降级版（无协程）：
-    `ResultEventBus`（send/take 一次性消费 + peek——对标 conflateAsState 的
-    "最新结果"语义）+ NavDisplay remember + `RESULT_EVENT_BUS_SCOPE`
-    CompositionLocal 提供（entry 内容经 `result_event_bus()` 读取，含 dialog
-    覆盖层）。winia 组合模型下 entry 每次重组重跑——take 语义天然匹配
-    "返回后处理一次结果"，无需协程订阅
+**Additional gaps (added in the 2026-09-02 source re-review)** — not previously listed in this doc:
+14. [x] **result API** (Nav3 ResultEffect/ResultEventBus/ResultEventBusNavEntryDecorator):
+    passing results back to the previous page (A → B → back → A receives B's result). winia's reduced version (no coroutines):
+    `ResultEventBus` (send/take one-shot consumption + peek — mirroring conflateAsState's
+    "latest result" semantics) + NavDisplay remember + the `RESULT_EVENT_BUS_SCOPE`
+    CompositionLocal (entry content reads it via `result_event_bus()`, including the dialog
+    overlay). Under winia's composition model an entry re-runs on every recomposition — take semantics naturally match
+    "process the result once after returning", with no coroutine subscription needed
 15. [x] **navigation event** (Nav3 rememberNavigationEventState/NavigationBackHandler):
     implemented as a per-window back dispatcher with overlay priority, a JNI bridge for the Android
     system back gesture, and a `NavDisplay` predictive pop preview. See
     [`back-navigation.md`](back-navigation.md) for the design and status.
-16. [x] **通用 metadata**（Nav3 NavMetadataKey + metadata{} DSL）：`NavMetadata`
-    = `HashMap<TypeId, Box<dyn Any>>`（TypeId 键类型安全——Kotlin 字符串键 +
-    cast 的 Rust 等价）；NavEntry::metadata()/metadata_ref()、Scene::metadata()
-    （默认 = 栈顶 entry 的 metadata——Nav3 语义）
-17. [x] **SceneDecoratorStrategy**（Nav3 scene 级装饰，overlay 豁免）：给 scene 内容
-    追加装饰（如底部导航栏）。`SceneDecoratorStrategy` trait（decorate_scene 包装
-    返回新 scene）+ NavDisplay::scene_decorator_strategies/add_scene_decorator
-    （链式应用，后加入在外层；对话框场景不经过）
-18. [x] **Scene trait 补 previousEntries/metadata**：`Scene::previous_entries()`
-    （默认空——winia 退场场景由 NavTransition 持有，功能等价；供自定义场景
-    显式访问）+ `Scene::metadata()`（默认 = 栈顶 entry metadata）
-19. [x] **DialogProperties 参数化**（Nav3 dialog(dialogProperties)：dismissOnBackPress/
-    dismissOnClickOutside）：`NavDialogProperties`（桌面相关子集：
-    dismiss_on_click_outside）+ `NavEntry::as_dialog_with(props)`；dismiss
-    幂等防护不变
+16. [x] **general metadata** (Nav3 NavMetadataKey + metadata{} DSL): `NavMetadata`
+    = `HashMap<TypeId, Box<dyn Any>>` (TypeId-keyed type safety — the Rust equivalent of Kotlin's string key +
+    cast); NavEntry::metadata()/metadata_ref(), Scene::metadata()
+    (default = the top entry's metadata — Nav3 semantics)
+17. [x] **SceneDecoratorStrategy** (Nav3 scene-level decoration, overlays exempt): appends decoration to scene content
+    (e.g. a bottom navigation bar). The `SceneDecoratorStrategy` trait (decorate_scene wraps and
+    returns a new scene) + NavDisplay::scene_decorator_strategies/add_scene_decorator
+    (applied as a chain, later additions outermost; dialog scenes are skipped)
+18. [x] **Scene trait gains previousEntries/metadata**: `Scene::previous_entries()`
+    (empty by default — winia's exit scene is held by NavTransition, functionally equivalent; lets custom scenes
+    access it explicitly) + `Scene::metadata()` (default = the top entry's metadata)
+19. [x] **DialogProperties parameterization** (Nav3 dialog(dialogProperties): dismissOnBackPress/
+    dismissOnClickOutside): `NavDialogProperties` (the desktop-relevant subset:
+    dismiss_on_click_outside) + `NavEntry::as_dialog_with(props)`; the dismiss
+    idempotency guard is unchanged
 
-**过渡扩展（2026-09-02）**：
-20. [x] **自定义时长/缓动**：`NavTransitionSpec::duration(Duration)` /
-    `easing(Arc<dyn Interpolator>)`——用动画系统内置 29 个插值器
-    （EaseIn/Out/InOut × Sine/Quad/Cubic/Quart/Quint/Expo/Circ/Back/Elastic/
-    Bounce + Linear），不再硬编码 300ms EaseInOutCubic；spec 快照语义保持
-21. [x] **Scale 原语**：`NavEnter::ScaleIn { initial_scale }` /
-    `NavExit::ScaleOut { target_scale }`（围绕中心缩放——对标 Compose
-    scaleIn/scaleOut）
+**Transition extensions (2026-09-02)**:
+20. [x] **Custom duration/easing**: `NavTransitionSpec::duration(Duration)` /
+    `easing(Arc<dyn Interpolator>)` — uses the 29 interpolators built into the animation system
+    (EaseIn/Out/InOut × Sine/Quad/Cubic/Quart/Quint/Expo/Circ/Back/Elastic/
+    Bounce + Linear), no longer hardcoding 300ms EaseInOutCubic; the spec snapshot semantics are preserved
+21. [x] **Scale primitives**: `NavEnter::ScaleIn { initial_scale }` /
+    `NavExit::ScaleOut { target_scale }` (scaling around the center — mirrors Compose
+    scaleIn/scaleOut)
 
-## 六、状态保持实现（remember_entry_state 状态池）
+## 6. State preservation implementation (the remember_entry_state state pool)
 
-**问题**：winia 的 `remember` 状态绑定**组合槽生命周期**——entry 的槽随子树移除销毁，
-普通 `remember` 跨 pop/push 必然丢失（实测：真实 GUI 里 `ctx.key(key)` 包裹的 remember
-在 pop 后重建，State id 漂移）。
+**Problem**: winia's `remember` state is bound to the **composition slot lifetime** — an entry's slot is destroyed when its subtree is removed,
+so plain `remember` is always lost across pop/push (verified: in a real GUI, remember wrapped in `ctx.key(key)` is
+rebuilt after pop, with the State id drifting).
 
-**方案**（对标 Nav3 SaveableStateHolder 的外部状态池）：
-- NavDisplay 持有 `Arc<Mutex<HashMap<(u64, u32, TypeId), Box<dyn Any>>>>` 状态池（remember 跨帧稳定）
-- `remember_entry_state(init)`：从池读/建 `State<T>`——槽 key = (entry key hash, 调用序号, TypeId)
-- pop 时 `clear_entry_state` 清理该 entry 的槽（对标 Nav3 removeState）
-- entry 渲染时经 `ENTRY_STATE_SCOPE` CompositionLocal 提供作用域（池 + key + 槽计数器）；
-  **滑出层（过渡中的旧页）用 draining 只读作用域**——命中返回现存槽、miss 不入池，
-  防止滑出期间内容每帧重跑把刚清理的槽重新插回
+**Approach** (an external state pool mirroring Nav3's SaveableStateHolder):
+- NavDisplay holds an `Arc<Mutex<HashMap<(u64, u32, TypeId), Box<dyn Any>>>>` state pool (remember stable across frames)
+- `remember_entry_state(init)`: reads/creates `State<T>` from the pool — slot key = (entry key hash, call sequence number, TypeId)
+- On pop, `clear_entry_state` cleans up that entry's slots (mirrors Nav3 removeState)
+- While an entry renders, a scope (pool + key + slot counter) is provided via the `ENTRY_STATE_SCOPE` CompositionLocal;
+  **the slide-out layer (the old page during a transition) uses a draining read-only scope** — hits return the existing slot, misses are not inserted into the pool,
+  preventing the re-running content from re-inserting just-cleaned slots during the slide-out
 
-**关键实现细节**（踩坑记录）：
-1. **key hash 必须确定性**：`DefaultHasher` 种子随机——同一值每次 hash 不同 → 池永不命中。
-   改用 FNV-1a 手写 hasher（与 winia mix_key 同源）。
-2. **槽计数器每帧重置**：`counter.set_silent(0)` 在 entry 渲染前——seq 按"entry 内第 N 个
-   状态"分配（每帧相同调用位置用相同 seq），否则跨帧累积导致槽 key 漂移。
-3. **counter 读写用 peek/set_silent**：`get()` 注册依赖 + `set()` 通知会触发重组风暴
-   （remember_entry_state 每帧被调用 → counter 变化 → 重组 → 无限循环）。
-4. **池用 Arc<Mutex> 而非 State<HashMap>**：HashMap<Box<dyn Any>> 不满足 State 的
-   Clone/PartialEq 约束；Arc<Mutex> 内部可变，仅需 remember 持久化。
-5. **作用域用 CompositionLocal 而非裸 thread_local**（重构）：初版用裸
-   `thread_local RefCell<Option<Scope>>` + 手动 set/None——panic 时残留、
-   嵌套串扰、`expect` 运行时 panic。重构为 `CompositionLocal.provides`（PopGuard
-   自动弹栈，panic/嵌套安全——对齐 winia Theme/Density/SelectionRegistrar 的
-   作用域模式）+ `try_current`（作用域外优雅报错）。
-6. **槽 key 含 TypeId**（类型安全）：槽 key = (entry key, 序号, TypeId)——不同
-   类型不撞槽，命中即类型正确（downcast 失败 fail-fast，而非静默新建）。
-7. **滑出层 draining 只读**（重污染防御）：pop 帧先清理池、后渲染——滑出的
-   300ms 内旧页内容每帧重跑，`remember_entry_state` 若照常 miss→insert 会把
-   刚清理的槽重新插回（下次 pop 才再清，破坏 removeState 语义）。滑出层作用域
-   置 `draining=true`：命中返回现存槽、miss 返回不入池的一次性 State。
-   回归测试：`pop_slideout_does_not_repollute_entry_state_pool`。
+**Key implementation details** (pitfall log):
+1. **The key hash must be deterministic**: `DefaultHasher` is randomly seeded — the same value hashes differently each time → the pool never hits.
+   Switched to a hand-written FNV-1a hasher (same origin as winia's mix_key).
+2. **The slot counter resets every frame**: `counter.set_silent(0)` before entry rendering — seq is assigned as "the Nth
+   state within the entry" (the same call position uses the same seq each frame); otherwise cross-frame accumulation drifts the slot keys.
+3. **counter reads/writes use peek/set_silent**: `get()` registers a dependency + `set()` notifies, which triggers a recomposition storm
+   (remember_entry_state is called every frame → counter changes → recompose → infinite loop).
+4. **The pool uses Arc<Mutex> instead of State<HashMap>**: HashMap<Box<dyn Any>> does not satisfy State's
+   Clone/PartialEq bounds; Arc<Mutex> is interior-mutable and only needs remember for persistence.
+5. **The scope uses CompositionLocal instead of a bare thread_local** (refactor): the first version used a bare
+   `thread_local RefCell<Option<Scope>>` with manual set/None — residue left on panic,
+   nested-scope crosstalk, `expect` runtime panics. Refactored to `CompositionLocal.provides` (PopGuard
+   pops automatically, panic/nesting safe — aligned with winia Theme/Density/SelectionRegistrar's
+   scope pattern) + `try_current` (graceful error outside the scope).
+6. **The slot key includes TypeId** (type safety): slot key = (entry key, sequence number, TypeId) — different
+   types never collide on a slot, and a hit is type-correct (downcast failure fails fast rather than silently creating a new one).
+7. **Slide-out layer draining read-only** (re-pollution defense): the pop frame cleans the pool first, then renders — during the
+   300ms slide-out the old page's content re-runs every frame; if `remember_entry_state` still did miss→insert it would
+   re-insert the just-cleaned slots (only cleaned again on the next pop, breaking the removeState semantics). The slide-out scope
+   sets `draining=true`: hits return the existing slot, misses return a one-shot State that is not inserted into the pool.
+   Regression test: `pop_slideout_does_not_repollute_entry_state_pool`.
 
-**Nav3 语义对齐**：
-- **覆盖返回保持**：entry 在 back stack 中（被覆盖未 pop）→ 返回时状态保持
-  （实测：Detail 计数 3 → Settings → 返回 → 计数 3）
-- **pop 清理**：entry 从 back stack 移除 → 状态池清理 → 重新 push 全新状态
-  （实测：返回 Home → 再进 Detail → 计数 0）
+**Nav3 semantics alignment**:
+- **Covered-return preservation**: an entry still on the back stack (covered, not popped) → its state is preserved on return
+  (verified: Detail count 3 → Settings → back → count 3)
+- **Pop cleanup**: an entry removed from the back stack → state pool cleaned → a fresh push gets brand-new state
+  (verified: back to Home → re-enter Detail → count 0)
 
-**验证**：单元测试 `remember_state_decorator_preserves_entry_state`（覆盖返回保持 + pop 清理
-双场景）+ `pop_slideout_does_not_repollute_entry_state_pool`（draining 回归）；demo 实操验证；
+**Verification**: unit tests `remember_state_decorator_preserves_entry_state` (covered-return preservation + pop cleanup
+in both scenarios) + `pop_slideout_does_not_repollute_entry_state_pool` (draining regression); hands-on demo verification;
 The full suite passes, 657 tests.
 
-## 七、差距分析（androidx-main 2026-08 vs winia，2026-08-30）
+## 7. Gap analysis (androidx-main 2026-08 vs winia, 2026-08-30)
 
-逐文件核对 androidx-main `navigation3`（runtime 11 文件 + ui/scene 包 14 文件）得出。
-分级：✅ 已对齐 / **P0 核心语义**（低成本高收益）/ **P1 架构级** / **P2 外围** / 🔀 设计取舍不同（保留 winia 行为）。
+Derived by checking androidx-main `navigation3` file by file (11 runtime files + 14 files in the ui/scene packages).
+Grading: ✅ aligned / **P0 core semantics** (low cost, high value) / **P1 architecture-level** / **P2 peripheral** / 🔀 different design trade-off (winia behavior kept).
 
-### 已对齐 ✅
-NavKey 标记接口、NavBackStack 状态包装、NavEntry、entryProvider（winia 用 match 闭包——
-Rust 惯用）、NavEntryDecorator（on_pop 广播 + wrap 链式）、SaveableStateHolder 对标
-（remember_entry_state 池 + draining）、ContentTransform 同构过渡规格（enter/exit 原语、
-默认 fade、spec 快照、方向 z 序）、onBack 语义（winia 由用户直接 pop，等价）。
+### Aligned ✅
+NavKey marker interface, NavBackStack state wrapper, NavEntry, entryProvider (winia uses a match closure —
+idiomatic Rust), NavEntryDecorator (on_pop broadcast + chained wrap), SaveableStateHolder equivalent
+(the remember_entry_state pool + draining), ContentTransform-isomorphic transition specs (enter/exit primitives,
+default fade, spec snapshot, directional z-order), onBack semantics (winia pops directly from the user; equivalent).
 
-### P0 核心语义
-| # | Nav3 机制（源码位置） | winia 现状 | 说明 |
+### P0 core semantics
+| # | Nav3 mechanism (source location) | winia status | Notes |
 |---|---|---|---|
-| 1 | `contentKey`（NavEntry.kt：默认 `"$key:$class"`）——装饰器状态共享、过渡期 entry 去重、动画 key、onPop 判定全靠它 | 用 key hash 替代，不可覆盖 | 解锁：同 contentKey 不同路由共享状态；同 key 不同 contentKey 共存。[x] 已实现 |
-| 2 | `isPop` 列表差分（NavDisplay.kt:898-909）：首元素不同=整栈替换非 pop；前缀子集=pop；发散=navigate | 长度启发（len 比较） | set_stack/等长替换会误判方向。[x] 已实现（空栈侧 winia 扩展：空→非空=push、清空=pop） |
-| 3 | metadata typed key DSL（NavMetadataKey + metadata{}）；过渡覆盖优先级：过渡中 NavEntry.metadata > Scene.metadata(默认=栈顶 entry) > NavDisplay 默认 | 无通用 metadata；过渡覆盖已做类型化等价：NavEntry::transition_spec/pop_transition_spec（[x]） | per-scene/通用 metadata 待 Scene trait（P1-5） |
-| 4 | onPop 时机：popped && 离开组合 && 该 contentKey 最后实例，反序回调（DecoratedNavEntries.kt:206-221） | pop 帧立即回调 + 清池 + draining 只读 | 等效已解决（[x] 关闭）；"最后实例"语义已随 contentKey 对齐 |
+| 1 | `contentKey` (NavEntry.kt: default `"$key:$class"`) — decorator state sharing, transition-time entry dedup, animation keys, and onPop detection all rely on it | replaced with a key hash, not overridable | Unlocks: routes with the same contentKey share state; same key with different contentKeys coexist. [x] implemented |
+| 2 | `isPop` list diffing (NavDisplay.kt:898-909): different first element = whole-stack replacement, not pop; prefix subset = pop; divergence = navigate | length heuristic (len comparison) | set_stack/equal-length replacements would misjudge direction. [x] implemented (winia's empty-stack extension: empty→non-empty=push, cleared=pop) |
+| 3 | metadata typed key DSL (NavMetadataKey + metadata{}); transition override priority: in-transition NavEntry.metadata > Scene.metadata (default = top entry) > NavDisplay default | no general metadata; transition override already has a typed equivalent: NavEntry::transition_spec/pop_transition_spec ([x]) | per-scene/general metadata awaits the Scene trait (P1-5) |
+| 4 | onPop timing: popped && left composition && last instance of that contentKey, callbacks in reverse order (DecoratedNavEntries.kt:206-221) | immediate callback on the pop frame + pool cleanup + read-only draining | equivalently solved ([x] closed); the "last instance" semantics came along with the contentKey alignment |
 
-### P1 架构级
-| # | Nav3 机制 | winia 现状 |
+### P1 architecture-level
+| # | Nav3 mechanism | winia status |
 |---|---|---|
-| 5 | Scene 为 trait（key/entries/previousEntries/content/metadata 默认=栈顶 entry）+ SceneStrategy 策略链（List 依次尝试，SinglePane 兜底）+ SceneDecoratorStrategy（scene 级装饰，overlay 豁免） | Scene trait + 策略链已对齐（[x]：scene_key/entries/content，SinglePane 兜底）；双栏动画=场景级过渡（pane 级 deferred 至 P1-9）；SceneDecoratorStrategy 与 scene 级 metadata 未做 |
-| 6 | OverlayScene/DialogScene：覆盖层导航（overlaidEntries、onRemove suspend 退出动画、渲染于 AnimatedContent 之上、仅顶层 RESUMED、`dialog()` metadata 声明） | as_dialog 标记 + winia overlay 模态覆盖层（[x]：base 场景恒定、dismiss=弹栈、池化状态保持）；onRemove 退出动画/多层叠加未做 |
-| 7 | rememberNavBackStack：rememberSerializable + NavBackStackSerializer 开放多态，进程死亡恢复 | 内存态 |
-| 8 | Scene 生命周期：过渡期 STARTED/落定 RESUMED；离栈 entry 封顶 CREATED（BackStackAwareLifecycleNavEntryDecorator 真实现） | 无 Lifecycle 系统；同名 decorator 为占位 |
-| 9 | movableContentOf（SceneSetupNavEntryDecorator）：entry 包为可移动内容，跨组合位置状态不丢——**winia plain remember 限制的 Compose 解** | 槽表按组合位置分配身份，无跨位置移动。实测另有两个关联缺口：①非 #[composable] 路径（Scene::content 等 trait 方法）的 remember 槽 key 逐帧漂移（计数器不重置），需 remember_at_key 显式 key；②场景/语句组 params 比较对无 PartialEq 的参数（&dyn Scene 等）不可见变化，关键语句需 ctx.key(scene_key) 强制 Enter——双栏 pane 级动画实验（2026-08-30）因此三处受限回退为场景级过渡 |
-| 10 | 预测性返回：NavigationEvent + SeekableTransitionState.seekTo(progress) 手势跟手、取消/完成回放、predictivePopTransitionSpec(swipeEdge)（Android 默认 scaleOut(0.7)+spring fadeIn） | 无 |
+| 5 | Scene is a trait (key/entries/previousEntries/content/metadata default = top entry) + the SceneStrategy strategy chain (tried in list order, SinglePane fallback) + SceneDecoratorStrategy (scene-level decoration, overlays exempt) | Scene trait + strategy chain aligned ([x]: scene_key/entries/content, SinglePane fallback); two-column animation = scene-level transition (pane-level deferred to P1-9); SceneDecoratorStrategy and scene-level metadata not done |
+| 6 | OverlayScene/DialogScene: overlay navigation (overlaidEntries, onRemove suspend exit animation, rendered above AnimatedContent, only the top layer RESUMED, declared via the `dialog()` metadata) | as_dialog marker + winia overlay modal overlays ([x]: base scene constant, dismiss=pop, pooled state preservation); onRemove exit animation/multi-layer stacking not done |
+| 7 | rememberNavBackStack: rememberSerializable + NavBackStackSerializer open polymorphism, process-death recovery | in-memory only |
+| 8 | Scene lifecycle: STARTED during transitions/RESUMED when settled; off-stack entries capped at CREATED (BackStackAwareLifecycleNavEntryDecorator real implementation) | no Lifecycle system; the same-named decorator is a placeholder |
+| 9 | movableContentOf (SceneSetupNavEntryDecorator): entries wrapped as movable content, so state survives moving across composition positions — **Compose's answer to winia's plain remember limitation** | the slot table assigns identity by composition position; no cross-position movement. Testing found two more related gaps: ① on non-#[composable] paths (trait methods like Scene::content) the remember slot key drifts per frame (the counter is not reset), requiring an explicit key via remember_at_key; ② scene/statement-group params comparison cannot see changes in parameters without PartialEq (&dyn Scene, etc.), so critical statements need ctx.key(scene_key) to force Enter — the two-column pane-level animation experiment (2026-08-30) was rolled back to a scene-level transition, limited by these three issues |
+| 10 | Predictive back: NavigationEvent + SeekableTransitionState.seekTo(progress) gesture tracking, cancel/commit replay, predictivePopTransitionSpec(swipeEdge) (Android default scaleOut(0.7)+spring fadeIn) | none |
 
-### P2 外围
-- 共享元素过渡（sharedTransitionScope + SharedEntryInSceneNavEntryDecorator）、sizeTransform、contentAlignment
-- 多 back stack 拼接（rememberDecoratedNavEntries 多实例 + entries 相加——winia NavBackStack
-  为普通值天然多实例，拼接显示按需）
-- NavDisplay 只看 Scene.metadata 决定 ContentTransform；过渡期间同 entry 多 scene 只渲染
-  z 最高者（LocalEntriesToExcludeFromCurrentScene 去重）
+### P2 peripheral
+- Shared-element transitions (sharedTransitionScope + SharedEntryInSceneNavEntryDecorator), sizeTransform, contentAlignment
+- Multiple back stack stitching (multiple rememberDecoratedNavEntries instances + adding entries — winia's NavBackStack
+  is a plain value and naturally multi-instance; stitched display added on demand)
+- NavDisplay looks only at Scene.metadata to decide the ContentTransform; during a transition, when one entry appears in multiple scenes only the
+  highest-z one renders (deduped via LocalEntriesToExcludeFromCurrentScene)
 
-### 🔀 设计取舍不同（保留 winia 行为）
-- **空栈**：Nav3 `require(isNotEmpty)`；winia 允许空栈渲染空（桌面友好）
-- 整体替换 `State<Vec<K>>` vs SnapshotStateList 细粒度通知
-- 声明式 NavTransitionSpec/原语 vs Kotlin 闭包 ContentTransform（语言能力差异）
-- 过渡期输入屏蔽层（winia 命中测试不计 graphics_layer 位移的兜底——Compose 无此问题）
-- 共享 tween 300ms vs Nav3 默认 tween(700)
+### 🔀 Different design trade-offs (winia behavior kept)
+- **Empty stack**: Nav3 `require(isNotEmpty)`; winia allows an empty stack and renders nothing (desktop-friendly)
+- Whole-list replacement `State<Vec<K>>` vs SnapshotStateList fine-grained notifications
+- Declarative NavTransitionSpec/primitives vs Kotlin closure ContentTransform (a language capability difference)
+- Input-blocking layer during transitions (a fallback for winia hit-testing not accounting for graphics_layer offsets — Compose has no such problem)
+- Shared tween 300ms vs Nav3's default tween(700)

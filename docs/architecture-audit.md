@@ -1,4 +1,4 @@
-# Winia v2 底层架构审计
+# Winia v2 Low-Level Architecture Audit
 
 > ⚠ **Historical record — the round of 2026-08-26, kept as written.** This is a
 > snapshot log of one audit pass, not a description of the tree today. The
@@ -13,52 +13,52 @@
 > The rest of the `docs/*-round.md`, `*-progress.md`, `*-gap*.md` and
 > `*-handover.md` files are the same kind of note and carry the same caveat.
 >
-> 状态：架构审计与增量修复跟踪。本轮只修改 ownerless State/frame 目标文件和本审计文档，不回滚既有 dirty worktree。
-> 范围：D:/Projects/winia，v2 分支；当前工作树观测为 origin/v2 ahead 41。
-> 结论：3.1 owner TLS 泄漏已由 ownerless StateSignal 基础切片修复；3.2/3.4 已有 RuntimeFrame、layout-only 和布局事务 retry 基础切片；3.9/6.1/6.2/6.3 已由多窗口上下文隔离修复；3.10/6.4/6.5 已部分修复；Phase 1（所有权与恢复边界）三项中第 2 项（guard 体系）与第 3 项（依赖收敛）已完成，第 1 项（per-Window context）仍有 debug 事件/动画表/事件循环三处全局单态残留——经评估 2 处为本质全局、1 处为代码美化，均已决策不继续清理（原因见 §11 checklist）；剩余 Phase 2（坐标/复用/LayoutNode）、Phase 3（LazyList/TextField——其中 height cache 按 key 缓存已实施，见 §Phase 3.1）、Phase 4（CompositionLocal/Theme/E2E）和其他风险仍开放。
+> Status: architecture audit and incremental fix tracking. This round only modified the ownerless State/frame target files and this audit document; existing dirty worktree changes were not rolled back.
+> Scope: D:/Projects/winia, v2 branch; the working tree is observed as origin/v2 ahead 41.
+> Findings: 3.1 owner TLS leak is fixed by the ownerless StateSignal base slice; 3.2/3.4 already have RuntimeFrame, layout-only, and layout transaction retry base slices; 3.9/6.1/6.2/6.3 are fixed by multi-window context isolation; 3.10/6.4/6.5 are partially fixed; of the three Phase 1 items (ownership and recovery boundaries), item 2 (guard system) and item 3 (dependency convergence) are complete, while item 1 (per-Window context) still has three global singleton leftovers in debug events/animation tables/event loop — after evaluation, 2 are inherently global and 1 is cosmetic cleanup, all decided not to be cleaned further (reasons in §11 checklist); Phase 2 (coordinates/reuse/LayoutNode), Phase 3 (LazyList/TextField — of which the by-key height cache is implemented, see §Phase 3.1), Phase 4 (CompositionLocal/Theme/E2E), and other risks remain open.
 
-## 1. 基线与验证状态
+## 1. Baseline and Verification Status
 
 ### 1.1 Workspace
 
-Workspace Cargo.toml:1-17 当前包含 winia、winia-macros、skiwin、material-shapes。主要依赖包括 winit 0.31.0-beta.2、skia-safe/skia-bindings 0.99.0、parking_lot、log、thiserror。
+Workspace `Cargo.toml:1-17` currently contains winia, winia-macros, skiwin, and material-shapes. Main dependencies include winit 0.31.0-beta.2, skia-safe/skia-bindings 0.99.0, parking_lot, log, and thiserror.
 
-README.md:1-93 将 Winia 定位为 Compose-inspired 的纯 Rust 声明式 GUI：winit 负责窗口和事件，Skia 负责绘制，Composer 负责增量组合，布局与渲染分离。
+`README.md:1-93` positions Winia as a Compose-inspired, pure-Rust declarative GUI: winit handles windows and events, Skia handles drawing, the Composer handles incremental composition, and layout and rendering are separated.
 
-winia/src/lib.rs:11-36 声明 core、unit、font、icon、modifier、layout、ui、text、render、animation、nested_scroll、app、effect、input、debug；winia/src/ui.rs:6-45 声明 UI 模块并在 winia/src/ui.rs:47-146 重新导出公共组件。
+`winia/src/lib.rs:11-36` declares core, unit, font, icon, modifier, layout, ui, text, render, animation, nested_scroll, app, effect, input, and debug; `winia/src/ui.rs:6-45` declares the UI module and re-exports public components at `winia/src/ui.rs:47-146`.
 
-### 1.2 已执行验证
+### 1.2 Verification Performed
 
-- cargo check --workspace：通过，存在较多 warning。
-- git diff --check：通过。
-- cargo test -q -p winia --lib -- --test-threads=1：通过，612 passed；覆盖 ownerless State、public `State::state_id()`/u64-backed StateId 与 legacy u32 compatibility、StateSignal revision handshake、unsubscribe linearization、closed subscriber cleanup 与 wake acceptance、DependencyFrameGuard、RuntimeFrameGuard、nested Composer、mixed compose/layout pending、canonical reverse graph、compose dependency rollback、compose pending batch、layout-only、layout graph transaction retry 和既有 UI 回归。
-- cargo check -p winia --lib：通过，仍有大量既有 warning。
-- cargo fmt --all -- --check：此前会报告其他 dirty 文件格式差异；本轮未运行 formatter，避免触碰用户变更。git diff --check：通过。
-- 既有 animated_size 全套并行/时间敏感失败（实际 148.4219、期望 200.0）仍记录为残余风险；本轮未修改动画实现。
+- `cargo check --workspace`: passed, with many warnings.
+- `git diff --check`: passed.
+- `cargo test -q -p winia --lib -- --test-threads=1`: passed, 612 passed; covers ownerless State, public `State::state_id()`/u64-backed StateId and legacy u32 compatibility, StateSignal revision handshake, unsubscribe linearization, closed subscriber cleanup and wake acceptance, DependencyFrameGuard, RuntimeFrameGuard, nested Composer, mixed compose/layout pending, canonical reverse graph, compose dependency rollback, compose pending batch, layout-only, layout graph transaction retry, and existing UI regressions.
+- `cargo check -p winia --lib`: passed, still with many pre-existing warnings.
+- `cargo fmt --all -- --check`: previously reported formatting differences in other dirty files; the formatter was not run this round to avoid touching user changes. `git diff --check`: passed.
+- The pre-existing animated_size full-suite parallel/time-sensitive failures (actual 148.4219, expected 200.0) remain recorded as a residual risk; the animation implementation was not modified this round.
 
-### 1.3 已知迁移遗留
+### 1.3 Known Migration Leftovers
 
-- winia/examples/navigation_bar_demo.rs:71 仍调用已移除的 .layout(...)，应核对当前 .icon_position(...) API。
-- winia/tests/visual_matrix.rs:470 仍调用已移除的 .layout(...)，应核对当前 .icon_position(...) API。
-- docs/navigation-bar.md:15 仍使用 Horizontal，而当前 enum 是 NavigationItemIconPosition::Start。
+- `winia/examples/navigation_bar_demo.rs:71` still calls the removed `.layout(...)`; cross-check against the current `.icon_position(...)` API.
+- `winia/tests/visual_matrix.rs:470` still calls the removed `.layout(...)`; cross-check against the current `.icon_position(...)` API.
+- `docs/navigation-bar.md:15` still uses Horizontal, while the current enum is NavigationItemIconPosition::Start.
 
-## 2. 总体架构与数据流
+## 2. Overall Architecture and Data Flow
 
-### 2.1 声明到帧
+### 2.1 Declaration to Frame
 
 ```text
-用户闭包 / #[composable]
+user closure / #[composable]
         |
         v
 ComposeCtx + Composer
-  SlotTable、remember、稳定 key、依赖记录
+  SlotTable, remember, stable key, dependency recording
         |
         v
-Slot / NodeDesc 描述树
+Slot / NodeDesc description tree
         |
         v
 materialize
-  Skip 恢复、LayoutNode arena 复用、on_remove 生命周期
+  Skip restore, LayoutNode arena reuse, on_remove lifecycle
         |
         v
 LayoutNode arena
@@ -66,239 +66,239 @@ LayoutNode arena
         |
         v
 render::render
-  Skia Canvas、Modifier 绘制、scroll clip/translate、children
+  Skia Canvas, Modifier drawing, scroll clip/translate, children
         |
         v
 winit RedrawRequested / Vulkan-GL-CPU backend
 ```
 
-单个状态更新的主要路径：
+Main path for a single state update:
 
 ```text
 State::get()
   -> register_dependency()
   -> GROUP_STACK / ACTIVE_SLOT_KEY
-  -> slot_deps 或 layout_deps
+  -> slot_deps or layout_deps
 
 State::set/update()
-  -> StateSignal 的 live ComposerSubscription 弱订阅队列
-  -> pending StateId 去重 + wake event loop
-  -> compose/layout 按依赖 channel 消费
+  -> StateSignal's live ComposerSubscription weak-subscription queue
+  -> pending StateId dedup + wake event loop
+  -> compose/layout consumed by dependency channel
   -> slot dirty / layout_dirty_keys
   -> materialize()
   -> layout()
   -> render()
 ```
 
-### 2.2 宏与组合
+### 2.2 Macros and Composition
 
-winia-macros/src/lib.rs:383-455 的 #[composable] 会校验 ctx 参数、基于函数签名和源码位置生成稳定 scope hash（winia-macros/src/lib.rs:422-428），再注入 start_scope_callchain 和 enter_stmt RAII guard。ScopeGuard/StmtGuard 位于 winia/src/core/composer.rs:24-54。
+`#[composable]` at `winia-macros/src/lib.rs:383-455` validates the ctx parameter, generates a stable scope hash from the function signature and source location (`winia-macros/src/lib.rs:422-428`), then injects the start_scope_callchain and enter_stmt RAII guards. ScopeGuard/StmtGuard live at `winia/src/core/composer.rs:24-54`.
 
-app_root、run_app、compose 位于 winia-macros/src/lib.rs:458-495，根闭包变换位于 winia-macros/src/lib.rs:612-671；keyed_stmt/composable_keyed 位于 winia-macros/src/lib.rs:497-609。未经宏注入且没有 ctx.key 的调用点可能在运行时无法生成稳定 key。
+app_root, run_app, and compose live at `winia-macros/src/lib.rs:458-495`; the root closure transform at `winia-macros/src/lib.rs:612-671`; keyed_stmt/composable_keyed at `winia-macros/src/lib.rs:497-609`. Call sites without macro injection and without ctx.key may fail to produce a stable key at runtime.
 
-ComposeCtx<'a> 位于 winia/src/core/composer.rs:123-125，严格持有 &mut Composer。remember、remember_at_key、next_key 位于 winia/src/core/composer.rs:134-182；scope API 位于 winia/src/core/composer.rs:184-237；enter_stmt、key、changed 位于 winia/src/core/composer.rs:239-329。
+ComposeCtx<'a> lives at `winia/src/core/composer.rs:123-125` and strictly holds &mut Composer. remember, remember_at_key, and next_key live at `winia/src/core/composer.rs:134-182`; the scope API at `winia/src/core/composer.rs:184-237`; enter_stmt, key, and changed at `winia/src/core/composer.rs:239-329`.
 
-### 2.3 Stable key 与 SlotTable
+### 2.3 Stable Key and SlotTable
 
-稳定 key 逻辑位于 winia/src/core/composer.rs:1128-1227：优先使用 ctx.key，其次使用宏注入的 scope source、statement id、迭代位置，再通过 per-base counter 和 mix_key 混合。生产路径没有稳定来源时在 winia/src/core/composer.rs:1189-1197 panic，而不是静默退化。嵌套循环仍可能需要显式 ctx.key。
+The stable key logic lives at `winia/src/core/composer.rs:1128-1227`: ctx.key takes priority, then the macro-injected scope source, statement id, and iteration position, mixed further via a per-base counter and mix_key. The production path panics at `winia/src/core/composer.rs:1189-1197` when no stable source exists, instead of degrading silently. Nested loops may still need an explicit ctx.key.
 
-Slot、NodeDesc、SlotTable 位于 winia/src/core/composer.rs:568-699。Slot 持久化 remembered values、children、dirty、children_count、is_scope、params、desc、visited、skip_modifier、skip_policy 等信息。start_slot 位于 winia/src/core/composer.rs:866-915，reset/truncate 位于 winia/src/core/composer.rs:936-953，dirty 传播位于 winia/src/core/composer.rs:956-989。
+Slot, NodeDesc, and SlotTable live at `winia/src/core/composer.rs:568-699`. Slot persists remembered values, children, dirty, children_count, is_scope, params, desc, visited, skip_modifier, skip_policy, and more. start_slot lives at `winia/src/core/composer.rs:866-915`, reset/truncate at `winia/src/core/composer.rs:936-953`, and dirty propagation at `winia/src/core/composer.rs:956-989`.
 
-start_restartable_group/end 位于 winia/src/core/composer.rs:1310-1427。Clean 只有在参数、modifier.param_eq 和 prev node cache 都匹配时才 Skip；Skip 不执行 content 但保留 slot 结构；Enter 清理未访问旧子 slot。核心不变量是每个 scope/group/node 的 push/pop 必须严格配对，即使遇到 Skip、early return 或 panic。
+start_restartable_group/end live at `winia/src/core/composer.rs:1310-1427`. Clean only Skips when parameters, modifier.param_eq, and the prev node cache all match; Skip does not run content but keeps the slot structure; Enter cleans up old child slots that were not visited. The core invariant is that push/pop for every scope/group/node must pair strictly, even when hitting Skip, early return, or panic.
 
-### 2.4 State 与依赖分流
+### 2.4 State and Dependency Routing
 
-State 当前位于 winia/src/core/state.rs:14-445：Arc<StateInner<T>>、parking_lot::RwLock、StateSignal 和 ownerless State::new。StateSignal 使用 u64-backed StateId 和 revision handshake；State::state_id() 已暴露该 migration identity，State::id() 与 animation 调用方仍使用独立 public_id u32 兼容层。get 注册依赖，peek 不注册；set 使用 PartialEq 去重；update 总是通知；set_silent 只改值；set_no_wake 通知但不唤醒；set_visual 只改视觉值。
+State currently lives at `winia/src/core/state.rs:14-445`: Arc<StateInner<T>>, parking_lot::RwLock, StateSignal, and ownerless State::new. StateSignal uses a u64-backed StateId and a revision handshake; State::state_id() exposes that migration identity, while State::id() and animation callers still use a separate public_id u32 compatibility layer. get registers dependencies, peek does not; set dedupes via PartialEq; update always notifies; set_silent only changes the value; set_no_wake notifies without waking; set_visual only changes the visual value.
 
-依赖缓冲、模式和 recorder queue 位于 winia/src/core/state.rs:448-641。State::get 通过 winia/src/core/composer.rs:146-165 选择最近 GROUP_STACK scope 或 ACTIVE_SLOT_KEY，并向当前 ComposerSubscription 建立 StateSignal 弱订阅；DependencyFrameGuard 在嵌套 compose/layout 或 panic 时恢复外层 recorder。StateSignal revision handshake 会在读/订阅与 set() 交错时补入 pending，避免 read-time subscription race 丢失一次失效；只有存在 live ComposerSubscription 时才触发 wake。
+Dependency buffers, modes, and the recorder queue live at `winia/src/core/state.rs:448-641`. State::get picks the nearest GROUP_STACK scope or ACTIVE_SLOT_KEY via `winia/src/core/composer.rs:146-165` and builds a StateSignal weak subscription on the current ComposerSubscription; DependencyFrameGuard restores the outer recorder on nested compose/layout or panic. The StateSignal revision handshake back-fills pending when reads/subscriptions interleave with set(), so the read-time subscription race cannot lose one invalidation; wake fires only when a live ComposerSubscription exists.
 
-旧 STATE_OWNER_QUEUE、STATE_QUEUE_MAP、STATE_SUBSCRIBERS、COMPOSER_REGISTRY 已从生产路径删除。StateSignal 自持订阅列表，ComposerSubscription 维护去重 pending StateId、已读 signal 的弱引用和 closed 生命周期闸门；Composer drop、读集合收敛和 panic 后下一次成功帧会取消 stale 订阅，关闭后的 queue 不会被 in-flight read 重新订阅，且关闭时清空残留 pending；`enqueue()`/`restore_pending()` 也拒绝 closed queue 的后续写入，StateSignal 仅为实际接受通知的 queue 触发 wake。
+The old STATE_OWNER_QUEUE, STATE_QUEUE_MAP, STATE_SUBSCRIBERS, and COMPOSER_REGISTRY are removed from the production path. StateSignal owns its subscription list; ComposerSubscription maintains deduplicated pending StateIds, weak references to read signals, and a closed lifecycle gate; Composer drop, read-set convergence, and the next successful frame after a panic cancel stale subscriptions; a closed queue is not re-subscribed by in-flight reads, and closing clears leftover pending; `enqueue()`/`restore_pending()` also reject later writes to a closed queue, and StateSignal wakes only for queues that actually accept the notification.
 
-compose-mode 依赖在 winia/src/core/composer.rs:1757-1799 形成 slot dirty，并通过 compose_slot_reads 替换 Entered slot 的读取集合；layout-mode 依赖在 winia/src/core/composer.rs:1987-2082 形成 layout_dirty_keys，layout() 可直接消费 layout-only pending。compose 消费 batch 由 winia/src/core/composer.rs:1290-1324 的 PendingBatchGuard 持有：drain 后帧内新通知留在队列，panic 恢复已消费 ID；`drain_non_compose_collect_layout` 保留同时属于 compose/layout 的 mixed ID；这不是 SlotTable/arena 事务。Composer RuntimeFrameGuard 已隔离 GROUP_STACK/STMT_STACK/ACTIVE_SLOT_KEY，nested Composer 基础路径已验证；layout() 现在有 LayoutTransaction snapshot，可恢复 pending、layout graph、prev maps、节点树状态和 scroll limits，并强制失败帧完整重测；compose 内部事务和完整 layout reverse graph 仍未完成。
+Compose-mode dependencies form slot dirty at `winia/src/core/composer.rs:1757-1799` and replace the read set of Entered slots via compose_slot_reads; layout-mode dependencies form layout_dirty_keys at `winia/src/core/composer.rs:1987-2082`, and layout() can consume layout-only pending directly. The compose consumption batch is held by PendingBatchGuard at `winia/src/core/composer.rs:1290-1324`: new in-frame notifications after the drain stay queued, and panic restores consumed IDs; `drain_non_compose_collect_layout` keeps mixed IDs that belong to both compose/layout; this is not a SlotTable/arena transaction. The Composer RuntimeFrameGuard has isolated GROUP_STACK/STMT_STACK/ACTIVE_SLOT_KEY, and the nested Composer base path is verified; layout() now has a LayoutTransaction snapshot that can restore pending, the layout graph, prev maps, node tree state, and scroll limits, and forces a full re-measure of the failed frame; compose internal transactions and the full layout reverse graph remain unfinished.
 
-### 2.5 物化、布局与坐标
+### 2.5 Materialization, Layout, and Coordinates
 
-DescNode 位于 winia/src/core/materialize.rs:11-42，承载 key、skip、modifier、policy、on_remove、focus、IME、selection、direction 和 children。materialize/materialize_node 位于 winia/src/core/materialize.rs:48-267：Enter 复用或新建节点，Skip 从 prev_node_by_key 恢复，当前结构校验主要是直接 children 数量，组合期捕获的 direction/focus/IME/selection 通过 desc 传递。
+DescNode lives at `winia/src/core/materialize.rs:11-42` and carries key, skip, modifier, policy, on_remove, focus, IME, selection, direction, and children. materialize/materialize_node live at `winia/src/core/materialize.rs:48-267`: Enter reuses or creates nodes, Skip restores from prev_node_by_key, the current structural check is mainly the direct children count, and direction/focus/IME/selection captured during composition travel through desc.
 
-LayoutNode 位于 winia/src/layout/node.rs:128-202，NodeArena 位于 winia/src/layout/node.rs:365-485，MeasurePolicy 位于 winia/src/layout/node.rs:487-508。measure_node 位于 winia/src/layout/node.rs:1338-1649：缓存命中时跳过测量，否则解析 size、min、required、padding、fill、scroll、measure policy、place、RTL、文本/Image/RichText、aspect ratio，并更新缓存。
+LayoutNode lives at `winia/src/layout/node.rs:128-202`, NodeArena at `winia/src/layout/node.rs:365-485`, and MeasurePolicy at `winia/src/layout/node.rs:487-508`. measure_node lives at `winia/src/layout/node.rs:1338-1649`: a cache hit skips measurement; otherwise it resolves size, min, required, padding, fill, scroll, the measure policy, place, RTL, Text/Image/RichText, and aspect ratio, then updates the cache.
 
-LayoutNode.position 是父相对坐标。render 在 winia/src/render.rs:597-603 累加 position，scroll 在 winia/src/render.rs:975-1028 通过 clip 和 translate(-offset) 处理。hit_test、scene_to_node_local 位于 winia/src/layout/node.rs:512-619，app.rs:2635-2648 的 node_abs_position 复用同一 scroll 空间。graphics_layer 只影响绘制、不做逆变换命中，这是当前明确策略。
+LayoutNode.position is a parent-relative coordinate. render accumulates position at `winia/src/render.rs:597-603`, and scroll is handled at `winia/src/render.rs:975-1028` via clip and translate(-offset). hit_test and scene_to_node_local live at `winia/src/layout/node.rs:512-619`, and node_abs_position at `app.rs:2635-2648` reuses the same scroll space. graphics_layer only affects drawing and does no inverse-transform hit testing; that is the current explicit policy.
 
-## 3. 主要风险清单
+## 3. Major Risk List
 
-### 3.1：State owner TLS 泄漏（基础切片已修复）
+### 3.1: State owner TLS leak (base slice fixed)
 
-原问题位于旧版 winia/src/core/composer.rs:137-141、winia/src/core/composer.rs:171-176、winia/src/core/composer.rs:397-405 和 winia/src/core/state.rs:45-56：State::new 继承 creator TLS owner。当前生产路径已改为 ownerless State::new；StateSignal 按 State::get 的实际读取建立 ComposerSubscription，旧 creator-owner 路由已删除。
+The original problem was in the old `winia/src/core/composer.rs:137-141`, `winia/src/core/composer.rs:171-176`, `winia/src/core/composer.rs:397-405`, and `winia/src/core/state.rs:45-56`: State::new inherited the creator's TLS owner. The current production path uses ownerless State::new; StateSignal builds ComposerSubscription from the actual reads of State::get, and the old creator-owner routing is deleted.
 
-已覆盖 cross-Composer fan-out、explicit unsubscribe、stale read removal、Composer drop、layout-only pending、nested dependency frame 和 nested Composer 测试。StateId 现在是 public opaque u64-backed newtype，State::state_id() 已提供迁移入口；StateInner::public_id 独立保持 public State::id() 的 u32 动画兼容层。剩余风险是 Composer 内部 slot/依赖表尚未事务化，以及 animation API 尚未从 legacy u32 完成迁移。
+Covered by tests for cross-Composer fan-out, explicit unsubscribe, stale read removal, Composer drop, layout-only pending, nested dependency frames, and nested Composer. StateId is now a public opaque u64-backed newtype, with State::state_id() as the migration entry point; StateInner::public_id independently keeps the u32 animation compatibility layer of the public State::id(). Remaining risk: the Composer's internal slot/dependency tables are not yet transactional, and the animation API has not finished migrating away from legacy u32.
 
-### 3.2 HIGH：panic 后 GROUP_STACK 残留
+### 3.2 HIGH: GROUP_STACK leftovers after panic
 
-位置：winia/src/core/composer.rs:62-123、winia/src/core/composer.rs:1838-1954、winia/src/core/state.rs:460-612。Composer::compose/layout 入口建立 RuntimeFrameGuard，保存并清空 GROUP_STACK、STMT_STACK、ACTIVE_SLOT_KEY；DependencyFrameGuard 同步隔离 DEP_BUFFER、DEP_MODE、RECORDER_QUEUE。panic Drop 会恢复外层 TLS/recorder，并取消失败 frame 新增的信号订阅。
+Location: `winia/src/core/composer.rs:62-123`, `winia/src/core/composer.rs:1838-1954`, `winia/src/core/state.rs:460-612`. The Composer::compose/layout entries establish a RuntimeFrameGuard that saves and clears GROUP_STACK, STMT_STACK, and ACTIVE_SLOT_KEY; DependencyFrameGuard likewise isolates DEP_BUFFER, DEP_MODE, and RECORDER_QUEUE. The panic Drop restores the outer TLS/recorder and cancels signal subscriptions added by the failed frame.
 
-残余风险：compose 路径现在有窄范围 ComposeDependencyTransaction，可在 late cleanup panic 后恢复 dependency maps、signal subscriptions 和 failed-frame pending；scope_source_stack、key_override_stack、SlotTable、arena、remember/on_remove 仍不是统一事务。layout 路径已有 LayoutTransaction rollback，但依赖 nested/user policy 的更深层副作用仍需继续验证。一次 broad ComposeTransaction/SlotTable checkpoint 实验因破坏 remember persistence 和 infinite-transition dispose 已撤回，不能把 compose 完整事务标记为完成。app.rs:951-995 的 catch_unwind 仍是更外层渲染保护。
+Residual risk: the compose path now has the narrow ComposeDependencyTransaction, which can restore dependency maps, signal subscriptions, and failed-frame pending after a late cleanup panic; scope_source_stack, key_override_stack, SlotTable, arena, and remember/on_remove are still not one unified transaction. The layout path has a LayoutTransaction rollback, but deeper side effects that depend on nested/user policies still need continued verification. A broad ComposeTransaction/SlotTable checkpoint experiment was withdrawn because it broke remember persistence and infinite-transition dispose; a full compose transaction must not be marked complete. catch_unwind at `app.rs:951-995` remains the outer render protection.
 
-### 3.3 HIGH：slot_deps 只追加、不收敛
+### 3.3 HIGH: slot_deps append-only, never converges
 
-基础问题已修复：当前 winia/src/core/composer.rs:1757-1799 维护 compose_slot_reads，Entered slot 会用本帧读取集合替换，Skip 子树保留旧集合，removed/stale keys 通过 ComposerSubscription::retain_signals 取消订阅。新增 test_compose_read_removal_unsubscribes_stale_state 覆盖条件读取移除。
+The base problem is fixed: `winia/src/core/composer.rs:1757-1799` now maintains compose_slot_reads; an Entered slot has its read set replaced with this frame's reads, a Skip subtree keeps the old set, and removed/stale keys are unsubscribed via ComposerSubscription::retain_signals. The new test_compose_read_removal_unsubscribes_stale_state covers conditional read removal.
 
-剩余边界：nested compose 的 recorder 和基础 TLS 已隔离；`rebuild_compose_reverse_deps()`/`rebuild_layout_reverse_deps()` 现在从 canonical forward graphs 重建 reverse maps，并由 debug invariant 检查 drift；但完整双向增量更新、事务 rollback 和精确递归 attribution 仍未落地。
+Remaining boundary: nested compose recorders and base TLS are isolated; `rebuild_compose_reverse_deps()`/`rebuild_layout_reverse_deps()` now rebuild the reverse maps from canonical forward graphs, with a debug invariant checking drift; but full bidirectional incremental updates, transaction rollback, and precise recursive attribution are still not implemented.
 
-### 3.4 HIGH：layout-only State 不能独立驱动 layout
+### 3.4 HIGH: layout-only State cannot drive layout on its own
 
-基础问题已修复：winia/src/core/composer.rs:1987-2082 的 layout() 会先消费 layout-only pending，按 layout_deps 标记 layout_dirty_keys，再执行 measure；recompose() 也会在决定是否 compose 前处理 layout-only ID。新增 test_layout_only_pending_consumed_without_recompose 覆盖直接 layout 路径。
+The base problem is fixed: layout() at `winia/src/core/composer.rs:1987-2082` consumes layout-only pending first, marks layout_dirty_keys from layout_deps, then measures; recompose() also handles layout-only IDs before deciding whether to compose. The new test_layout_only_pending_consumed_without_recompose covers the direct layout path.
 
-剩余边界：混合 compose/layout 依赖的 State 会保留 pending 供 compose 消费；layout-only 消费已在 ComposerSubscription 锁内原子分类，失败 layout 会恢复已消费 pending 并在 retry 时完整重测；compose 已增加已消费 batch 的 panic 恢复和帧内新通知留存，但 compose/layout 的完整批次语义、并发边界和统一事务仍待形式化。
+Remaining boundary: a State with mixed compose/layout dependencies keeps its pending for compose to consume; layout-only consumption is atomically classified inside the ComposerSubscription lock, a failed layout restores the consumed pending and fully re-measures on retry; compose has gained panic recovery for the consumed batch and retention of in-frame new notifications, but the full batch semantics of compose/layout, concurrency boundaries, and a unified transaction remain to be formalized.
 
-### 3.5 HIGH：LayoutNode 复用留下旧语义字段
+### 3.5 HIGH: LayoutNode reuse leaves stale semantic fields
 
-位置：winia/src/core/materialize.rs:167-219、winia/src/core/materialize.rs:226-257、winia/src/layout/node.rs:145-202。复用节点会更新 modifier、direction、policy、on_remove、slot_key、dirty，但 cursor_callback、ime_callback、composing_range、display_focused、registrar 等字段不是每次都清空。（`selection_range` 字段已于 Phase 3.4 删除——死代码清理，见 §Phase 3.4。）
+Location: `winia/src/core/materialize.rs:167-219`, `winia/src/core/materialize.rs:226-257`, `winia/src/layout/node.rs:145-202`. Reusing a node updates modifier, direction, policy, on_remove, slot_key, and dirty, but fields such as cursor_callback, ime_callback, composing_range, display_focused, and registrar are not cleared every time. (The `selection_range` field was deleted in Phase 3.4 — dead code cleanup, see §Phase 3.4.)
 
-has_text_content、has_richtext_content、has_image_content 只在 LayoutNode::new 和 restore_from() 中初始化；materialize 当前直接赋值 n.modifier，却没有同步这些标记。measure_node 在 winia/src/layout/node.rs:1554-1605 依赖它们选择文本、图片或普通叶子路径。parent_id、scroll metadata 也应在统一更新路径中显式重置。
+has_text_content, has_richtext_content, and has_image_content are initialized only in LayoutNode::new and restore_from(); materialize currently assigns n.modifier directly without syncing these flags. measure_node at `winia/src/layout/node.rs:1554-1605` depends on them to choose the text, image, or plain leaf path. parent_id and scroll metadata should also be explicitly reset in a unified update path.
 
-建议建立统一的 LayoutNode::reset/update_from_desc，处理所有内容类型、IME、cursor、selection、interaction、scroll metadata 和父子关系。
+Recommendation: build a unified LayoutNode::reset/update_from_desc that handles all content types, IME, cursor, selection, interaction, scroll metadata, and parent-child relationships.
 
-### 3.6 HIGH：PointerEvent.position 忽略 ancestor scroll
+### 3.6 HIGH: PointerEvent.position ignores ancestor scroll
 
-位置：winia/src/layout/node.rs:555-619、winia/src/app.rs:2635-2648、winia/src/app.rs:2678-2708。hit_test、scene_to_node_local 和 node_abs_position 会扣除祖先 scroll offset，但 dispatch_ptr_event 只累加 node.position。滚动容器内的自定义 PointerEvent、拖拽和 capture 坐标因此错误。
+Location: `winia/src/layout/node.rs:555-619`, `winia/src/app.rs:2635-2648`, `winia/src/app.rs:2678-2708`. hit_test, scene_to_node_local, and node_abs_position subtract ancestor scroll offsets, but dispatch_ptr_event only accumulates node.position. Custom PointerEvents, dragging, and capture coordinates inside scroll containers are therefore wrong.
 
-### 3.7 HIGH：MouseWheel/Debug Scroll 不按鼠标位置选目标
+### 3.7 HIGH: MouseWheel/debug Scroll do not pick the target by mouse position
 
-位置：winia/src/app.rs:571-587、winia/src/app.rs:1233-1240、winia/src/app.rs:1540-1547。MouseWheel 丢弃 cursor position，find_scroll_target 只按树的反向 child 顺序寻找轴匹配 scroll node。两个并排滚动区域可能滚错目标，debug Scroll 也无法表达命中位置。
+Location: `winia/src/app.rs:571-587`, `winia/src/app.rs:1233-1240`, `winia/src/app.rs:1540-1547`. MouseWheel drops the cursor position, and find_scroll_target only searches for an axis-matching scroll node in the tree's reverse child order. Two side-by-side scroll areas may scroll the wrong target, and the debug Scroll cannot express a hit position.
 
-建议记录每个窗口最后 PointerMoved 的逻辑坐标，wheel 时先 hit-test，再在命中路径上执行 nested scroll，并测试子节点到边界后的 ancestor handoff。
+Recommendation: record each window's last PointerMoved logical coordinates, hit-test first on wheel, then run nested scroll along the hit path, and test the ancestor handoff after the child reaches its boundary.
 
-### 3.8 HIGH：Nested fling 消费量和回调顺序不正确 ✅ 已解决（代码注释为准，文档追认）
+### 3.8 HIGH: Nested fling consumption amounts and callback order incorrect ✅ Resolved (code comments are authoritative; document retroactively confirms)
 
-位置：winia/src/app.rs:1464-1537（旧行号；现行 `dispatch_nested_scroll_fling`
-在 `app.rs:1575-1665`）。审计所列三项在现行代码中均已处理：
+Location: `winia/src/app.rs:1464-1537` (old line numbers; the current `dispatch_nested_scroll_fling`
+is at `app.rs:1575-1665`). All three items listed by the audit are handled in the current code:
 
-1. "目标自身不应入 post 链"——现行**故意含 target**（`app.rs:1607-1609` 注释）：
-   TopAppBar 等 connection 挂在 scroll 容器节点自身，依赖 `on_post_fling`
-   弹回/复位；排除即破坏（见 scaffold_demo/fixture_nested_scroll）。审计建议
-   与现行设计冲突，以代码为准。
-2. "`child_velocity` 应为余量"——现行 `child_velocity = remaining`
-   （`app.rs:1610`），已是 pre 消费后余量。✅
-3. "撞边界 handoff 传剩余"——现行 boundary 回调传 `remaining_velocity`
-   （`1630/1650`），`consumed_by_child = 起始 − 剩余`（`1626/1647`），注释
-   `1611-1614` 注明 review C1 已修。✅
+1. "The target itself should not enter the post chain" — the current code **deliberately includes the target** (comment at `app.rs:1607-1609`):
+   TopAppBar-style connections attach to the scroll container node itself and rely on `on_post_fling`
+   to spring back/reset; excluding it would break them (see scaffold_demo/fixture_nested_scroll). The audit recommendation
+   conflicts with the current design; the code wins.
+2. "`child_velocity` should be the remainder" — the current `child_velocity = remaining`
+   (`app.rs:1610`) is already the remainder after pre consumption. ✅
+3. "Boundary handoff passes the remainder" — the current boundary callbacks pass `remaining_velocity`
+   (`1630/1650`), `consumed_by_child = start − remaining` (`1626/1647`); comments
+   `1611-1614` note review C1 fixed this. ✅
 
-验证：`fixture_nested_scroll` + TopAppBar 折叠行为测试在全量 742 绿中。
-Phase 2.3 checklist 第 3 项同步关闭（见 §11）。
+Verification: the `fixture_nested_scroll` + TopAppBar collapse behavior test is green in the full 742.
+Checklist item 3 of Phase 2.3 is closed in sync (see §11).
 
-### 3.9 HIGH：FocusRequester 请求没有 WindowId ✅ 已修复（未提交改动）
+### 3.9 HIGH: FocusRequester requests carry no WindowId ✅ Fixed (uncommitted changes)
 
-位置：winia/src/modifier.rs:2193-2220、winia/src/app.rs:902-929。FOCUS_REQUESTS 是进程级 Vec<u64>；任意窗口的 RedrawRequested 都会消费全部请求。B 窗口请求可能先被 A 消费并丢弃。
+Location: `winia/src/modifier.rs:2193-2220`, `winia/src/app.rs:902-929`. FOCUS_REQUESTS was a process-level Vec<u64>; any window's RedrawRequested consumed all requests. A request from window B could be consumed and dropped by A first.
 
-当前状态：`FOCUS_REQUESTS` 已改为 `Vec<FocusRequest{ window_id, id }>`（modifier.rs:2200-2205）；`FocusRequester::new()` 通过 `CURRENT_FOCUS_WINDOW` thread-local 记录当前窗口（modifier.rs:2195-2220）；`take_focus_requests()` 只消费匹配当前窗口的请求、保留其他窗口请求；app.rs 在 recompose_layout_render 内通过 `composer.focus_window(window_id)` 绑定窗口上下文。新增测试 `test_focus_requests_are_window_scoped`、`test_focus_requester_restores_window_context`（modifier.rs:2281-2312）。
+Current status: `FOCUS_REQUESTS` is now `Vec<FocusRequest{ window_id, id }>` (modifier.rs:2200-2205); `FocusRequester::new()` records the current window via the `CURRENT_FOCUS_WINDOW` thread-local (modifier.rs:2195-2220); `take_focus_requests()` consumes only requests matching the current window and keeps other windows' requests; app.rs binds the window context inside recompose_layout_render via `composer.focus_window(window_id)`. New tests `test_focus_requests_are_window_scoped`, `test_focus_requester_restores_window_context` (modifier.rs:2281-2312).
 
-### 3.10 HIGH：SelectionRegistrar fallback 是进程全局 last-writer-wins ✅ 已修复（未提交改动）
+### 3.10 HIGH: SelectionRegistrar fallback is process-global last-writer-wins ✅ Fixed (uncommitted changes)
 
-位置：winia/src/components/selection_container.rs:206-212、winia/src/components/selection_container.rs:244-269、winia/src/app.rs:2341-2345、winia/src/render.rs:836-845。ACTIVE_REGISTRAR 在 SelectionContainer build 时覆盖，但退出不恢复/清空；未注册节点的点击和渲染 fallback 可能访问另一窗口或另一嵌套容器的 registrar。
+Location: `winia/src/components/selection_container.rs:206-212`, `winia/src/components/selection_container.rs:244-269`, `winia/src/app.rs:2341-2345`, `winia/src/render.rs:836-845`. ACTIVE_REGISTRAR was overwritten when a SelectionContainer built, but the exit did not restore/clear it; click and render fallbacks for unregistered nodes could reach the registrar of another window or another nested container.
 
-当前状态：全局 `ACTIVE_REGISTRAR` 已删除，render.rs:836/841/926 与 app.rs:2357 的 fallback 改为仅用 node 本地 `registrar`（Option），不再回退全局；SelectionRegistrar 通过 `LOCAL_SELECTION_REGISTRAR` CompositionLocal provides 作用域化（新增测试 `test_local_selection_registrar_scopes_to_provides`）。
+Current status: the global `ACTIVE_REGISTRAR` is deleted; the fallbacks at render.rs:836/841/926 and app.rs:2357 now use only the node-local `registrar` (Option) and no longer fall back to a global; SelectionRegistrar is scoped via the `LOCAL_SELECTION_REGISTRAR` CompositionLocal provides (new test `test_local_selection_registrar_scopes_to_provides`).
 
-### 3.11 HIGH：TextField 光标闪烁任务绕过生命周期
+### 3.11 HIGH: TextField cursor blink task bypasses the lifecycle
 
-位置：winia/src/components/text_field.rs:1010-1049；对应的生命周期安全 API 位于 winia/src/effect.rs:22-201。TextField 直接 tokio::spawn 无限循环，没有 remember_coroutine_scope、LaunchedEffect 或 on_remove cleanup。TextField 移除后任务仍可能每 100ms 轮询并持有 State/interaction source；没有 Tokio runtime 的环境还可能在 build 时失败。
+Location: `winia/src/components/text_field.rs:1010-1049`; the corresponding lifecycle-safe API lives at `winia/src/effect.rs:22-201`. TextField directly tokio::spawns an infinite loop with no remember_coroutine_scope, LaunchedEffect, or on_remove cleanup. After a TextField is removed the task may still poll every 100ms and hold the State/interaction source; environments without a Tokio runtime may also fail at build time.
 
-## 4. LazyList、滚动和布局缓存风险
+## 4. LazyList, Scroll, and Layout Cache Risks
 
-### 4.1 同数量数据变化会复用错误高度
+### 4.1 Same-total data changes reuse wrong heights
 
 Location: winia/src/layout/lazy.rs:494-516 and winia/src/layout/lazy.rs:603-617. `ItemHeightCache` stores heights BY INDEX and `last_known_first_key` is only corrected when `total_changed` fires, so a same-total replacement, a reorder, or changed key contents keep the old heights — which makes `prefix_height`, `visible_range` and the first-visible anchor wrong.
 
-### 4.2 measure 校正可能没有触发下一轮组合
+### 4.2 The measure correction may not trigger the next composition round
 
 Location: winia/src/layout/lazy.rs:693-769 and winia/src/layout/lazy.rs:847-908. The composition window is registered from ESTIMATED heights and the measure writes the real ones back; when `first_visible_index`/`offset` keep their values but the window's END changes, the new items may never be composed.
 
-### 4.3 reverse LazyList 首帧 content height 过期
+### 4.3 Reverse LazyList first-frame content height is stale
 
-位置：winia/src/layout/node.rs:1436-1487、winia/src/render.rs:697-712。measure 前读取上一帧或 0 的 content height，measure 后才写真实值，可能影响首帧 reverse translate、max offset 和首次输入 clamp。
+Location: `winia/src/layout/node.rs:1436-1487`, `winia/src/render.rs:697-712`. The content height is read from the previous frame or 0 before measure, and the real value is written only after measure; this can affect the first-frame reverse translate, max offset, and the first input clamp.
 
-### 4.4 Scroll metadata 不在 CachedNode
+### 4.4 Scroll metadata is not in CachedNode
 
-位置：winia/src/layout/node.rs:204-265、winia/src/layout/node.rs:1436-1473。viewport、content height/width、reverse 不在 CachedNode；clean/stub 节点在 modifier 或 constraint 语义改变后，下一次真实 measure 前可能继续被 render、hit-test 或输入 clamp 使用。
+Location: `winia/src/layout/node.rs:204-265`, `winia/src/layout/node.rs:1436-1473`. viewport, content height/width, and reverse are not in CachedNode; after a modifier or constraint semantics change, clean/stub nodes may keep being used by render, hit testing, or input clamps until the next real measure.
 
-### 4.5 Flex spacing 对零尺寸 child 不一致
+### 4.5 Flex spacing is inconsistent for zero-size children
 
 At: winia/src/layout/flex.rs:169-185, winia/src/layout/flex.rs:204-268. Phase 1 counts only the children whose size was non-zero at the time it measured them, while the final `total_spacing` is computed over every child. A zero-sized node therefore makes the remaining-constraint arithmetic and the final placement disagree about spacing.
 
-## 5. TextField、IME、Selection 风险
+## 5. TextField, IME, and Selection Risks
 
-### 5.1 IME candidate rectangle 可能偏移
+### 5.1 IME candidate rectangle may be offset
 
-位置：winia/src/app.rs:996-1062、winia/src/render.rs:826-930。app.rs 的 center/right x_off 使用 input leaf 全宽和 intrinsic width；render.rs 使用扣除 padding 的 content_x/content_w。非左对齐且带 padding 的 TextField，候选框可能与绘制光标不一致。
+Location: `winia/src/app.rs:996-1062`, `winia/src/render.rs:826-930`. The center/right x_off in app.rs uses the input leaf's full width and intrinsic width; render.rs uses content_x/content_w with padding subtracted. For non-left-aligned TextFields with padding, the candidate box may disagree with the drawn cursor.
 
-### 5.2 Undo 快照缺少 composing_range
+### 5.2 Undo snapshots lack composing_range
 
-位置：winia/src/components/text_field.rs:91-132、winia/src/components/text_field.rs:134-146、winia/src/components/text_field.rs:1779-1828。UndoManager 只保存 String 和 selection，preedit/commit/undo 交错时无法恢复组合范围。
+Location: `winia/src/components/text_field.rs:91-132`, `winia/src/components/text_field.rs:134-146`, `winia/src/components/text_field.rs:1779-1828`. The UndoManager saves only the String and selection; when preedit/commit/undo interleave, the composing range cannot be restored.
 
-### 5.3 Preedit cursor 单位未明确
+### 5.3 Preedit cursor unit is unspecified
 
-位置：winia/src/components/text_field.rs:1803-1815。文本和 composing_range 使用 UTF-8 byte offset，但 platform cursor 值直接加到 byte position。CJK、emoji 或 UTF-16/code-unit 偏移可能形成非字符边界。
+Location: `winia/src/components/text_field.rs:1803-1815`. The text and composing_range use UTF-8 byte offsets, but the platform cursor value is added directly to the byte position. CJK, emoji, or UTF-16/code-unit offsets may land on non-character boundaries.
 
-### 5.4 Deleted range 没有防御 clamp
+### 5.4 Deleted range has no defensive clamp
 
-位置：winia/src/components/text_field.rs:37-75。Inserted 路径有 clamp，Deleted 直接 text.drain(range)，stale selection/IME/registrar range 会导致字符串边界 panic。
+Location: `winia/src/components/text_field.rs:37-75`. The Inserted path clamps, but Deleted calls text.drain(range) directly; a stale selection/IME/registrar range causes a string boundary panic.
 
-### 5.5 选区存在两个状态源
+### 5.5 Selection has two state sources
 
-位置：winia/src/render.rs:836-859、winia/src/components/text_field.rs:1832-1869。registrar selection 在拖动中先更新，value/selection_range 通常 pointer-up 才同步；render 同时绘制两套高亮，重组或 blink tick 期间可能重复或回退。（⚠ 此条"两套高亮"描述**不准确**——第二套高亮（读 `node.selection_range`）是死代码、永不执行，已于 Phase 3.4 删除；状态侧双源（value vs registrar）仍存在，见 §Phase 3.4。）
+Location: `winia/src/render.rs:836-859`, `winia/src/components/text_field.rs:1832-1869`. The registrar selection updates first during dragging, while value/selection_range usually syncs only on pointer-up; render draws two sets of highlights, which may duplicate or regress during recomposition or blink ticks. (⚠ The "two sets of highlights" description here is **inaccurate** — the second highlight (reading `node.selection_range`) is dead code that never executes and was deleted in Phase 3.4; the state-side dual source (value vs registrar) still exists, see §Phase 3.4.)
 
-### 5.6 Focus restore 可能保留 stale focused_id
+### 5.6 Focus restore may keep a stale focused_id
 
-位置：winia/src/app.rs:240-257、winia/src/app.rs:347-358、winia/src/app.rs:801-857。树中暂时没有 focused node 时保留旧 focused_id，之后 KeyboardInput/IME 仍使用旧 id；slot key 重新绑定后还可能把焦点/IME 送到语义不同的输入节点。
+Location: `winia/src/app.rs:240-257`, `winia/src/app.rs:347-358`, `winia/src/app.rs:801-857`. When the tree temporarily has no focused node, the old focused_id is kept; later KeyboardInput/IME still uses the old id; after slot keys are re-bound, focus/IME may even be delivered to an input node with different semantics.
 
-## 6. 多窗口与上下文边界
+## 6. Multi-Window and Context Boundaries
 
-### 6.1 adaptive 是 thread-local singleton ✅ 已修复（未提交改动）
+### 6.1 adaptive is a thread-local singleton ✅ Fixed (uncommitted changes)
 
-位置：winia/src/layout/adaptive.rs:12-39、winia/src/app.rs:320-343、winia/src/app.rs:1315-1331。WINDOW_SIZE 和 WINDOW_SIZE_STATE 每线程只有一份，每个窗口 compose 都覆盖上一窗口的值。当前同步单线程路径看似可用，但异步读取、未来并行 compose 或 deferred callback 会看到错误窗口尺寸。
+Location: `winia/src/layout/adaptive.rs:12-39`, `winia/src/app.rs:320-343`, `winia/src/app.rs:1315-1331`. WINDOW_SIZE and WINDOW_SIZE_STATE have one copy per thread, and each window's compose overwrites the previous window's values. The current synchronous single-threaded path looks workable, but async reads, future parallel compose, or deferred callbacks would see the wrong window size.
 
-当前状态：引入 per-Composer `AdaptiveContext`（adaptive.rs:17-77）+ `AdaptiveContextGuard`/`enter_context`；composer 持有 `adaptive` 字段（composer.rs:1576），compose/layout 入口注入。旧 `WINDOW_SIZE`/`WINDOW_SIZE_STATE` thread-local 降级为 `FALLBACK_*`（仅纯测试兜底，无响应式）。新增测试 `nested_composers_keep_adaptive_context_isolated`。
+Current status: a per-Composer `AdaptiveContext` (adaptive.rs:17-77) plus `AdaptiveContextGuard`/`enter_context` is introduced; the composer holds an `adaptive` field (composer.rs:1576), injected at the compose/layout entries. The old `WINDOW_SIZE`/`WINDOW_SIZE_STATE` thread-locals are demoted to `FALLBACK_*` (pure-test fallback only, no reactivity). New test `nested_composers_keep_adaptive_context_isolated`.
 
-### 6.2 App modifier 状态全局共享 ✅ 已修复（未提交改动）
+### 6.2 App modifier state is globally shared ✅ Fixed (uncommitted changes)
 
-位置：winia/src/app.rs:412-425、winia/src/app.rs:571-584、winia/src/app.rs:662-674、winia/src/app.rs:728-744。AppState 只有一个 modifiers，A 的 ModifiersChanged 会改变 B 的 wheel、pointer 和 keyboard 语义。
+Location: `winia/src/app.rs:412-425`, `winia/src/app.rs:571-584`, `winia/src/app.rs:662-674`, `winia/src/app.rs:728-744`. AppState has a single modifiers, so A's ModifiersChanged changes B's wheel, pointer, and keyboard semantics.
 
-当前状态：`AppState::modifiers` 删除，改为 `PerWindow::modifiers`（app.rs:108）；`ModifiersChanged` 写入当前窗口 `pw.modifiers`（app.rs:735）；wheel/pointer/keyboard 全改用 `pw.modifiers`（app.rs:582/640/676/719/746）。
+Current status: `AppState::modifiers` is deleted in favor of `PerWindow::modifiers` (app.rs:108); `ModifiersChanged` writes the current window's `pw.modifiers` (app.rs:735); wheel/pointer/keyboard all use `pw.modifiers` (app.rs:582/640/676/719/746).
 
-### 6.3 Window lifecycle flags 全局共享 ✅ 已修复（未提交改动）
+### 6.3 Window lifecycle flags are globally shared ✅ Fixed (uncommitted changes)
 
-位置：winia/src/app/window.rs:12-16、winia/src/app/window.rs:84-110、winia/src/core/composer.rs:1444-1445、winia/src/app.rs:315-316。WINDOW_REBUILT 和 PENDING_REMOVE_ID 是线程级 singleton，交错窗口 compose/回收时可能抑制或误消费另一个窗口的关闭事件。
+Location: `winia/src/app/window.rs:12-16`, `winia/src/app/window.rs:84-110`, `winia/src/core/composer.rs:1444-1445`, `winia/src/app.rs:315-316`. WINDOW_REBUILT and PENDING_REMOVE_ID are thread-level singletons; interleaved window compose/recycling may suppress or mis-consume another window's close events.
 
-当前状态：`WINDOW_REBUILT`/`PENDING_REMOVE_ID` thread-local 删除，改为 per-Composer `LifecycleState`（window.rs:27-52，Arc<AtomicBool>/Arc<AtomicU64>）；composer 持有 `lifecycle` 字段（composer.rs:1574），compose 入口 `reset_for_compose`；`process_detached` 按每个 composer 的 `pending_window_close_id()` 逐窗口处理。新增测试 `test_window_lifecycle_isolation_per_composer`（composer.rs:2508）。
+Current status: the `WINDOW_REBUILT`/`PENDING_REMOVE_ID` thread-locals are deleted in favor of per-Composer `LifecycleState` (window.rs:27-52, Arc<AtomicBool>/Arc<AtomicU64>); the composer holds a `lifecycle` field (composer.rs:1574), `reset_for_compose` at the compose entry; `process_detached` processes windows one by one via each composer's `pending_window_close_id()`. New test `test_window_lifecycle_isolation_per_composer` (composer.rs:2508).
 
-### 6.4 Global animation registry 不是窗口级 🔶 部分修复（未提交改动）
+### 6.4 The global animation registry is not window-level 🔶 Partially fixed (uncommitted changes)
 
-位置：winia/src/animation.rs:35-39、winia/src/animation.rs:129-186、winia/src/app.rs:431-446、winia/src/app.rs:897-901。任一窗口动画都会参与全局 update_animations 和调度；关闭窗口期间动画也依赖显式 dispose/on_remove 清理。全局测试表会造成时间敏感和相互影响。
+Location: `winia/src/animation.rs:35-39`, `winia/src/animation.rs:129-186`, `winia/src/app.rs:431-446`, `winia/src/app.rs:897-901`. Animations from any window join the global update_animations and scheduling; during window close, animations also rely on explicit dispose/on_remove cleanup. A global test table causes time sensitivity and cross-interference.
 
-当前状态：registry 仍是全局 `ACTIVE_ANIMATIONS`/`ACTIVE_COLOR_ANIMATIONS`（animation.rs:38-39），`AnimationInstance::state_id() -> u32` 仍 u32；未提交改动新增 `clear_animations_for_states(&[u32])`（animation.rs:43-50）+ per-Composer `animation_state_ids`（composer.rs:1578），Composer drop 时清理自有动画（新增测试 `composer_drop_cleans_owned_animation_without_touching_other_composer`），缓解跨 Composer 泄漏；全局 registry + 时间敏感测试表问题仍存在。
+Current status: the registry is still the global `ACTIVE_ANIMATIONS`/`ACTIVE_COLOR_ANIMATIONS` (animation.rs:38-39), and `AnimationInstance::state_id() -> u32` is still u32; the uncommitted changes add `clear_animations_for_states(&[u32])` (animation.rs:43-50) plus per-Composer `animation_state_ids` (composer.rs:1578), and Composer drop cleans up its own animations (new test `composer_drop_cleans_owned_animation_without_touching_other_composer`), mitigating cross-Composer leaks; the global registry + time-sensitive test table problem remains.
 
-### 6.5 Focus request、debug queue、screenshot 都是 singleton 🔶 部分修复（未提交改动）
+### 6.5 Focus request, debug queue, and screenshot are all singletons 🔶 Partially fixed (uncommitted changes)
 
-FocusRequester、debug event queue、screenshot flag/pixel buffer、event loop proxy 和 shutdown flag 分别位于 winia/src/modifier.rs:2193-2220、winia/src/debug.rs:17-52、winia/src/debug.rs:137-159、winia/src/app.rs:1358-1372。debug event 只由 parent window 消费，见 winia/src/app.rs:1088-1255；WebSocket 的 ok click/ok key 在实际命中、重组和绘制前返回，见 winia/src/debug.rs:334-376。
+FocusRequester, the debug event queue, the screenshot flag/pixel buffer, the event loop proxy, and the shutdown flag live at `winia/src/modifier.rs:2193-2220`, `winia/src/debug.rs:17-52`, `winia/src/debug.rs:137-159`, and `winia/src/app.rs:1358-1372` respectively. Debug events are consumed only by the parent window, see `winia/src/app.rs:1088-1255`; the WebSocket ok click/ok key returns before the actual hit test, recomposition, and drawing, see `winia/src/debug.rs:334-376`.
 
-当前状态：FocusRequester 已带 window_id（见 3.9）。debug.rs 重构为 `DebugRuntime` 统一结构体收拢 wake_callback/event_loop_proxy/shutdown（debug.rs:22-67）+ `begin_session`/`end_session`；截图改为 per-window `SCREENSHOT_TARGET` + per-window `pixel_frames` HashMap；事件队列改为 `(u64, DebugEvent)` 带目标窗口，`take_queued_events(window_id)`/`queued_event_targets()` 按窗口路由；lib.rs no-debug 桩同步更新。剩余：WebSocket screenshot 仍固定等待 100ms 无 frame sequence（见 §8）。
+Current status: FocusRequester now carries window_id (see 3.9). debug.rs is refactored into a unified `DebugRuntime` struct that gathers wake_callback/event_loop_proxy/shutdown (debug.rs:22-67) plus `begin_session`/`end_session`; screenshots become a per-window `SCREENSHOT_TARGET` plus a per-window `pixel_frames` HashMap; the event queue becomes `(u64, DebugEvent)` with a target window, routed per window via `take_queued_events(window_id)`/`queued_event_targets()`; the lib.rs no-debug stubs are updated in sync. Remaining: the WebSocket screenshot still waits a fixed 100ms with no frame sequence (see §8).
 
-## 7. CompositionLocal、Theme、Density
+## 7. CompositionLocal, Theme, and Density
 
-CompositionLocal 的核心实现位于 winia/src/core/composition_local.rs:13-93：线程局部 SLOTS、同步 provides、rposition 查找和 PopGuard panic 清理。同步嵌套本身正确，但 provider 退出后异步任务和渲染阶段只能看到默认值，因此 direction、theme、density 等必须在组合期捕获。
+The core CompositionLocal implementation lives at `winia/src/core/composition_local.rs:13-93`: thread-local SLOTS, synchronous provides, rposition lookup, and PopGuard panic cleanup. Synchronous nesting is itself correct, but after the provider exits, async tasks and the render phase see only the default value, so direction, theme, density, and the like must be captured during composition.
 
-Theme provider 位于 winia/src/theme.rs:254-367，Density provider 位于 winia/src/unit.rs:346-357。
+The Theme provider lives at `winia/src/theme.rs:254-367`, the Density provider at `winia/src/unit.rs:346-357`.
 
-### 7.1 ScaleFactorChanged 不会自动触发组合
+### 7.1 ScaleFactorChanged does not trigger composition automatically
 
-位置：winia/src/app.rs:618-623、winia/src/components/text.rs:225-279、winia/src/components/rich_text.rs:81-97。ScaleFactorChanged 更新 scale_factor 并 request_redraw，但没有标记 composer dirty；TextUnit::Px 等值在组合期转换后写入 modifier，scale-only 变化可能保留旧 logical size。
+Location: `winia/src/app.rs:618-623`, `winia/src/components/text.rs:225-279`, `winia/src/components/rich_text.rs:81-97`. ScaleFactorChanged updates scale_factor and request_redraw but does not mark the composer dirty; values such as TextUnit::Px are converted during composition and written into the modifier, so scale-only changes may keep the old logical size.
 
-### 7.2 render 阶段读取默认 Theme
+### 7.2 The render phase reads the default Theme
 
-位置：winia/src/render.rs:854-855、winia/src/render.rs:919-920。render 发生在 with_theme provider 退出后，这两处 WiniaTheme::colors() 会返回默认主题；selection highlight 和 composing underline 可能忽略窗口/子树自定义主题。
+Location: `winia/src/render.rs:854-855`, `winia/src/render.rs:919-920`. Render happens after the with_theme provider exits, so WiniaTheme::colors() at these two sites returns the default theme; selection highlights and composing underlines may ignore window/subtree custom themes.
 
-## 8. Render、Backend 与 Debug
+## 8. Render, Backend, and Debug
 
-render::render 入口位于 winia/src/render.rs:20-22，主遍历位于 winia/src/render.rs:595-1042，顺序是 backdrop blur、graphics layer、shadow、modifier 绘制、scroll clip/translate、children、ripple/focus。backdrop blur 位于 winia/src/render.rs:1174-1274，使用 device-space snapshot、3*sigma margin、surface clamp、CropRect blur 和逆矩阵 draw-back；旋转 ancestor 或自身 graphics transform 仍是近似限制。
+The render::render entry lives at `winia/src/render.rs:20-22`, the main traversal at `winia/src/render.rs:595-1042`, ordered backdrop blur, graphics layer, shadow, modifier drawing, scroll clip/translate, children, ripple/focus. Backdrop blur lives at `winia/src/render.rs:1174-1274`, using a device-space snapshot, a 3*sigma margin, surface clamp, CropRect blur, and inverse-matrix draw-back; rotated ancestors or the node's own graphics transform remain approximation limits.
 
 Backend selection goes through the `skiwin::SkiaWindow` enum, which `app` holds instead of a concrete
 `VulkanSkiaWindow`, and `SkiaWindow::new` falls back Vulkan → GL → CPU when a backend cannot
@@ -307,291 +307,291 @@ panicking or calling `exit(1)`. Per-frame recovery is still fatal in debug build
 acquire/device-loss at skiwin/src/vulkan/renderer.rs:269-295. CPU resize/present errors now log and
 drop the frame instead of panicking.
 
-RedrawRequested 的 catch_unwind 位于 winia/src/app.rs:951-995；连续 30 次 panic 后 render_disabled，见 winia/src/app.rs:983-994。此策略能防止 panic 风暴，但把可恢复的用户 content panic 与 backend 故障合并为永久停更。
+The RedrawRequested catch_unwind lives at `winia/src/app.rs:951-995`; after 30 consecutive panics render is disabled, see `winia/src/app.rs:983-994`. This strategy prevents panic storms but merges recoverable user content panics with backend failures into a permanent render stop.
 
-UI tree 由 winia/src/debug.rs:168-228 手工拼接。TextContent 做了转义，但 tag 在 winia/src/debug.rs:185-190 直接插入，带引号、反斜杠或控制字符的 testTag 会生成非法 JSON。
+The UI tree is hand-assembled at `winia/src/debug.rs:168-228`. TextContent is escaped, but the tag is inserted directly at `winia/src/debug.rs:185-190`; a testTag containing quotes, backslashes, or control characters generates invalid JSON.
 
-截图状态：未提交改动已从单 bool 改为 per-window `SCREENSHOT_TARGET` + per-window `pixel_frames` HashMap（见 6.5），多窗口/连续请求合并问题已修复；但 WebSocket screenshot 仍固定等待 100ms（debug.rs:378-388），没有 frame sequence，可能返回上一帧。
+Screenshot status: the uncommitted changes replaced the single bool with a per-window `SCREENSHOT_TARGET` plus a per-window `pixel_frames` HashMap (see 6.5); the multi-window/continuous request merging problem is fixed; but the WebSocket screenshot still waits a fixed 100ms (debug.rs:378-388) with no frame sequence and may return the previous frame.
 
-## 9. 关键不变量
+## 9. Key Invariants
 
-1. State、FocusRequester、SelectionRegistrar、adaptive size、debug event、Window lifecycle 和 animation 必须明确绑定 Composer 或 WindowId。
-2. panic 后必须同时恢复 GROUP_STACK、STMT_STACK、scope_source_stack、key override、DEP_MODE、DEP_BUFFER 和 recorder queue。
-3. slot_deps 与 layout_deps 必须按实际读取生命周期收敛；节点移除必须注销依赖。
-4. LayoutNode 复用必须清除 IME、cursor、selection、interaction、scroll metadata、parent_id 和 content-kind flags。
-5. Skip 恢复必须验证 key、直接子结构和语义身份，不能只依赖 child count。
-6. render、hit-test、PointerEvent.position、scene_to_node_local、node_abs_position、scroll clip/translate 必须共享同一坐标转换。
-7. LazyList 的“组合期估算 -> measure 期校正”必须保证校正后窗口最终重组并包含所有可见 item。
-8. Overlay click capture 应保存稳定 overlay id，而不是 vector index；当前字段位于 winia/src/app.rs:98-101。
-9. set_visual 和动态绘制闭包只保证下一次可靠 redraw 使用新值；动画 scheduler 必须保证 redraw 不被节流或跨窗口状态吞掉。
-10. CompositionLocal 只在 provider 同步闭包内有效；异步任务和 render 不能依赖 provider 当前值，必须捕获快照或显式传 context。
+1. State, FocusRequester, SelectionRegistrar, adaptive size, debug events, Window lifecycle, and animations must be explicitly bound to a Composer or WindowId.
+2. After a panic, GROUP_STACK, STMT_STACK, scope_source_stack, key overrides, DEP_MODE, DEP_BUFFER, and the recorder queue must all be restored together.
+3. slot_deps and layout_deps must converge by actual read lifetime; node removal must unsubscribe dependencies.
+4. LayoutNode reuse must clear IME, cursor, selection, interaction, scroll metadata, parent_id, and content-kind flags.
+5. Skip restore must verify the key, the direct child structure, and semantic identity; it cannot rely on child count alone.
+6. render, hit testing, PointerEvent.position, scene_to_node_local, node_abs_position, and scroll clip/translate must share one coordinate transformation.
+7. The LazyList's "estimate at composition -> correct at measure" must guarantee that after correction the window is finally recomposed and includes all visible items.
+8. Overlay click capture should store a stable overlay id, not a vector index; the field currently lives at `winia/src/app.rs:98-101`.
+9. set_visual and dynamic drawing closures only guarantee that the next reliable redraw uses the new value; the animation scheduler must ensure redraws are not throttled or swallowed by cross-window state.
+10. CompositionLocal is valid only inside the provider's synchronous closure; async tasks and render must not depend on the provider's current value and must capture a snapshot or pass context explicitly.
 
-## 10. 最小验证矩阵
+## 10. Minimal Verification Matrix
 
 ### 10.1 Composer/State
 
-- owner TLS：remember 后创建普通 State，确认不通知旧 Composer。
-- panic recovery：scope/group/node 中 panic 后重新 compose，确认依赖目标和 GROUP_STACK 恢复。
-- dependency unsubscribe：A 依赖移除后 set(A) 不再重组旧 slot。
-- nested compose：外层依赖在调用内层 Composer 后仍保留。
-- layout-only：只改 measure State，直接 layout 也必须重新 measure。
-- same-key replacement：相同 child count 但语义节点替换时不复用旧状态。
-- duplicate key：在缓存写入前 fail-fast，不允许 HashMap 静默覆盖。
+- owner TLS: create a plain State after remember and confirm it does not notify the old Composer.
+- panic recovery: panic inside a scope/group/node, recompose, and confirm the dependency targets and GROUP_STACK are restored.
+- dependency unsubscribe: after A's dependency is removed, set(A) no longer recomposes the old slot.
+- nested compose: the outer dependency survives a call into the inner Composer.
+- layout-only: changing only a measure State must also re-measure on direct layout.
+- same-key replacement: when the child count matches but a semantic node is replaced, the old state is not reused.
+- duplicate key: fail fast before the cache write; a silent HashMap overwrite is not allowed.
 
 ### 10.2 Layout/Scroll/Input
 
-- 两个并排 scroll container，鼠标分别位于左右区域，wheel 只改变命中区域。
-- nested scroll child 到边界后，将剩余 delta/velocity 按明确顺序交给 ancestor。
-- 三层 nested fling recorder 检查 pre/post identity 和 consumed_by_child。
-- scroll 内 PointerEvent.position 与渲染局部坐标一致。
-- reverse LazyList 首帧、wheel、drag、fling 的方向和 clamp 一致。
-- 同 total 的 LazyList reorder/replace，异构 item 高度和 stable key 都保持正确 anchor。
-- zero-size child + spacing 的 Row/Column/LazyList 几何稳定。
-- scroll/non-scroll、Text/Image/RichText 切换后 node metadata 全部刷新。
+- Two side-by-side scroll containers with the mouse over the left and right areas respectively: the wheel changes only the hit area.
+- After a nested scroll child reaches its boundary, hand the remaining delta/velocity to the ancestor in a defined order.
+- A three-level nested fling recorder checks pre/post identity and consumed_by_child.
+- PointerEvent.position inside scroll matches the rendered local coordinates.
+- The reverse LazyList's direction and clamp stay consistent across the first frame, wheel, drag, and fling.
+- LazyList reorder/replace with the same total keeps the correct anchor for heterogeneous item heights and stable keys.
+- Row/Column/LazyList geometry is stable with zero-size children plus spacing.
+- Node metadata fully refreshes after scroll/non-scroll and Text/Image/RichText switches.
 
 ### 10.3 TextField/IME
 
-- centered/right aligned + padding 的 TextField，比较绘制光标和 IME candidate rect。
-- CJK/emoji preedit，验证 cursor 单位、composing range 和 replace_range 边界。
-- preedit -> undo/redo -> preedit update，验证 composing_range。
-- stale selection/IME range 不得让 TextChange::Deleted panic。
-- 拖动选择中触发 blink/recompose，不能双重或回退高亮。
-- focused TextField 移除/替换后，键盘和 IME 事件不能发送到旧 id。
-- TextField 移除后 blink task 停止；无 Tokio runtime 时契约明确。
+- For centered/right-aligned TextFields with padding, compare the drawn cursor with the IME candidate rect.
+- CJK/emoji preedit: verify the cursor unit, composing range, and replace_range boundaries.
+- preedit -> undo/redo -> preedit update: verify composing_range.
+- A stale selection/IME range must not make TextChange::Deleted panic.
+- Triggering blink/recompose during drag selection must not double or regress the highlight.
+- After a focused TextField is removed/replaced, keyboard and IME events must not be sent to the old id.
+- The blink task stops after a TextField is removed; the contract is explicit without a Tokio runtime.
 
 ### 10.4 Multi-window/Debug
 
-- A/B 两窗口交错 compose，adaptive size、SelectionRegistrar、modifier keys、FocusRequester 互不污染。
-- B.request_focus 后先触发 A redraw，B 仍能在之后聚焦。
-- 每个窗口独立 debug event queue、目标窗口和 screenshot sequence。
-- 自定义 testTag 含引号、反斜杠、换行时 tree JSON 仍可解析。
-- resize/DPI-only 事件能更新 Px 文本和布局。
-- overlay open/close/host close 后 tree overlay 条目无残留。
-- backend OutOfDate/device-loss 后窗口能重建或给出明确停更状态。
+- A/B windows interleaving compose: adaptive size, SelectionRegistrar, modifier keys, and FocusRequester do not pollute each other.
+- After B.request_focus triggers an A redraw first, B can still take focus afterwards.
+- Each window has an independent debug event queue, target window, and screenshot sequence.
+- Tree JSON stays parseable when a custom testTag contains quotes, backslashes, or newlines.
+- resize/DPI-only events update Px text and layout.
+- No leftover tree overlay entries after overlay open/close/host close.
+- After backend OutOfDate/device-loss, the window can rebuild or report an explicit render-stopped state.
 
-## 11. 推荐处理顺序
+## 11. Recommended Fix Order
 
-### Phase 1：所有权与恢复边界（当前状态：🔶 部分完成）
+### Phase 1: Ownership and Recovery Boundaries (current status: 🔶 partially complete)
 
-1. [x] 引入 per-Composer/per-Window context，收拢 State owner、adaptive、focus、selection、debug event 和 Window lifecycle。
+1. [x] Introduce per-Composer/per-Window context, consolidating the State owner, adaptive, focus, selection, debug events, and Window lifecycle.
 
-   **完成项**：
-   - State owner：`ComposerSubscription` 每 Composer 独立持有（state.rs:37），`compose_slot_reads`/`layout_slot_reads`/`slot_deps`/`layout_deps`（composer.rs:1563-1575）均为 Composer 字段。
-   - adaptive：`Composer::adaptive`（composer.rs:1597）+ `AdaptiveContext`（adaptive.rs:17），compose/layout 期经 `enter_context` 注入/弹出。
-   - focus：`FocusRequester` 携带 `window_id`（modifier.rs:2248），`CURRENT_FOCUS_WINDOW` TLS 隔离，`take_focus_requests` 按窗口过滤。
-   - selection：`LOCAL_SELECTION_REGISTRAR`（selection_container.rs:206）为 CompositionLocal，由 `ctx.remember_at_key` 创建，等效 per-composer。
-   - Window lifecycle：`Composer::lifecycle`（composer.rs:1595）+ `LifecycleState`（window.rs:27），测试 `test_window_lifecycle_isolation_per_composer`。
+   **Completed**:
+   - State owner: `ComposerSubscription` is held independently per Composer (state.rs:37); `compose_slot_reads`/`layout_slot_reads`/`slot_deps`/`layout_deps` (composer.rs:1563-1575) are all Composer fields.
+   - adaptive: `Composer::adaptive` (composer.rs:1597) + `AdaptiveContext` (adaptive.rs:17), pushed/popped via `enter_context` during compose/layout.
+   - focus: `FocusRequester` carries `window_id` (modifier.rs:2248), `CURRENT_FOCUS_WINDOW` TLS isolation, `take_focus_requests` filters by window.
+   - selection: `LOCAL_SELECTION_REGISTRAR` (selection_container.rs:206) is a CompositionLocal created by `ctx.remember_at_key`, effectively per-composer.
+   - Window lifecycle: `Composer::lifecycle` (composer.rs:1595) + `LifecycleState` (window.rs:27), test `test_window_lifecycle_isolation_per_composer`.
 
-   **残留缺口**（未收拢的全局单态）：
-   - [~] debug event：`DEBUG_RUNTIME`（debug.rs:28）、`DEBUG_STATE`（debug.rs:17）、`LEGACY_TARGET`（debug.rs:19）、`SCREENSHOT_TARGET`（debug.rs:20）仍为全局 `LazyLock<Mutex>`/`static Mutex`，`DebugRuntime` 无 per-window 字段。
-       **不继续清理的原因**：`DEBUG_RUNTIME`（wake_callback/event_loop_proxy）为单进程单事件循环，本质全局。`DEBUG_STATE` 已按 `window_id` 在 HashMap 内部分区（debug.rs:138-144）。`LEGACY_TARGET`/`SCREENSHOT_TARGET` 可合入 `DebugRuntime` 但仅是代码美化，不影响正确性。
-   - [~] 动画表：`ACTIVE_ANIMATIONS`（animation.rs:35）、`ACTIVE_COLOR_ANIMATIONS`（animation.rs:38）为全局 `LazyLock<Mutex<Vec<..>>>`，并行测试互相干扰。
-       **不继续清理的原因**：全局唯一 `StateId`（u64）使动画表本质上可跨窗口安全查找；`Composer.animation_state_ids`（composer.rs:1599）已实现 Composer drop 时只清理自有动画（`clear_animations_for_states`），达成语义隔离。per-window 物理收拢需改动画注册/调度/全局表查询接口，影响面大、收益低。并行测试干扰是全局测试表固有现象，不属生产问题。
-   - [~] 事件循环/窗口路由：`GLOBAL_PENDING`（app.rs:1375）、`APP_PROXY`（app.rs:1376）、`CREATED`（window.rs:57）全局 HashSet、`NEXT_ID`（window.rs:58）全局 AtomicU64。
-       **不继续清理的原因**：`APP_PROXY` 是 winit 单事件循环代理，天然全局。`GLOBAL_PENDING` 是窗口创建/关闭的进程级队列，需要全局可见。`CREATED` 是窗口注册表、`NEXT_ID` 是 ID 分配器——两者改为 per-window 反而有害（窗口 ID 必须在全局范围内唯一）。这些是设计上正确的全局，不属架构缺陷。
-   - [x] TLS 框架隔离：`ACTIVE_SLOT_KEY`/`GROUP_STACK`/`STMT_STACK`（composer.rs:47-49）、`DEP_BUFFER`/`DEP_MODE`/`RECORDER_QUEUE`（state.rs:533-535）有 `RuntimeFrameGuard`/`DependencyFrameGuard` 兜底，已隔离。
+   **Remaining gaps** (global singletons not consolidated):
+   - [~] debug events: `DEBUG_RUNTIME` (debug.rs:28), `DEBUG_STATE` (debug.rs:17), `LEGACY_TARGET` (debug.rs:19), and `SCREENSHOT_TARGET` (debug.rs:20) remain global `LazyLock<Mutex>`/`static Mutex`; `DebugRuntime` has no per-window field.
+       **Why no further cleanup**: `DEBUG_RUNTIME` (wake_callback/event_loop_proxy) is one event loop per process, inherently global. `DEBUG_STATE` is already partitioned by `window_id` inside a HashMap (debug.rs:138-144). `LEGACY_TARGET`/`SCREENSHOT_TARGET` could merge into `DebugRuntime`, but that is cosmetic cleanup only and does not affect correctness.
+   - [~] animation tables: `ACTIVE_ANIMATIONS` (animation.rs:35) and `ACTIVE_COLOR_ANIMATIONS` (animation.rs:38) are global `LazyLock<Mutex<Vec<..>>>`; parallel tests interfere with each other.
+       **Why no further cleanup**: the globally unique `StateId` (u64) makes the animation tables inherently safe to look up across windows; `Composer.animation_state_ids` (composer.rs:1599) already makes Composer drop clean only its own animations (`clear_animations_for_states`), achieving semantic isolation. Physically consolidating per window would require changing the animation registration/scheduling/global-table query interfaces — large blast radius, low benefit. Parallel test interference is inherent to a global test table and is not a production problem.
+   - [~] event loop/window routing: `GLOBAL_PENDING` (app.rs:1375), `APP_PROXY` (app.rs:1376), `CREATED` (window.rs:57) global HashSet, `NEXT_ID` (window.rs:58) global AtomicU64.
+       **Why no further cleanup**: `APP_PROXY` is the winit single event loop proxy, naturally global. `GLOBAL_PENDING` is the process-level queue for window creation/close and needs global visibility. `CREATED` is the window registry and `NEXT_ID` the ID allocator — making either per-window would actually be harmful (window IDs must be globally unique). These are globals that are correct by design, not architecture defects.
+   - [x] TLS framework isolation: `ACTIVE_SLOT_KEY`/`GROUP_STACK`/`STMT_STACK` (composer.rs:47-49), `DEP_BUFFER`/`DEP_MODE`/`RECORDER_QUEUE` (state.rs:533-535) are backed by `RuntimeFrameGuard`/`DependencyFrameGuard` and are isolated.
 
-2. [x] 用 guard 或统一 compose transaction 清理所有 TLS/依赖模式，覆盖 panic 与 nested/reentrant compose 契约。
+2. [x] Use guards or a unified compose transaction to clean up all TLS/dependency modes, covering the panic and nested/reentrant compose contracts.
 
-   **完成项**（6 个 guard 分层串联，非单一大事务但已覆盖所有 panic/nested 路径）：
-   - `RuntimeFrameGuard`（composer.rs:62）：隔离 compose/layout 的 TLS，`restore_runtime_frame` 正常与 panic 都恢复。
-   - `ComposeRuntimeTransaction`（composer.rs:818）+ `rollback_compose_runtime`（composer.rs:2125）：回滚 SlotTable 运行时上下文（key 栈/计数器等）。
-   - `ComposeDependencyTransaction`（composer.rs:1393）+ `rollback`（composer.rs:1423）：回滚完整依赖图 + 清失败帧订阅 + 恢复 pending 批。
-   - `PendingBatchGuard`（composer.rs:1491）+ Drop（composer.rs:1516）：panic 时 `restore_pending` 把未提交批放回队列。
-   - `LayoutTransaction`（composer.rs:1242）+ rollback（composer.rs:1314）：回滚 arena 节点/依赖图/prev 节点/pending。
-   - `DependencyFrameGuard`（state.rs:521）+ Drop（state.rs:602）：嵌套 compose/layout 隔离 recorder，panic 清除失败帧订阅。
+   **Completed** (six guards chained in layers; not one big transaction, but all panic/nested paths are covered):
+   - `RuntimeFrameGuard` (composer.rs:62): isolates compose/layout TLS; `restore_runtime_frame` restores on both the normal path and panic.
+   - `ComposeRuntimeTransaction` (composer.rs:818) + `rollback_compose_runtime` (composer.rs:2125): rolls back the SlotTable runtime context (key stacks/counters, etc.).
+   - `ComposeDependencyTransaction` (composer.rs:1393) + `rollback` (composer.rs:1423): rolls back the full dependency graph + clears failed-frame subscriptions + restores the pending batch.
+   - `PendingBatchGuard` (composer.rs:1491) + Drop (composer.rs:1516): on panic, `restore_pending` puts the uncommitted batch back into the queue.
+   - `LayoutTransaction` (composer.rs:1242) + rollback (composer.rs:1314): rolls back arena nodes/dependency graph/prev nodes/pending.
+   - `DependencyFrameGuard` (state.rs:521) + Drop (state.rs:602): isolates the recorder across nested compose/layout and clears failed-frame subscriptions on panic.
 
-   **测试覆盖**：`test_runtime_frame_restores_tls_after_panic_and_nested_drop`、`test_nested_composer_compose_preserves_outer_dependencies`、`test_compose_late_cleanup_panic_restores_dependency_graph`、`test_compose_runtime_snapshot_restores_key_context_after_panic`、`test_compose_panic_recovers_next_frame`、`test_compose_pending_batch_restored_after_panic`、`test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification`、`test_layout_dependency_panic_rolls_back_new_subscription`、`test_mixed_compose_layout_pending_reaches_recompose` 等 14 个 panic/nested/reentrant 测试。
+   **Test coverage**: `test_runtime_frame_restores_tls_after_panic_and_nested_drop`, `test_nested_composer_compose_preserves_outer_dependencies`, `test_compose_late_cleanup_panic_restores_dependency_graph`, `test_compose_runtime_snapshot_restores_key_context_after_panic`, `test_compose_panic_recovers_next_frame`, `test_compose_pending_batch_restored_after_panic`, `test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification`, `test_layout_dependency_panic_rolls_back_new_subscription`, `test_mixed_compose_layout_pending_reaches_recompose`, and 14 panic/nested/reentrant tests in total.
 
-   **残留缺口**：
-   - `Slot.remembered`（`HashMap<u64, Box<dyn Any>>`）未纳入任何事务——不属于任何 guard 的 snapshot/restore 范围；但现有测试验证 panic 后下帧自愈（`test_compose_panic_recovers_next_frame`）。此缺口是设计取舍（`Box<dyn Any>` 不可 Clone，见 §3.2 comments）。
+   **Remaining gaps**:
+   - `Slot.remembered` (`HashMap<u64, Box<dyn Any>>`) is covered by no transaction — outside the snapshot/restore scope of every guard; but existing tests verify self-healing on the next frame after panic (`test_compose_panic_recovers_next_frame`). This gap is a design trade-off (`Box<dyn Any>` is not Clone, see §3.2 comments).
 
-3. [x] 让 slot_deps 按实际读取收敛，并把节点移除与依赖注销统一起来。
+3. [x] Make slot_deps converge by actual reads, and unify node removal with dependency unsubscription.
 
-   **完成项**：
-   - 按实际读取收敛：`reconcile_compose_deps`（composer.rs:2031-2069）——`retain(live_keys)` 清死 key（2047），Enter 用本帧实际读取替换（2048-2058），Skip 保留旧读取，无读取的 Enter slot 移除。
-   - 节点移除与依赖注销统一：compose 末尾死 key 写入 `removed_slot_keys`（composer.rs:2250-2253）；layout 末尾对每个 removed key 从 `layout_slot_reads`/`layout_dirty_keys` 删除（composer.rs:2374-2377）；订阅注销统一走 `cleanup_signal_subscriptions`（composer.rs:2071-2105）→ `signal.unsubscribe` + `retain_signals`。
-   - 反向图权威：`rebuild_compose_reverse_deps`（composer.rs:1989-1996）与 `rebuild_layout_reverse_deps`（composer.rs:1999-2006）从正向图 clear+rebuild（单一权威源防 stale 边），`debug_assert_dependency_graphs`（composer.rs:2009-2029）校验正反向一致性。
-   - 测试：`test_dependency_reverse_graph_rebuilds_from_forward_reads`、`test_layout_slot_reads_remove_empty_remeasure`、`test_layout_slot_reads_remove_removed_slot`、`test_compose_read_removal_unsubscribes_stale_state`、`test_composer_drop_unsubscribes_state_signals`、`test_removed_read_notification_during_compose_is_dropped`、`test_layout_dep_remesures_without_recompose` 等。
+   **Completed**:
+   - Converge by actual reads: `reconcile_compose_deps` (composer.rs:2031-2069) — `retain(live_keys)` clears dead keys (2047), Enter replaces with this frame's actual reads (2048-2058), Skip keeps the old reads, and Enter slots without reads are removed.
+   - Node removal unified with dependency unsubscription: dead keys are written to `removed_slot_keys` at the end of compose (composer.rs:2250-2253); at the end of layout, each removed key is deleted from `layout_slot_reads`/`layout_dirty_keys` (composer.rs:2374-2377); subscription unsubscription goes uniformly through `cleanup_signal_subscriptions` (composer.rs:2071-2105) → `signal.unsubscribe` + `retain_signals`.
+   - Reverse graph authority: `rebuild_compose_reverse_deps` (composer.rs:1989-1996) and `rebuild_layout_reverse_deps` (composer.rs:1999-2006) clear+rebuild from the forward graphs (a single authoritative source prevents stale edges); `debug_assert_dependency_graphs` (composer.rs:2009-2029) checks forward/reverse consistency.
+   - Tests: `test_dependency_reverse_graph_rebuilds_from_forward_reads`, `test_layout_slot_reads_remove_empty_remeasure`, `test_layout_slot_reads_remove_removed_slot`, `test_compose_read_removal_unsubscribes_stale_state`, `test_composer_drop_unsubscribes_state_signals`, `test_removed_read_notification_during_compose_is_dropped`, `test_layout_dep_remesures_without_recompose`, and more.
 
-   **残留缺口**：反向图是 clear+rebuild 而非逐边增量 patch——此为设计取舍（注释 composer.rs:1988 明示），`debug_assert` 担保一致性，不作为缺口。
+   **Remaining gap**: the reverse graph is clear+rebuild rather than per-edge incremental patching — a design trade-off (stated in the comment at composer.rs:1988), with `debug_assert` guaranteeing consistency; not counted as a gap.
 
-### Phase 2：节点复用与坐标（当前状态：🔶 进行中）
+### Phase 2: Node Reuse and Coordinates (current status: 🔶 in progress)
 
-1. [~] 建立 LayoutNode::update_from_desc/reset_from_desc（对应 §3.5）
+1. [~] Build LayoutNode::update_from_desc/reset_from_desc (corresponds to §3.5)
 
-   **目标**：复用节点时统一重置所有语义字段，防止残留旧值污染测量/渲染路径。
+   **Goal**: reset all semantic fields uniformly when reusing a node, so stale values cannot pollute the measure/render paths.
 
-   **子项**：
-   - [x] content-kind 标记同步：materialize 复用路径按新 modifier 调用 `modifier_has_text`/`modifier_has_richtext`/`modifier_has_image` 更新 `has_*_content`，内容类型切换时清空 `cached_paragraph`（materialize.rs:187-202）。`edd4827` 已落地。
-   - [x] IME/cursor/selection/registrar 的 reset：复用路径在**内容类型切换**时调用 `clear_textfield_state` 清理（cursor_callback/ime_callback/composing_range/registrar/display_focused/focus_color/focused）；**Enter 路径且 desc 不提供 IME/cursor 回调**（语义角色切换 TextField→普通 Text）时也清理，覆盖 content-kind 不变的场景。新测试 `test_materialize_reuse_clears_stale_textfield_state_on_role_switch`。（`selection_range` 已于 Phase 3.4 删除。）
-   - [x] scroll metadata 的 reset：`scroll_viewport_height/width`、`scroll_content_height/width`、`scroll_reverse` 在复用路径若新 modifier 无 scroll state 则重置为 0（measure_node 重新计算）。
-   - [x] parent_id 的 reset：复用路径防御性重置为 `None`（`add_child` 在末尾重新设置正确的值）。
+   **Sub-items**:
+   - [x] content-kind flag sync: the materialize reuse path calls `modifier_has_text`/`modifier_has_richtext`/`modifier_has_image` on the new modifier to update `has_*_content`, and clears `cached_paragraph` on content type switch (materialize.rs:187-202). Landed in `edd4827`.
+   - [x] IME/cursor/selection/registrar reset: the reuse path calls `clear_textfield_state` on **content type switch** (cursor_callback/ime_callback/composing_range/registrar/display_focused/focus_color/focused); it also cleans up on the **Enter path when desc provides no IME/cursor callbacks** (semantic role switch TextField→plain Text), covering the case where content-kind is unchanged. New test `test_materialize_reuse_clears_stale_textfield_state_on_role_switch`. (`selection_range` was deleted in Phase 3.4.)
+   - [x] scroll metadata reset: `scroll_viewport_height/width`, `scroll_content_height/width`, and `scroll_reverse` reset to 0 on the reuse path when the new modifier has no scroll state (measure_node recomputes).
+   - [x] parent_id reset: defensively reset to `None` on the reuse path (`add_child` sets the correct value at the end).
 
-   **验证**：`test_text_content_change_remeasures` 通过；新增 `test_layout_node_reuse_resets_ime_selection_registrar` 覆盖 IME/selection 残留场景。
+   **Verification**: `test_text_content_change_remeasures` passes; the new `test_layout_node_reuse_resets_ime_selection_registrar` covers IME/selection leftovers.
 
-   **涉及文件**：`core/materialize.rs`（复用路径）、`layout/node.rs`（LayoutNode 字段定义）
+   **Files involved**: `core/materialize.rs` (reuse path), `layout/node.rs` (LayoutNode field definitions)
 
-2. [~] 统一 scroll-aware path transform（对应 §3.6 PointerEvent + §3.7 MouseWheel）
+2. [~] Unify the scroll-aware path transform (corresponds to §3.6 PointerEvent + §3.7 MouseWheel)
 
-   **目标**：修正滚动容器内指针事件、命中测试、capture 和滚轮操作的坐标系统，确保所有坐标变换路径一致。
+   **Goal**: fix the coordinate system for pointer events, hit testing, capture, and wheel actions inside scroll containers, ensuring all coordinate transform paths agree.
 
-   **子项**：
-   - [x] `dispatch_ptr_event` 坐标修正：`app.rs:2668-2708` 当前只累加 `node.position`，未扣除祖先 scroll offset。改为使用 `scroll_offset_for_node`（`layout/node.rs:586-593`）的坐标、与 `hit_test`/`node_abs_position` 保持一致。
-   - [x] MouseWheel 按命中位置选目标：`app.rs:571-587`/`app.rs:1540-1547` 的 `find_scroll_target` 当前丢弃 cursor position。改为记录每个窗口最后 `PointerMoved` 的逻辑坐标，wheel 时先 hit-test，再在命中路径上执行 nested scroll。
-   - [x] 坐标一致性测试：新增 `pointer_dispatch_coord_tests`（app.rs）3 个测试——`dispatch_local_coord_matches_scene_to_node_local_in_scroll`（子节点坐标扣除祖先 scroll）、`dispatch_coord_follows_scroll_offset_change`（滚动偏移变化后同步）、`dispatch_scroll_container_own_coord_uses_ancestor_not_self`（容器自身不减自身 offset）。
+   **Sub-items**:
+   - [x] `dispatch_ptr_event` coordinate fix: `app.rs:2668-2708` currently only accumulates `node.position` without subtracting ancestor scroll offsets. Changed to use the coordinates from `scroll_offset_for_node` (`layout/node.rs:586-593`), consistent with `hit_test`/`node_abs_position`.
+   - [x] MouseWheel picks the target by hit position: `find_scroll_target` at `app.rs:571-587`/`app.rs:1540-1547` currently drops the cursor position. Changed to record each window's last `PointerMoved` logical coordinates, hit-test first on wheel, then run nested scroll along the hit path.
+   - [x] Coordinate consistency tests: the new `pointer_dispatch_coord_tests` (app.rs) adds 3 tests — `dispatch_local_coord_matches_scene_to_node_local_in_scroll` (child coordinates subtract ancestor scroll), `dispatch_coord_follows_scroll_offset_change` (sync after scroll offset changes), `dispatch_scroll_container_own_coord_uses_ancestor_not_self` (the container itself does not subtract its own offset).
 
-   **验证**：`hit_test`、`scene_to_node_local`、`node_abs_position`、`dispatch_ptr_event` 坐标一致；并排滚动容器各自正确响应滚轮。
+   **Verification**: `hit_test`, `scene_to_node_local`, `node_abs_position`, and `dispatch_ptr_event` coordinates agree; side-by-side scroll containers each respond to the wheel correctly.
 
-   **涉及文件**：`layout/node.rs`（`scroll_offset_for_node`、`hit_test`、`scene_to_node_local`）、`app.rs`（`dispatch_ptr_event`、`find_scroll_target`、`apply_scroll_delta`）、`render.rs`（scroll clip/translate）
+   **Files involved**: `layout/node.rs` (`scroll_offset_for_node`, `hit_test`, `scene_to_node_local`), `app.rs` (`dispatch_ptr_event`, `find_scroll_target`, `apply_scroll_delta`), `render.rs` (scroll clip/translate)
 
-3. [x] 锁定 nested scroll delta/fling 的 target/ancestor 顺序和消费语义（对应 §3.8）
-   ——**已解决（2026-09，代码注释为准，文档追认）**：`dispatch_nested_scroll_fling`
-   现行 `app.rs:1575-1665` 三项均已处理（post 链含 target 系故意设计——TopAppBar
-   挂自身节点依赖 post 回弹；`child_velocity = remaining` 余量；撞边界传
-   `remaining_velocity` + `consumed = 起始 − 剩余`，review C1）。详见 §3.8。
+3. [x] Lock the target/ancestor order and consumption semantics of nested scroll delta/fling (corresponds to §3.8)
+   — **Resolved (2026-09; code comments are authoritative, document retroactively confirms)**: `dispatch_nested_scroll_fling`
+   at the current `app.rs:1575-1665` handles all three items (including the target in the post chain is deliberate — TopAppBar
+   attaches to its own node and relies on the post spring-back; `child_velocity = remaining` is the remainder; boundary handoff passes
+   `remaining_velocity` + `consumed = start − remaining`, review C1). See §3.8 for details.
 
-   **目标**：修正 nested fling 的回调链和消费量计算，确保 pre/post 顺序、ancestor handoff、consumed_by_child 语义正确。
+   **Goal**: fix the nested fling callback chain and consumption computation, ensuring correct pre/post order, ancestor handoff, and consumed_by_child semantics.
 
-   **子项**：
-   - [x] ~~修正 `dispatch_nested_scroll_fling`（`app.rs:1464-1537`）~~——无需修正，
-     现行即正确（见上）。
-   - [x] ~~新增测试 `test_nested_fling_consumption_order`~~——`fixture_nested_scroll`
-     + TopAppBar 折叠行为测试覆盖，全量绿，不另增三层专项。
+   **Sub-items**:
+   - [x] ~~Fix `dispatch_nested_scroll_fling` (`app.rs:1464-1537`)~~ — no fix needed,
+     the current code is already correct (see above).
+   - [x] ~~Add test `test_nested_fling_consumption_order`~~ — covered by the `fixture_nested_scroll`
+     + TopAppBar collapse behavior test, green in the full run; no separate three-level test was added.
 
-   **验证**：三层嵌套 scroll 容器 + TopAppBar 的 fling 消费量、回调顺序、边界 handoff 符合预期。
+   **Verification**: the fling consumption, callback order, and boundary handoff of a three-level nested scroll container + TopAppBar match expectations.
 
-   **涉及文件**：`app.rs`（`dispatch_nested_scroll_fling`、`apply_scroll_delta`）、`nested_scroll.rs`（`NestedScrollConnection` trait 定义）
+   **Files involved**: `app.rs` (`dispatch_nested_scroll_fling`, `apply_scroll_delta`), `nested_scroll.rs` (`NestedScrollConnection` trait definition)
 
-### Phase 3：LazyList 与 TextField
+### Phase 3: LazyList and TextField
 
-1. [x] 用 stable item key 管理 LazyList height cache，保证同 total 数据变化也能失效（方案 A——按 item key 缓存高度，已实施）
+1. [x] Manage the LazyList height cache with stable item keys so same-total data changes also invalidate (option A — cache heights by item key, implemented)
 
-   **目标**：`ItemHeightCache` 此前按 global index 缓存高度（`Vec<f32>`），数据前部增删/重排导致 index 平移时旧高度错位（同 key 的项高度被错误继承到别的位置）；"同 total 但内容变化"无任何失效机制。改为让高度缓存跟随**项身份（item key）**而非位置。
+   **Goal**: `ItemHeightCache` previously cached heights by global index (`Vec<f32>`); insertions/removals/reorders at the front shifted indices and misaligned old heights (an item's height was wrongly inherited at another position for the same key); "same total but changed content" had no invalidation mechanism at all. Changed so the height cache follows **item identity (item key)** rather than position.
 
-   **子项**：
-   - [x] `ItemHeightCache` 增加 key 视图：新增私有 `keyed: HashMap<u64, f32>`（item key → 高度），公开方法 `record_keyed(key, h)` / `height_keyed(key)` / `rebase(&[u64])`；保留 `heights: Vec<f32>` index 视图与 `record`/`height` 接口（向后兼容，公开 API 签名不变，`PartialEq`/`Clone`/`Default` 仍可用）。
-   - [x] `LazyListPolicy` 增加 `keys: Vec<u64>` 字段（当前数据 global index → item key），measure 阶段在写 index 视图的同时 `record_keyed(keys[global], h)` 写 key 视图。
-   - [x] `LazyList::build` 每次从 `intervals` 提取 `keys`（`(0..total).map(|g| key_of(g))`，无 key 段用索引自身）；用 FNV-1a 折叠 key 序列作数据签名（`data_sig` State），签名变化（total 变或同 total 重排/替换）时调 `cache.rebase(&keys)`——把 key 视图里仍存在的项高度迁移到正确 index，清空越界高度与消失的 key 记录。
-   - [x] **rebase 必须位于 `total_changed` 的 offset 校正之前**（debug-server 验证发现）：`total_changed` 用 `last_known_first_key` + `prefix_height` 重算 offset，若此刻 cache 仍是旧 index 视图（未 rebase），prefix 按旧数据 index 算错 → offset 错位（实测插入 10 项后 firstVisible=62 offset=3840，应为 firstVisible=60 offset=3696，差 144）。先 rebase 再校正则精确。
+   **Sub-items**:
+   - [x] `ItemHeightCache` gains a key view: a new private `keyed: HashMap<u64, f32>` (item key → height) with public methods `record_keyed(key, h)` / `height_keyed(key)` / `rebase(&[u64])`; the `heights: Vec<f32>` index view and the `record`/`height` interfaces are kept (backward compatible, public API signatures unchanged, `PartialEq`/`Clone`/`Default` still available).
+   - [x] `LazyListPolicy` gains a `keys: Vec<u64>` field (current data global index → item key); during measure, `record_keyed(keys[global], h)` writes the key view alongside the index view.
+   - [x] `LazyList::build` extracts `keys` from `intervals` each time (`(0..total).map(|g| key_of(g))`, with the index itself for keyless segments); an FNV-1a fold of the key sequence forms the data signature (`data_sig` State), and on signature change (total change or same-total reorder/replace) it calls `cache.rebase(&keys)` — migrating the heights of items still present in the key view to the correct index, clearing out-of-bounds heights and records of vanished keys.
+   - [x] **rebase must run before the `total_changed` offset correction** (found during debug-server verification): `total_changed` recomputes the offset from `last_known_first_key` + `prefix_height`; if the cache is still the old index view (not yet rebased), the prefix is computed against the old data indices → offset misalignment (measured: after inserting 10 items, firstVisible=62 offset=3840, should be firstVisible=60 offset=3696, off by 144). Rebase first, then correct, and it is exact.
 
-   **效果**：数据前部增删/重排后，同一 item key 的项高度精确跟随（不因 index 平移丢失或错位）；新插入项走预估后由测量填充；数据变短时越界高度清除。滚动位置与已测高度同时稳定。
+   **Effect**: after front insertions/removals/reorders, item heights follow their item key exactly (no loss or misalignment from index shifts); newly inserted items start from the estimate and are filled in by measurement; when data shrinks, out-of-bounds heights are cleared. Scroll position and measured heights stay stable together.
 
-   **局限**（方案 A 固有，非本实现缺陷）：
-   - **同 key 内容变化**（item id 没变但内容高度变了，如某行文本更新且 key 仍是数据 id）：key 相同 → 高度缓存复用旧值（一帧陈旧）。根因是信息论局限——框架无法自动区分"项没变"与"项内容变了但身份没变"。Compose 语义同样如此，靠约定"内容变化应伴随 key 变化"（key = 内容哈希 或数据版本）。
-   - **无 key 段（`items_plain`，index 即 key）**：无法追踪项身份，数据前部增删仍会错位（这是放弃 key 的固有代价，Compose 同理）。建议使用 `items_from`/`item_keyed` 提供稳定 key。
-   - **数据签名用 key 序列 FNV 折叠**：不同 key 序列可能碰撞（64 位 FNV 碰撞概率极低，理论存在）；碰撞会导致漏触发 rebase（连带 `total_changed` 的 offset 校正读到未 rebase 的旧 cache，同样受影响），实际可忽略。
+   **Limitations** (inherent to option A, not defects of this implementation):
+   - **Same-key content change** (item id unchanged but its content height changed, e.g. a row's text updates while the key is still the data id): same key → the height cache reuses the old value (one frame stale). The root cause is an information-theoretic limit — the framework cannot automatically distinguish "item unchanged" from "item content changed but identity unchanged". Compose semantics are the same, relying on the convention "content changes should come with key changes" (key = content hash or data version).
+   - **Keyless segments (`items_plain`, index is the key)**: item identity cannot be tracked, so front insertions/removals still misalign (the inherent cost of giving up keys; Compose is the same). Prefer `items_from`/`item_keyed` to provide stable keys.
+   - **Data signature via FNV fold of the key sequence**: different key sequences can collide (64-bit FNV collision probability is extremely low, though theoretically possible); a collision would skip a rebase (and the `total_changed` offset correction would then read the unrebased old cache, equally affected), negligible in practice.
 
-   **提升方案**（如需彻底解决"同 key 内容变化"）：
-   - 方向 B：增加显式 `.data_version(n)`（内容 generation）参数，用户数据内容变化但 key 不变时递增，build 检测到 generation 变化即强制重测受影响项（或清空缓存）。与方案 A 可叠加：key 决定身份迁移，generation 决定内容失效。
-   - 更细：rebase 只对 `keyed` 中缺失的项（新 key 或无 key 段）强制重测，而非整表清空——已由 `record` 逐项覆盖达成。
-   - 性能：当前 `rebase` 每次数据变化 O(n) 重建 index 视图；若列表极大且变化频繁，可改为按 key 直接读写（彻底弃用 index 视图），但 `prefix_height`/`anchor_from_offset`/`visible_range` 依赖 index 连续扫描与越界预估，改动面大，未做。
+   **Upgrade options** (to fully solve "same-key content change"):
+   - Option B: add an explicit `.data_version(n)` (content generation) parameter, incremented when user data content changes but keys do not; build detects the generation change and forces re-measure of affected items (or clears the cache). Composable with option A: keys govern identity migration, generation governs content invalidation.
+   - Finer-grained: rebase force re-measures only items missing from `keyed` (new keys or keyless segments) instead of clearing the whole table — already achieved via per-item `record`.
+   - Performance: the current `rebase` rebuilds the index view in O(n) on every data change; for very large, frequently changing lists it could switch to direct key-based read/write (dropping the index view entirely), but `prefix_height`/`anchor_from_offset`/`visible_range` depend on continuous index scans and out-of-bounds estimates, so the change surface is large and it was not done.
 
-   **验证**：新增单元测试 `height_cache_keyed_rebase_follows_identity`（前插 1 项后 key=2→index 3、key=5→index 6 高度迁移正确；新项走预估；旧 index 不残留；数据变短清越界 + 清消失 key）；既有 lazy 测试 27 项全通过；完整 `cargo test -p winia --lib` 634 项通过。另用 debug-server 交互验证 demo `winia/examples/hc_verify_demo.rs`：100 项（48/96 混合高，key=id）滚动到项 50 → 连续前部插入 10 项三次，`firstVisible` 精确 50→60→70→80、`offset` 3216→3696→4176→4656（每次 +480 = 10×48），可见项始终保持 Item 50 在视口——高度缓存与滚动位置按 key 精确跟随。
+   **Verification**: the new unit test `height_cache_keyed_rebase_follows_identity` (after a 1-item front insertion, heights migrate correctly for key=2→index 3 and key=5→index 6; new items use the estimate; no old index leftovers; shrinking data clears out-of-bounds heights and vanished keys); all 27 existing lazy tests pass; the full `cargo test -p winia --lib` passes 634. Also verified interactively via the debug server with the demo `winia/examples/hc_verify_demo.rs`: 100 items (mixed 48/96 heights, key=id), scroll to item 50 → three consecutive 10-item front insertions, `firstVisible` exactly 50→60→70→80 and `offset` 3216→3696→4176→4656 (each +480 = 10×48), with Item 50 always visible in the viewport — the height cache and scroll position follow by key exactly.
 
    **Files**: `winia/src/layout/lazy.rs` (`ItemHeightCache`, `LazyListPolicy`, `LazyList::build`)
 
-2. [x] 为 measure/build convergence 增加显式的窗口变化重组通道（方向一——build 感知真实视口，跨帧收敛；已在 `lazy-convergence` 分支实施）
+2. [x] Add an explicit window-change recomposition channel for measure/build convergence (option one — build senses the real viewport and converges across frames; implemented on the `lazy-convergence` branch)
 
    **Goal**: `LazyColumn`/`LazyRow` used to estimate the visible range from a fixed `viewport_h = 2000.0` during composition, blind to the real viewport. When a window resize grew past 2000 px the build composed too few items, the new bottom was never composed and the frame rendered empty (**measured**: viewport 400 -> 2500 across frames, bottom `covered=false`).
 
    **Root cause**: winia composes imperatively — `build` registers nodes outright, with **no measure-time composition as in Compose's `LazyLayout`** (`lazy.rs:14-15` records the difference). The measure only places items the build registered and cannot add any, so the build has to know the real viewport to compose enough.
 
-   **方案（方向一）**：
-   - build 读 `viewport` State（上一帧 measure 写回的真实视口）替代固定 2000：`let viewport_h = viewport.get().max(1.0)`。
-   - measure 的 `viewport.set_silent(main_max)` 改为非 silent `set`——viewport 变化（resize）时通知 build 重组；值稳定时 `PartialEq` 去重不通知（无振荡）。
-   - **约束振荡安全**：fill_max_height 时 viewport 由外部约束决定（稳定）；wrap-content 时 measure 用 `< f32::MAX` 判定回退缓存（不写 ∞），build 读缓存稳定。
-   - **收敛时序（后续轮更新——现为同帧）**：resize 帧 build 读旧视口（可能不足）→ measure 写回新视口（非 silent 通知 → pending），并发现"交到手上的窗口盖不住真实视口"，于是发出 `request_compose_after_layout()`；帧处理循环消费该请求，**本帧**再跑一轮 compose + layout，故 resize 帧自身即被覆盖。实测每帧 compose+layout 轮数：稳态 1、resize 400→2500 **2**、逐帧滚动 1。若改为"只要 layout 留下 compose 待办就收敛"，滚动时 5 帧里有 4 帧要 2 轮（实测）——这正是要有请求机制的原因。详见 `docs/lazy-column.md` 2.9。
+   **Option (option one)**:
+   - build reads the `viewport` State (the real viewport written back by the previous frame's measure) instead of the fixed 2000: `let viewport_h = viewport.get().max(1.0)`.
+   - measure's `viewport.set_silent(main_max)` becomes a non-silent `set` — viewport changes (resize) notify build to recompose; stable values are deduped by `PartialEq` without notification (no oscillation).
+   - **Constraint oscillation safety**: with fill_max_height the viewport is dictated by external constraints (stable); with wrap-content, measure uses `< f32::MAX` to decide to fall back to the cache (never writes ∞), so build reads a stable cache.
+   - **Convergence timing (updated in a later round — now same-frame)**: on the resize frame build reads the old viewport (possibly too small) → measure writes back the new viewport (non-silent notification → pending) and finds that "the window it was handed cannot cover the real viewport", so it issues `request_compose_after_layout()`; the frame processing loop consumes that request and runs another compose + layout round **within the same frame**, so the resize frame covers itself. Measured compose+layout rounds per frame: steady state 1, resize 400→2500 **2**, frame-by-frame scroll 1. If changed to "converge whenever layout leaves compose work pending", 4 of 5 scroll frames would need 2 rounds (measured) — exactly why the request mechanism exists. See `docs/lazy-column.md` 2.9 for details.
 
-   **验证**：新增跨帧测试 `resize_to_larger_viewport_converges_to_cover_visible_items`（同一 Composer 视口 400→2500→2500，底部可见项应被组合覆盖）——方向一前 `covered=false`，方向一后 `covered=true`。完整 `cargo test -p winia --lib` 636 项通过。debug-server 实操 demo `winia/examples/hc_conv_demo.rs`：LazyColumn 视口从 400 切到 2500，build 组合覆盖 Item 0..57（58 项）填满整个 2500 视口（此前固定 2000 只组合 ~46 项，底部缺失）。
+   **Verification**: the new cross-frame test `resize_to_larger_viewport_converges_to_cover_visible_items` (same Composer, viewport 400→2500→2500; bottom visible items must be covered by composition) — `covered=false` before option one, `covered=true` after. Full `cargo test -p winia --lib` passes 636. Debug-server hands-on demo `winia/examples/hc_conv_demo.rs`: the LazyColumn viewport switches from 400 to 2500 and build composes Item 0..57 (58 items) to fill the entire 2500 viewport (previously the fixed 2000 composed only ~46 items, leaving the bottom missing).
 
-   **局限（后续轮已收敛）**：跨帧收敛那至多 1 帧的可见项不足（resize 放大瞬间）已关闭——measure 发现窗口不足时请求本帧再组合，帧处理循环消费该请求（验证见下面第 5 项）。与 Compose 仍未对齐的是**机制**而非**结果**：Compose 在测量期组合窗口（`SubcomposeLayout`），从不组合错窗口；winia 按上一帧视口组合，测出不足时本帧收敛，代价是那些帧多一轮 compose+layout。
+   **Limitation (closed in a later round)**: the at-most-one-frame visible item shortfall from cross-frame convergence (the instant a resize grows) is closed — measure requests a same-frame recomposition when the window is too small, and the frame processing loop consumes that request (verification in item 5 below). What still differs from Compose is the **mechanism**, not the **outcome**: Compose composes the window during measure (`SubcomposeLayout`) and never composes the wrong window; winia composes by the previous frame's viewport and converges within the frame when it measures a shortfall, at the cost of one extra compose+layout round on those frames.
 
    **Files**: `winia/src/layout/lazy.rs` (`LazyList::build` reading the viewport, `LazyListPolicy::measure`'s non-silent set)
 
-3. [x] 将 TextField blink 纳入 effect 生命周期，统一 UTF-8 byte offset、IME cursor 单位和 composing undo 快照（已实施）
+3. [x] Bring the TextField blink into the effect lifecycle, and unify UTF-8 byte offsets, IME cursor units, and composing undo snapshots (implemented)
 
-   **目标**：修复 §3.11（blink 裸 `tokio::spawn` 绕过生命周期）、§5.2（Undo 快照缺 composing_range）、§5.3（Preedit cursor 字节偏移可能非字符边界）、§5.4（Deleted range 无防御 clamp）。
+   **Goal**: fix §3.11 (blink's bare `tokio::spawn` bypasses the lifecycle), §5.2 (undo snapshots lack composing_range), §5.3 (preedit cursor byte offsets may hit non-character boundaries), §5.4 (the Deleted range has no defensive clamp).
 
-   **子项**：
-   - [x] **blink 纳入 effect 生命周期（§3.11）**：`text_field.rs` 的 `tokio::spawn` 改为 `remember_coroutine_scope(ctx).spawn(...)` + `blink_started` 守卫（只首次 spawn）。TextField 移除时 `ScopeState::drop` 自动 abort 任务，不再泄漏。⚠ `remember_coroutine_scope` 必须在 `if` 外无条件调用（内部 remember 需稳定组合位置 key——放进条件分支会让后续 remember 错位）。
-   - [x] **Deleted range 防御 clamp（§5.4）**：`TextChange::Deleted` 的 `text.drain(range)` 前用 `floor_char_boundary` 对齐 char 边界 + clamp 到文本长度，stale range 不再 panic。
-   - [x] **Preedit cursor 对齐 char 边界（§5.3）**：IME caret 计算 `(pos + start.max(end)).min(len)` 后用 `floor_char_boundary` 对齐——winit cursor 是字节索引，CJK/emoji 时可能落在多字节字符中间。
-   - [x] **Undo 快照含 composing_range（§5.2）**：`UndoManager` 栈类型 `(String, Range)` → `(String, Range, Option<Range>)`；`push` 加 composing 参数，`undo`/`redo` 返回三元组；5 个 push 调用点 + 2 组 undo/redo 调用点 + 测试全部更新。**IME Preedit 首次进入组合时在修改前 push**（`ime_callback` 的 `first_preedit` 分支，review 补）——组合输入可 undo 回退到组合前；组合更新不 push（同文本合并吸收光标变化）。preedit/commit/undo 交错时组合范围可恢复。
+   **Sub-items**:
+   - [x] **blink into the effect lifecycle (§3.11)**: `tokio::spawn` in `text_field.rs` becomes `remember_coroutine_scope(ctx).spawn(...)` plus a `blink_started` guard (spawn only the first time). When the TextField is removed, `ScopeState::drop` aborts the task automatically, no longer leaking. ⚠ `remember_coroutine_scope` must be called unconditionally outside the `if` (its internal remember needs a stable composition-position key — putting it in a conditional branch would misalign later remembers).
+   - [x] **Deleted range defensive clamp (§5.4)**: before `TextChange::Deleted`'s `text.drain(range)`, align to a char boundary with `floor_char_boundary` and clamp to the text length; stale ranges no longer panic.
+   - [x] **Preedit cursor aligned to char boundaries (§5.3)**: after computing the IME caret as `(pos + start.max(end)).min(len)`, align with `floor_char_boundary` — the winit cursor is a byte index and can land inside a multi-byte character for CJK/emoji.
+   - [x] **Undo snapshots include composing_range (§5.2)**: the `UndoManager` stack type becomes `(String, Range)` → `(String, Range, Option<Range>)`; `push` gains a composing parameter, and `undo`/`redo` return a triple; all 5 push call sites + 2 undo/redo call-site pairs + tests are updated. **The first IME Preedit entry into composition pushes before modifying** (the `first_preedit` branch of `ime_callback`, added in review) — composing input can undo back to before composition; composing updates do not push (same-text merging absorbs cursor changes). The composing range is restorable when preedit/commit/undo interleave.
 
-   **验证**：新增测试 `undo_restores_composing_range`（undo 恢复 composing_range + 同文本 composing 变化合并）；`cargo test -p winia --lib` 638 项通过。debug-server 实操 text_field_demo：聚焦第一个字段后 `cursor_visible` 与 `node.cursor_visible` 均 ~500ms 周期交替（build 端 + 渲染端探针确认闪烁正常），空文本字段走 render 空文本分支 `draw_line` 画光标。
+   **Verification**: the new test `undo_restores_composing_range` (undo restores composing_range + same-text composing changes merge); `cargo test -p winia --lib` passes 638. Debug-server hands-on text_field_demo: after focusing the first field, both `cursor_visible` and `node.cursor_visible` alternate on a ~500ms cycle (probes on both the build and render sides confirm blinking), and empty-text fields draw the cursor via the render empty-text branch `draw_line`.
 
-   **涉及文件**：`winia/src/components/text_field.rs`（blink scope、UndoManager、Deleted clamp、Preedit caret）
+   **Files involved**: `winia/src/components/text_field.rs` (blink scope, UndoManager, Deleted clamp, preedit caret)
 
-4. [x] 清理 dual selection source，明确 registrar 与 TextFieldValue 的单一事实来源（方向 B——清理死代码，已实施；方向 A——value 唯一源，待办）
+4. [x] Clean up the dual selection source; establish a single source of truth for registrar vs TextFieldValue (option B — dead code cleanup, implemented; option A — value as the only source, pending)
 
-   **研究结论（与审计 §5.5 描述有出入）**：深入核查后发现，§5.5 声称"render 同时绘制两套高亮，重组或 blink tick 期间可能重复或回退"**不准确**——render 实际只有一套高亮生效（`render.rs` 文本/富文本高亮均只读 `registrar`）。第二套高亮（读 `node.selection_range`）是**死代码**：`sync_selection_range`（composer.rs）**无任何调用者**，`node.selection_range` 恒为 None，第二套高亮永不执行。但**状态侧双源真实存在**：`TextFieldValue.selection`（编辑偏移，键盘/点击/IME/undo 维护）与 `registrar`（显示偏移，拖动直写 + build 同步）靠 `reg_leads` 双向同步 + OffsetMapping 跨界转换维持，复杂度高。
+   **Research conclusion (differs from audit §5.5)**: deeper inspection found §5.5's claim that "render draws two sets of highlights, which may duplicate or regress during recomposition or blink ticks" **inaccurate** — render actually has only one active highlight (`render.rs` text/rich-text highlights read only `registrar`). The second highlight (reading `node.selection_range`) is **dead code**: `sync_selection_range` (composer.rs) has **no callers**, `node.selection_range` is always None, and the second highlight never executes. But the **state-side dual source is real**: `TextFieldValue.selection` (editing offsets, maintained by keyboard/clicks/IME/undo) and `registrar` (display offsets, drag direct-write + build sync) are kept in step by `reg_leads` bidirectional syncing plus OffsetMapping cross-boundary conversion — high complexity.
 
-   **方向 B（已实施——清理死代码，零行为变化）**：
-   - 删除 render 第二套高亮（`render.rs` 原 847-860，读 `node.selection_range`）
-   - 删除 `sync_selection_range`（composer.rs）与 `desc.selection_range` / `LayoutNode.selection_range` 字段及全部链路（composer.rs 物化应用/初始化、materialize.rs 字段/清理/应用、layout/node.rs 字段/初始化）
-   - 删除后 `cargo test -p winia --lib` 638 项通过（测试数不变——删的是无调用者代码，正确）
+   **Option B (implemented — dead code cleanup, zero behavior change)**:
+   - Delete render's second highlight (`render.rs` formerly 847-860, reading `node.selection_range`)
+   - Delete `sync_selection_range` (composer.rs) and the `desc.selection_range` / `LayoutNode.selection_range` fields with all their plumbing (composer.rs materialization apply/init, materialize.rs fields/cleanup/apply, layout/node.rs fields/init)
+   - After deletion `cargo test -p winia --lib` passes 638 (test count unchanged — what was deleted was caller-less code, correct)
 
-   **方向 A（待办——TextFieldValue.selection 为唯一事实来源，registrar 降级为纯渲染投影）**：
-   - 拖动选择改为直写 `value.selection`（经 OffsetMapping 转编辑偏移），而非直写 reg
-   - 删除 `reg_leads` 双向同步（reg 不再"领先"）；build 单向 value → reg
-   - 优点：单一事实来源清晰，删除复杂双向同步；代价：拖动路径改动 + 需验证拖动实时高亮
-   - 收益主要为架构清晰（当前双源同步实际工作正常，拖动/闪烁实测无 bug），非修 bug
+   **Option A (pending — TextFieldValue.selection as the single source of truth, registrar demoted to a pure render projection)**:
+   - Drag selection writes `value.selection` directly (converted to editing offsets via OffsetMapping) instead of writing reg directly
+   - Delete the `reg_leads` bidirectional sync (reg no longer "leads"); build syncs one-way value → reg
+   - Benefit: a clear single source of truth and removal of the complex bidirectional sync; cost: drag path changes + verification of live drag highlighting
+   - The gain is mainly architectural clarity (the current dual-source sync actually works; no drag/blink bugs observed), not a bug fix
 
-   **涉及文件**：`winia/src/render.rs`、`winia/src/core/composer.rs`、`winia/src/core/materialize.rs`、`winia/src/layout/node.rs`
+   **Files involved**: `winia/src/render.rs`, `winia/src/core/composer.rs`, `winia/src/core/materialize.rs`, `winia/src/layout/node.rs`
 
-5. [x] 关闭 LazyColumn 视口放大的同帧滞后（方向一遗留的 1 帧不足；已实施）
+5. [x] Close the same-frame lag of LazyColumn viewport growth (the 1-frame shortfall left by option one; implemented)
 
-   **目标**：第 2 项留下"resize 放大那一帧底部空、下一帧才补上"。本轮把这一帧关掉，并用测试锁死两个方向。
+   **Goal**: item 2 left "the resize-growth frame empty at the bottom, filled only on the next frame". This round closes that frame and locks both directions with tests.
 
    **Root cause (code)**: `build` sizes the window from the viewport the PREVIOUS measure wrote back, while only this frame's measure knows the real one. Items outside the window were never composed and the measure can only place registered ones, so the only way out is to **compose once more in the same frame**.
 
-   **方案**：measure 写回高度缓存后，用刚解析出的锚点与真实视口算"需要覆盖的范围"，与自己拿到的窗口（`globals` 的 min/max）比较；不足则 `composer::request_compose_after_layout()`。`PerWindow::recompose_layout_render` 在首轮 layout 后循环消费该请求（上限 8 轮），请求在每帧开头清一次（避免上限残留让下一帧白跑一轮）。顶层弹出层（dialog/popup，各自独立 Composer）在 `layout_overlays` 里按同一契约收敛——每个 overlay 在自己 layout 之后立刻消费请求，这正是把它限定在"自己这棵树"上的方式。
+   **Option**: after measure writes back the height cache, compute the "range that must be covered" from the just-resolved anchor and the real viewport, and compare it with the window it was handed (`globals` min/max); if insufficient, `composer::request_compose_after_layout()`. `PerWindow::recompose_layout_render` consumes that request in a loop after the first layout round (up to 8 rounds), and the request is cleared once at the start of every frame (so leftover past the cap cannot waste a round on the next frame). Top-level overlays (dialog/popup, each with its own Composer) converge under the same contract in `layout_overlays` — each overlay consumes the request immediately after its own layout, which is exactly how the request is confined to "its own tree".
 
-   **为什么不是"layout 后只要还有 compose 待办就收敛"**：measure 还会写回派生值（锚点 `first_visible_index`/`_offset`），它们在**几乎每个滚动帧**都是待办。实测该粗粒度触发在逐帧滚动下 5 帧里 4 帧要 2 轮 compose+layout（等于滚动帧成本翻倍）；改为"窗口不足"这一精确触发后，滚动帧回到 1 轮。
+   **Why not "converge after layout whenever compose work remains"**: measure also writes back derived values (the anchor `first_visible_index`/`_offset`), which are pending on **almost every scroll frame**. Measured, that coarse trigger made 4 of 5 frame-by-frame scroll frames take 2 compose+layout rounds (doubling the scroll frame cost); after switching to the precise "window insufficient" trigger, scroll frames return to 1 round.
 
-   **代价形状（对高度估算的依赖，已修）**：未测量项原先按常量 48px（`LAZY_ITEM_ESTIMATED_HEIGHT`）估算，故**比 48px 矮的行**会让组合窗口偏短而触发额外一轮。实测（24px 行，估算的一半）每帧 compose+layout 轮数：1 行/帧 1 → 1、4 行/帧 1 → 1、10 行/帧 2 → **1**、25 行/帧 3 → **1**；真实窗口冷跳转（`lazy_column_demo` release）整帧 6986 → **1885 µs**（compose 4682 → 963，正好等于首轮 compose 425 + layout 537）。修法是 `ItemHeightCache::coverage_height`：**所有坐标遍历**（窗口遍历、`prefix_height`、`anchor_from_offset`、测量期 content_h 累加、sticky 回溯）对未测量项统一取**已测量高度的中位数**并 clamp 到 `[estimate/2, estimate]`——不一致会让两组换算不再互逆（build 在一个位置开窗、measure 解析出另一个），代价是一轮 compose。测试：`the_coverage_estimate_keeps_every_scroll_frame_at_one_pass`（所有滚动形状 + 所有跳转，含越界，均 1 轮）、`the_coverage_height_follows_the_measured_rows_within_bounds`、`jumps_land_exactly_on_their_index_with_a_partially_measured_cache`。**偏移 clamp 也在 build 侧先做**（用上一帧 measure 写回的 `fling_limit`，即 `max_off`），跳转到末尾的 compose+layout 轮数：3 →（clamp）2 →（统一取法）**1**（demo 两次跑一致，lib 侧确定性 3 → 1）。附带修好了测试保真度：`render_lazy` 现在跑 app 的收敛循环，否则它渲染的是"用户看不到的那一帧"（两条 reverse 像素测试正是这样抓到本轮改动的）。
+   **Cost shape (dependence on height estimates, fixed)**: unmeasured items were previously estimated at a constant 48px (`LAZY_ITEM_ESTIMATED_HEIGHT`), so **rows shorter than 48px** left the composition window too short and triggered an extra round. Measured (24px rows, half the estimate), compose+layout rounds per frame: 1 row/frame 1 → 1, 4 rows/frame 1 → 1, 10 rows/frame 2 → **1**, 25 rows/frame 3 → **1**; a real-window cold jump (`lazy_column_demo` release) went from 6986 to **1885 µs** per frame (compose 4682 → 963, exactly the first-round compose 425 + layout 537). The fix is `ItemHeightCache::coverage_height`: **every coordinate traversal** (window traversal, `prefix_height`, `anchor_from_offset`, the measure-time content_h accumulation, sticky backtracking) takes the **median of measured heights** for unmeasured items, clamped to `[estimate/2, estimate]` — inconsistency would make the two conversions non-inverse (build opens the window at one position, measure resolves another), costing a compose round. Tests: `the_coverage_estimate_keeps_every_scroll_frame_at_one_pass` (all scroll shapes + all jumps, including out-of-bounds, at 1 round), `the_coverage_height_follows_the_measured_rows_within_bounds`, `jumps_land_exactly_on_their_index_with_a_partially_measured_cache`. **The offset clamp also runs on the build side first** (using the `fling_limit`, i.e. `max_off`, written back by the previous frame's measure); compose+layout rounds for a jump to the end: 3 → (clamp) 2 → (unified estimate) **1** (two demo runs agree; the lib side is deterministic 3 → 1). This also fixed test fidelity: `render_lazy` now runs the app's convergence loop; otherwise it renders "the frame the user never sees" (two reverse pixel tests caught this round's change exactly that way).
 
-   **验证**：`the_window_that_misses_its_viewport_asks_for_a_same_frame_compose`（每帧 compose+layout 轮数：首帧 1、稳态 1、resize 400→2500 **2**、新 composer 首帧 3、逐帧滚动 `[1,1,1,1,1]`）+ `the_frame_the_viewport_grows_on_already_covers_the_new_bottom`（只渲染 resize 帧，检查底部 60px 文本：无收敛 `covered=false`（对照，即旧缺陷）、有收敛 `covered=true`）。**app 路径（真实窗口）**：新增 fixture 场景 `lazy_resize` + debug 命令 `fp`/`fpc`（逐帧记录该帧跑了多少轮 compose+layout），UI 测试 `a_resize_frame_covers_its_new_viewport_within_one_frame`——400×300 → 400×900 得 `frames: 2, multi: 1, passes: [2, 1]`（resize 后**第一帧自己跑了两轮**），滚动得 `frames: 3, multi: 0, passes: [1, 1, 1]`（滚动不加轮次）；把 app.rs 的收敛循环临时短路（`0..8` → `0..0`）复跑，得 `multi: 0, passes: [1, 1, 1]` 且测试变红——即"关掉修复会变红"的证据。`cargo test -p winia --lib` 1101 项通过；`cargo test -p winia --features debug-server --test ui_test` 50 项通过。
+   **Verification**: `the_window_that_misses_its_viewport_asks_for_a_same_frame_compose` (compose+layout rounds per frame: first frame 1, steady state 1, resize 400→2500 **2**, first frame of a new composer 3, frame-by-frame scroll `[1,1,1,1,1]`) + `the_frame_the_viewport_grows_on_already_covers_the_new_bottom` (render only the resize frame and check the bottom 60px text: without convergence `covered=false` (control, i.e. the old defect), with convergence `covered=true`). **App path (real windows)**: a new fixture scenario `lazy_resize` + debug commands `fp`/`fpc` (recording per frame how many compose+layout rounds it ran), and the UI test `a_resize_frame_covers_its_new_viewport_within_one_frame` — 400×300 → 400×900 gives `frames: 2, multi: 1, passes: [2, 1]` (the **first frame after the resize runs two rounds by itself**), scrolling gives `frames: 3, multi: 0, passes: [1, 1, 1]` (scrolling adds no rounds); re-running with app.rs's convergence loop temporarily short-circuited (`0..8` → `0..0`) gives `multi: 0, passes: [1, 1, 1]` and the test turns red — evidence that "turning the fix off turns the test red". `cargo test -p winia --lib` passes 1101; `cargo test -p winia --features debug-server --test ui_test` passes 50.
 
-   **与 Compose 的差异（记录）**：本轮**没有**扩展 `subcompose`。实测设计核查的三条结构事实使其无法承载 `LazyLayout` 的"测量期组合"：①一次 measure 只能 park 一个槽且只有最后一个被采纳；②策略只拿到 `size()`，拿不到可自己 measure/place 的一组 placeable；③采纳发生在整棵树测完之后，策略在自己的 measure 里看不到也放不了它。另有语义代价：把 item 组合搬进 subcomposition 会让 item 的状态读取登记在内层 composer 上（历史一轮试过把内层读取改记到外层槽 key，结果打断长按测试后回退）。故 winia 走"本帧收敛"而不是"测量期组合"，结果一致、机制不同、代价明确（仅不足的帧多一轮）。
+   **Difference from Compose (recorded)**: this round **did not** extend `subcompose`. Three structural facts from the hands-on design inspection make it unable to host `LazyLayout`'s "measure-time composition": (1) one measure can park only one slot and only the last one is adopted; (2) the policy receives only `size()`, not a set of placeables it could measure/place itself; (3) adoption happens after the whole tree is measured, so the policy can neither see nor place it within its own measure. There is also a semantic cost: moving item composition into subcomposition registers the item's state reads on the inner composer (an earlier round tried re-attributing inner reads to the outer slot key, then reverted after it broke the long-press test). So winia takes "same-frame convergence" rather than "measure-time composition" — same outcome, different mechanism, clear cost (one extra round only on insufficient frames).
 
    **Files**: `winia/src/core/composer.rs` (`request_compose_after_layout` / `take_compose_after_layout`), `winia/src/app.rs` (the main tree's per-frame convergence loop, the per-frame clear, `layout_overlays`' per-overlay convergence and the per-frame round counter), `winia/src/debug.rs` (`fp` / `fpc`), `winia/src/layout/lazy.rs` (the short-window test and its two cases), `winia/tests/ui_fixtures/fixture_lazy_resize.rs` (the scenario) and `winia/tests/ui_test.rs` (the app-path test)
 
-### Phase 4：窗口平台与 E2E
+### Phase 4: Window Platform and E2E
 
-1. [x] ScaleFactorChanged 标记需要重新组合/重新解析 density-sensitive modifier（已实施）
+1. [x] ScaleFactorChanged marks that recomposition/re-resolution of density-sensitive modifiers is needed (implemented)
 
-   **问题**：`app.rs` ScaleFactorChanged 只更新 scale_factor + request_redraw，不触发重组——`TextUnit::Px`/`Dimension::Px` 在组合期用 `current_density()` 转换写入 modifier，DPI 变化后 build 不重跑 → px 值保留旧 density 结果（文本/尺寸不随 DPI 缩放）。
+   **Problem**: ScaleFactorChanged in `app.rs` only updates scale_factor + request_redraw without triggering recomposition — `TextUnit::Px`/`Dimension::Px` are converted with `current_density()` at composition time and written into the modifier, so after a DPI change build does not rerun → px values keep the old density result (text/sizes do not scale with DPI).
 
-   **修复**：ScaleFactorChanged 调 `pw.composer.request_recomposition(0)`（设置 `needs_recomposition` → 下一帧全量重组，build 用 `with_density` 注入的新 density 重新解析）。DPI 变化罕见，全量重组代价可接受。
+   **Fix**: ScaleFactorChanged calls `pw.composer.request_recomposition(0)` (sets `needs_recomposition` → full recomposition on the next frame, with build re-resolving using the new density injected by `with_density`). DPI changes are rare, so full recomposition is an acceptable cost.
 
-   **验证**：新增测试 `test_request_recomposition_reruns_build_with_new_density`（composer.rs）——request_recomposition 驱动 build 重跑并读到新 density。
+   **Verification**: the new test `test_request_recomposition_reruns_build_with_new_density` (composer.rs) — request_recomposition drives build to rerun and read the new density.
 
-2. [x] 将主题颜色捕获到 node/descriptor，禁止 render 阶段读取已退出的 CompositionLocal（已实施）
+2. [x] Capture theme colors into node/descriptor; forbid the render phase from reading exited CompositionLocals (implemented)
 
-   **问题**：`render.rs` composing underline 用 `WiniaTheme::colors().primary`（render 阶段 provider 已退出 → 默认主题）——自定义主题下下划线颜色错误。
+   **Problem**: the composing underline in `render.rs` uses `WiniaTheme::colors().primary` (the provider has exited by the render phase → default theme) — the underline color is wrong under custom themes.
 
-   **修复**：沿用 focus_color 先例——新增 `composing_color` desc/node 通道：TextField 组合期 `set_current_node_composing_color(theme.primary)` 捕获 → 物化应用 → render 用 `node.composing_color`。清理函数（clear_textfield_state）同步清 composing_color。
+   **Fix**: follow the focus_color precedent — a new `composing_color` desc/node channel: TextField captures `set_current_node_composing_color(theme.primary)` during composition → applied at materialization → render uses `node.composing_color`. The cleanup function (clear_textfield_state) also clears composing_color.
 
-   **涉及文件**：`render.rs`、`core/composer.rs`、`core/materialize.rs`、`layout/node.rs`、`ui/text_field.rs`
+   **Files involved**: `render.rs`, `core/composer.rs`, `core/materialize.rs`, `layout/node.rs`, `ui/text_field.rs`
 
-3. [~] 增加真实窗口 E2E（已补 3 项，仍缺 IME/DPI/screenshot）
+3. [~] Add real-window E2E (3 added; IME/DPI/screenshot still missing)
 
-   **已新增**（tests/ui_test.rs + fixtures）：
-   - `fixture_resize` + `resize_updates_adaptive_window_size_content`：窗口 resize 后 `window_size()` 内容更新（400x300→600x400→320x240）。UiTest 新增 `resize(w,h)` 方法（`w` 命令）。
-   - `fixture_overlay` + `popup_overlay_appears_and_disappears_with_visible`：Popup overlay 树条目随 visible 出现/消失（overlay_count 0→1→0）。**顺带修复**：`DebugEvent::Click` 此前不走 overlay 逻辑（点外部不 dismiss）——现在对齐真实指针路径先调 `overlay_down`。
-   - `fixture_panic` + `panic_in_build_is_caught_and_window_survives`：build 内 panic 被 catch_unwind 捕获，窗口存活、后续交互正常。
-   - ui_test 总数 14 → 17。
+   **Added** (tests/ui_test.rs + fixtures):
+   - `fixture_resize` + `resize_updates_adaptive_window_size_content`: after a window resize, `window_size()` content updates (400x300→600x400→320x240). UiTest gains a `resize(w,h)` method (the `w` command).
+   - `fixture_overlay` + `popup_overlay_appears_and_disappears_with_visible`: Popup overlay tree entries appear/disappear with visible (overlay_count 0→1→0). **Incidental fix**: `DebugEvent::Click` previously bypassed the overlay logic (clicking outside did not dismiss) — it now follows the real pointer path and calls `overlay_down` first.
+   - `fixture_panic` + `panic_in_build_is_caught_and_window_survives`: a panic inside build is caught by catch_unwind, the window survives, and subsequent interactions work.
+   - ui_test total 14 → 17.
 
-   **仍缺**（记录）：IME preedit、DPI/scale 事件、screenshot 的自动化 E2E（debug-server 手动验证可行）。
+   **Still missing** (recorded): automated E2E for IME preedit, DPI/scale events, and screenshots (manual verification via the debug server is workable).
 
-4. [x] 最后处理 navigation suite 的旧 API 调用点和组件集成覆盖（已实施）
+4. [x] Finally handle the navigation suite's old API call sites and component integration coverage (implemented)
 
-   - `examples/navigation_bar_demo.rs:71`：`.layout(layout)` → `.icon_position(layout)`（NavigationItemIconPosition 参数）
-   - `docs/navigation-bar.md:15`：`.icon_position(Horizontal)` → `.icon_position(Start)`（枚举名更新）
-   - visual_matrix.rs 已由 `6faf792` 修复，无残留
+   - `examples/navigation_bar_demo.rs:71`: `.layout(layout)` → `.icon_position(layout)` (NavigationItemIconPosition parameter)
+   - `docs/navigation-bar.md:15`: `.icon_position(Horizontal)` → `.icon_position(Start)` (enum name updated)
+   - visual_matrix.rs was fixed by `6faf792`, no leftovers
 
-   验证：`cargo test -p winia --lib` 639 通过；`cargo test --test ui_test --features debug-server` 17 通过。
+   Verification: `cargo test -p winia --lib` passes 639; `cargo test --test ui_test --features debug-server` passes 17.
 
-本审计是架构风险和验证顺序记录，不代表所有问题都必须立即修复。建议先用最小验证矩阵锁定语义，再进行实现调整。
+This audit is a record of architecture risks and verification order; it does not mean every issue must be fixed immediately. Recommendation: lock down semantics with the minimal verification matrix first, then adjust the implementation.

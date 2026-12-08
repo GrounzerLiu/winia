@@ -1,34 +1,34 @@
-# NavTransition 滑动过渡开发交接文档
+# NavTransition Slide-Transition Development Handover Document
 
-> **状态（2026-09）**：本交接已完成历史使命。`nav3-inspired` 分支内容已全合入
-> `v2`（6 项 API 差距 + 过渡规格可配置），分支已删。§11.5 "未做"项中自定义
-> 时长/曲线、per-entry 覆盖已由 `navigation3.md` §五-20/21 标 [x]（已实现）；
-> predictivePop、ListDetail 双栏过渡、movableContentOf 经评估不做（见
-> `navigation3.md` §五 open 项注记）。本文保留作过程档案，不再更新。
+> **Status (2026-09)**: This handover has completed its historical mission. The `nav3-inspired` branch has been fully merged into
+> `v2` (6 API gaps + a configurable transition spec); the branch has been deleted. Of the §11.5 "not done" items, custom
+> duration/curve and per-entry overrides are already marked [x] (implemented) by `navigation3.md` §5-20/21;
+> predictivePop, ListDetail two-pane transitions, and movableContentOf were evaluated and dropped (see
+> the open-item notes in `navigation3.md` §5). This document is kept as a process archive and is no longer updated.
 
-> **交接人**：winia 架构审计会话（deepseek）
-> **接手人**：GLM（zcode 环境）
-> **日期**：2026-02（当前进行中）
-> **分支**：`nav3-inspired`（基于 v2，领先 4 个审计提交 + afa6350）
+> **Handover from**: winia architecture audit session (deepseek)
+> **Handover to**: GLM (zcode environment)
+> **Date**: 2026-02 (in progress)
+> **Branch**: `nav3-inspired` (based on v2, 4 audit commits ahead + afa6350)
 
 ---
 
-## 1. 项目背景
+## 1. Project Background
 
-winia 是 Rust GUI 框架（对标 Jetpack Compose，winit + skia-safe）。当前在做：
+winia is a Rust GUI framework (modeled on Jetpack Compose, winit + skia-safe). Current work:
 
-1. **架构审计 Phase 3/4**（已完成并提交，见 §7 提交历史）
-2. **Navigation3 导航层研发**（当前工作，`winia/src/nav.rs`）
+1. **Architecture audit Phase 3/4** (completed and committed; see the §7 commit history)
+2. **Navigation3 navigation-layer development** (current work, `winia/src/nav.rs`)
 
-导航层对标 AndroidX Navigation3（NavBackStack / NavEntry / NavDisplay / SceneStrategy / SaveableStateHolder / transitionSpec）。
+The navigation layer mirrors AndroidX Navigation3 (NavBackStack / NavEntry / NavDisplay / SceneStrategy / SaveableStateHolder / transitionSpec).
 
-## 2. 当前任务
+## 2. Current Task
 
-在 `winia/src/nav.rs` 的 NavDisplay 中实现 **滑动过渡动画（NavTransition）**，对标 Nav3 的 `transitionSpec / popTransitionSpec`（AnimatedContent 双页过渡）：
+Implement the **slide transition animation (NavTransition)** in NavDisplay in `winia/src/nav.rs`, mirroring Nav3's `transitionSpec / popTransitionSpec` (AnimatedContent two-page transition):
 
-- **push**（forward）：新页从右滑入 (+100px)，旧页向左滑出 (-100px)
-- **pop**（backward）：反向——旧页向右滑出 (+100px)，新页从左滑入 (-100px)
-- 同时淡入淡出（旧页 alpha 1→0，新页保持 alpha=1）
+- **push** (forward): the new page slides in from the right (+100px), the old page slides out to the left (-100px)
+- **pop** (backward): reversed — the old page slides out to the right (+100px), the new page slides in from the left (-100px)
+- simultaneous cross-fade (old page alpha 1→0, new page stays at alpha=1)
 - 300ms EaseInOutCubic
   > NOTE (later work, `exp/nav-shared-transition`): the default CURVE is now `EaseOutCubic` — a scene swap
   > is a cross-fade, and an ease-in-out curve keeps the entering scene nearly invisible for the first part
@@ -36,248 +36,248 @@ winia 是 Rust GUI 框架（对标 Jetpack Compose，winit + skia-safe）。当�
   > 0.0002 / 0.0102 / 0.0409 / 0.1038 / 0.2223 / 0.4321 / 0.6816 — below 10 % for the first 29 % of the
   > duration). The duration default is still 300 ms. Pinned by
   > `nav::tests::default_transition_spec_is_a_fast_out_300ms_fade`; see docs/navigation3.md.
-- 双页 Stack 层叠（旧页下层滑出，新页上层滑入），动画完成后移除旧页
+- two-page Stack layering (old page slides out on the lower layer, new page slides in on the upper layer); the old page is removed once the animation completes
 
-> ⚠ 2026-08-29 规格更新（用户验收决定）：100px 小位移 + 新页恒不透明被判定为
-> "直接出现然后位移"（视觉不合理），已改为 **Android 全幅滑入形态**——见 §11 第 6 条。
+> ⚠ 2026-08-29 spec update (user acceptance decision): the 100px small offset + always-opaque new page was judged as
+> "appearing in place then shifting" (visually unreasonable); changed to the **Android full-width slide-in form** — see §11 item 6.
 
-## 3. 已完成的工作（未提交）
+## 3. Completed Work (uncommitted)
 
-`winia/src/nav.rs` 当前有大量未提交改动（git diff 532 行插入），包括：
+`winia/src/nav.rs` currently carries a large set of uncommitted changes (532 inserted lines per git diff), including:
 
-### 3.1 Entry 状态池（对标 Nav3 SaveableStateHolder）
-- `EntryStateScope` + `ENTRY_STATE_SCOPE`（CompositionLocal，`LazyLock<CompositionLocal<EntryStateScope>>`）
-- `remember_entry_state<T>()`：槽 key = `(entry key hash, 调用序号 seq, TypeId)`，存 `Arc<Mutex<HashMap<(u64,u32,TypeId), Box<dyn Any>>>>`
-- `clear_entry_state(key, pool)`：pop 时清理（对标 Nav3 removeState）
-- `key_hash()`：**FNV-1a 手写 hasher**（⚠ 不能用 DefaultHasher——种子随机，槽 key 漂移）
-- counter 每帧 `set_silent(0)` 重置（seq 按 entry 内调用顺序分配）
+### 3.1 Entry state pool (mirrors Nav3 SaveableStateHolder)
+- `EntryStateScope` + `ENTRY_STATE_SCOPE` (CompositionLocal, `LazyLock<CompositionLocal<EntryStateScope>>`)
+- `remember_entry_state<T>()`: slot key = `(entry key hash, call-order seq, TypeId)`, stored in `Arc<Mutex<HashMap<(u64,u32,TypeId), Box<dyn Any>>>>`
+- `clear_entry_state(key, pool)`: cleaned up on pop (mirrors Nav3 removeState)
+- `key_hash()`: **hand-written FNV-1a hasher** (⚠ do not use DefaultHasher — its seed is random and slot keys would drift)
+- the counter is reset via `set_silent(0)` every frame (seq is assigned by call order within the entry)
 
-### 3.2 NavKey trait 扩展
-- 从 `Clone + PartialEq + Eq + Debug + 'static` 扩展到 `+ Hash`（状态保持装饰器固定组合 key 需要）
+### 3.2 NavKey trait extension
+- extended from `Clone + PartialEq + Eq + Debug + 'static` to `+ Hash` (needed so the state-preserving decorator can pin composite keys)
 
-### 3.3 NavTransition（滑动过渡状态机）
+### 3.3 NavTransition (slide transition state machine)
 
-> ⚠ 本节公式/规格已过时——实现已改为 spec 驱动（`NavTransitionSpec` 原语），
-> 见 §11.6 与 `winia/src/nav.rs` 当前文档。
+> ⚠ The formulas/specs in this section are outdated — the implementation has switched to spec-driven (`NavTransitionSpec` primitives),
+> see §11.6 and the current docs in `winia/src/nav.rs`.
 
 ```rust
 struct NavTransition<K: NavKey> {
-    current: State<Option<K>>,   // 当前显示的 entry key
-    previous: State<Option<K>>,  // 过渡中的旧 entry key（动画完成后清空）
+    current: State<Option<K>>,   // currently displayed entry key
+    previous: State<Option<K>>,  // old entry key in transition (cleared after the animation completes)
     forward: State<bool>,        // push=true / pop=false
-    progress: State<f32>,        // 1→0：1=旧页全显，0=新页全显
+    progress: State<f32>,        // 1→0: 1 = old page fully shown, 0 = new page fully shown
 }
 ```
-- `init()`：4 个 State 全部 `ctx.remember`（跨帧稳定）
-- `detect()`：每帧调用。`target != current.peek()` 时：
-  1. `previous.set(current)`（旧页进入过渡）
-  2. `forward.set(stack_len > prev_len)`（方向）
+- `init()`: all 4 States via `ctx.remember` (stable across frames)
+- `detect()`: called every frame. When `target != current.peek()`:
+  1. `previous.set(current)` (the old page enters transition)
+  2. `forward.set(stack_len > prev_len)` (direction)
   3. `current.set(target)`
-  4. **`progress.set_silent(1.0)`**（复位起点——上次动画结束停在 0，不复位则 push_animatable 见 peek==target 直接跳过）
+  4. **`progress.set_silent(1.0)`** (reset the start point — the previous animation ended at 0; without a reset, push_animatable sees peek==target and skips directly)
   5. `push_animatable(progress, 0.0, 300ms EaseInOutCubic)` (curve now `EaseOutCubic` — see the note above)
-  - 完成检测：`previous.is_some() && progress < 0.001 → previous.set(None)`
-- `render()`：Stack 层叠两页。每页 `Modifier::new().fill_max_size().graphics_layer(move || ...)` 动画闭包 **peek progress 零重组**：
-  - 旧页（下层）：`translation_x = if fwd { -(1.0-p) } else { 1.0-p } * 100.0`，`alpha = p`
-  - 新页（上层）：`translation_x = if fwd { p } else { -p } * 100.0`，`alpha = 1.0`
+  - completion detection: `previous.is_some() && progress < 0.001 → previous.set(None)`
+- `render()`: Stack layers the two pages. Each page gets `Modifier::new().fill_max_size().graphics_layer(move || ...)`; the animation closure **peeks progress with zero recomposition**:
+  - old page (lower layer): `translation_x = if fwd { -(1.0-p) } else { 1.0-p } * 100.0`, `alpha = p`
+  - new page (upper layer): `translation_x = if fwd { p } else { -p } * 100.0`, `alpha = 1.0`
 
-### 3.4 NavEntryDecorator（对标 Nav3 NavEntryDecorator）
-- `NavEntryDecorator<K>` trait：`on_pop()` + `wrap()`（默认原样渲染）
-- `RememberStateDecorator`：`ctx.key(key.clone(), |ctx| entry.build(ctx))` 固定组合 key 包裹
-- `BackStackAwareDecorator`：占位（on_pop 打 debug_log）
-- NavDisplay 默认带 `vec![Box::new(RememberStateDecorator)]`，`add_decorator()` 追加
+### 3.4 NavEntryDecorator (mirrors Nav3 NavEntryDecorator)
+- `NavEntryDecorator<K>` trait: `on_pop()` + `wrap()` (default renders as-is)
+- `RememberStateDecorator`: wraps with a pinned composite key `ctx.key(key.clone(), |ctx| entry.build(ctx))`
+- `BackStackAwareDecorator`: placeholder (on_pop emits a debug_log)
+- NavDisplay ships with `vec![Box::new(RememberStateDecorator)]` by default; `add_decorator()` appends more
 
-### 3.5 NavDisplay::build 重构
-- entry 状态池：`ctx.remember(|| Arc::new(Mutex::new(HashMap::new())))`
-- on_pop 检测：`prev_stack` State 对比上一帧，被移除的 entry → `clear_entry_state` + 装饰器 `on_pop`
-- SinglePane 分支：`NavTransition::init` + `detect` + `render`（替换原 Crossfade）
-- ListDetail 分支：双栏也提供 EntryStateScope（counter + provides）
-- 每个 entry 渲染前：`counter.set_silent(0)` + `ENTRY_STATE_SCOPE.provides(scope, ...)`
+### 3.5 NavDisplay::build refactor
+- entry state pool: `ctx.remember(|| Arc::new(Mutex::new(HashMap::new())))`
+- on_pop detection: the `prev_stack` State is compared with the previous frame; removed entries → `clear_entry_state` + decorator `on_pop`
+- SinglePane branch: `NavTransition::init` + `detect` + `render` (replaces the original Crossfade)
+- ListDetail branch: the two-pane branch also provides EntryStateScope (counter + provides)
+- before each entry renders: `counter.set_silent(0)` + `ENTRY_STATE_SCOPE.provides(scope, ...)`
 
-### 3.6 测试
-- `remember_state_decorator_preserves_entry_state`：Detail(7) 计数 → push Settings → pop → counter 从旧值继续
-- `TestRoute` 加了 `Settings` 变体
+### 3.6 Tests
+- `remember_state_decorator_preserves_entry_state`: Detail(7) count → push Settings → pop → counter continues from the old value
+- added a `Settings` variant to `TestRoute`
 
-## 4. 遇到的问题（关键！）
+## 4. Problems Encountered (critical!)
 
-### 4.1 已修复：progress 不复位 → 第二次动画不启动
-**症状**：第一次导航有动画，第二次起没有过渡。
-**根因**：动画结束后 progress 停在 0.0。第二次 `push_animatable(progress, 0.0)` 检测 `peek()==target(0.0)` 直接 return。
-**修复**：detect 里 `self.progress.set_silent(1.0)` 复位。
+### 4.1 Fixed: progress not reset → the second animation never starts
+**Symptom**: the first navigation animates; from the second on, there is no transition.
+**Root cause**: after the animation ends, progress stays at 0.0. The second `push_animatable(progress, 0.0)` sees `peek()==target(0.0)` and returns directly.
+**Fix**: reset via `self.progress.set_silent(1.0)` inside detect.
 
-### 4.2 已修复：位移公式方向反了
-**症状**：动画期间新页滑向右侧而非从右侧滑入，结束后 snap 回原位。
-**根因**：原公式 `new: (1-p)*100`（p=1 起点 0，p=0 终点 +100——滑向右侧）；`old: -p*100`（p=1 时 -100，p=0 时 0——从左侧跳入）。
-**修复**：改为
-- 新页：`fwd ? p : -p` * 100（push 从 +100 滑到 0，pop 从 -100 滑到 0）
-- 旧页：`fwd ? -(1-p) : (1-p)` * 100（push 从 0 滑到 -100，pop 从 0 滑到 +100）
+### 4.2 Fixed: the offset formula directions were inverted
+**Symptom**: during the animation the new page slid toward the right instead of sliding in from the right, then snapped back to its original position at the end.
+**Root cause**: the original formula `new: (1-p)*100` (p=1 start 0, p=0 end +100 — slides rightward); `old: -p*100` (at p=1 it is -100, at p=0 it is 0 — jumps in from the left).
+**Fix**: changed to
+- new page: `fwd ? p : -p` * 100 (push slides from +100 to 0, pop from -100 to 0)
+- old page: `fwd ? -(1-p) : (1-p)` * 100 (push slides from 0 to -100, pop from 0 to +100)
 
-### 4.3 待验证：多次动画后位置偏移（用户报告"多几次动画后就不对"）
-**当前状态**：公式和 progress 复位已修，但**尚未充分验证**。用户用 mimo-vision 分析截图 pos_check.png 显示"内容整体偏左，右侧大片空白"——但这可能是动画中截帧，也可能是真 bug。
+### 4.3 Pending verification: position offset after multiple animations (user reported "after a few more animations it is wrong")
+**Current status**: the formula and progress reset are fixed, but **not yet fully verified**. Analyzing the screenshot pos_check.png with mimo-vision, the user saw "content shifted left overall, large blank area on the right" — but this may be a mid-animation frame, or a real bug.
 
-**怀疑点**：
-1. `progress` 动画被打断（快速连续导航）时 set_silent(1.0) 与进行中动画竞争——push_animatable 会取消旧动画（同 state 不同目标 → retain 移除），但 set_silent 在 push 之前执行，时序需确认
-2. **动画完成后 progress 停在 0.0**，但 `render()` 里新页 `translation_x = fwd ? p : -p`——p=0 时新页回到原位 ✅。但**旧页在动画完成后已被移除**（previous.set(None)），所以不应残留
-3. **ListDetail 模式无过渡**（双栏直接切换）——模式切换按钮在 demo 里
-4. 可能还有 `init` 的 `ctx.remember` 与 `render` 内 `ctx.remember(|| State::new(0u32))`（counter）在闭包内调用位置漂移问题
+**Suspects**:
+1. When the `progress` animation is interrupted (rapid consecutive navigations), set_silent(1.0) races the in-flight animation — push_animatable cancels the old animation (same state, different target → the retain is removed), but set_silent runs before the push; the ordering needs confirmation
+2. **After the animation completes, progress stays at 0.0**, but in `render()` the new page uses `translation_x = fwd ? p : -p` — at p=0 the new page is back in place ✅. And **the old page has already been removed** by then (previous.set(None)), so nothing should linger
+3. **ListDetail mode has no transition** (the two panes switch directly) — the mode-toggle button is in the demo
+4. There may also be a call-position drift issue with the `ctx.remember` in `init` and the in-closure `ctx.remember(|| State::new(0u32))` (counter) inside `render`
 
-## 5. 如何调试验证
+## 5. How to Debug and Verify
 
-### 5.1 构建与运行
+### 5.1 Build and Run
 ```bash
-# 构建（注意 nav.rs 是 CRLF——git 会转 LF，无碍）
+# Build (note: nav.rs uses CRLF — git will convert to LF; harmless)
 cargo build -p winia
 cargo build -p winia --example nav_demo --features debug-server
 
-# 运行（必须带 --features debug-server 才有 ws 调试端口）
+# Run (must pass --features debug-server to get the ws debug port)
 ./target/debug/examples/nav_demo.exe
 # DevTools WebSocket → ws://localhost:9998
 ```
 
-### 5.2 调试工具（tools/ 目录）
-| 工具 | 用途 |
+### 5.2 Debug tools (tools/ directory)
+| Tool | Purpose |
 |---|---|
-| `tools/ws_nav_click.py <port> <x> <y>` | 点击 + 打印树（d/u 模拟按下抬起，树含绝对坐标） |
-| `tools/ws_nav3_state.py <port>` | 打印状态（back-stack/页面/计数） |
-| `tools/ws_conv_shot.py <port> <out.png>` | 截图（max_size 30MB） |
+| `tools/ws_nav_click.py <port> <x> <y>` | click + print the tree (d/u simulate press/release; the tree includes absolute coordinates) |
+| `tools/ws_nav3_state.py <port>` | print state (back-stack/pages/counts) |
+| `tools/ws_conv_shot.py <port> <out.png>` | screenshot (max_size 30MB) |
 
-**注意**：demo 端口是 **9998**（不是工具默认的 10160/10162）——必须显式传参。
+**Note**: the demo port is **9998** (not the tools' default 10160/10162) — the port must be passed explicitly.
 
-### 5.3 验证流程（多次导航）
+### 5.3 Verification procedure (multiple navigations)
 
-> ⚠ 本节坐标/±100px 断言基于旧布局与旧公式——按钮布局已变（demo 新增"过渡"
-> 按钮，整体下移）、过渡已改 spec 驱动。以 §11.6 与实际树 dump 为准。
+> ⚠ The coordinates/±100px assertions in this section are based on the old layout and old formulas — the button layout has changed (the demo added a "Transition"
+> button, shifting everything down) and the transition is now spec-driven. Defer to §11.6 and the actual tree dump.
 
 ```bash
-# demo 起来后：
-# Home 页按钮：模式切换 (92,95)、打开 Detail (73,196)
-# Detail 页按钮：计数+1 (73,196)、打开 Settings (73,244)、返回 (73,292)
-# Settings 页按钮：返回 Detail (63,172)  ← 只有这一个按钮！
+# Once the demo is up:
+# Home page buttons: mode toggle (92,95), open Detail (73,196)
+# Detail page buttons: count+1 (73,196), open Settings (73,244), back (73,292)
+# Settings page button: back to Detail (63,172)  ← the only button there!
 
-# 完整验证链：
+# Full verification chain:
 python tools/ws_nav_click.py 9998 73 196   # Home → Detail
 python tools/ws_nav_click.py 9998 73 244   # Detail → Settings
-python tools/ws_nav_click.py 9998 63 172   # Settings → Detail（返回）
-python tools/ws_nav_click.py 9998 73 244   # Detail → Settings（再进）
-python tools/ws_nav_click.py 9998 63 172   # Settings → Detail（再返回）
-# 每步检查 back-stack 和页面标题的 abs 坐标是否正常（应为 (16,51) 和 (16,123)）
+python tools/ws_nav_click.py 9998 63 172   # Settings → Detail (back)
+python tools/ws_nav_click.py 9998 73 244   # Detail → Settings (again)
+python tools/ws_nav_click.py 9998 63 172   # Settings → Detail (back again)
+# at each step check that the abs coordinates of the back-stack and page titles are sane (should be (16,51) and (16,123))
 ```
 
-**动画期间验证**：在点击后立即（0ms 延迟）截图或读树，看过渡中间帧：
-- push 时新页应从右 (+100px 外) 滑入——截图应看到内容偏右
-- pop 时新页应从左 (-100px 外) 滑入——截图应看到内容偏左
-- 动画完成后内容应回到原位 (16,123) 等正常坐标
+**Mid-animation verification**: immediately after the click (0ms delay), take a screenshot or read the tree to inspect transition intermediate frames:
+- on push the new page should slide in from the right (from beyond +100px) — the screenshot should show content shifted right
+- on pop the new page should slide in from the left (from beyond -100px) — the screenshot should show content shifted left
+- after the animation completes, content should return to normal coordinates such as the original (16,123)
 
-### 5.4 截图分析
+### 5.4 Screenshot analysis
 ```bash
 python tools/ws_conv_shot.py 9998 /tmp/frame.png
-# 用 mimo-vision 分析（API key 已更新）：
-# mcp__mimo-vision__analyze_image { image_path, prompt: "描述内容位置" }
+# analyze with mimo-vision (API key already updated):
+# mcp__mimo-vision__analyze_image { image_path, prompt: "describe the content position" }
 ```
 
-## 6. 需要阅读的代码
+## 6. Code to Read
 
-| 文件 | 要点 |
+| File | Key points |
 |---|---|
-| `winia/src/nav.rs` | **主战场**。NavTransition（~265-373 行）、NavDisplay::build（~505-660 行）、EntryStateScope/remember_entry_state（~30-110 行） |
-| `winia/src/animation.rs` | `push_animatable`（151 行起）——同目标 dedup、不同目标取消旧动画、继承速度；`Animatable` 内部 |
-| `winia/src/modifier.rs` | `GraphicsLayerParams`（1955 行）——`translation_x/y` 单位是 **逻辑 px**；graphics_layer 应用（2634 行 `current += next`） |
-| `winia/src/render.rs` | 62 行 `canvas.translate((gl.translation_x, gl.translation_y))`——translation 应用方式 |
-| `winia/src/components/animated_visibility.rs` | 170-216 行——**正确的滑动实现参考**（`off = (1-p)*48`，`SlideDirection::Left => translation_x = -off`）——注意它是 **visible 0→1 语义**（p=0 隐藏，p=1 显示），与 NavTransition 的 1→0 相反 |
-| `winia/src/core/composer.rs` | `remember`（227 行）、`remember_at_key`（259 行）、`key()`、slot_table 机制 |
-| `winia/src/core/state.rs` | `State::get/set/set_silent/peek` 语义——get 注册依赖触发重组，set_silent 不通知，peek 渲染期读零重组 |
-| `winia/examples/nav_demo.rs` | demo 页面（Home/Detail/Settings）与按钮布局 |
-| `docs/navigation3.md` | Nav3 对标设计文档 |
-| `docs/render_modifier_analysis.md` | render/modifier 分析（未提交，参考用） |
+| `winia/src/nav.rs` | **Primary work site**. NavTransition (~lines 265-373), NavDisplay::build (~lines 505-660), EntryStateScope/remember_entry_state (~lines 30-110) |
+| `winia/src/animation.rs` | `push_animatable` (from line 151) — same-target dedup, cancels the old animation on a different target, inherits velocity; `Animatable` internals |
+| `winia/src/modifier.rs` | `GraphicsLayerParams` (line 1955) — `translation_x/y` units are **logical px**; graphics_layer application (line 2634, `current += next`) |
+| `winia/src/render.rs` | line 62, `canvas.translate((gl.translation_x, gl.translation_y))` — how translation is applied |
+| `winia/src/components/animated_visibility.rs` | lines 170-216 — **reference for a correct slide implementation** (`off = (1-p)*48`, `SlideDirection::Left => translation_x = -off`) — note it uses **visible 0→1 semantics** (p=0 hidden, p=1 shown), opposite to NavTransition's 1→0 |
+| `winia/src/core/composer.rs` | `remember` (line 227), `remember_at_key` (line 259), `key()`, the slot_table mechanism |
+| `winia/src/core/state.rs` | `State::get/set/set_silent/peek` semantics — get registers a dependency and triggers recomposition, set_silent does not notify, peek reads during render with zero recomposition |
+| `winia/examples/nav_demo.rs` | demo pages (Home/Detail/Settings) and button layout |
+| `docs/navigation3.md` | Nav3-mirroring design doc |
+| `docs/render_modifier_analysis.md` | render/modifier analysis (uncommitted, for reference) |
 
-## 7. 提交历史（已完成部分）
+## 7. Commit History (completed portion)
 
 ```
-afa6350 feat(nav): Navigation3 风格导航层——SceneStrategy 多栏 + Crossfade 过渡
-4455416 feat(platform): Phase 4——ScaleFactor 重组 + composing 色捕获 + E2E 测试 + 旧 API 清理（审计 Phase 4）
-486830f refactor(text-field): 第 4 点方向 B——清理 dual selection source 死代码（审计 Phase 3.4）
-c963f82 fix(text-field): 第 3 点——blink 纳入 effect 生命周期 + Undo 快照含 composing_range + Preedit char 边界 + Deleted clamp（审计 Phase 3.3）
-4ec97e1 fix(lazy): 方向一——build 感知真实视口，measure/build convergence 跨帧收敛（审计 Phase 3.2）
-e1a685f fix(lazy): 高度缓存按 item key 迁移（方案 A）——数据增删/重排后高度与滚动位置按 key 跟随
+afa6350 feat(nav): Navigation3-style navigation layer — SceneStrategy multi-pane + Crossfade transition
+4455416 feat(platform): Phase 4 — ScaleFactor recomposition + composing color capture + E2E tests + legacy API cleanup (audit Phase 4)
+486830f refactor(text-field): point 4, direction B — clean up dual selection source dead code (audit Phase 3.4)
+c963f82 fix(text-field): point 3 — blink brought into the effect lifecycle + Undo snapshot includes composing_range + Preedit char boundaries + Deleted clamp (audit Phase 3.3)
+4ec97e1 fix(lazy): direction 1 — build is aware of the real viewport; measure/build convergence settles across frames (audit Phase 3.2)
+e1a685f fix(lazy): height cache migrated to per-item keys (option A) — after data insert/remove/reorder, heights and scroll position follow by key
 ```
 
-**当前未提交**（git status）：
+**Currently uncommitted** (git status):
 ```
- M docs/navigation3.md          （NavTransition 文档，41 行新增）
- M winia/examples/nav_demo.rs   （35 行新增）
- M winia/src/nav.rs             （478 行新增——主改动）
+ M docs/navigation3.md          (NavTransition doc, 41 lines added)
+ M winia/examples/nav_demo.rs   (35 lines added)
+ M winia/src/nav.rs             (478 lines added — the main change)
 ?? docs/render_modifier_analysis.md
-?? nav_view.png                 （截图，可删）
-?? pos_check.png                （截图，可删）
+ ?? nav_view.png                (screenshot, deletable)
+ ?? pos_check.png               (screenshot, deletable)
 ```
 
-## 8. 测试
+## 8. Tests
 
 ```bash
-cargo test -p winia --lib   # 644 项通过（含 5 个 nav 测试）
+cargo test -p winia --lib   # 644 passing (including 5 nav tests)
 ```
 
-nav 模块测试在 `winia/src/nav.rs` 底部 `#[cfg(test)] mod tests`（10 个）：
-- `back_stack_push_pop_works` / `back_stack_remove_last_and_clear`（栈操作）
-- `nav_display_renders_top_entry`（push/pop 端态渲染 + 动画推进）
-- `list_detail_scene_renders_both_entries`（双栏）
-- `remember_state_decorator_preserves_entry_state`（状态池：覆盖返回保持 + pop 清理）
-- `transition_midframe_renders_both_pages`（过渡中间帧双页同树）
-- `pop_slideout_does_not_repollute_entry_state_pool`（滑出 draining 防池重污染）
+The nav module tests live at the bottom of `winia/src/nav.rs` in `#[cfg(test)] mod tests` (10 of them):
+- `back_stack_push_pop_works` / `back_stack_remove_last_and_clear` (stack operations)
+- `nav_display_renders_top_entry` (push/pop end-state rendering + animation advancement)
+- `list_detail_scene_renders_both_entries` (two-pane)
+- `remember_state_decorator_preserves_entry_state` (state pool: covers return-state preservation + pop cleanup)
+- `transition_midframe_renders_both_pages` (both pages in the same tree at a transition mid-frame)
+- `pop_slideout_does_not_repollute_entry_state_pool` (slide-out draining prevents re-polluting the pool)
 
-## 9. 环境备忘
+## 9. Environment Notes
 
-- 工作目录：`D:\Projects\winia`
-- demo 进程清理：`taskkill //F //IM nav_demo.exe`
-- 分支：`nav3-inspired`（领先 v2）
-- mimo-vision API key 已更新为 `sk-lH24WVmg6JTpVS2akMzI17PdgT5VQfXedsK9K2uosGKI8hJ8kBdoZWB6zOM1INLM`（`D:/mcp/mimo_vision_mcp.py:24`，重启 MCP 生效）
-- nav.rs 是 CRLF 行尾（git 会转 LF，正常警告）
+- Working directory: `D:\Projects\winia`
+- Demo process cleanup: `taskkill //F //IM nav_demo.exe`
+- Branch: `nav3-inspired` (ahead of v2)
+- the mimo-vision API key has been updated to `sk-lH24WVmg6JTpVS2akMzI17PdgT5VQfXedsK9K2uosGKI8hJ8kBdoZWB6zOM1INLM` (`D:/mcp/mimo_vision_mcp.py:24`, takes effect after an MCP restart)
+- nav.rs uses CRLF line endings (git will convert to LF; a normal warning)
 
-## 10. 下一步建议
+## 10. Suggested Next Steps
 
-1. **充分验证多次动画**：跑 §5.3 完整验证链，确认多次 push/pop 后位置无偏移
-2. **动画中间帧截图**：点击后立即截图，确认 push/pop 方向正确（新页从右/左滑入）
-3. **检查动画中断**：快速连续导航（动画中途再点）是否正常——push_animatable 的取消逻辑
-4. **ListDetail 模式**：双栏模式切换是否也需要过渡（目前无）
-5. 验证通过后提交（建议拆两个 commit：状态池/decorator 一个，NavTransition 一个）
+1. **Fully verify repeated animations**: run the full §5.3 verification chain and confirm no position offset after repeated push/pop
+2. **Screenshot animation mid-frames**: capture immediately after the click and confirm push/pop directions are correct (new page slides in from the right/left)
+3. **Check animation interruption**: whether rapid consecutive navigation (clicking mid-animation) behaves — the push_animatable cancel logic
+4. **ListDetail mode**: whether the two-pane mode toggle also needs a transition (currently none)
+5. commit once verification passes (suggest splitting into two commits: one for the state pool/decorator, one for NavTransition)
 
-## 11. 接手结果（GLM，2026-08-29，未提交待验收）
+## 11. Takeover Outcome (GLM, 2026-08-29, uncommitted, pending acceptance)
 
-§10 各项已全部处理：
+Every §10 item has been addressed:
 
-1. **多次动画验证通过**（树坐标 + 临时埋点日志双重验证：17+ 次导航含 60ms 间隔打断，
-   动画全部启动并完成、静置归零）。
-2. **发现并修复启动/静置偏移 bug**（§4.3 两个怀疑点的真正根因）：`progress` 初值 1.0
-   且无过渡时无人归零 → 启动时 Home 停在 +100px（nav_view.png / pos_check.png 即此 bug
-   的旧现场）。修复：初值 0.0 + 渲染层 `active = previous.is_some()` 门条件（无过渡必归位）。
-   §4.3 怀疑的"中断竞争"在 set_silent(1.0) 复位修复后未复现（13+ 次打断全部正确）。
-3. **子代理双路评审后追加修复**：
-   - P0：`add_decorator` 曾只应用最后一个装饰器的 wrap——改为全列表链式包裹
-     （`NavEntryDecorator::wrap` 签名改为接收 `inner` 闭包，首个装饰器最外层，对标 Nav3）；
-   - P1：滑出层 draining 只读作用域（旧页滑出 300ms 内内容每帧重跑曾把已 removeState
-     清理的池槽重新插回）；
-   - P1：过渡中途再次导航的一帧闪跳（有进行中动画时跳过 `set_silent(1.0)` 复位，
-     旧动画同目标去重保留、原时间轴平滑续走）；
-   - 文档全面同步（Crossfade → NavTransition 滑动过渡；`remember_entry_state` 去掉
-     未用的 ctx 参数；plain remember 不保证跨 pop/push 已在文档注明）。
-4. **测试 7 个全过**（新增 `transition_midframe_renders_both_pages` 与
-   `pop_slideout_does_not_repollute_entry_state_pool` 两个回归）。
-5. 未做（后续项）：ListDetail 双栏切换无过渡动画；过渡共享 tween 的自定义时长/曲线、
-   per-entry metadata 覆盖、predictivePop（docs/navigation3.md §五.4）；plain remember
-   的跨位置保持需框架级槽身份支持。
-6. **过渡规格可配置（对标 Compose，2026-08-29）**：过渡 API 对标 Nav3
-   transitionSpec / popTransitionSpec——`NavDisplay::transition_spec` /
-   `pop_transition_spec`，各自 = `NavTransitionSpec { enter, exit }`（对标
-   ContentTransform；`NavEnter`/`NavExit` 原语：None/Fade/Slide/Slide+Fade，
-   位移 `SlideOffset::Fraction/Px` 对标 Compose `{ it }` 全宽闭包）。**默认 fade
-   （对标 Nav3 本体默认，androidx 为 tween(700)——winia 300ms；曲线后来改为 fast-out 的 `EaseOutCubic`，见 §1 的 NOTE）**；
-   Android 全幅滑动 = `horizontal_slide()` 便捷对（demo 默认选中）。关键语义：
-   - spec 在过渡启动时**快照固化**（对标 Nav3 求值时机——中途改配置不影响进行中过渡）；
-   - `NavExit::None` = 旧页原样保留到过渡结束（对标 ExitTransition.None，非瞬时消失；
-     enter/exit 均 None 才是瞬时切换，且会清理进行中的过渡防幽灵页）；
-   - 层序按方向定 z（push 新页上 / pop 旧页上——对标 Nav3 targetContentZIndex 方向
-     规则；用户自定义 zIndex androidx 当前亦忽略）；
-   - 过渡期全尺寸点击屏蔽层（winia 命中测试不计 graphics_layer 位移——否则滑动页
-     按钮在原命中盒可被误触，如连点返回清空栈）。
-   demo 顶部"过渡"按钮循环 4 种规格可实时体验；位移基准经新增
-   `Modifier.on_size_changed`（对标 Compose onSizeChanged）捕获；
-   埋点确认 push cur tx 568→0、prev 0→-170 淡出，pop 反向，静置归零。
+1. **Multiple-animation verification passed** (double-verified via tree coordinates + temporary instrumentation logs: 17+ navigations including 60ms-interval interruptions,
+   all animations started and completed, and progress settled to zero at rest).
+2. **Found and fixed the startup/at-rest offset bug** (the real root cause of both §4.3 suspects): `progress` initialized to 1.0
+   and nothing zeroed it when no transition ran → Home sat at +100px on startup (nav_view.png / pos_check.png are the old scenes of
+   this bug). Fix: initial value 0.0 + a render-layer `active = previous.is_some()` gate condition (always settles in place with no transition).
+   The "interruption race" suspected in §4.3 did not recur after the set_silent(1.0) reset fix (13+ interruptions, all correct).
+3. **Additional fixes after two-way subagent review**:
+   - P0: `add_decorator` used to apply only the last decorator's wrap — changed to chain-wrap the entire list
+     (`NavEntryDecorator::wrap` signature changed to take an `inner` closure, first decorator outermost, mirroring Nav3);
+   - P1: the slide-out layer drains in a read-only scope (while the old page slid out over 300ms, per-frame content re-runs had been re-inserting pool slots already cleaned by
+     removeState);
+   - P1: a one-frame flash when navigating again mid-transition (skip the `set_silent(1.0)` reset while an animation is in flight,
+     keeping the old animation via same-target dedup so it smoothly continues on its original timeline);
+   - docs fully synced (Crossfade → NavTransition slide transition; the unused ctx parameter removed from
+     `remember_entry_state`; the docs now note that plain remember does not guarantee survival across pop/push).
+4. **All 7 tests pass** (added the two regressions `transition_midframe_renders_both_pages` and
+   `pop_slideout_does_not_repollute_entry_state_pool`).
+5. not done (follow-ups): no transition animation for the ListDetail two-pane toggle; custom duration/curve for the transition's shared tween,
+   per-entry metadata overrides, predictivePop (docs/navigation3.md §5.4); cross-position
+   preservation with plain remember needs framework-level slot identity support.
+6. **Configurable transition spec (mirroring Compose, 2026-08-29)**: the transition API mirrors Nav3
+   transitionSpec / popTransitionSpec — `NavDisplay::transition_spec` /
+   `pop_transition_spec`, each = `NavTransitionSpec { enter, exit }` (mirroring
+   ContentTransform; `NavEnter`/`NavExit` primitives: None/Fade/Slide/Slide+Fade,
+   offsets `SlideOffset::Fraction/Px` mirror Compose's `{ it }` full-width closure). **Default is fade
+   (Nav3's own default; androidx uses tween(700) — winia 300ms; the curve was later changed to the fast-out `EaseOutCubic`, see the §1 NOTE)**;
+   Android full-width slide = the `horizontal_slide()` convenience pair (selected by default in the demo). Key semantics:
+   - the spec is **snapshotted** when a transition starts (mirroring Nav3's evaluation timing — changing the config mid-flight does not affect the in-progress transition);
+   - `NavExit::None` = the old page is kept as-is until the transition ends (mirrors ExitTransition.None, not an instant disappearance;
+     an instant switch happens only when enter and exit are both None, which also cleans up in-progress transitions to prevent ghost pages);
+   - layer order sets z by direction (push: new page on top / pop: old page on top — mirroring Nav3's targetContentZIndex direction
+     rule; androidx currently ignores a user-set zIndex as well);
+   - a full-size click-blocking layer during transitions (winia hit testing ignores graphics_layer offsets — otherwise buttons on a sliding page
+     could be misclicked in their original hit boxes, e.g. repeated back taps draining the stack).
+   The "Transition" button at the top of the demo cycles through the 4 specs for a live feel; the offset basis is captured via the new
+   `Modifier.on_size_changed` (mirroring Compose onSizeChanged);
+   instrumentation confirmed push cur tx 568→0 and prev 0→-170 fading out, pop reversed, and zero at rest.

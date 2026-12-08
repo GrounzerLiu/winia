@@ -1,66 +1,66 @@
-# Switch 组件
+# Switch component
 
-> 分支：`switch`（从 v2 分出）
-> 设计：两层 ripple 模型 + “28×28 Handle 容器”结构（用户定义）
+> Branch: `switch` (split off from v2)
+> Design: a two-layer ripple model + the "28×28 handle container" structure (user-defined)
 
 ## 1. API
 
 ```rust
-Switch::new(checked: bool)                        // 对标 Switch(checked, ...)
-    .on_checked_change(|checked: bool| {})        // 对标 onCheckedChange（点击回传 !checked）
+Switch::new(checked: bool)                        // counterpart to Switch(checked, ...)
+    .on_checked_change(|checked: bool| {})        // counterpart to onCheckedChange (click callback receives !checked)
     .enabled(bool)
     .colors(SwitchColors)
     .interaction_source(source)
     .modifier(Modifier)
-    .build(ctx, |ctx| { /* thumbContent：拇指内图标（空闭包 = 无） */ });
+    .build(ctx, |ctx| { /* thumbContent: the icon inside the thumb (empty closure = none) */ });
 ```
 
-- 受控语义与 Checkbox 相同：状态由调用方持有，点击回调收到取反值。
-- `build` 的 content 闭包对应 M3 `thumbContent`；内部 Icon 的 tint Auto
-  自动跟随 `SwitchColors.icon_color(...)`。
+- Controlled semantics are the same as Checkbox: the caller owns the state, and the click callback receives the negated value.
+- The `build` content closure corresponds to M3 `thumbContent`; the inner Icon's Auto tint
+  automatically follows `SwitchColors.icon_color(...)`.
 
-## 2. 结构与默认值
+## 2. Structure and defaults
 
-| 项 | 值 |
+| Item | Value |
 |---|---|
-| 轨道 | 52×32、CornerFull、2dp 边框（内缩绘制，不超出组件范围） |
-| Handle 容器 | 固定 28×28（带 unbounded ripple），关闭 (2,2)、开启 (22,2) |
-| 中心圆 | 关闭 16×16、开启 24×24、按下/拖拽 28×28（容器内居中，颜色过渡） |
-| 拇指内容图标 | 16×16（`SwitchDefaults.IconSize`） |
-| 波纹 | Handle 容器上 unbounded：背景圆直径=容器对角线，前景半径=对角线、裁剪到背景圆 |
-| 焦点环 | Secondary（`SwitchTokens.FocusIndicatorColor`，与其它组件 Primary 不同） |
+| Track | 52×32, CornerFull, 2dp border (drawn inset, not exceeding the component bounds) |
+| Handle container | fixed 28×28 (with unbounded ripple); off at (2,2), on at (22,2) |
+| Center circle | 16×16 off, 24×24 on, 28×28 pressed/dragged (centered in the container, color transitions) |
+| Thumb content icon | 16×16 (`SwitchDefaults.IconSize`) |
+| Ripple | unbounded on the handle container: the background circle diameter = the container diagonal, the foreground radius = the diagonal, clipped to the background circle |
+| Focus ring | Secondary (`SwitchTokens.FocusIndicatorColor`, different from other components' Primary) |
 
-### 颜色（`SwitchColors::from_theme`）
+### Colors (`SwitchColors::from_theme`)
 
-| 状态 | 拇指 | 轨道 | 边框 |
+| State | Thumb | Track | Border |
 |---|---|---|---|
-| 开启 | OnPrimary | Primary | 透明 |
-| 关闭 | Outline | SurfaceContainerHighest | Outline |
-| 禁用开启 | Surface | OnSurface@12% 叠 Surface | 透明 |
-| 禁用关闭 | OnSurface@38% 叠 Surface | SurfaceContainerHighest@12% 叠 Surface | OnSurface@12% 叠 Surface |
+| On | OnPrimary | Primary | transparent |
+| Off | Outline | SurfaceContainerHighest | Outline |
+| Disabled on | Surface | OnSurface@12% over Surface | transparent |
+| Disabled off | OnSurface@38% over Surface | SurfaceContainerHighest@12% over Surface | OnSurface@12% over Surface |
 
-图标色：checked=OnPrimaryContainer、unchecked=SurfaceContainerHighest、
-disabled 按 token alpha（38%/38%）叠 Surface。
+Icon color: checked=OnPrimaryContainer, unchecked=SurfaceContainerHighest,
+disabled uses the token alpha (38%/38%) over Surface.
 
-## 3. 实现细节
+## 3. Implementation details
 
-- 组合结构：轨道（52×32，动态背景色 + 动态边框色 + clickable + 拖拽）
-  → Handle 容器（28×28，动态 x 偏移 + unbounded ripple）
-  → 中心圆（动态尺寸 + 动态背景色，容器内居中）。
+- Composition structure: track (52×32, dynamic background color + dynamic border color + clickable + drag)
+  → handle container (28×28, dynamic x offset + unbounded ripple)
+  → center circle (dynamic size + dynamic background color, centered in the container).
 - Transitions: track, border and thumb colours (an 180 ms EaseOutCubic fade — a winia addition, since
   M3's `Switch.kt` applies those colours directly), the handle's x (2↔22) and the thumb's size (16↔28)
   both on M3's `FastSpatial` token, spring(0.9, 1400) (`Switch.kt:162`;
   `SpringSpec::spatial_fast()`).
-- 按下：中心圆放大到 28（动画），按住保持；松手按状态回 16（关闭）
-  或 24（开启）。
-- 拖拽切换：轨道上挂 `on_drag_start/on_drag/on_drag_end/on_drag_cancel`——
-  drag 期间容器跟随手指（偏移钳制 2..22、中心圆保持 28），释放按中点 12
-  判定目标状态（超过则切换、未超过则弹回）；释放位置作为动画起点
-  （`set_silent` 写入避免先弹回旧目标）。点击（slop 内）仍走 clickable 切换。
-- 按压坐标：Ripple 与 clickable 不同节点时，框架把按压点换算到 Ripple
-  节点本地空间（`press_interaction_down`），波纹锚定按压点。
-- 禁用：不注册 clickable/ripple/focusable，取 disabled 色组。
+- Press: the center circle grows to 28 (animated) and holds while pressed; on release it returns to 16 (off)
+  or 24 (on) depending on the state.
+- Drag toggle: the track carries `on_drag_start/on_drag/on_drag_end/on_drag_cancel` —
+  during the drag the container follows the finger (offset clamped to 2..22, center circle held at 28), and release decides the target state by the midpoint 12
+  (past it toggles, not past it springs back); the release position becomes the animation start
+  (written via `set_silent` to avoid first springing back to the old target). Clicks (within slop) still toggle via clickable.
+- Press coordinates: when the Ripple and clickable are on different nodes, the framework converts the press point into the Ripple
+  node's local space (`press_interaction_down`), and the ripple anchors at the press point.
+- Disabled: clickable/ripple/focusable are not registered, and the disabled color set is used.
 
-## 4. 未实现 / 后续
+## 4. Unimplemented / follow-ups
 
-- 焦点环 Secondary 形状跟随轨道 Pill（已有）。
+- The Secondary focus ring shape follows the track pill (already available).

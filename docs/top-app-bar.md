@@ -1,6 +1,6 @@
 # TopAppBar
 
-Winia 的 `TopAppBar` 参考 AndroidX Material 3：
+Winia's `TopAppBar` references AndroidX Material 3:
 
 - [`AppBar.kt`](https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt)
 - [`AppBarSmallTokens.kt`](https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/AppBarSmallTokens.kt)
@@ -9,7 +9,7 @@ Winia 的 `TopAppBar` 参考 AndroidX Material 3：
 - [`arrow_back` SVG](https://github.com/google/material-design-icons/blob/master/src/navigation/arrow_back/materialicons/24px.svg)
 - [`more_vert` SVG](https://github.com/google/material-design-icons/blob/master/src/navigation/more_vert/materialicons/24px.svg)
 
-## 变体
+## Variants
 
 ```rust
 TopAppBar::new(title)            // Standard, 64dp
@@ -18,7 +18,7 @@ TopAppBar::medium(title)         // expanded 112dp, collapsed 64dp
 TopAppBar::large(title)          // expanded 152dp, collapsed 64dp
 ```
 
-所有变体都支持：
+All variants support:
 
 ```rust
 TopAppBar::large(|ctx| Text::new("Settings").build(ctx))
@@ -28,15 +28,15 @@ TopAppBar::large(|ctx| Text::new("Settings").build(ctx))
     .build(ctx);
 ```
 
-标题 Typography：
+Title typography:
 
-- Standard / CenterAligned：`title_large`
-- Medium expanded：`headline_small`
-- Large expanded：`headline_medium`
-- Medium/Large collapsed：`title_large`
-- subtitle：`body_medium`
-- MediumFlexible expanded：`headline_medium`，subtitle `label_large`
-- LargeFlexible expanded：`display_small`，subtitle `title_medium`
+- Standard / CenterAligned: `title_large`
+- Medium expanded: `headline_small`
+- Large expanded: `headline_medium`
+- Medium/Large collapsed: `title_large`
+- subtitle: `body_medium`
+- MediumFlexible expanded: `headline_medium`, subtitle `label_large`
+- LargeFlexible expanded: `display_small`, subtitle `title_medium`
 
 ### The two flexible variants
 
@@ -62,20 +62,20 @@ un-suffixed variant uses: a `MediumFlexible` bar titles at `HeadlineMedium` wher
 `HeadlineSmall`, and `LargeFlexible` uses `DisplaySmall` where `Large` uses `HeadlineMedium`.
 The bottom inset follows the size tier: 24 for the medium pair, 28 for the large pair.
 
-布局对齐 AndroidX 的两种基础结构：
+The layout aligns with AndroidX's two base structures:
 
-- Standard / CenterAligned 使用专用单行三 slot policy：navigation、title、actions。
-- Medium / Large 使用固定 64dp collapsed row 加独立 expanded row；collapsed row 负责 navigation、collapsed title 和 actions，expanded row 只负责 expanded title 与 subtitle。
+- Standard / CenterAligned use a dedicated single-row three-slot policy: navigation, title, actions.
+- Medium / Large use a fixed 64dp collapsed row plus a separate expanded row; the collapsed row handles navigation, the collapsed title, and actions, while the expanded row only handles the expanded title and subtitle.
 
-navigation 采用 48dp touch slot，actions group 的最小高度也为 48dp；两端保留 4dp horizontal inset。标题测量宽度会扣除 12dp title inset、navigation 和 actions 宽度，并默认使用单行 ellipsis，避免长标题撑高或覆盖 action。
+Navigation uses a 48dp touch slot and the actions group also has a 48dp minimum height; both ends keep a 4dp horizontal inset. The measured title width subtracts the 12dp title inset plus the navigation and actions widths, and defaults to single-line ellipsis so a long title neither grows taller nor covers an action.
 
-CenterAligned 标题先按完整 app bar 的几何中心定位，再限制在两侧 slot 的安全区域中；因此不等宽 navigation/actions 不会把标题变成“剩余空间居中”。RTL 下 start/end slot 与 title placement 都由专用布局策略镜像。
+The CenterAligned title is first positioned at the geometric center of the full app bar, then constrained to the safe area of the two side slots; unequal navigation/actions therefore do not turn the title into "centered in the remaining space". Under RTL, the start/end slots and the title placement are both mirrored by the dedicated layout policy.
 
-Medium/Large 使用单一 title slot：它从 expanded row 的底部锚点连续移动到 collapsed 64dp row 的垂直中心。展开时 subtitle 位于 title 下方；它是独立 expanded-only layer，按 collapse fraction 淡出并由 root bounds clip，因此完全折叠后不会参与 title 的布局或把 title 从 navigation/actions 的中心线挤开。Medium 使用 24dp bottom inset，Large 使用 28dp bottom inset。
+Medium/Large use a single title slot: it moves continuously from the expanded row's bottom anchor to the vertical center of the collapsed 64dp row. When expanded, the subtitle sits below the title; it is a separate expanded-only layer, fading out by the collapse fraction and clipped by the root bounds, so once fully collapsed it neither participates in the title's layout nor pushes the title off the navigation/actions centerline. Medium uses a 24dp bottom inset and Large a 28dp bottom inset.
 
-## 折叠行为
+## Collapse behavior
 
-TopAppBar 可绑定调用方持有的 `ScrollState`：
+A TopAppBar can bind a caller-owned `ScrollState`:
 
 ```rust
 let scroll = ctx.remember(|| ScrollState::new()).get();
@@ -90,39 +90,39 @@ Column::new()
     .build(ctx, content);
 ```
 
-折叠比例为：
+The collapse fraction is:
 
 ```text
 (scroll.offset / (expanded_height - 64dp)).clamp(0, 1)
 ```
 
-Standard / CenterAligned 的滚动容器色由 nested-scroll 的 `content_offset`/legacy offset 驱动；Medium/Large 仍按 `collapsed_fraction` 插值。新 state-based 路径通过连接消费折叠范围，不复制滚动状态，也不改变 LazyColumn 的测量策略。
+The Standard / CenterAligned scrolled container color is driven by the nested-scroll `content_offset`/legacy offset; Medium/Large still interpolate by `collapsed_fraction`. The new state-based path consumes the collapse range through the connection, copies no scroll state, and does not change LazyColumn's measurement strategy.
 
-## 滚动容器色
+## Scrolled container color
 
-`TopAppBarColors` 还区分普通与滚动容器色：
+`TopAppBarColors` also distinguishes the normal and scrolled container colors:
 
 ```text
 container           = surface
 scrolled_container  = surface_container
 ```
 
-保留原有五参数 `TopAppBarColors::new(...)` 时，`scrolled_container` 默认等于 `container`，以保持已有自定义颜色调用的视觉兼容；需要覆盖时使用：
+When the original five-argument `TopAppBarColors::new(...)` is kept, `scrolled_container` defaults to `container` to stay visually compatible with existing custom-color call sites; to override it use:
 
 ```rust
 let colors = TopAppBarColors::new(container, title, subtitle, navigation, actions)
     .scrolled_container(scrolled_container);
 ```
 
-- Standard / CenterAligned：nested-scroll 的 `content_offset != 0`（legacy 路径为 `ScrollState.offset != 0`）时，目标色从 `container` 以时间过渡切换到 `scrolled_container`；高度保持 64dp。
-- Medium / Large：容器色以 collapse fraction 的 FastOutLinearIn 近似连续插值，因此随折叠位置同步变化。
-- 回到 `offset == 0` 时恢复普通容器色。
+- Standard / CenterAligned: when the nested-scroll `content_offset != 0` (`ScrollState.offset != 0` on the legacy path), the target color transitions over time from `container` to `scrolled_container`; the height stays 64dp.
+- Medium / Large: the container color interpolates continuously with an approximation of the collapse fraction's FastOutLinearIn, so it changes in sync with the collapse position.
+- Returning to `offset == 0` restores the normal container color.
 
-`TopAppBarState.overlapped_fraction()` 为状态层提供内容覆盖比例；Standard/CenterAligned 使用 content offset 的非零状态切换滚动容器色，Medium/Large 使用折叠比例插值。`ExitUntilCollapsed` 在 child fling 撞到边界时可通过 post-fling 接管剩余速度展开 app bar。
+`TopAppBarState.overlapped_fraction()` provides the content-overlap fraction to the state layer; Standard/CenterAligned switch the scrolled container color on the non-zero state of the content offset, and Medium/Large interpolate by the collapse fraction. `ExitUntilCollapsed` can take over the remaining velocity through a post-fling to expand the app bar when a child fling hits the boundary.
 
 ## Nested scroll behavior
 
-对于需要完整 pre/post 消费的页面，可使用 `TopAppBarState` 和行为工厂，将 connection 挂到内容滚动节点。legacy `TopAppBarScrollBehavior::new(scroll, height)` 仍保留为共享 offset 兼容路径。
+For pages that need the full pre/post consumption, use `TopAppBarState` and the behavior factory, attaching the connection to the content scroll node. The legacy `TopAppBarScrollBehavior::new(scroll, height)` is retained as the shared-offset compatibility path.
 
 ```rust
 let state = TopAppBarState::new(TOP_APP_BAR_LARGE_HEIGHT);
@@ -142,7 +142,7 @@ Action Button in the bar and colours it with `BottomAppBarDefaults.bottomAppBarF
 token). winia does not have the component yet; `FloatingActionButtonDefaults::bottom_app_bar_elevation()`
 (the all-zero shadow set) is already in place for that use. Deferred.
 
-## 测试
+## Testing
 
 ```bash
 cargo test -p winia --lib top_app_bar

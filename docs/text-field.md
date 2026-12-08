@@ -1,8 +1,8 @@
-# TextField 组件
+# TextField component
 
-> 分支：`text-field-v2`（容器化重构 + 本组件迭代）
-> 对标：Jetpack Compose `material3.TextField` / `OutlinedTextField`（底层 foundation `BasicTextField`）
-> 状态：**可用**（输入/光标/选区/IME/撤销/视觉变换/错误态均可用），待完善项见 §5
+> Branch: `text-field-v2` (containerization refactor + iteration on this component)
+> Reference: Jetpack Compose `material3.TextField` / `OutlinedTextField` (underpinned by foundation `BasicTextField`)
+> Status: **usable** (input/caret/selection/IME/undo/visual transformation/error state all work); see §5 for pending items
 
 ## Sources
 
@@ -26,25 +26,25 @@
 ## 1. API
 
 ```rust
-// 创建（单参数——仅绑定文本状态；值变化回调默认忽略）
-TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value, onValueChange, ...)
+// Creation (single-argument form — binds the text state only; value-change callback ignored by default)
+TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(value, onValueChange, ...)
     .on_value_change(|v: TextFieldValue| {})       // controlled: fires after an edit OR a selection change
     .ime_action(ImeAction)                         // what Enter means; Default keeps editing
     .keyboard_actions(KeyboardActions::new().on_done(..).on_search(..))
     .modifier(Modifier)
-    .font_size(...)                                 // 默认 typography.body_large（16sp）
-    .enabled(bool)                                  // false：不可聚焦/编辑/选中
+    .font_size(...)                                 // defaults to typography.body_large (16sp)
+    .enabled(bool)                                  // false: not focusable/editable/selectable
     .read_only(bool)                                // true: focusable and copyable, never editable (no IME session)
-    .placeholder(|ctx| { ... })                     // 空内容时显示（组合闭包）
-    .single_line(bool)                              // true：Enter 吞掉、换行替换为空格
-    .max_lines(usize) / .min_lines(usize)           // 默认 usize::MAX / 1
+    .placeholder(|ctx| { ... })                     // shown when empty (composition closure)
+    .single_line(bool)                              // true: Enter is swallowed, newlines replaced with spaces
+    .max_lines(usize) / .min_lines(usize)           // defaults to usize::MAX / 1
     .interaction_source(source)
-    .is_error(bool)                                 // 错误态（边框/文字/光标 error 色）
-    .filled() / .outlined() / .no_container()       // 变体（默认 Filled）
+    .is_error(bool)                                 // error state (border/text/caret use the error colour)
+    .filled() / .outlined() / .no_container()       // variants (default Filled)
     .colors(TextFieldColors)
-    .label(|ctx| { ... })                           // 悬浮/展开 label（位置+字号动画）
-    .supporting_text("...")                         // 容器底部外侧辅助文本
-    .visual_transformation(t)                       // 密码掩码/格式化（显示≠编辑，OffsetMapping 跨界转换）
+    .label(|ctx| { ... })                           // floating/expanded label (position + font-size animation)
+    .supporting_text("...")                         // supporting text outside the bottom of the container
+    .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
     .leading_icon(|ctx| { ... }) / .trailing_icon(|ctx| { ... })
     .prefix(|ctx| { ... }) / .suffix(|ctx| { ... })
     .build(ctx);
@@ -54,141 +54,141 @@ TextField::new(value: State<TextFieldValue>)      // 对标 BasicTextField(value
   Arc). Without `on_value_change` it is display-only; with it, every value change is reported -
   edits, IME commits AND selection-only moves (arrows, Home/End, Ctrl+A, a mouse drag). Compose's
   `onValueChange` reports the same set.
-- 与 Compose 差异：Compose 要求 onValueChange 的值下一帧回喂（否则光标乱跳）；
-  winia 是 `State` 共享——TextField 内部直接读写同一 State，天然满足回喂约束，
-  无需用户手动回喂。
-- `build` 与 Column/Row 不同：**无 content 闭包**（7 个槽位全经 setter 传入）。
+- Difference from Compose: Compose requires the onValueChange value to be fed back on the next frame (otherwise the cursor jumps around);
+  winia shares the `State` — the TextField reads and writes the same State internally, which naturally satisfies the feedback constraint,
+  so the user never feeds values back manually.
+- `build` differs from Column/Row: **no content closure** (all 7 slots come in via setters).
 - **Affixes follow the label**: prefix/suffix are hidden while the label sits in the input position
   (with a label, an empty unfocused field shows just the label); they appear once it floats. Without a
   label they are always shown.
 - **Supporting text sits below the 56 dp container**: the field measures 56 + 4 + one body_small line
   (76 with the default theme) — the strip is reserved once, outside the container background.
 
-## 2. 核心结构：容器 / 输入 leaf 拆分（理解一切的关键）
+## 2. Core structure: the container / input leaf split (the key to understanding everything)
 
-text-field-v2 容器化后，组件拆成两层节点，**职责分属两侧**——后续所有修复
-都是围绕"焦点在容器、编辑状态在 leaf"的坐标/查找对齐：
+After the text-field-v2 containerization, the component splits into two node layers with **responsibilities on either side** — every later fix
+revolves around aligning coordinates/lookups under "focus on the container, edit state on the leaf":
 
-| 侧 | 节点 | 挂载内容 |
+| Side | Node | Mounted content |
 |---|---|---|
-| **容器** | `start_restartable_group`（container_modifier） | `TextFieldVisual`（含 offset_mapping、cursor_color、indicator 动画、supporting）、`Focusable`、`on_key_event`（键盘处理）、M3 padding/背景/边框/指示线 |
-| **输入 leaf** | `ctx.key(Input) + start_leaf`（input_modifier） | `cached_paragraph`（文本测量）、`cursor_index`、`ime_callback`、`registrar`（选区）、`display_focused`、`text_content` |
+| **Container** | `start_restartable_group` (container_modifier) | `TextFieldVisual` (with offset_mapping, cursor_color, indicator animation, supporting), `Focusable`, `on_key_event` (keyboard handling), M3 padding/background/border/indicator line |
+| **Input leaf** | `ctx.key(Input) + start_leaf` (input_modifier) | `cached_paragraph` (text measurement), `cursor_index`, `ime_callback`, `registrar` (selection), `display_focused`, `text_content` |
 
-**由此派生的关键约定**（改动时必须遵守）：
-- **焦点/键盘在容器**：`focusable` 挂容器 → `apply_ime_for_focus`/Preedit 分发/
-  IME 候选框区域都须**向下**找 leaf（`find_descendant_ime_callback`）。
-- **paragraph/光标在 leaf**：点击定位/渲染光标从 leaf 出发，但 `TextFieldVisual`
-  在容器 → **向上**找（`offset_mapping_for_node` / `text_field_visual_color`）。
-- **registrar 用 leaf 的 slot_key 注册**（`input_key`，非容器 key）——渲染高亮
-  `selected_range(node.slot_key)` 与拖动定位 `segment_info` 都按 leaf 查询。
-- **空白点击兜底**：点容器 padding/文本右侧 → innermost 是容器（无 para）→
-  `find_anchor_text_node` 向上找失败后**向下** DFS 找「有 para + 有 registrar」
-  的输入 leaf；向下分支仅当 innermost 是 TextField 容器（`TextFieldVisual`）
-  时执行，避免页面空白误命中远处 TextField。
+**Key conventions derived from this** (must be followed when changing things):
+- **Focus/keyboard on the container**: `focusable` hangs on the container → `apply_ime_for_focus`/Preedit dispatch/
+  the IME candidate-window area must search **downward** for the leaf (`find_descendant_ime_callback`).
+- **Paragraph/caret on the leaf**: click positioning/rendering the caret start from the leaf, but `TextFieldVisual`
+  is on the container → search **upward** (`offset_mapping_for_node` / `text_field_visual_color`).
+- **The registrar registers with the leaf's slot_key** (`input_key`, not the container key) — rendering the highlight
+  `selected_range(node.slot_key)` and drag positioning `segment_info` both query by the leaf.
+- **Blank-click fallback**: clicking the container padding/right of the text → the innermost node is the container (no para) →
+  after `find_anchor_text_node` fails searching upward, a **downward** DFS looks for the input leaf that "has a para + has a registrar";
+  the downward branch runs only when the innermost node is a TextField container (`TextFieldVisual`),
+  preventing blank page areas from accidentally hitting a distant TextField.
 
-## 3. 实现细节
+## 3. Implementation details
 
-### 3.1 布局（TextFieldLayout——7 角色定位）
+### 3.1 Layout (TextFieldLayout — positioning for 7 roles)
 
-`TextFieldLayout` 是容器 MeasurePolicy，按 `TextFieldSlotRole` 给子节点定位：
-`Leading(12dp 左，容器垂直居中) | Label(悬浮顶部/展开输入位，progress 插值) |
-Placeholder/Prefix(输入前) | Input(剩余宽) | Suffix(输入后) | Trailing(右 12dp 居中)`。
+`TextFieldLayout` is the container MeasurePolicy, positioning child nodes by `TextFieldSlotRole`:
+`Leading(12dp left, vertically centered in the container) | Label(floating top / expanded input position, progress interpolation) |
+`Placeholder/Prefix(before the input) | Input(remaining width) | Suffix(after the input) | Trailing(12dp right, centered)`.
 
-- **多轮测量**：第一轮 leading/trailing/prefix/suffix 宽度 → 第二轮 input 剩余宽
-  （`width - left - prefix - 2 - suffix - right`）；容器宽 = min_width(280) 起步，
-  超长输入按内容回算撑宽。
-- **空文本最小尺寸**：空 paragraph 测量 0×0 → 渲染提前 return → 光标不显示。
-  输入节点强制 `宽≥1、高≥解析后的 input lineHeight`；默认为 Typography
-  `body_large` 的 24sp 行高，`.font_size()` 仍可覆盖输入字号。
-- **supporting 高度**：`measure 高 = input + supporting_h`——渲染端
-  `container_rect = 节点高 - supporting_h`（supporting 画在容器底部外侧 4dp）。
-  `supporting_h` 取 Typography `body_small` 的固定行高；measure 必须预留该空间，
-  否则多行换行后指示线/边框会上移穿过末行文字。
-- **label/图标居中锚点**：`text_field_content_height` 多行时取
-  `max(min_h - supporting, input_h)`——容器长高后图标/展开 label 跟随中心下移。
-- 滚动容器内约束高 = f32::MAX → 用 min_height 兜底推导。
+- **Multi-round measurement**: the first round measures the leading/trailing/prefix/suffix widths → the second round measures the input's remaining width
+  (`width - left - prefix - 2 - suffix - right`); the container width starts at min_width(280) and
+  grows from the content for overly long input.
+- **Empty-text minimum size**: an empty paragraph measures 0×0 → rendering returns early → no caret shows.
+  The input node is forced to `width ≥ 1, height ≥ the resolved input lineHeight`; the default is the Typography
+  `body_large` 24sp line height, and `.font_size()` can still override the input font size.
+- **Supporting height**: `measure height = input + supporting_h` — on the render side
+  `container_rect = node height - supporting_h` (supporting is drawn 4dp outside the container's bottom).
+  `supporting_h` takes the fixed Typography `body_small` line height; measure must reserve that space,
+  otherwise after multi-line wrapping the indicator line/border would move up through the last line of text.
+- **Label/icon centering anchor**: when multi-line, `text_field_content_height` takes
+  `max(min_h - supporting, input_h)` — after the container grows taller, the icons/expanded label follow the center downward.
+- Inside a scroll container the constraint height = f32::MAX → derive from min_height as a fallback.
 
-### 3.2 渲染（render.rs）
+### 3.2 Rendering (render.rs)
 
-- **容器视觉**（`draw_text_field_container`）：Filled 填充 + 底部指示线
-  （聚焦 1→2px 宽度动画、颜色 100ms Tween）；Outlined 边框 + label 缺口
-  （按 label 子节点 placement 构造 cutout，`ly < 容器顶` 才有缺口）。
-- **光标**：`display_focused || focused` 且无选区时画；宽度 1.5px 竖线；
-  空文本画在内容起点（行高近似）；索引经 OffsetMapping 转显示偏移。
-- **选区**：`get_rects_for_range` 高亮，颜色 = primary alpha 60。
-- **组合下划线**：`composing_range` 经映射转显示偏移，行底 1px 线。
-- **supporting**：容器底部外侧 4dp，默认 Typography `body_small`（12sp/16sp/Regular/0.4sp），error 时只覆盖颜色。
+- **Container visuals** (`draw_text_field_container`): the Filled fill + the bottom indicator line
+  (focus animates the width 1→2px, the color uses a 100ms Tween); the Outlined border + the label notch
+  (the cutout is built from the label child's placement; there is a notch only when `ly < container top`).
+- **Caret**: drawn when `display_focused || focused` and there is no selection; a 1.5px vertical line;
+  drawn at the content start for empty text (line-height approximation); the index goes through OffsetMapping to a display offset.
+- **Selection**: highlighted via `get_rects_for_range`, color = primary alpha 60.
+- **Composition underline**: `composing_range` maps to a display offset; a 1px line under the text.
+- **Supporting**: 4dp outside the container bottom, default Typography `body_small` (12sp/16sp/Regular/0.4sp); in the error state only the color is overridden.
 
-### 3.3 键盘（完整映射表，winia/src/components/text_field/field.rs kb_handler）
+### 3.3 Keyboard (complete mapping table, winia/src/components/text_field/field.rs kb_handler)
 
-| 键 | 动作 | 对标 Compose KeyCommand |
+| Key | Action | Compose KeyCommand counterpart |
 |---|---|---|
-| 字符 | 插入（有选区先删选区） | — |
-| Backspace / Delete | 删前一/后一 **grapheme**（选区优先） | DELETE_PREV/NEXT_CHAR |
-| Ctrl+Backspace / Ctrl+Delete | 删前/后**词** | DELETE_PREV/NEXT_WORD |
-| ← / → | 移前一/后一 grapheme；Shift 扩展 | LEFT/RIGHT_CHAR、SELECT_* |
-| Ctrl+← / Ctrl+→ | 跳词首/词尾；Shift 扩展 | LEFT/RIGHT_WORD、SELECT_* |
-| ↑ / ↓ | 上一/下一行首（`\n` 近似）；单行放行给焦点导航 | UP/DOWN |
-| Home / End | 行首/行尾；Ctrl = 文首/文尾 | LINE_START/END、HOME/END |
-| Enter | 插入换行；单行吞掉 | NEW_LINE |
-| Tab | 放行给框架焦点导航 | TAB |
-| Ctrl+A / C / X / V | 全选/复制/剪切/粘贴（单行粘贴换行→空格） | SELECT_ALL、COPY、CUT、PASTE |
-| Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y | 撤销/重做 | UNDO/REDO |
+| Character | insert (delete the selection first if present) | — |
+| Backspace / Delete | delete the previous/next **grapheme** (selection first) | DELETE_PREV/NEXT_CHAR |
+| Ctrl+Backspace / Ctrl+Delete | delete the previous/next **word** | DELETE_PREV/NEXT_WORD |
+| ← / → | move to the previous/next grapheme; Shift extends | LEFT/RIGHT_CHAR, SELECT_* |
+| Ctrl+← / Ctrl+→ | jump to the word start/end; Shift extends | LEFT/RIGHT_WORD, SELECT_* |
+| ↑ / ↓ | the previous/next line start (`\n` approximation); single line hands off to focus navigation | UP/DOWN |
+| Home / End | line start/end; Ctrl = document start/end | LINE_START/END, HOME/END |
+| Enter | insert a newline; swallowed in single line | NEW_LINE |
+| Tab | handed to framework focus navigation | TAB |
+| Ctrl+A / C / X / V | select all/copy/cut/paste (pasted newlines → spaces in single line) | SELECT_ALL, COPY, CUT, PASTE |
+| Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y | undo/redo | UNDO/REDO |
 
-- **词边界** = `is_alphanumeric`（对齐 Compose `isLetterOrDigit`，非 UAX#29——
-  "a.b" 中标点是边界）。
-- **每键处理前快照**（对齐 `forceNextSnapshot`）：同文本只更新 selection
-  （光标移动合并，不产生新撤销条目）。
-- **编辑前结束 IME 组合**（`FinishComposingTextCommand` 语义）；Ctrl+A/C 除外。
-- 修饰键判定：Ctrl（macOS Cmd）；**Windows 的 Meta（⊞）不并入**（避免与
-  系统快捷键冲突）。
+- **Word boundary** = `is_alphanumeric` (aligned with Compose `isLetterOrDigit`, not UAX#29 —
+  the punctuation in "a.b" is a boundary).
+- **Snapshot before each key is handled** (aligned with `forceNextSnapshot`): same-text updates only touch the selection
+  (cursor moves merge and produce no new undo entry).
+- **End the IME composition before editing** (`FinishComposingTextCommand` semantics); Ctrl+A/C excepted.
+- Modifier detection: Ctrl (Cmd on macOS); **Windows Meta (⊞) is not included** (to avoid conflicts with
+  system shortcuts).
 
 ### 3.4 IME
 
-- **开启**: `node_or_descendant_wants_ime` looks for an `ime_callback` descendant. A read-only
+- **Opening**: `node_or_descendant_wants_ime` looks for an `ime_callback` descendant. A read-only
   field registers none, so the IME never opens and no commit/preedit can reach the value.
-- **Preedit 分发**：焦点节点向下找 `ime_callback`（`find_descendant_ime_callback`），
-  回调插入组合文本 + 设 `composing_range` + 光标恒单点。
-- **候选框区域**：渲染后 `request_ime_update(cursor_area)`——用输入 leaf 的
-  paragraph/cursor 计算（容器无 paragraph），每帧跟随光标。
-- **Commit**：逐字符走容器 `on_key_event` 的 Character 插入路径。
+- **Preedit dispatch**: from the focus node, search downward for `ime_callback` (`find_descendant_ime_callback`),
+  and the callback inserts the composing text + sets `composing_range` + keeps the caret a single point.
+- **Candidate-window area**: after rendering, `request_ime_update(cursor_area)` — computed from the input leaf's
+  paragraph/cursor (the container has no paragraph), following the caret every frame.
+- **Commit**: character-by-character through the container `on_key_event`'s Character insertion path.
 
-### 3.5 选区与拖动
+### 3.5 Selection and dragging
 
-- 点击定位：`handle_pointer_down` → `find_anchor_text_node`（向上/向下）→
-  `get_closest_grapheme_cluster_cluster_at`（skia 段落定位，支持多行）→
-  OffsetMapping 转编辑偏移 → `cursor_index` + 回调。
-- 拖动：`handle_pointer_move` 复用 SelectionContainer 拖动管线
-  （`compute_selection` + registrar）——down 记 anchor，move 按当前 index 取
-  min..max，写回 reg（显示空间）经映射转编辑空间。
-- **滚动一致性**：`node_abs_position` 累加时减祖先 scroll 偏移（与 hit_test
-  同一坐标空间）——否则滚动容器内多行点击/拖拽全落到第一行。
+- Click positioning: `handle_pointer_down` → `find_anchor_text_node` (up/down) →
+  `get_closest_grapheme_cluster_cluster_at` (skia paragraph positioning, multi-line aware) →
+  OffsetMapping converts to an edit offset → `cursor_index` + callback.
+- Dragging: `handle_pointer_move` reuses the SelectionContainer drag pipeline
+  (`compute_selection` + registrar) — down records the anchor, move takes min..max by the current index,
+  and writes back to the registrar (display space), converted to edit space through the mapping.
+- **Scroll consistency**: `node_abs_position` subtracts ancestor scroll offsets while accumulating (the same
+  coordinate space as hit_test) — otherwise multi-line clicks/drags inside a scroll container all land on the first line.
 
-### 3.6 光标闪烁
+### 3.6 Caret blinking
 
-- tokio 任务 100ms 轮询，**仅聚焦时翻转**（`is_focused()` 检查——非聚焦
-  set 会触发 17 个字段全量重组）；翻转后重置计时器（防狂闪）。
-- 点击/键盘操作 `blink_reset`：立即可见 + 重置相位。
+- A tokio task polls every 100ms and **flips only while focused** (`is_focused()` check — an unfocused
+  set would trigger a full recomposition of 17 fields); the timer resets after flipping (to prevent rapid flashing).
+- Click/keyboard actions call `blink_reset`: visible immediately + phase reset.
 
-### 3.7 视觉变换（visual_transformation）
+### 3.7 Visual transformation (visual_transformation)
 
-- 显示文本 = `filter(编辑文本)`；**一切跨界转换走 OffsetMapping**：
-  渲染光标/选区/组合下划线 = `original_to_transformed`；点击/拖动定位 =
-  `transformed_to_original`。
-- `TextFieldVisual`（含 offset_mapping）在容器、leaf 查找不到 → 用
-  `offset_mapping_for_node` 沿 parent 链向上找（裸 TextField 用
-  `TextFieldOffsetMapping` 元素挂载）——否则掩码字符（'•' 3 字节）显示偏移
-  直写 selection → `replace_range` 越界 panic。
+- The displayed text = `filter(edit text)`; **every cross-boundary conversion goes through OffsetMapping**:
+  rendering the caret/selection/composition underline = `original_to_transformed`; click/drag positioning =
+  `transformed_to_original`.
+- `TextFieldVisual` (with the offset_mapping) is on the container; when the leaf cannot find it → use
+  `offset_mapping_for_node` up the parent chain (a bare TextField mounts a
+  `TextFieldOffsetMapping` element) — otherwise the display offset of a masked character ('•' 3 bytes)
+  is written straight into the selection → `replace_range` panics out of bounds.
 
-### 3.8 真实窗口交互回归
+### 3.8 Real-window interaction regression
 
-`fixture_text_field` 通过 debug-server 的 stdin 协议逐字符发送键盘事件，覆盖容器点击焦点、输入/Backspace、密码 transformation 状态、多行 Enter、error 解除、read-only 与 disabled 约束。运行：
+`fixture_text_field` sends keyboard events character-by-character over the debug-server stdin protocol, covering container click focus, input/Backspace, password transformation state, multi-line Enter, error clearing, and read-only/disabled constraints. Run:
 
 ```bash
 cargo test -p winia --features debug-server --test ui_test text_field_
 ```
 
-测试以 fixture 根节点的 `Modifier::test_tag` 定位字段，以旁边独立状态文本断言 State 重组；不依赖 debug tree 中未暴露的 TextFieldSlotRole。IME 的真实系统 commit 不属于该 fixture 覆盖范围。
+The test locates the field by the fixture root node's `Modifier::test_tag` and asserts State recomposition through a separate status text beside it; it does not depend on TextFieldSlotRole, which the debug tree does not expose. Real system IME commits are outside this fixture's coverage.
 
 
 ### 3.9 Accessibility (semantics tree / UIA)
@@ -226,51 +226,51 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 - `TextFieldDefaults` carries the M3 shape (4 dp rounded) and the filled/outlined colour sets, and
   `TextField::shape(..)` overrides the container shape (the border/background follow it).
 
-- UndoManager：双栈 + 同文本 selection 合并 + 上限 100 条 + 新编辑清 redo。
-- 剪贴板：arboard（临时打开、无长驻句柄）。
-- 视觉默认值：Filled（`new` 默认）；`no_container()` 裸输入（仍支持变换）。
-- demo 14 展示响应式 `is_error`：`value.get()` 注册依赖 → 编辑自动重组变色。
+- UndoManager: dual stacks + same-text selection merging + a 100-entry cap + new edits clear redo.
+- Clipboard: arboard (opened temporarily, no long-lived handle).
+- Visual defaults: Filled (the `new` default); `no_container()` bare input (transformations still supported).
+- demo 14 shows reactive `is_error`: `value.get()` registers a dependency → edits automatically recompose and recolor.
 
-## 4. 对照 Compose 的差距清单（改进方向）
+## 4. Gap list vs Compose (improvement directions)
 
 > The 2026-12-03 review (bugs, Compose gaps, authoring-guide conformance) is recorded in
 > [text-field-review.md](text-field-review.md).
 
 > The 2026-12-03 audit moved double/triple click, Shift+click, Up/Down column movement and bidi
 > arrow movement into the implementation; rows 1-3 below record the state before that work.
-### P0（行为正确性）
+### P0 (behavioral correctness)
 
-| # | 差距 | Compose 行为 | winia 现状 |
+| # | Gap | Compose behavior | winia today |
 |---|---|---|---|
-| 1 | **双击选词 / 三击选段** | 1/2/3 击 = None/Word/Paragraph（鼠标共用） | 无（每次点击重定位光标） |
-| 2 | **Shift+点击扩展选区** | 按下即从 anchor 扩选 | 无（Shift 仅键盘扩展） |
-| 3 | **↑/↓ 光标按列对齐** | 用 TextLayoutResult 保持水平偏移 | `\n` 近似（跳行首），无布局信息 |
-| 4 | **删除按 code point** | emoji/代理对边界 | grapheme（接近，但组合字符偏保守） |
-| 5 | **撤销合并语义** | staging 合并（连续插入/同向删除/换行不合并/5s 超时） | 仅"同文本更新 selection" |
-| 6 | **Ctrl+H** | DELETE_PREV_CHAR | 未映射（H 被当字符输入） |
-| 7 | **Alt+Delete / Ctrl+Shift+Backspace** | DELETE_TO_LINE_END / 删前词 | 未映射 |
-| 8 | **PageUp/PageDown、Ctrl+↑/↓（段）** | PAGE_UP/DOWN、PREV/NEXT_PARAGRAPH | 未映射 |
+| 1 | **double-click word / triple-click paragraph** | 1/2/3 clicks = None/Word/Paragraph (shared with mouse) | none (every click repositions the caret) |
+| 2 | **Shift+click selection extension** | extends from the anchor as soon as pressed | none (Shift extends only via keyboard) |
+| 3 | **↑/↓ caret column alignment** | keeps the horizontal offset via TextLayoutResult | `\n` approximation (jumps to line start), no layout info |
+| 4 | **deletion by code point** | emoji/surrogate-pair boundaries | grapheme (close, but conservative for combining characters) |
+| 5 | **undo merging semantics** | staging merge (consecutive inserts/same-direction deletes/newlines do not merge/5s timeout) | only "same-text updates the selection" |
+| 6 | **Ctrl+H** | DELETE_PREV_CHAR | unmapped (H is input as a character) |
+| 7 | **Alt+Delete / Ctrl+Shift+Backspace** | DELETE_TO_LINE_END / delete previous word | unmapped |
+| 8 | **PageUp/PageDown, Ctrl+↑/↓ (paragraph)** | PAGE_UP/DOWN, PREV/NEXT_PARAGRAPH | unmapped |
 
-### P1（API 面）
+### P1 (API surface)
 
-| # | 差距 | Compose | winia |
+| # | Gap | Compose | winia |
 |---|---|---|---|
-| 9 | **imeAction / 键盘动作** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | `ImeAction` + `KeyboardActions`（on_done/go/next/previous/search/send）已接 Enter；`keyboardType` 仍无（winia 不弹软键盘，无消费者） |
-| 10 | **inputTransformation** | 过滤用户输入（键盘/粘贴/拖放），不改程序化 setText | 仅 output（visualTransformation），无 input 过滤 |
-| 11 | **scrollState** | 内部滚动状态（超长输入水平滚动） | 单行已按光标位置横向移动（`render/pass.rs` 的 `horizontal_window_offset`）；无公开 scrollState |
-| 12 | **contentPadding / shape 定制** | 可定制 | `shape` 已生效（Filled 默认仅上两角）；padding 仍按变体写死，无 contentPadding |
-| 13 | **labelPosition** | Inside / Cutout | 仅 Outlined cutout 风格 |
+| 9 | **imeAction / keyboard actions** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | `ImeAction` + `KeyboardActions` (on_done/go/next/previous/search/send) are wired to Enter; `keyboardType` is still missing (winia never opens a soft keyboard, so there is no consumer) |
+| 10 | **inputTransformation** | filters user input (keyboard/paste/drag), leaves programmatic setText alone | output only (visualTransformation), no input filtering |
+| 11 | **scrollState** | internal scroll state (horizontal scrolling for long input) | single line already shifts horizontally by caret position (`render/pass.rs`'s `horizontal_window_offset`); no public scrollState |
+| 12 | **contentPadding / shape customization** | customizable | `shape` takes effect (Filled defaults to the top two corners only); padding is still hardcoded per variant, no contentPadding |
+| 13 | **labelPosition** | Inside / Cutout | Outlined cutout style only |
 
-### P2（视觉细节）
+### P2 (visual details)
 
-| # | 差距 | Compose | winia |
+| # | Gap | Compose | winia |
 |---|---|---|---|
-| 14 | 光标厚度 | 2dp（floor 到 px，奇数半像素居中） | 1.5px 竖线 |
-| 15 | 选区色 | handle 0xFF4286F4 + bg alpha 0.4 | primary alpha 60（写死） |
-| 16 | indicator 动画 | 宽度弹簧（stiffness 1400）、颜色弹簧 | Tween（100ms/150ms） |
-| 17 | placeholder alpha | FastEffects/SlowEffects 双向 | 已有（150ms 双向）✓ |
-| 18 | label 行高插值 | lerp(24, 16, progress) | 字号动画已实现，行高未单独插值 |
-| 19 | 拖拽自动滚动 | 拖动超边界自动滚 | 无 |
+| 14 | caret thickness | 2dp (floored to px, odd half-pixels centered) | 1.5px vertical line |
+| 15 | selection color | handle 0xFF4286F4 + bg alpha 0.4 | primary alpha 60 (hardcoded) |
+| 16 | indicator animation | width spring (stiffness 1400), color spring | Tween (100ms/150ms) |
+| 17 | placeholder alpha | FastEffects/SlowEffects both ways | present (150ms both ways) ✓ |
+| 18 | label line-height interpolation | lerp(24, 16, progress) | font-size animation implemented, line height not interpolated separately |
+| 19 | drag auto-scroll | auto-scrolls when dragging past the boundary | none |
 
 ### Audit follow-ups (2026-12-03)
 
@@ -292,28 +292,28 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 - Up/Down keep the caret's wanted column across lines (`LayoutNode::caret_column`); single-line fields
   still leave them to focus navigation.
 
-### 已知限制（设计取舍）
+### Known limitations (design trade-offs)
 
-- ↑/↓ 无 TextLayoutResult（winia 无公开布局查询 API）——近似行首。
-- 无 selection handles（桌面触摸场景未做）。
-- Undo 快照间隔/换行不合并等 Compose 高级语义未全实现。
-- `single_line` 时 Up/Down 放行给框架焦点导航（与 Compose 一致）。
-- 容器组现在检查 `GroupStatus`：参数与内容签名都没变时 Skip，槽位闭包不重跑。内容签名（`TextFieldContentSignature`）覆盖显示文本、选区、组合区间、光标可见性、焦点与占位符可见性——这些不进签名的话 Skip 会冻结输入。
-- 带自定义 `visual_transformation` 的字段每帧新建 offset mapping（新 `Arc`），链上不等，因此不参与 Skip；行为与优化前一致，只是没有收益。
+- ↑/↓ have no TextLayoutResult (winia has no public layout query API) — line-start approximation.
+- No selection handles (desktop touch scenarios not done).
+- Compose's advanced undo semantics (snapshot interval, no merging across newlines) are not fully implemented.
+- With `single_line`, Up/Down are handed to framework focus navigation (same as Compose).
+- The container group now checks `GroupStatus`: when neither the parameters nor the content signature changed it Skips, and slot closures do not re-run. The content signature (`TextFieldContentSignature`) covers the displayed text, selection, composition range, caret visibility, focus, and placeholder visibility — without those in the signature, Skip would freeze input.
+- A field with a custom `visual_transformation` builds a fresh offset mapping every frame (a new `Arc`), unequal on the chain, so it does not participate in Skip; behavior is identical to before the optimization, just without the benefit.
 
-## 5. 改进建议路线（按依赖排序）
+## 5. Suggested improvement roadmap (ordered by dependency)
 
-1. **P0-1 双击/三击选词选段**：gesture 层已有 tap/double-tap/long-press 识别，
-   在 `detect_click`/gesture 处加 click-count 状态 → 复用 registrar 选区 +
-   `get_word_boundary`/段落边界。
-2. **P0-2 Shift+点击扩展**：`handle_pointer_down` 记录 shift → anchor 已有，
-   点按后 `selection = min(anchor, idx)..max`。
-3. **P0-3 ↑/↓ 列对齐**：需布局查询 API（`onTextLayout` 等价物）——
-   跨组件设计（text layout result 缓存暴露），改动大、排后。
-4. **P0-4~8 键位补齐**：直接对照 §3.3 表补 KeyCommand 分支（低风险）。
-5. **P1-9 imeAction**：kb_handler 暴露 Enter/action 回调 + `keyboard_actions`
-   setter。
-6. **P2-14/15 视觉**：光标 2dp、选区色 token 化。
+1. **P0-1 double/triple-click word and paragraph selection**: the gesture layer already recognizes tap/double-tap/long-press;
+   add click-count state at `detect_click`/gesture → reuse the registrar selection +
+   `get_word_boundary`/paragraph boundaries.
+2. **P0-2 Shift+click extension**: `handle_pointer_down` already records shift → the anchor exists;
+   after the click, `selection = min(anchor, idx)..max`.
+3. **P0-3 ↑/↓ column alignment**: needs a layout query API (an `onTextLayout` equivalent) —
+   cross-component design (exposing a cached text layout result); a large change, scheduled later.
+4. **P0-4~8 key mapping completion**: fill in the KeyCommand branches directly against the §3.3 table (low risk).
+5. **P1-9 imeAction**: kb_handler exposes the Enter/action callback + a `keyboard_actions`
+   setter.
+6. **P2-14/15 visuals**: caret 2dp, tokenized selection color.
 
 ## 6. Tests
 

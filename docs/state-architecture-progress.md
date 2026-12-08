@@ -1,90 +1,90 @@
-# State 响应式架构重构进度
+# State reactive architecture refactor progress
 
 > ⚠ **Historical record — the round of 2026-08-26, kept as written.** A snapshot log of one pass, not a description of the tree today: the file paths predate the `ui/` → `components/` restructure (`core/` is `runtime/`, `ui/` is `components/`) and the counts are from then.
 
-> 目标：彻底移除 State creator-owner TLS，改为 ownerless State + 按读取建立 Composer 订阅。
-> 范围：D:/Projects/winia 当前 v2。此文档跟踪实现进度、验证结果和剩余风险。
-> 约束：保留用户既有 dirty worktree 变更；每阶段独立验证；不把临时 RAII owner 修复冒充最终架构。
+> Goal: completely remove the State creator-owner TLS, moving to ownerless State + Composer subscriptions established on read.
+> Scope: D:/Projects/winia, current v2. This document tracks implementation progress, verification results, and remaining risks.
+> Constraints: preserve the user's existing dirty worktree changes; verify each phase independently; do not pass off the temporary RAII owner fix as the final architecture.
 
-## 总体状态
+## Overall status
 
-- 当前阶段：Phase 3 - RuntimeFrame、pending 消费与布局事务（基础事务切片已落地；ComposeRuntimeTransaction 新增）
-- 当前状态：进行中；DependencyFrameGuard、Composer RuntimeFrameGuard、ComposeRuntimeTransaction、layout forward graph 和布局 panic retry 已完成基础切片，多窗口上下文隔离（6 个单例→per-Window/Composer）已完成，完整 compose 事务与精确递归 measure attribution 仍开放
-- 最后更新：ComposeRuntimeTransaction、ComposeRuntimeSnapshot、多窗口上下文隔离（Window lifecycle/SelectionRegistrar/FocusRequester/debug/adaptive/modifiers per-Composer/per-Window）、animation registry 生命周期、debug runtime session 生命周期
-- 已完成代码：ownerless StateSignal、ComposerSubscription、compose_slot_reads/layout_slot_reads、StateSignal 弱订阅清理、读/写 revision handshake、unread State wake 抑制、Composer drop 取消订阅与 closed 生命周期闸门、layout-only pending 直接消费、compose PendingBatchGuard、DependencyFrameGuard panic 回滚、Composer RuntimeFrameGuard TLS 恢复、布局 pending/graph/cache retry snapshot、ComposeRuntimeTransaction（key/scope/child_counters/dirty_keys/overlay_active 恢复）、ComposeRuntimeSnapshot 七字段、多窗口上下文隔离（AdaptiveContext per-Composer、LifecycleState per-Composer、FocusRequest window_id、PerWindow modifiers、DebugRuntime per-window session、SelectionRegistrar CompositionLocal 隔离、animation_state_ids 生命周期清理）、debug runtime begin_session/end_session
-- 当前验证：cargo check -p winia --lib 通过；cargo test -q -p winia --lib -- --test-threads=1 通过（620 项）；cargo check --workspace 和 git diff --check 通过；layout graph empty-read/untouched/removed/empty-root、panic retry、nested State frame、RuntimeFrame、nested Composer、read-removal、layout-only、mixed compose/layout pending、compose pending batch、canonical reverse graph、compose dependency rollback、StateId、revision handshake、unsubscribe linearization、closed subscription、Composer drop、compose runtime transaction、多窗口隔离（FocusRequester window-scoped、Window lifecycle per-Composer、AdaptiveContext isolation、SelectionRegistrar scoped、animation lifecycle per-Composer）回归通过。
+- Current phase: Phase 3 - RuntimeFrame, pending consumption, and layout transactions (the base transaction slices have landed; ComposeRuntimeTransaction added)
+- Current status: in progress; DependencyFrameGuard, Composer RuntimeFrameGuard, ComposeRuntimeTransaction, the layout forward graph, and layout panic retry have their base slices done; multi-window context isolation (6 singletons → per-Window/Composer) is done; the full compose transaction and precise recursive measure attribution remain open
+- Last updated: ComposeRuntimeTransaction, ComposeRuntimeSnapshot, multi-window context isolation (Window lifecycle/SelectionRegistrar/FocusRequester/debug/adaptive/modifiers per-Composer/per-Window), animation registry lifecycle, and debug runtime session lifecycle
+- Code completed: ownerless StateSignal, ComposerSubscription, compose_slot_reads/layout_slot_reads, StateSignal weak-subscription cleanup, read/write revision handshake, unread State wake suppression, Composer drop unsubscription and closed lifecycle gate, layout-only pending direct consumption, compose PendingBatchGuard, DependencyFrameGuard panic rollback, Composer RuntimeFrameGuard TLS restore, layout pending/graph/cache retry snapshot, ComposeRuntimeTransaction (key/scope/child_counters/dirty_keys/overlay_active restore), ComposeRuntimeSnapshot seven fields, multi-window context isolation (AdaptiveContext per-Composer, LifecycleState per-Composer, FocusRequest window_id, PerWindow modifiers, DebugRuntime per-window session, SelectionRegistrar CompositionLocal isolation, animation_state_ids lifecycle cleanup), and debug runtime begin_session/end_session
+- Current verification: cargo check -p winia --lib passes; cargo test -q -p winia --lib -- --test-threads=1 passes (620 tests); cargo check --workspace and git diff --check pass; regressions for layout graph empty-read/untouched/removed/empty-root, panic retry, nested State frame, RuntimeFrame, nested Composer, read-removal, layout-only, mixed compose/layout pending, compose pending batch, canonical reverse graph, compose dependency rollback, StateId, revision handshake, unsubscribe linearization, closed subscription, Composer drop, compose runtime transaction, and multi-window isolation (FocusRequester window-scoped, Window lifecycle per-Composer, AdaptiveContext isolation, SelectionRegistrar scoped, animation lifecycle per-Composer) all pass.
 
-## 架构目标
+## Architecture goals
 
-### 最终模型
+### Final model
 
 ```text
 State::new(value)
-  -> 不绑定 Composer，不读取 creator TLS
+  -> not bound to a Composer, does not read the creator TLS
 
 State::get() in compose/layout
-  -> 当前 RuntimeFrame 记录 signal read
-  -> 当前 ComposerSubscription 订阅 StateSignal
+  -> the current RuntimeFrame records the signal read
+  -> the current ComposerSubscription subscribes to the StateSignal
 
 State::set/update()
-  -> StateSignal 通知 live ComposerSubscription
-  -> pending StateId 去重入队
-  -> compose 或 layout 按 channel 消费
+  -> the StateSignal notifies live ComposerSubscriptions
+  -> pending StateIds enqueue deduplicated
+  -> compose or layout consumes per channel
 ```
 
-### 明确不采用
+### Explicitly rejected
 
-- 不把 owner TLS 简单清成 None 作为最终方案；嵌套 initializer 仍会被隐式 owner 语义污染。
-- 不强制所有公共 State 构造函数接收 StateFactory；这会污染 MutableInteractionSource、ScrollState、LazyListState、TextField 和导航组件 API。
-- 不从 RECORDER_QUEUE 推断 State creator owner；reader 和 creator 是不同概念。
+- Do not simply clear the owner TLS to None as the final solution; nested initializers would still be polluted by implicit owner semantics.
+- Do not force all public State constructors to take a StateFactory; that would pollute the MutableInteractionSource, ScrollState, LazyListState, TextField, and navigation component APIs.
+- Do not infer the State creator owner from RECORDER_QUEUE; reader and creator are different concepts.
 
-## 阶段计划
+## Phase plan
 
-### Phase 0 - 基础设施准备
+### Phase 0 - Infrastructure preparation
 
-- [x] 创建本进度文档。
-- [x] 记录当前源码 API、dirty worktree 和测试基线。
-- [x] 确定 StateId、StateSignal、ComposerSubscription 的内部接口；StateId 已成为 u64-backed 内部 newtype，public State::id() 暂保留 u32 兼容。
+- [x] Create this progress document.
+- [x] Record the current source API, dirty worktree, and test baseline.
+- [x] Settle the internal interfaces of StateId, StateSignal, and ComposerSubscription; StateId is now a u64-backed internal newtype, and the public State::id() temporarily keeps u32 for compatibility.
 
 ### Phase 1 - Ownerless StateSignal
 
-- [x] 引入内部 StateId newtype，依赖图、订阅队列和 Composer reverse maps 不再直接暴露原始 u32。
-- [x] 将 StateId backing 从 u32 升级为 u64；内部路由使用 u64 StateId。
-- [~] 暴露 public `State::state_id() -> StateId` 作为 u64-backed migration API；legacy `State::id() -> u32` 和 animation API 仍保持兼容，完整调用方迁移未完成。
-- [x] 将 StateInner 改为持有 StateSignal，不再持有 owner_queue。
-- [x] 增加每个 StateSignal 的 ComposerSubscription 弱订阅列表。
-- [x] 增加 pending StateId 去重队列。
-- [x] 让 State::new 完全不读取 STATE_OWNER_QUEUE。
+- [x] Introduce the internal StateId newtype; the dependency graph, subscription queue, and Composer reverse maps no longer expose the raw u32 directly.
+- [x] Upgrade the StateId backing from u32 to u64; internal routing uses u64 StateIds.
+- [~] Expose the public `State::state_id() -> StateId` as the u64-backed migration API; the legacy `State::id() -> u32` and animation APIs stay compatible, and full caller migration is unfinished.
+- [x] Change StateInner to hold a StateSignal instead of owner_queue.
+- [x] Add a weak ComposerSubscription list per StateSignal.
+- [x] Add a deduplicating pending StateId queue.
+- [x] Make State::new not read STATE_OWNER_QUEUE at all.
 
-### Phase 2 - 读取订阅与依赖图
+### Phase 2 - Read subscriptions and the dependency graph
 
-- [x] State::get 在当前 compose/layout DependencyFrameGuard 中建立读取订阅。
-- [x] 删除 STATE_QUEUE_MAP 和 STATE_SUBSCRIBERS。
-- [x] compose_slot_reads 按 Enter/Skip 收敛 compose 读取集合；layout 继续按 touched key 收敛。
-- [x] Enter/measure 替换当前读取集合；Skip/常量折叠保留旧集合。
-- [x] removed/stale reads 和 Composer drop 取消订阅。
-- [~] 以 `compose_slot_reads`/`layout_slot_reads` 为 canonical forward graphs 重建 `slot_deps`/`layout_deps` reverse maps，并加入 debug invariant；完整增量双向更新与事务回滚仍未完成。
+- [x] State::get establishes a read subscription in the current compose/layout DependencyFrameGuard.
+- [x] Remove STATE_QUEUE_MAP and STATE_SUBSCRIBERS.
+- [x] compose_slot_reads converges the compose read set by Enter/Skip; layout continues to converge by touched key.
+- [x] Enter/measure replaces the current read set; Skip/constant folding keeps the old set.
+- [x] removed/stale reads and Composer drop unsubscribe.
+- [~] Rebuild the `slot_deps`/`layout_deps` reverse maps using `compose_slot_reads`/`layout_slot_reads` as the canonical forward graphs, and add a debug invariant; full incremental bidirectional updates and transaction rollback are still unfinished.
 
-### Phase 3 - RuntimeFrame 与 pending 消费
+### Phase 3 - RuntimeFrame and pending consumption
 
-- [x] 基础切片：DependencyFrameGuard 隔离 DEP_BUFFER、DEP_MODE、RECORDER_QUEUE，并在嵌套/panic 时恢复外层 recorder。
-- [x] 基础切片：Composer RuntimeFrameGuard 隔离 GROUP_STACK、STMT_STACK、ACTIVE_SLOT_KEY，并在嵌套/panic 时恢复外层 TLS。
-- [x] panic 时丢弃失败 frame 新增的 StateSignal 订阅；已提交 frame 保留读取订阅。
-- [x] 允许 layout-only State 直接驱动 layout()。
-- [x] compose 消费的 pending batch 使用 PendingBatchGuard；帧内新通知留在下一批，compose panic 恢复已消费 batch。
-- [x] 布局 slice：snapshot pending、layout graph、prev maps、arena node state 和 scroll limits；panic 后保留 pending 并强制完整 remeasure retry。
-- [~] 增加窄范围 `ComposeDependencyTransaction`：late compose panic 可恢复 compose/layout dependency maps 和 signal subscriptions；SlotTable/arena/remember/on_remove 仍未纳入同一事务。
-- [x] 增加 `ComposeRuntimeTransaction`/`ComposeRuntimeSnapshot`：panic 时恢复 path/child_counters/dirty_keys/scope_source_stack/key_override_stack/entered_compose_keys/reused_nodes 等小型非持有型运行时上下文；SlotTable/arena/remember/on_remove 仍是明确保留的边界（持有 `Box<dyn Any>` 与用户回调，见 composer.rs:815-817）。
-- [x] 多窗口上下文隔离：adaptive size 改为 per-Composer `AdaptiveContext`（不再 thread-local singleton）。
-- [x] 多窗口上下文隔离：Window lifecycle（`WINDOW_REBUILT`/`PENDING_REMOVE_ID`）改为 per-Composer `LifecycleState`。
-- [x] 多窗口上下文隔离：FocusRequester 带 `window_id`（`FocusRequest` + `CURRENT_FOCUS_WINDOW` TLS），`take_focus_requests` 按窗口过滤。
-- [x] 多窗口上下文隔离：App modifiers 改为 per-Window（`PerWindow::modifiers`）。
-- [x] 多窗口上下文隔离：SelectionRegistrar 删除全局 `ACTIVE_REGISTRAR` fallback，改 CompositionLocal 作用域化。
-- [x] 多窗口上下文隔离：debug event/screenshot/pixel 按窗口路由（`DebugRuntime` + per-window target/queue）。
-- [x] 多窗口上下文隔离：animation registry 生命周期——`clear_animations_for_states` + per-Composer `animation_state_ids`，Composer drop 时清理自有动画。
-- [x] debug runtime session 生命周期：`begin_session`/`end_session`。
-- [x] 形式化 compose/layout 批次边界，证明 frame 期间到达的新通知只进入下一批。
-  （2026-09，`exp/batch-boundary`）**The original wording was wrong and the round corrected it.**
+- [x] Base slice: DependencyFrameGuard isolates DEP_BUFFER, DEP_MODE, and RECORDER_QUEUE, restoring the outer recorder on nesting/panic.
+- [x] Base slice: the Composer RuntimeFrameGuard isolates GROUP_STACK, STMT_STACK, and ACTIVE_SLOT_KEY, restoring the outer TLS on nesting/panic.
+- [x] On panic, drop the StateSignal subscriptions the failed frame added; committed frames keep their read subscriptions.
+- [x] Let layout-only States drive layout() directly.
+- [x] The pending batch consumed by compose uses PendingBatchGuard; new in-frame notifications stay in the next batch, and a compose panic restores the consumed batch.
+- [x] Layout slice: snapshot pending, the layout graph, prev maps, arena node state, and scroll limits; after a panic, keep pending and force a full remeasure retry.
+- [~] Add the narrow-scope `ComposeDependencyTransaction`: a late compose panic can restore the compose/layout dependency maps and signal subscriptions; SlotTable/arena/remember/on_remove are still not in the same transaction.
+- [x] Add `ComposeRuntimeTransaction`/`ComposeRuntimeSnapshot`: on panic, restore the small non-owning runtime context such as path/child_counters/dirty_keys/scope_source_stack/key_override_stack/entered_compose_keys/reused_nodes; SlotTable/arena/remember/on_remove remain the explicitly kept boundary (they hold `Box<dyn Any>` and user callbacks, see composer.rs:815-817).
+- [x] Multi-window context isolation: adaptive size becomes per-Composer `AdaptiveContext` (no longer a thread-local singleton).
+- [x] Multi-window context isolation: Window lifecycle (`WINDOW_REBUILT`/`PENDING_REMOVE_ID`) becomes per-Composer `LifecycleState`.
+- [x] Multi-window context isolation: FocusRequester carries `window_id` (`FocusRequest` + `CURRENT_FOCUS_WINDOW` TLS), and `take_focus_requests` filters by window.
+- [x] Multi-window context isolation: App modifiers become per-Window (`PerWindow::modifiers`).
+- [x] Multi-window context isolation: SelectionRegistrar drops the global `ACTIVE_REGISTRAR` fallback in favor of CompositionLocal scoping.
+- [x] Multi-window context isolation: debug event/screenshot/pixel routes by window (`DebugRuntime` + per-window target/queue).
+- [x] Multi-window context isolation: animation registry lifecycle — `clear_animations_for_states` + per-Composer `animation_state_ids`; a Composer drop cleans up its own animations.
+- [x] Debug runtime session lifecycle: `begin_session`/`end_session`.
+- [x] Formalize the compose/layout batch boundary, proving that notifications arriving during a frame only enter the next batch.
+  (2026-09, `exp/batch-boundary`) **The original wording was wrong and the round corrected it.**
   The boundary is per **PASS**, not per frame, and the guarantee is not "the next batch" but "a phase
   never consumes what was enqueued while it was running". Both compose and layout drain their queue at
   the TOP of the pass; anything enqueued after that drain is left for the next pass whose predicate
@@ -114,8 +114,8 @@ State::set/update()
   `wavy_progress_indicator` and `switch`, i.e. components whose tests compose a multi-node component at
   the top level. Enabling it means deciding per call site (wrap in a container, or keep emitting
   siblings) — its own round, recorded here so it is not lost.
-- [x] 修复递归 measure 中 parent post-child State::get 的精确 slot attribution；当前 layout tracking 仍由 measure_node 的 active key 驱动。
-  （2026-09，`exp/batch-boundary`）**The item was right, and the bug was real.**
+- [x] Fix the precise slot attribution of parent post-child State::get in recursive measure; the current layout tracking is still driven by measure_node's active key.
+  (2026-09, `exp/batch-boundary`) **The item was right, and the bug was real.**
   `measure_node_inner` armed `ACTIVE_SLOT_KEY` with the node's slot at its top; each CHILD then armed
   its own key and nothing put the parent's back. So a read in the parent's post-child work was recorded
   against a descendant's slot. This is not hypothetical: the code right after `policy.measure` reads
@@ -135,30 +135,30 @@ State::set/update()
   that proves what the bug costs, and it needed the first's assertion temporarily skipped to be seen.
   Full suite green with the fix (lib 1067, UI 47/47, examples compile).
 
-### Phase 4 - Modifier 与公共状态迁移
+### Phase 4 - Modifier and public state migration
 
-- [x] 移除 vertical_scroll/horizontal_scroll builder 的 State::get 副作用
-  （2026-09，`exp/modifier-dep`）：builder 期 `get`（注册到调用 scope）与物化期
-  `register_modifier_deps_recursive`（注册到 node slot，compose 末尾 take_deps
-  之前）双重注册；删 builder 期两处，留物化期。`test_modifier_scroll_dep_registered`
-  照过，全量 742 绿。`register_state_deps` 注释"组合期 arena 空"过时语义不变。
-- [x] 将 modifier State 依赖绑定到实际 node slot
-  ——上项即此（物化期 `set_active_slot_key` 逐节点已是 slot 绑定）。
-- [ ] 更新 remember、动画、overlay、effect 和 UI 状态注释。
-- [x] animation API 从 legacy `u32` 迁移到 public `StateId`
-  （2026-09，`exp/modifier-dep`）：`animation.rs` 公开函数已全 `StateId`；
-  生产代码 `State::id()` 调用清零（`interaction PartialEq` + `modifier param_eq`
-  两处 `id()` → `state_id()` 等价替换，全量绿）。`public_id`/`id()`/`source_id()`
-  保留作兼容（删是 breaking change，另议）。
+- [x] Remove the State::get side effects of the vertical_scroll/horizontal_scroll builders
+  (2026-09, `exp/modifier-dep`): the builder-time `get` (registered to the calling scope) and the materialization-time
+  `register_modifier_deps_recursive` (registered to the node slot, before the take_deps at the end of compose)
+  double-registered; both builder-time sites were removed, keeping the materialization-time one. `test_modifier_scroll_dep_registered`
+  still passes, 742 total green. The outdated `register_state_deps` comment "arena empty during composition" leaves the semantics unchanged.
+- [x] Bind modifier State dependencies to the actual node slot
+  — the previous item is exactly this (the materialization-time `set_active_slot_key` is already per-node slot binding).
+- [ ] Update the remember, animation, overlay, effect, and UI state comments.
+- [x] Migrate the animation API from the legacy `u32` to the public `StateId`
+  (2026-09, `exp/modifier-dep`): the public functions in `animation.rs` are all `StateId`;
+  production calls to `State::id()` are down to zero (`interaction PartialEq` + `modifier param_eq`
+  in two places, equivalent `id()` → `state_id()` replacements, total green). `public_id`/`id()`/`source_id()`
+  are kept for compatibility (removing them is a breaking change, to be discussed separately).
 
-### Phase 5 - 验证与文档
+### Phase 5 - Verification and documentation
 
-- [x] 增加 ownerless read-subscribe、unsubscribe、cross-Composer、panic、nested compose、RuntimeFrame、layout-only、StateId 和 layout graph transaction 测试。
-- [ ] 完成 cargo fmt --check、cargo test --workspace；cargo check --workspace 和 git diff --check 已通过，formatter 仍不能触碰其他 dirty 文件。
-- [x] 更新 docs/architecture-audit.md 中 3.1/3.2 的基础切片状态。
-- [x] 记录未解决的多窗口、动画和 debug 全局状态风险；完整 workspace/E2E 仍待验证。
+- [x] Add ownerless read-subscribe, unsubscribe, cross-Composer, panic, nested compose, RuntimeFrame, layout-only, StateId, and layout graph transaction tests.
+- [ ] Finish cargo fmt --check and cargo test --workspace; cargo check --workspace and git diff --check already pass, and the formatter still must not touch the other dirty files.
+- [x] Update the 3.1/3.2 base slice status in docs/architecture-audit.md.
+- [x] Record the unresolved multi-window, animation, and debug global state risks; full workspace/E2E verification is still pending.
 
-## 当前设计接口草案
+## Current design interface draft
 
 ### State signal
 
@@ -192,22 +192,22 @@ struct DependencyFrameGuard { /* restores outer buffer/mode/queue */ }
 struct RuntimeFrameGuard { /* restores outer slot/group/statement TLS */ }
 ```
 
-### 依赖通道
+### Dependency channels
 
-- Compose：StateId -> slot dirty -> recomposition。
-- Layout：StateId -> layout_dirty_keys -> remeasure。
-- Visual：peek/set_visual -> redraw only。
+- Compose: StateId -> slot dirty -> recomposition.
+- Layout: StateId -> layout_dirty_keys -> remeasure.
+- Visual: peek/set_visual -> redraw only.
 
-## 验收不变量
+## Acceptance invariants
 
-1. State 创建位置不决定响应式通知归属。
-2. State 只有被当前 Composer 读取后才订阅该 Composer。
-3. 依赖从 slot 移除后，State 更新不再唤醒旧 slot。
-4. Composer drop 后，StateSignal 不再投递已销毁队列。
-5. panic/nested compose 不丢失外层 RuntimeFrame。
-6. layout-only 更新不会被 compose 消费逻辑吞掉。
-7. 多次 set 在一个消费周期只产生一个 pending StateId，但读到最新值。
-8. StateSignal 通知不在 signal 锁内执行 wake callback；队列去重入队在 signal lock 内线性化，且不执行用户代码。
+1. Where a State is created does not decide where its reactive notifications belong.
+2. A State subscribes to the current Composer only after being read by it.
+3. After a dependency is removed from a slot, State updates no longer wake the old slot.
+4. After a Composer drop, the StateSignal no longer delivers to destroyed queues.
+5. Panic/nested compose does not lose the outer RuntimeFrame.
+6. layout-only updates are not swallowed by the compose consumption logic.
+7. Multiple sets in one consumption cycle produce only one pending StateId, but reads see the latest value.
+8. StateSignal notifications do not run the wake callback inside the signal lock; queue dedup enqueue is linearized inside the signal lock and runs no user code.
 
 ## Related item: cross-frame reuse of a composition — DONE, and merged
 
@@ -224,24 +224,24 @@ struct RuntimeFrameGuard { /* restores outer slot/group/statement TLS */ }
   `docs/lookahead-subcompose-feasibility.md` §5b → §5d for the trail and §6/§7 for where every piece
   lives, and `docs/lookahead-probe-handover.md` for the rounds and the attempts ruled out.
 
-## 变更记录
+## Change log
 
-- 初始：完成长期 ownerless StateSignal 架构设计。
-- 本轮：完成 ownerless StateSignal、读取订阅、cross-Composer fan-out、pending 去重、compose_slot_reads 收敛、stale/removed read 取消订阅、Composer drop 清理、layout-only pending 直接消费。
-- 继续：增加 DependencyFrameGuard、Composer RuntimeFrameGuard、panic 时新增订阅回滚、nested Composer 读取隔离与 RuntimeFrame 回归。
-- 验证：cargo check -p winia --lib 通过；cargo test -p winia --lib -- --test-threads=1 通过，606 passed；git diff --check 通过。cargo fmt --all -- --check 仍报告 winia-macros/src/lib.rs 等既有/其他 dirty 文件格式差异，未运行格式化以避免触碰用户 dirty changes。
-- 继续：增加 LayoutTransaction snapshot，失败 layout 恢复 pending/graph/maps，清理 panic-only layout signal handles，并强制节点完整 remeasure retry；新增 layout_slot_reads 生命周期回归。
-- 本轮恢复：撤回未完成的 ComposeTransaction/SlotTable checkpoint 实验，恢复 `Slot.remember` 的 `HashMap<u64, Box<dyn Any>>` 持久化语义，并移除临时 WINIA_FREE_TRACE/WINIA_STATE_TRACE 诊断；remember persistence、infinite transition dispose、layout transaction、RuntimeFrame 和 full library suite 均恢复通过。Compose 内部事务仍保持开放，不把失败实验计入完成项。
-- 继续：compose 增加 PendingBatchGuard，只提交已消费 batch；帧内新通知不会被当前批次吞掉，panic 会恢复已消费 ID；新增 compose batch 与 stale-read pending 回归测试。此切片不覆盖 SlotTable/arena/依赖图事务。
-- 继续：StateSignal/ComposerSubscription/compose/layout reverse maps 改用 u64-backed 内部 StateId；StateInner::public_id 独立保留 u32，动画 API 行为兼容。StateId 最大值边界和 focused/full regression 已验证。
-- 上轮：让 ComposerSubscription 的 signal retention、Composer drop cleanup 和 closed lifecycle 与 StateSignal subscription 在 tracking lock 下协调，禁止关闭后的 queue 被 in-flight read 重新订阅，并在关闭时清空 stale pending；State focused tests 11 passed。
-- 本轮：增加 `drain_non_compose_collect_layout` 的 mixed compose/layout pending 回归，证明 layout 分类会标 dirty 但保留 mixed ID 给 compose；新增 Composer integration test 验证同一 State 同时驱动 recompose 与 remeasure；补充 closed queue 清空 stale pending 的 State 回归。State focused tests 12 passed，610 项 full library suite、cargo check --workspace、cargo check -p winia --lib 和 git diff --check 通过。
-- 上轮：增加 public `StateId` opaque type、`State::state_id()` 和 raw u64 accessor；legacy `State::id() -> u32` 保持 animation compatibility，animation caller migration 仍开放。StateId focused test 1 passed；随后 full library suite 610 passed。
-- 本轮：关闭后的 ComposerSubscription 在 `enqueue()` 和 `restore_pending()` 入口拒绝新通知/失败批次恢复，避免 signal snapshot 或 panic unwind 在 close 后重新制造 pending；State focused tests 12 passed。
-- 上轮：closed queue guard 之后重新通过 610 项 full library suite、cargo check -p winia --lib、cargo check --workspace 和 git diff --check。
-- 上轮：增加 `rebuild_compose_reverse_deps()`、`rebuild_layout_reverse_deps()` 和 debug-only `debug_assert_dependency_graphs()`，并添加 forward-to-reverse graph regression；canonical reverse map slice 已验证。
-- 上轮：`ComposerSubscription::enqueue()` 返回 acceptance，StateSignal 只为实际接受通知的 live queue 计算 wake，并在 notify/handshake 中清理 rejected closed subscribers；新增 closed subscriber cleanup regression。
-- 本轮：增加 `ComposeDependencyTransaction` 和 `test_compose_late_cleanup_panic_restores_dependency_graph`；late cleanup panic 恢复上一成功帧的 dependency maps/subscriptions，并清理 failed-frame pending。612 项 full library suite、cargo check -p winia --lib、cargo check --workspace 和 git diff --check 通过。
-- 继续：增加 `ComposeRuntimeTransaction`/`ComposeRuntimeSnapshot`，panic 时恢复 path/child_counters/dirty_keys/scope_source_stack/key_override_stack/entered_compose_keys/reused_nodes 等非持有型运行时上下文（SlotTable/arena/remember/on_remove 仍是明确保留边界，持有 `Box<dyn Any>` 与用户回调，见 composer.rs:815-817）。同期完成多窗口上下文隔离：AdaptiveContext per-Composer（adaptive size）、LifecycleState per-Composer（window lifecycle flags）、FocusRequest window_id + CURRENT_FOCUS_WINDOW TLS（FocusRequester 按窗口）、PerWindow::modifiers（App modifier 键）、SelectionRegistrar 删全局 ACTIVE_REGISTRAR 改 CompositionLocal 作用域、DebugRuntime + per-window screenshot/事件队列、animation_state_ids per-Composer + clear_animations_for_states（animation registry 生命周期）、debug begin_session/end_session。620 项 full library suite、cargo check -p winia --lib 通过（cargo test -p winia --lib -- --test-threads=1 实测 620 passed，0 failed）。
-- 未完成：Composer 完整 SlotTable/arena/remember/on_remove 事务 rollback、严格 frame 批次证明、精确递归 measure parent attribution、animation API 从 legacy u32 迁移、modifier builder 副作用迁移。
-- 本轮（文档）：lookahead/subcompose 实验分支 `exp/lookahead-probe` 冻结在 `6551334`（其 `BoxWithConstraints` 在真实窗口里自身读数 `[0,0]`，故不合并），接手入口 `docs/lookahead-probe-handover.md` 写在该分支上；v2 只记状态与入口，不含该分支代码。
+- Initial: completed the long-term ownerless StateSignal architecture design.
+- This round: completed ownerless StateSignal, read subscriptions, cross-Composer fan-out, pending dedup, compose_slot_reads convergence, stale/removed read unsubscription, Composer drop cleanup, and layout-only pending direct consumption.
+- Next: add DependencyFrameGuard, Composer RuntimeFrameGuard, panic rollback of newly added subscriptions, nested Composer read isolation, and RuntimeFrame regressions.
+- Verification: cargo check -p winia --lib passes; cargo test -p winia --lib -- --test-threads=1 passes with 606 passed; git diff --check passes. cargo fmt --all -- --check still reports format differences in winia-macros/src/lib.rs and other pre-existing/other dirty files; formatting was not run to avoid touching the user's dirty changes.
+- Next: add a LayoutTransaction snapshot, restore pending/graph/maps on a failed layout, clean up panic-only layout signal handles, and force a full node remeasure retry; add layout_slot_reads lifecycle regressions.
+- Restored this round: retracted the unfinished ComposeTransaction/SlotTable checkpoint experiment, restored the `HashMap<u64, Box<dyn Any>>` persistence semantics of `Slot.remember`, and removed the temporary WINIA_FREE_TRACE/WINIA_STATE_TRACE diagnostics; remember persistence, infinite transition dispose, layout transaction, RuntimeFrame, and the full library suite all pass again. Compose-internal transactions stay open, and the failed experiment is not counted as a completed item.
+- Next: add PendingBatchGuard to compose, committing only the consumed batch; new in-frame notifications are not swallowed by the current batch, and a panic restores the consumed IDs; add compose batch and stale-read pending regression tests. This slice does not cover SlotTable/arena/dependency-graph transactions.
+- Next: switch the StateSignal/ComposerSubscription/compose/layout reverse maps to u64-backed internal StateIds; StateInner::public_id independently keeps u32, and the animation API stays behavior-compatible. The StateId max-value boundary and focused/full regressions are verified.
+- Previous round: coordinated the ComposerSubscription signal retention, Composer drop cleanup, and closed lifecycle with StateSignal subscription under the tracking lock; forbade re-subscribing a closed queue by an in-flight read, and cleared stale pending on close; State focused tests 11 passed.
+- This round: added a mixed compose/layout pending regression for `drain_non_compose_collect_layout`, proving the layout classification marks dirty but keeps the mixed ID for compose; added a Composer integration test verifying one State drives recompose and remeasure at the same time; added a State regression for a closed queue clearing stale pending. State focused tests 12 passed; the 610-test full library suite, cargo check --workspace, cargo check -p winia --lib, and git diff --check pass.
+- Previous round: added the public `StateId` opaque type, `State::state_id()`, and the raw u64 accessor; the legacy `State::id() -> u32` keeps animation compatibility, and animation caller migration remains open. StateId focused test 1 passed; afterwards the full library suite passed 610.
+- This round: a closed ComposerSubscription rejects new notifications/failed-batch restores at the `enqueue()` and `restore_pending()` entrances, preventing a signal snapshot or panic unwind from recreating pending after close; State focused tests 12 passed.
+- Previous round: after the closed queue guard, the 610-test full library suite, cargo check -p winia --lib, cargo check --workspace, and git diff --check pass again.
+- Previous round: added `rebuild_compose_reverse_deps()`, `rebuild_layout_reverse_deps()`, and debug-only `debug_assert_dependency_graphs()`, plus a forward-to-reverse graph regression; the canonical reverse map slice is verified.
+- Previous round: `ComposerSubscription::enqueue()` returns acceptance; StateSignal computes wake only for live queues that actually accepted the notification, and notify/handshake clean up rejected closed subscribers; added the closed subscriber cleanup regression.
+- This round: added `ComposeDependencyTransaction` and `test_compose_late_cleanup_panic_restores_dependency_graph`; a late cleanup panic restores the previous successful frame's dependency maps/subscriptions and cleans up failed-frame pending. The 612-test full library suite, cargo check -p winia --lib, cargo check --workspace, and git diff --check pass.
+- Next: add `ComposeRuntimeTransaction`/`ComposeRuntimeSnapshot`, restoring non-owning runtime context such as path/child_counters/dirty_keys/scope_source_stack/key_override_stack/entered_compose_keys/reused_nodes on panic (SlotTable/arena/remember/on_remove remain the explicitly kept boundary, holding `Box<dyn Any>` and user callbacks, see composer.rs:815-817). In the same round, multi-window context isolation was completed: AdaptiveContext per-Composer (adaptive size), LifecycleState per-Composer (window lifecycle flags), FocusRequest window_id + CURRENT_FOCUS_WINDOW TLS (FocusRequester per window), PerWindow::modifiers (App modifier keys), SelectionRegistrar dropping the global ACTIVE_REGISTRAR in favor of CompositionLocal scoping, DebugRuntime + per-window screenshot/event queues, animation_state_ids per-Composer + clear_animations_for_states (animation registry lifecycle), and debug begin_session/end_session. The 620-test full library suite and cargo check -p winia --lib pass (cargo test -p winia --lib -- --test-threads=1 measured 620 passed, 0 failed).
+- Unfinished: the full Composer SlotTable/arena/remember/on_remove transaction rollback, the strict frame batch proof, precise recursive measure parent attribution, the animation API migration from legacy u32, and the modifier builder side-effect migration.
+- This round (docs): the lookahead/subcompose experiment branch `exp/lookahead-probe` is frozen at `6551334` (its `BoxWithConstraints` reads `[0,0]` for itself in a real window, so it is not merged); the handover entry `docs/lookahead-probe-handover.md` is written on that branch; v2 records only the status and the entry point, not the branch code.

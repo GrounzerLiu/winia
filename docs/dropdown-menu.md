@@ -1,16 +1,16 @@
-# DropdownMenu（对齐 Compose material3）
+# DropdownMenu (aligned with Compose material3)
 
-`winia/src/overlay.rs` 的 `DropdownMenu` / `DropdownMenuItem`，以及本文记录的对齐进度与偏差。
+`DropdownMenu` / `DropdownMenuItem` from `winia/src/overlay.rs`, plus the alignment progress and deviations recorded in this document.
 
-## 0. 运行
+## 0. Running
 
 ```bash
 cargo run -p winia --example dropdown_menu_demo --features debug-server
 ```
 
-demo 里按顺序演示：① 材质默认（单面板 + 禁用项）② 30 项长菜单（封顶 / 贴边 / 可滚动）③ 样式参数（`offset` / `shape` / `shadow_elevation` / 项 `colors` / `content_padding`）④ 图标槽（前导图标 + 尾随快捷键提示）⑤ 贴近窗口底部的触发器（菜单**向上翻**——M3 候选序列的第二个）。
+The demo shows, in order: ① material defaults (single panel + disabled item) ② a 30-item long menu (capped / edge-snapped / scrollable) ③ style parameters (`offset` / `shape` / `shadow_elevation` / item `colors` / `content_padding`) ④ icon slots (leading icon + trailing shortcut hint) ⑤ a trigger near the window bottom (the menu **flips upward** — the second candidate of the M3 sequence).
 
-## 1. 现状 API
+## 1. Current API
 
 ```rust
 let expanded = ctx.remember(|| false);
@@ -18,28 +18,28 @@ Button::new().on_click(move || expanded.set(true)).build(ctx, |ctx| Text::new("�
 
 DropdownMenu::new(expanded.clone())
     .on_dismiss_request(move || expanded.set(false))
-    .modifier(Modifier::new().test_tag("dm-container"))   // M3 的 modifier（作用于菜单容器/Surface）
-    .offset(0.0, 0.0)            // M3 offset: DpOffset（默认 (0,0)）
-    .shape(Shape::RoundedRect { corner_radius: 4.0 })     // 默认即 M3 CornerExtraSmall
-    .container_color(colors.surface_container)            // 默认即 M3 surfaceContainer
-    .shadow_elevation(3.0)                                // 默认即 M3 Level2
-    .border(SurfaceBorder::new(1.0, color))               // 默认无边框
+    .modifier(Modifier::new().test_tag("dm-container"))   // M3 modifier (applies to the menu container/Surface)
+    .offset(0.0, 0.0)            // M3 offset: DpOffset (default (0,0))
+    .shape(Shape::RoundedRect { corner_radius: 4.0 })     // default is M3 CornerExtraSmall
+    .container_color(colors.surface_container)            // default is M3 surfaceContainer
+    .shadow_elevation(3.0)                                // default is M3 Level2
+    .border(SurfaceBorder::new(1.0, color))               // no border by default
     .build(ctx,
-        |ctx| { /* 锚点：菜单定位到这块内容的下方 */ },
+        |ctx| { /* anchor: the menu is positioned below this content */ },
         |ctx| { DropdownMenuItem::new("新建文件").on_click(…).build(ctx); });
 
 DropdownMenuItem::new("删除")
-    .modifier(Modifier::new().test_tag("dm-item-delete"))  // 调用方 modifier，追加在内部样式外层
+    .modifier(Modifier::new().test_tag("dm-item-delete"))  // the caller's modifier, appended outside the internal style
     .enabled(false)
-    .colors(MenuItemColors::defaults())                    // M3 MenuItemColors（默认按主题角色）
-    .content_padding(12.0, 0.0)                            // M3 contentPadding（默认水平 12、垂直 0）
-    .leading_icon(|ctx| { Icon::svg_path(…).build(ctx); }) // M3 leadingIcon（24dp 盒）
+    .colors(MenuItemColors::defaults())                    // M3 MenuItemColors (defaults follow the theme roles)
+    .content_padding(12.0, 0.0)                            // M3 contentPadding (default horizontal 12, vertical 0)
+    .leading_icon(|ctx| { Icon::svg_path(…).build(ctx); }) // M3 leadingIcon (24dp box)
     .trailing_icon(|ctx| { Text::new("Ctrl+C").build(ctx); }) // M3 trailingIcon
     .on_click(…)
     .build(ctx);
 ```
 
-输入框下拉（`ExposedDropdownMenuBox`，M3 同名组件）：
+The text-field dropdown (`ExposedDropdownMenuBox`, the M3 component of the same name):
 
 ```rust
 let expanded = ctx.remember(|| false);
@@ -49,10 +49,10 @@ ExposedDropdownMenuBox::new(expanded.clone())
         let expanded = expanded.clone();
         move |open| expanded.set(open)
     })
-    .anchor_type(ExposedDropdownMenuAnchorType::PrimaryNotEditable) // 只读字段：点击切换
-    .match_anchor_width(true)                                       // 菜单宽度 = 输入框宽度（M3 默认）
+    .anchor_type(ExposedDropdownMenuAnchorType::PrimaryNotEditable) // read-only field: clicking toggles
+    .match_anchor_width(true)                                       // menu width = the input field's width (M3 default)
     .build(ctx,
-        |ctx| {  // 锚点：输入框（点击它即切换展开态）
+        |ctx| {  // anchor: the input field (clicking it toggles the expanded state)
             let value = value.clone();
             let arrow = expanded.clone();
             TextField::new(value).outlined().read_only(true)
@@ -61,7 +61,7 @@ ExposedDropdownMenuBox::new(expanded.clone())
                 })
                 .build(ctx);
         },
-        |ctx| {  // 项：用 16dp 水平内边距（M3 ExposedDropdownMenuItemHorizontalPadding）
+        |ctx| {  // item: use 16dp horizontal padding (M3 ExposedDropdownMenuItemHorizontalPadding)
             let field = value.clone();
             let closer = expanded.clone();
             DropdownMenuItem::new("选项 A")
@@ -76,252 +76,252 @@ ExposedDropdownMenuBox::new(expanded.clone())
         });
 ```
 
-注意两处**调用方职责**（M3 同样如此）：选中项后把标签写回输入框的值（`TextFieldValue::new` 会把光标放到末尾并清掉 IME 组合范围）；`trailing_icon` 收的是 `State<bool>` 而非 bool（原因见 §4.8）。
+Note two **caller responsibilities** (M3 is the same): after an item is picked, write the label back into the field's value (`TextFieldValue::new` puts the cursor at the end and clears the IME composing region); `trailing_icon` takes a `State<bool>` rather than a bool (why: see §4.8).
 
-走顶层 overlay 机制（独立 Composer）：`anchor_slot` 定位、无进出动画（与 Compose 默认一致）、`modal: false`、`dismiss_on_outside: true`、每次组合记录 `active` 供 sync 删除（同 Popup/Dialog 的契约，见 `docs/key-system-design.md`）。
+It goes through the top-level overlay mechanism (an independent Composer): `anchor_slot` positioning, no enter/exit animation (same as Compose's default), `modal: false`, `dismiss_on_outside: true`, and each composition records `active` for sync-based removal (the same contract as Popup/Dialog, see `docs/key-system-design.md`).
 
-## 2. 已修：菜单项坍缩成最后一项（本轮发现）
+## 2. Fixed: menu items collapsed into the last one (found this round)
 
-**症状**：一个含 3 项的菜单，树里只有最后一项（`overlay_demo` 与 UI fixture 都能复现）。
+**Symptom**: a menu with 3 items had only the last one in the tree (reproduced in both `overlay_demo` and the UI fixture).
 
-**根因**（组合层，不是 overlay 特有）：winia 的组合根是**单个节点**——顶层兄弟节点只有最后一个成为 root（`core/materialize.rs`：“wrap in a container, or keep emitting siblings, which is its own round”）。菜单项若作为顶层兄弟组合，前两项被丢弃。用裸 Composer 实测：3 项 → `arena_len=6`，而 `layout_root_idx()` 是最后一项（size 9×12）；3 个普通 `Column` 作对照同样如此。
+**Root cause** (at the composition layer, not overlay-specific): winia's composition root is a **single node** — among top-level siblings only the last one becomes the root (`core/materialize.rs`: "wrap in a container, or keep emitting siblings, which is its own round"). If menu items are composed as top-level siblings, the first two are dropped. Measured with a bare Composer: 3 items → `arena_len=6`, while `layout_root_idx()` is the last item (size 9×12); three plain `Column`s as a control behave the same.
 
-**这正是 Compose 把 `DropdownMenu` 的 content 写成 `@Composable ColumnScope.() -> Unit` 的原因**：内容本就该在菜单自己的 Column 里。
+**This is exactly why Compose types `DropdownMenu`'s content as `@Composable ColumnScope.() -> Unit`**: the content is meant to live in the menu's own Column.
 
-**修法**：`DropdownMenu::build` 把内容包进 `Column`（`overlay.rs` 的 `content: Box::new(move |ctx| Column::new().build(ctx, |ctx| menu(ctx)))`）。
+**Fix**: `DropdownMenu::build` wraps the content in a `Column` (`overlay.rs`: `content: Box::new(move |ctx| Column::new().build(ctx, |ctx| menu(ctx)))`).
 
-**证据**：修复前 fixture 树里 `新建文件` 0 次 / `重命名` 0 次 / `删除` 1 次；修复后三者各 1 次。
+**Evidence**: before the fix the fixture tree had `新建文件` 0 times / `重命名` 0 times / `删除` 1 time; after the fix each appears once.
 
-## 2b. 已修：项内容没有垂直居中（并暴露一个 flex 布局 bug）
+## 2b. Fixed: item content was not vertically centered (and exposed a flex layout bug)
 
-**症状**（用户看 demo 截图指出："上下的padding不对称"）：容器自身的 8dp 上下内边距是对的，但**项里的文字贴在项顶部**——项 48 高、文字 20，于是文字下方空 28、上方空 0，整块看起来下方更空。实测树：文字节点 `pos:[12,0]`。
+**Symptom** (the user pointed it out from the demo screenshot: "the padding above and below is asymmetric"): the container's own 8dp vertical padding is correct, but **the item's text hugs the top of the item** — the item is 48 tall and the text 20, leaving 28 empty below and 0 above, so the block looks bottom-heavy. Measured tree: the text node at `pos:[12,0]`.
 
-**M3 真身**：`DropdownMenuItemContent` 的最外层是 `Row(..., verticalAlignment = Alignment.CenterVertically)`——项内容垂直居中。
+**The M3 original**: `DropdownMenuItemContent`'s outermost element is `Row(..., verticalAlignment = Alignment.CenterVertically)` — item content is vertically centered.
 
-**直接修法**：项容器加 `Arrangement::Center`（winia 的等价物）。
+**Direct fix**: give the item container `Arrangement::Center` (winia's equivalent).
 
-**但这一改暴露出框架级 bug**（`layout/flex.rs`）：主轴剩余空间的判定写成 `A::main_max(constraints).is_finite()`，而 winia 的"无界"哨兵是 `f32::MAX`，**它 `is_finite()` 为真** → 剩余空间 = `f32::MAX` → `Arrangement::Center` 把子节点放到 `170141173319264429905852091742258462720`（实测值），也就是 1.7e38。
+**But that change exposed a framework-level bug** (`layout/flex.rs`): the main-axis free-space check was written as `A::main_max(constraints).is_finite()`, while winia's "unbounded" sentinel is `f32::MAX`, **for which `is_finite()` is true** → free space = `f32::MAX` → `Arrangement::Center` put the child at `170141173319264429905852091742258462720` (measured), i.e. 1.7e38.
 
 **Fix**: resolve the container's final main-axis size first and derive the remaining space from it — that lets a container carrying a minimum (a 48 dp item with a 20 px label) really have space to distribute, and keeps the sentinel out of the arithmetic.
 
 Later, the spreading arrangements were aligned with Compose too, so the second half of this note no longer holds: `SpaceBetween`/`SpaceAround`/`SpaceEvenly` do **not** keep using the finite maximum. A container with no explicit size takes its content size, exactly as `RowColumnMeasurePolicy.kt:252` resolves it, and a caller that wants the spreading says so with `fill_max_width` (see `layout/flex.rs`'s `measured_main`).
 
-**证据**：修后文字 `pos:[12,14]` = (48−20)/2 ✓；测试里断言 `上 = 下`，实测 `item=(16,162,48) label=(28,176,20) 上=14 下=14`。
+**Evidence**: after the fix the text sits at `pos:[12,14]` = (48−20)/2 ✓; the test asserts `top == bottom`, measured `item=(16,162,48) label=(28,176,20) top=14 bottom=14`.
 
-## 3. 测试（`fixture_dropdown_menu` + `ui_test.rs`）
+## 3. Tests (`fixture_dropdown_menu` + `ui_test.rs`)
 
-| 测试 | 钉住的行为 |
+| Test | Behavior pinned |
 |---|---|
-| `dropdown_menu_opens_and_an_item_pick_closes_it` | 打开后 overlay 条目出现且含各项文本；点项触发回调 `dm-picked` 且菜单关闭（`dm-open: no`），popup 条目被移除（不是留着继续吃点击） |
-| `dropdown_menu_a_disabled_item_neither_fires_nor_dismisses` | `enabled(false)` 的项既不触发回调也不关闭菜单（对齐 Compose：该项根本不可点） |
-| `dropdown_menu_dismisses_on_an_outside_click` | 点击菜单外 → 经 `on_dismiss_request` 关闭，且没有任何项被选中 |
-| `dropdown_menu_geometry_matches_the_material3_metrics` | 项宽 ∈ [112, 280]（对 4 个汉字的标签即证明 minWidth 钳制生效）、项高 ≥ 48、容器高 = 3 项 + 上下各 8dp |
-| `dropdown_menu_paints_its_surface` | 容器**确实绘制**：菜单内 8dp 内边距处的像素与页面背景不同（树里看不出颜色，故读帧） |
-| `dropdown_menu_a_long_menu_fits_the_window_and_scrolls_to_its_end` | 20 项菜单：容器完全落在窗口内（`cy+ch ≤ 窗口高`），滚轮把 offset 推到上限附近，末项渲染位置落在容器内 |
-| `dropdown_menu_animates_in_from_its_anchor` | 进出动画：同一帧内两个探针（pivot 侧顶边 vs 远端角）要求出现"既非页面也非稳定面板"的过渡帧 |
-| `dropdown_menu_item_ripples_while_pressed` | 按住菜单项时该处像素变化（实测 242,236,244 → 221,216,223）；去掉波纹即红 |
-| `dropdown_menu_takes_the_keyboard_while_open` | 打开期间 Tab 落在菜单项（而不是主树按钮），且页面元素不再持有焦点 |
-| `dropdown_menu_a_focused_item_activates_on_enter` | Tab 聚焦首项后 Enter：回调触发且菜单关闭 |
-| `dropdown_menu_esc_dismisses_it` | Esc 经 `on_dismiss_request` 关闭，且没有项被选中 |
-| `dropdown_menu_returns_focus_to_its_trigger_on_close` | Esc 关闭后焦点回到触发器 `dm-toggle` |
-| `dropdown_menu_item_icon_geometry_matches_material3` | 前导图标 24dp 盒在项内缩进 12dp、标签在其后 12dp（实测 16→28→64）；尾随图标收在项右内容边（实测 x=92 且项宽 112）；**所有项等宽且等于菜单宽**（实测 112/112/112），且菜单 < 280（取最宽项自然宽而非上限） |
-| `dropdown_menu_highlights_the_focused_item` | 聚焦后项内变暗 25 个单位（状态层），且停止在"完全淡入"而不是第一次波动 |
-| `a_menu_item_carries_a_ripple_and_no_focus_ring`（lib 单测） | 项的节点上同时有 `Clickable`、`Ripple`、`NoFocusRing`——环是边界外 ~1px 的带（实测物理 x=23 为 `(197,193,199)`，内侧是 `(217,211,219)`），逻辑坐标探针踩不准，故用结构断言 |
-| `exposed_dropdown_menu_matches_its_anchor_width` | 200dp 字段：项宽 = 字段宽（实测 `(16,367,200,48)` vs `(16,303,200,56)`）、菜单挂在字段下方、标签距项左 16dp |
-| `exposed_dropdown_dismisses_and_reports_it` | 外部点击关闭并回写 `onExpandedChange`，popup 条目随后消失（等退场动画） |
-| `exposed_dropdown_primary_editable_anchor_does_not_toggle` | `PrimaryEditable` 的锚点点击不打开菜单 |
-| `exposed_dropdown_trailing_icon_is_inside_the_field_and_rotates` | 尾随箭头画在字段内（扫描 5/25 点着色），且展开时翻转（扫描 3/25 点变化）——修复前分别是 0/25 与 0/25 |
+| `dropdown_menu_opens_and_an_item_pick_closes_it` | after opening, the overlay entries appear with each item's text; clicking an item fires the `dm-picked` callback and closes the menu (`dm-open: no`), and the popup entries are removed (not left behind still eating clicks) |
+| `dropdown_menu_a_disabled_item_neither_fires_nor_dismisses` | an `enabled(false)` item neither fires the callback nor dismisses the menu (matching Compose: the item is not clickable at all) |
+| `dropdown_menu_dismisses_on_an_outside_click` | clicking outside the menu → closes via `on_dismiss_request`, with no item selected |
+| `dropdown_menu_geometry_matches_the_material3_metrics` | item width ∈ [112, 280] (a 4-character label alone proves the minWidth clamp works), item height ≥ 48, container height = 3 items + 8dp top and bottom |
+| `dropdown_menu_paints_its_surface` | the container **really paints**: the pixel 8dp inside the menu differs from the page background (the tree shows no color, so the frame is read) |
+| `dropdown_menu_a_long_menu_fits_the_window_and_scrolls_to_its_end` | a 20-item menu: the container fits entirely inside the window (`cy+ch ≤ window_height`), the wheel pushes the offset near its cap, and the last item renders inside the container |
+| `dropdown_menu_animates_in_from_its_anchor` | enter/exit animation: two probes in the same frame (pivot-side top edge vs the far corner) require a transition frame that is "neither the page nor the settled panel" |
+| `dropdown_menu_item_ripples_while_pressed` | the pixels at a held menu item change (measured 242,236,244 → 221,216,223); removing the ripple turns the test red |
+| `dropdown_menu_takes_the_keyboard_while_open` | while open, Tab lands on menu items (not the main-tree buttons), and page elements no longer hold focus |
+| `dropdown_menu_a_focused_item_activates_on_enter` | after Tab focuses the first item, Enter: the callback fires and the menu closes |
+| `dropdown_menu_esc_dismisses_it` | Esc closes via `on_dismiss_request`, with no item selected |
+| `dropdown_menu_returns_focus_to_its_trigger_on_close` | after Esc closes it, focus returns to the trigger `dm-toggle` |
+| `dropdown_menu_item_icon_geometry_matches_material3` | the leading icon's 24dp box is inset 12dp in the item, the label 12dp after it (measured 16→28→64); the trailing icon ends at the item's right content edge (measured x=92 with item width 112); **all items are equally wide and equal to the menu width** (measured 112/112/112), and the menu is < 280 (takes the widest item's natural width rather than the cap) |
+| `dropdown_menu_highlights_the_focused_item` | after focus the item darkens by 25 units (state layer), and stops at "fully faded in" instead of on the first oscillation |
+| `a_menu_item_carries_a_ripple_and_no_focus_ring` (lib unit test) | the item's node carries `Clickable`, `Ripple`, and `NoFocusRing` together — the ring is a band ~1px outside the boundary (measured physical x=23 is `(197,193,199)`, inside is `(217,211,219)`); logical-coordinate probes cannot hit it reliably, hence the structural assertion |
+| `exposed_dropdown_menu_matches_its_anchor_width` | a 200dp field: item width = field width (measured `(16,367,200,48)` vs `(16,303,200,56)`), the menu hangs below the field, the label is 16dp from the item's left |
+| `exposed_dropdown_dismisses_and_reports_it` | an outside click dismisses and writes back `onExpandedChange`, and the popup entries then disappear (waiting out the exit animation) |
+| `exposed_dropdown_primary_editable_anchor_does_not_toggle` | clicking the `PrimaryEditable` anchor does not open the menu |
+| `exposed_dropdown_trailing_icon_is_inside_the_field_and_rotates` | the trailing arrow is painted inside the field (5/25 scanned points colored) and flips when expanded (3/25 scanned points change) — before the fix these were 0/25 and 0/25 |
 
-## 4. 与 Compose M3 的差异（依据：本地 androidx 源码）
+## 4. Differences from Compose M3 (source: local androidx sources)
 
-依据文件：`target/compose-src/commonMain/androidx/compose/material3/Menu.kt`、`androidMain/.../AndroidMenu.android.kt`、`commonMain/.../tokens/MenuTokens.kt`。
+Source files: `target/compose-src/commonMain/androidx/compose/material3/Menu.kt`, `androidMain/.../AndroidMenu.android.kt`, `commonMain/.../tokens/MenuTokens.kt`.
 
-### 4.1 本轮之前就已对齐
+### 4.1 Already aligned before this round
 
-| 项 | M3 | winia |
+| Item | M3 | winia |
 |---|---|---|
-| 内容为列容器 | content: `ColumnScope.() -> Unit` | `build` 内部包 `Column`（见 §2） |
-| 项可点击/禁用 | `clickable(enabled, onClick)`，禁用不可点 | 同（禁用时不挂 clickable） |
-| 默认无进出动画 | （platform popup 默认） | `enter_anim/exit_anim = None` |
-| 外部点击关闭 | `onDismissRequest` | `dismiss_on_outside: true` + `on_dismiss_request` |
+| Content is a column container | content: `ColumnScope.() -> Unit` | a `Column` wrapped inside `build` (see §2) |
+| Items clickable/disabled | `clickable(enabled, onClick)`, disabled items not clickable | same (no clickable attached when disabled) |
+| No enter/exit animation by default | (platform popup default) | `enter_anim/exit_anim = None` |
+| Dismiss on outside click | `onDismissRequest` | `dismiss_on_outside: true` + `on_dismiss_request` |
 
-### 4.2 阶段 2 对齐（几何与样式）
+### 4.2 Phase 2 alignment (geometry and styling)
 
-依据：`material3/Menu.kt`（`DropdownMenu` / `DropdownMenuItem` / `MenuDefaults` 的数值）、`tokens/MenuTokens.kt`、`tokens/ListTokens.kt`。
+Basis: `material3/Menu.kt` (the numbers of `DropdownMenu` / `DropdownMenuItem` / `MenuDefaults`), `tokens/MenuTokens.kt`, `tokens/ListTokens.kt`.
 
-| 项 | M3 真身 | winia 现状 |
+| Item | M3 original | winia today |
 |---|---|---|
-| 容器形状 | `MenuTokens.ContainerShape` = CornerExtraSmall（4dp） | 默认 `RoundedRect { 4.0 }`，可 `shape(...)` |
-| 容器色 | `surfaceContainer` | 默认主题 `surface_container`，可 `container_color(...)` |
-| 阴影 | shadow `Level2`（3dp）、tonal `Level0` | 默认 3.0 / 0.0，可 `shadow_elevation(...)` / `tonal_elevation(...)` |
-| 边框 | `border: BorderStroke? = null` | 默认无，可 `border(SurfaceBorder)` |
-| 容器垂直内边距 | `DropdownMenuVerticalPadding = 8dp` | Column 上下各 8dp |
-| 偏移 | `offset: DpOffset = DpOffset(0, 0)` | 默认 `(0, 0)`，可 `offset(x, y)`（原为写死 `(0, 4)`） |
-| 菜单 modifier | `modifier`（作用于菜单容器） | `modifier(...)`，追加在内部 modifier 外层 |
-| 项几何 | `sizeIn(minWidth 112dp, maxWidth 280dp, minHeight 48dp)` + `padding(horizontal 12dp, vertical 0)` | `min_width(112).max_width(280).min_height(48).padding_horizontal(12).padding_vertical(0)` |
-| 项背景/圆角 | 无（由容器绘制） | 已去掉原来的写死白底 + 4dp 圆角 |
-| 项文本 | `ProvideTextStyle(typography.labelLarge)` | `WiniaTheme::typography().label_large`（14/20/0.1/Medium，与 M3 同值） |
-| 项内容垂直居中 | `Row(verticalAlignment = Alignment.CenterVertically)` | `Column::new().arrangement(Arrangement::Center)`（见 §2b） |
-| 项波纹 | `clickable(enabled, onClick, interactionSource, indication = ripple(true))` | `clickable_with_source` + `ripple_with_shape(..., bounded = true, Shape::Rectangle)`（同 `Button` 的接法）；`interaction_source(...)` 参数，未设则 `remember` 自持；纯矩形是因为 M3 的项没有 shape——圆角由菜单 Surface 的 `clip(shape)` 负责（`surface.rs`），且 8dp 内边距本来就让首末项不碰圆角 |
-| 项颜色 | `MenuItemColors`：文本 `OnSurface`、图标 `OnSurfaceVariant`、禁用 = 同角色 @38%（`ListItemDisabled*Opacity`） | `MenuItemColors` 六个字段同名同义 + `defaults()`；禁用走 `0.38` alpha（与 navigation 组件同一常量值） |
-| `contentPadding` | `PaddingValues(horizontal = 12dp, vertical = 0)` | `content_padding(h, v)`，默认 `(12, 0)` |
-| 前导图标 | `leadingIcon` → `Box(defaultMinSize(minWidth = ListItemLeadingIconSize /*24dp*/))`，色用 `colors.leadingIconColor(enabled)` | `leading_icon(...)` 槽：24dp 盒 + `WiniaTheme::with_content_color(colors.leading_icon_color(enabled))`（等价 M3 的 `CompositionLocalProvider(LocalContentColor provides …)`） |
-| 尾随图标 | `trailingIcon` → 同样 24dp 盒，色用 `colors.trailingIconColor(enabled)` | `trailing_icon(...)` 槽，同上 |
-| 图标与文本间距 | 文本盒 `padding(start = 12dp if leading, end = 12dp if trailing)` | 同（实测：项 x=16 → 图标 x=28 宽 24 → 标签 x=64 = 16+12+24+12） |
+| Container shape | `MenuTokens.ContainerShape` = CornerExtraSmall (4dp) | default `RoundedRect { 4.0 }`, settable via `shape(...)` |
+| Container color | `surfaceContainer` | theme default `surface_container`, settable via `container_color(...)` |
+| Shadow | shadow `Level2` (3dp), tonal `Level0` | default 3.0 / 0.0, settable via `shadow_elevation(...)` / `tonal_elevation(...)` |
+| Border | `border: BorderStroke? = null` | none by default, settable via `border(SurfaceBorder)` |
+| Container vertical padding | `DropdownMenuVerticalPadding = 8dp` | 8dp top and bottom of the Column |
+| Offset | `offset: DpOffset = DpOffset(0, 0)` | default `(0, 0)`, settable via `offset(x, y)` (was hardcoded `(0, 4)`) |
+| Menu modifier | `modifier` (applied to the menu container) | `modifier(...)`, appended outside the internal modifier |
+| Item geometry | `sizeIn(minWidth 112dp, maxWidth 280dp, minHeight 48dp)` + `padding(horizontal 12dp, vertical 0)` | `min_width(112).max_width(280).min_height(48).padding_horizontal(12).padding_vertical(0)` |
+| Item background/corner | none (painted by the container) | the original hardcoded white background + 4dp corner radius removed |
+| Item text | `ProvideTextStyle(typography.labelLarge)` | `WiniaTheme::typography().label_large` (14/20/0.1/Medium, same values as M3) |
+| Item content vertically centered | `Row(verticalAlignment = Alignment.CenterVertically)` | `Column::new().arrangement(Arrangement::Center)` (see §2b) |
+| Item ripple | `clickable(enabled, onClick, interactionSource, indication = ripple(true))` | `clickable_with_source` + `ripple_with_shape(..., bounded = true, Shape::Rectangle)` (wired like `Button`); an `interaction_source(...)` parameter, self-held via `remember` when unset; plain rectangle because M3's item has no shape — corners are handled by the menu Surface's `clip(shape)` (`surface.rs`), and the 8dp padding keeps the first/last items off the corners anyway |
+| Item colors | `MenuItemColors`: text `OnSurface`, icon `OnSurfaceVariant`, disabled = same roles @38% (`ListItemDisabled*Opacity`) | `MenuItemColors` with six same-named fields + `defaults()`; disabled uses `0.38` alpha (the same constant as the navigation components) |
+| `contentPadding` | `PaddingValues(horizontal = 12dp, vertical = 0)` | `content_padding(h, v)`, default `(12, 0)` |
+| Leading icon | `leadingIcon` → `Box(defaultMinSize(minWidth = ListItemLeadingIconSize /*24dp*/))`, color via `colors.leadingIconColor(enabled)` | a `leading_icon(...)` slot: a 24dp box + `WiniaTheme::with_content_color(colors.leading_icon_color(enabled))` (equivalent to M3's `CompositionLocalProvider(LocalContentColor provides …)`) |
+| Trailing icon | `trailingIcon` → the same 24dp box, color via `colors.trailingIconColor(enabled)` | a `trailing_icon(...)` slot, same as above |
+| Icon-text spacing | the text box gets `padding(start = 12dp if leading, end = 12dp if trailing)` | same (measured: item x=16 → icon x=28 width 24 → label x=64 = 16+12+24+12) |
 
-几何有测试钉住（树断言，不是像素）：`dropdown_menu_geometry_matches_the_material3_metrics` —— 项宽必须落在 `[112, 280]`（对 4 个汉字的标签即证明 minWidth 钳制生效：内容只有 ~80px）、项高 ≥48、容器高 = 3 项 + 上下 8dp（≥160 且 <200）。旧几何（写死 160×36）会因项高 36 与容器高 108 两条断言失败。
+Geometry is pinned by tests (tree assertions, not pixels): `dropdown_menu_geometry_matches_the_material3_metrics` — item width must land in `[112, 280]` (a 4-character label alone proves the minWidth clamp works: the content is only ~80px), item height ≥ 48, container height = 3 items + 8dp top and bottom (≥160 and <200). The old geometry (hardcoded 160×36) would fail two assertions: item height 36 and container height 108.
 
-**等宽与 intrinsic 宽度（阶段 2b 的补充）**：M3 把文本盒写成 `weight(1f)`，配合菜单列的 `width(IntrinsicSize.Max)` —— 菜单取**最宽项的自然宽**，所有项再撑满它。winia 框架层**没有 intrinsic 测量**（`segmented_button` 为此手写了 MeasurePolicy），而加权子节点会填满**约束**：实测直接加权，菜单宽度立刻从 112 顶到 280 上限 ✗；更糟的是当时我按"有尾随图标才加权"权宜，导致**同一菜单内的项宽度不一致**（112 与 280 并存 ✗），于是**状态层/波纹只覆盖行的一部分**（用户截图就是这条）。
+**Equal widths and intrinsic width (a phase-2b addition)**: M3 writes the text box as `weight(1f)` combined with the menu column's `width(IntrinsicSize.Max)` — the menu takes the **widest item's natural width**, and every item then fills it. The winia framework had **no intrinsic measurement** (`segmented_button` hand-wrote a MeasurePolicy for that), and weighted children fill the **constraints**: measured directly, weighting made the menu width jump from 112 to the 280 cap immediately ✗; worse, at the time I weighted only when a trailing icon existed, which made **items within the same menu unequal in width** (112 and 280 coexisting ✗), so **the state layer / ripple covered only part of the row** (that is exactly the user's screenshot).
 
-阶段 2b 当时用手写的 `MenuColumnPolicy` 补了两遍测量（自然宽 → 紧约束重测）。**该策略已删除**：框架层现在有了 intrinsic 协议（`IntrinsicSize` + `MeasurePolicy` 四个默认方法 + 修饰符链反演，见 `docs/intrinsic-size.md` §8），菜单于是就是 M3 的原文——`Column(modifier.padding(vertical = 8.0).width(IntrinsicSize.Max).vertical_scroll(...))`：
-1. **自然宽**由列自己的 `width(IntrinsicSize.Max)` 得出：每项的固有宽 = 其内容夹在项自身的 `sizeIn(112, 280)` 里（项的 `fillMaxWidth()` 刻意不计入固有宽，与 Compose 的 `FillNode` 保持默认近似一致）；
-2. 列把该宽度**紧约束**传给子节点（管线第 1.5 步），项再靠自己的 `fillMaxWidth()` 撑满，加权标签在行内的余量分配于是与 M3 完全一致。
+Phase 2b initially patched this with a hand-written `MenuColumnPolicy` doing two measurement passes (natural width → re-measure with tight constraints). **That policy has been deleted**: the framework now has an intrinsic protocol (`IntrinsicSize` + four `MeasurePolicy` default methods + modifier-chain inversion, see `docs/intrinsic-size.md` §8), so the menu is literally M3's original — `Column(modifier.padding(vertical = 8.0).width(IntrinsicSize.Max).vertical_scroll(...))`:
+1. the **natural width** comes from the column's own `width(IntrinsicSize.Max)`: each item's intrinsic width = its content clamped inside the item's own `sizeIn(112, 280)` (the item's `fillMaxWidth()` is deliberately excluded from the intrinsic width, approximating Compose's default `FillNode` behavior);
+2. the column passes that width to children as a **tight constraint** (pipeline step 1.5), and the item fills it via its own `fillMaxWidth()`, so the weighted label's leftover-space distribution inside the row matches M3 exactly.
 
-实测（fixture 图标菜单）：`lead=112 trail=112 menu=112` ✓ 等宽、菜单 = 项宽、且 < 280（最宽项自然宽）✓；尾随图标 x=92 = 项右缘 − 12 ✓。demo 里"复制 / Ctrl+C"那种菜单宽度为 **136**（此前是 280 ✗）。
+Measured (the fixture's icon menu): `lead=112 trail=112 menu=112` ✓ equal widths, menu = item width, and < 280 (the widest item's natural width) ✓; trailing icon x=92 = item right edge − 12 ✓. The demo's "Copy / Ctrl+C" style menu is now **136** wide (previously 280 ✗).
 
-### 4.3 阶段 3 对齐：长菜单（滚动 + 按锚点选位）
+### 4.3 Phase 3 alignment: long menus (scrolling + anchor-based placement)
 
-M3 的机制由三件事组成（`Menu.kt` 的 `DropdownMenuContent` + `internal/MenuPosition.kt` 的 `DropdownMenuPositionProvider`）：
+M3's mechanism is three things (`Menu.kt`'s `DropdownMenuContent` + `internal/MenuPosition.kt`'s `DropdownMenuPositionProvider`):
 
-1. 内容在 `Column` 里，链为 `modifier.padding(vertical = DropdownMenuVerticalPadding).width(IntrinsicSize.Max).verticalScroll(scrollState)` → **8dp 内边距在滚动之外**（内容滚动时它不动），滚动容器由菜单提供；
-2. 内容按窗口约束测量，故高度封顶在窗口；
-3. **定位**在候选位置里挑：锚点下方 → 锚点上方 → 贴窗口边（横向同理：起始对齐 → 末端对齐 → 贴边）。
+1. the content sits in a `Column`, chained as `modifier.padding(vertical = DropdownMenuVerticalPadding).width(IntrinsicSize.Max).verticalScroll(scrollState)` → **the 8dp padding lives outside the scrolling** (it does not move as content scrolls), and the scroll container is provided by the menu;
+2. the content is measured under the window's constraints, so its height is capped by the window;
+3. **placement** picks among candidate positions: below the anchor → above the anchor → snapped to the window edge (horizontally the same: start-aligned → end-aligned → snapped to the edge).
 
-winia 对照实现：
+winia's counterpart:
 
-| 项 | M3 | winia |
+| Item | M3 | winia |
 |---|---|---|
-| 滚动 | `verticalScroll(scrollState)` | `Modifier::new().padding_vertical(8.0).vertical_scroll(scroll_state)`，`scroll_state(...)` 参数，默认 `ctx.remember(ScrollState::new())` |
-| 高度封顶 | 平台 popup 按窗口测量 | winia 滚动容器自身尺寸 = `min(内容, 视口+padding)`（`layout/node.rs`）——天然封顶 |
-| 定位 | 候选序列 | `OverlayDesc::fit_around_anchor`（**opt-in**，只有 DropdownMenu 打开）：下方→上方→贴边，x 同样三候选；其余 overlay（Popup/Dialog/BottomSheet/Tooltip）保持原有定位 |
-| 滚轮投递 | 平台 popup 自己收 | **winia 的滚轮原先只看主树**——overlay 有独立 arena，菜单的滚动容器收不到滚轮。已修：滚轮先看指针下的 overlay（`hit_overlay`），debug 注入的 `s` 同优先级 |
+| Scrolling | `verticalScroll(scrollState)` | `Modifier::new().padding_vertical(8.0).vertical_scroll(scroll_state)`, a `scroll_state(...)` parameter defaulting to `ctx.remember(ScrollState::new())` |
+| Height cap | the platform popup measures against the window | winia's scroll container sizes itself = `min(content, viewport+padding)` (`layout/node.rs`) — naturally capped |
+| Placement | candidate sequence | `OverlayDesc::fit_around_anchor` (**opt-in**, only DropdownMenu opens it): below → above → edge, with the same three x candidates; other overlays (Popup/Dialog/BottomSheet/Tooltip) keep their original placement |
+| Wheel delivery | the platform popup receives it itself | **winia's wheel originally only looked at the main tree** — the overlay has its own arena, so the menu's scroll container never saw the wheel. Fixed: the wheel first looks at the overlay under the pointer (`hit_overlay`), and the debug-injected `s` has the same priority |
 
-**改前实测**（20 项菜单、520px 窗口）：容器 `(16,238,112,520)`，底边 758 > 窗口 520——底部 238px 的项够不到。**改后**：容器 `(16,0,112,520)`（贴窗口顶边、完全在窗口内），滚轮后 offset 0 → 472，末项渲染在 y=448 落入容器；测试 `dropdown_menu_a_long_menu_fits_the_window_and_scrolls_to_its_end` 用**滚动偏移**断言（滚动改变渲染平移，节点布局坐标不变，故矩形永远看不出滚动）。
+**Measured before the fix** (20-item menu, 520px window): container `(16,238,112,520)`, bottom edge 758 > window 520 — the items in the bottom 238px were unreachable. **After**: container `(16,0,112,520)` (flush with the window top, fully inside the window), the wheel moves offset 0 → 472, and the last item renders at y=448 inside the container; the test `dropdown_menu_a_long_menu_fits_the_window_and_scrolls_to_its_end` asserts on the **scroll offset** (scrolling changes the render translation while node layout coordinates stay put, so no rectangle can ever show the scroll).
 
-**已修**（本轮核对时确认）：这一行记录的 off-by-padding 已被后续的滚动末端夹取修复消除——`winia/src/layout/node.rs` 的 `fling_limit` 与 `winia/src/app.rs` 的 `apply_scroll_delta_inner` 现在都用容器**自身的** `measured_size`（而非 padding 扣减后的视口）算上限，16px 的差没有了；`dropdown_menu_a_long_menu_fits_the_window_and_scrolls_to_its_end` 断言 `offset == 20*48 + 16 - 容器高`，注释里写着 "used to work from the padding-DEDUCTED viewport instead, which let the content scroll 16px too far"。所以这一条不再是偏差，原记录保留作历史。
+**Fixed** (confirmed while re-checking this round): the off-by-padding recorded here was eliminated by the later scroll-end clamping fix — both `winia/src/layout/node.rs`'s `fling_limit` and `winia/src/app.rs`'s `apply_scroll_delta_inner` now compute the cap from the container's **own** `measured_size` (not the padding-deducted viewport), so the 16px discrepancy is gone; `dropdown_menu_a_long_menu_fits_the_window_and_scrolls_to_its_end` asserts `offset == 20*48 + 16 - container_height`, and the comment notes "used to work from the padding-DEDUCTED viewport instead, which let the content scroll 16px too far". So this is no longer a deviation; the record is kept for history.
 
-### 4.4 阶段 4a 对齐：进出动画
+### 4.4 Phase 4a alignment: enter/exit animation
 
-M3 真身（`Menu.kt` 的 `DropdownMenuContent`）：`updateTransition(expandedState)` 驱动 `graphicsLayer` 的 `scaleX/scaleY/alpha`，目标值为 `ClosedScaleTarget = 0.8f` → `ExpandedScaleTarget = 1f`、`ClosedAlphaTarget = 0f` → `ExpandedAlphaTarget = 1f`，pivot 用 `transformOrigin = calculateTransformOrigin(anchorBounds, menuBounds)`。
+The M3 original (`Menu.kt`'s `DropdownMenuContent`): `updateTransition(expandedState)` drives the `graphicsLayer`'s `scaleX/scaleY/alpha` with targets `ClosedScaleTarget = 0.8f` → `ExpandedScaleTarget = 1f`, `ClosedAlphaTarget = 0f` → `ExpandedAlphaTarget = 1f`, pivoting at `transformOrigin = calculateTransformOrigin(anchorBounds, menuBounds)`.
 
-| 项 | M3 | winia |
+| Item | M3 | winia |
 |---|---|---|
-| scale | 0.8 → 1.0 | `OverlayAnimSpec::default_enter/exit`（`scale_from = 0.8`）——同一组目标值 |
-| alpha | 0 → 1 | 同 spec 的 `fade` |
-| pivot | 锚点交点（`calculateTransformOrigin`） | `OverlayAnimSpec::anchor_pivot` + `overlay_transform_origin()`（逐分支照搬 M3），仅菜单打开；其余 overlay 仍是内容中心 |
-| 退出动画 | 反向播放同一 transition | `exit_anim`（`default_exit`，`clamp` 反向） |
-| 时长/曲线 | `FastSpatial`（缩放）/ `FastEffects`（淡入），数值在 motion scheme 里 | winia 200ms 单一 ease 曲线（与 Dialog 同规格） |
+| scale | 0.8 → 1.0 | `OverlayAnimSpec::default_enter/exit` (`scale_from = 0.8`) — the same target values |
+| alpha | 0 → 1 | the same spec's `fade` |
+| pivot | the anchor intersection (`calculateTransformOrigin`) | `OverlayAnimSpec::anchor_pivot` + `overlay_transform_origin()` (branch-for-port of M3), only for the menu; other overlays still use the content center |
+| Exit animation | the same transition played in reverse | `exit_anim` (`default_exit`, `clamp` reversed) |
+| Duration/curve | `FastSpatial` (scale) / `FastEffects` (fade), values in the motion scheme | winia uses a single 200ms ease curve (same spec as Dialog) |
 
-**偏差（记录，不猜）**：M3 用**两条不同**的运动规格（缩放走 spatial、alpha 走 effects），而 winia 的 `OverlayAnimSpec` 只有一条曲线、scale 与 alpha 共用。后果是实测可见窗口很窄：alpha 达到 0.9 时 scale 已 ≈0.98，因此"肉眼可见的长大"很短暂（淡入明显、放大含蓄）。`FastSpatial`/`FastEffects` 的具体数值不在本地抽取的源码里，所以没有编数值。
+**Deviation (recorded, not guessed)**: M3 uses **two different** motion specs (scale on spatial, alpha on effects), while winia's `OverlayAnimSpec` has a single curve shared by scale and alpha. The practical consequence is a narrow visible window: when alpha reaches 0.9, scale is already ≈0.98, so the "visibly growing" phase is brief (the fade reads clearly, the growth subtly). `FastSpatial`/`FastEffects`' concrete numbers are not in the locally extracted sources, so none were invented.
 
-**验证**（都是客观测量，不靠眼睛）：
-- 动画开/关对照：**关掉 `enter_anim/exit_anim` 后** `dropdown_menu_animates_in_from_its_anchor` 必红（每一帧都是满尺寸面板），打开则绿——测试读的是**一次捕获内的两个点**（同一帧），断言存在"既非页面也非稳定面板"的过渡帧；
-- 缩放分量单独验证（临时把 `scale_from` 夸大到 0.2 再 revert）：点击后 60ms 时面板横向只覆盖到 ~110 物理像素（稳定后 192），说明确实按 pivot 从锚点侧长大。
+**Verification** (all objective measurements, not eyeballing):
+- animation on/off comparison: **with `enter_anim/exit_anim` disabled**, `dropdown_menu_animates_in_from_its_anchor` must turn red (every frame is a full-size panel), and green when enabled — the test reads **two points within one capture** (the same frame), asserting a transition frame that is "neither the page nor the settled panel";
+- the scale component verified alone (temporarily exaggerating `scale_from` to 0.2 then reverting): 60ms after the click the panel covers only ~110 physical pixels horizontally (192 when settled), confirming it grows from the anchor side along the pivot.
 
-### 4.5 阶段 4b 对齐：键盘与关闭语义
+### 4.5 Phase 4b alignment: keyboard and dismissal semantics
 
-M3 的真身只有两条（`Menu.kt` 里**没有任何键处理**——没有 `onKeyEvent`、没有箭头键导航、没有 focusRequester）：
+M3's original is just two facts (`Menu.kt` has **no key handling at all** — no `onKeyEvent`, no arrow-key navigation, no focusRequester):
 
-1. `DefaultMenuProperties = PopupProperties(focusable = true)`（`androidMain/AndroidMenu.android.kt:194`）——菜单的 popup 在打开期间**占有键盘**；
-2. 项的激活来自 `clickable` 本身（聚焦时 Enter/Space 触发 onClick，Compose clickable 的既有语义）。
+1. `DefaultMenuProperties = PopupProperties(focusable = true)` (`androidMain/AndroidMenu.android.kt:194`) — the menu's popup **owns the keyboard** while open;
+2. item activation comes from `clickable` itself (a focused item fires onClick on Enter/Space — Compose clickable's existing semantics).
 
-| 行为 | M3 | winia |
+| Behavior | M3 | winia |
 |---|---|---|
-| 打开期间键盘归谁 | popup `focusable = true` | `focus_scope: true`（原来 false——实测 Tab 会把焦点走到主树按钮 `dm-many-toggle`） |
-| Tab | 在菜单内移动 | 焦点落在首个可聚焦项 `dm-item-new`，页面元素不再持有焦点 |
-| 项激活 | `clickable` 的聚焦激活 | 复用框架既有的"聚焦节点 Enter/Space 触发 onClick"（`app.rs` 键分发）；实测 Tab→Enter 后 `dm-picked: new` 且菜单关闭 |
-| Esc 关闭 | 平台 popup 的 dismiss | 本就可用（本轮补测试钉住），且不依赖 `focus_scope` |
-| 关闭后焦点 | popup 还原 | 回到打开它的触发器（实测 Esc 后 `dm-toggle` 持有焦点） |
-| 焦点标记 | 状态层（无描边） | 状态层来自**波纹元素**本身（`render.rs:1601`：`hover_opacity + focus_opacity`）；同时用 `no_focus_ring()` 关掉 winia 默认的焦点环——环横跨菜单会像行分隔线。实测聚焦后项内为 `(217,211,219)`（未聚焦 `(242,236,244)`，差 25），环关闭后外侧像素不再变化 |
+| Who owns the keyboard while open | popup `focusable = true` | `focus_scope: true` (was false — measured: Tab walked focus onto the main-tree button `dm-many-toggle`) |
+| Tab | moves within the menu | focus lands on the first focusable item `dm-item-new`, and page elements no longer hold focus |
+| Item activation | `clickable`'s focused activation | reuses the framework's existing "focused node fires onClick on Enter/Space" (`app.rs` key dispatch); measured: Tab→Enter fires `dm-picked: new` and the menu closes |
+| Esc dismiss | the platform popup's dismiss | already worked (a test was added this round to pin it), and it does not depend on `focus_scope` |
+| Focus after close | the popup restores it | returns to the trigger that opened it (measured: after Esc, `dm-toggle` holds focus) |
+| Focus marking | state layer (no outline) | the state layer comes from the **ripple element** itself (`render.rs:1601`: `hover_opacity + focus_opacity`); `no_focus_ring()` also turns off winia's default focus ring — a ring spanning the menu would read as row separators. Measured: focused item interior `(217,211,219)` (unfocused `(242,236,244)`, a difference of 25), and after the ring is off the outer pixels no longer change |
 
-**不做（因为 M3 里没有）**：箭头键在项间导航、Home/End、首字母跳转——这些在 Compose 属于应用层，`Menu.kt` 没有实现。不把"自造行为"当对齐。
+**Deliberately not done (absent in M3)**: arrow-key navigation between items, Home/End, type-ahead — these belong to the app layer in Compose, and `Menu.kt` does not implement them. Inventing behavior is not counted as alignment.
 
-### 4.6 本轮之前遗留的其他偏差（阶段 2b 一并处理）
+### 4.6 Other deviations left over from before this round (handled together in phase 2b)
 
-| 项 | M3 真身 | winia 现状 |
+| Item | M3 original | winia today |
 |---|---|---|
-| 定位候选的后两档 | `centerToAnchorTop` + 按锚点半边选贴顶/贴底边 | 只有 下→上→贴边 三档（见 §4.9） |
-| 项等宽 / 菜单取最宽项自然宽 | 菜单列 `width(IntrinsicSize.Max)` | 同（框架 intrinsic 协议，§4.2；手写的 `MenuColumnPolicy` 已删除） |
+| The last two placement candidates | `centerToAnchorTop` + top/bottom edge chosen by the anchor's half-window | only below → above → edge (see §4.9) |
+| Equal item widths / menu takes the widest item's natural width | the menu column's `width(IntrinsicSize.Max)` | same (the framework intrinsic protocol, §4.2; the hand-written `MenuColumnPolicy` was deleted) |
 
-### 4.7 阶段 5 对齐：ExposedDropdownMenuBox（输入框下拉）
+### 4.7 Phase 5 alignment: ExposedDropdownMenuBox (the text-field dropdown)
 
-M3 的契约（`ExposedDropdownMenu.kt` + `androidMain/ExposedDropdownMenu.android.kt`）：
+M3's contract (`ExposedDropdownMenu.kt` + `androidMain/ExposedDropdownMenu.android.kt`):
 
-| M3 | 内容 | winia |
+| M3 | Content | winia |
 |---|---|---|
-| `ExposedDropdownMenuBox(expanded, onExpandedChange, modifier, content)` | 盒子持有展开态，`menuAnchor` 记录输入框 bounds | `ExposedDropdownMenuBox::new(expanded)` + `.on_expanded_change(cb)` + `.build(ctx, anchor, menu)`（锚点/菜单两个闭包，同 `DropdownMenu`） |
-| `Modifier.menuAnchor(type, enabled)` | 点击策略、焦点、键盘 | `.anchor_type(...)` / `.enabled(...)`：`PrimaryNotEditable`、`SecondaryEditable` 点击切换；`PrimaryEditable` **不切换**（点击归光标） |
-| `ExposedDropdownMenu(matchAnchorWidth = true, …)` | 菜单宽度**强制**等于输入框宽（`exposedDropdownSize`：`minWidth = maxWidth = menuWidth`） | `.match_anchor_width(true)`（默认 true）+ 框架侧 `OverlayDesc::match_anchor_width`：测量期解析锚点矩形，用 `min=max=锚点宽` 约束；内容侧 `fill_max_width`（因为 winia 的 flex 会在交叉轴把 min 归零，强制宽度到不了子节点，见 `layout/flex.rs`） |
-| `ExposedDropdownMenuItemHorizontalPadding = 16dp` | 输入框下拉的项水平内边距是 **16dp**（普通菜单 12dp） | `ExposedDropdownMenuDefaults::item_content_padding()`（= `(16, 0)`） |
-| `TrailingIcon(expanded)` = `Icons.Filled.ArrowDropDown` + `rotate(if (expanded) 180f else 0f)` | 静态旋转（这一版无动画） | `ExposedDropdownMenuDefaults::trailing_icon(ctx, expanded)` |
+| `ExposedDropdownMenuBox(expanded, onExpandedChange, modifier, content)` | the box owns the expanded state, `menuAnchor` records the field's bounds | `ExposedDropdownMenuBox::new(expanded)` + `.on_expanded_change(cb)` + `.build(ctx, anchor, menu)` (two closures for anchor/menu, like `DropdownMenu`) |
+| `Modifier.menuAnchor(type, enabled)` | click policy, focus, keyboard | `.anchor_type(...)` / `.enabled(...)`: `PrimaryNotEditable` and `SecondaryEditable` toggle on click; `PrimaryEditable` **does not toggle** (the click belongs to the cursor) |
+| `ExposedDropdownMenu(matchAnchorWidth = true, …)` | the menu width is **forced** to the field width (`exposedDropdownSize`: `minWidth = maxWidth = menuWidth`) | `.match_anchor_width(true)` (default true) + the framework-side `OverlayDesc::match_anchor_width`: the anchor rect is resolved during measurement and applied as a `min=max=anchor_width` constraint; the content side adds `fill_max_width` (winia's flex zeroes the cross-axis min, so a forced width would not reach the child — see `layout/flex.rs`) |
+| `ExposedDropdownMenuItemHorizontalPadding = 16dp` | the exposed dropdown's item horizontal padding is **16dp** (plain menus: 12dp) | `ExposedDropdownMenuDefaults::item_content_padding()` (= `(16, 0)`) |
+| `TrailingIcon(expanded)` = `Icons.Filled.ArrowDropDown` + `rotate(if (expanded) 180f else 0f)` | a static rotation (no animation in this version) | `ExposedDropdownMenuDefaults::trailing_icon(ctx, expanded)` |
 
-**实测**（fixture：200dp 宽的字段）：锚点 `(16,303,200,56)`、项 `(16,367,200,48)` —— 菜单与字段等宽 ✓、挂在字段下方 ✓、标签距项左 16dp ✓。注意这只有在 `fill_max_width` 之后才成立：没有它时策略收到的是 `min_w=0, max_w=200`（flex 抹掉了 min），算出 112 宽 ✗。
+**Measured** (fixture: a 200dp-wide field): anchor `(16,303,200,56)`, item `(16,367,200,48)` — the menu is exactly as wide as the field ✓, hangs below it ✓, and the label is 16dp from the item's left ✓. Note this only holds after `fill_max_width`: without it the policy received `min_w=0, max_w=200` (flex wiped the min) and computed a 112-wide menu ✗.
 
-另外修了一处框架语义：`DropdownMenu` 原先用 `composer_slot_key()` 取锚点，而那是**锚点闭包里最后组合的节点** ✗——对单节点闭包无害，但输入框的最后一个子节点是 24×24 的尾随图标 ✗（实测锚点被解析成 `(180,391.5,24,24)`）。现在用该 group 自己的 key（= 包装容器 ✓），与"popup 锚在父布局节点"的 M3 语义一致。
+Also fixed a piece of framework semantics: `DropdownMenu` originally took its anchor via `composer_slot_key()`, which is the **last node composed inside the anchor closure** ✗ — harmless for single-node closures, but the field's last child is the 24×24 trailing icon ✗ (measured: the anchor resolved to `(180,391.5,24,24)`). It now uses the group's own key (= the wrapping container ✓), matching M3's "the popup anchors to the parent layout node" semantics.
 
-### 4.8 已修：`TextField` 的尾随槽被放到字段外（阶段 5 的遗留）
+### 4.8 Fixed: `TextField`'s trailing slot landed outside the field (leftover from phase 5)
 
-**症状**：输入框下拉的尾随箭头画在了**字段下方 32px** ✗（实测槽 `(260, 391, 13, 19)`、字段 `(16, 303, 280, 56)`）。与 `read_only`、取值、调用方设定宽度、有无 label 都无关；槽确实组合了（换成文本 `▼` 树里能看到 ✓），但扫字段自身那一行全是背景 ✗ —— 所以问题在 `TextField`，不在盒子。
+**Symptom**: the exposed dropdown's trailing arrow painted **32px below the field** ✗ (measured slot `(260, 391, 13, 19)` vs field `(16, 303, 280, 56)`). Independent of `read_only`, the value, caller-set widths, and the presence of a label; the slot was composed (swapping in a text `▼` shows it in the tree ✓), but scanning the field's own row found only background ✗ — so the problem is in `TextField`, not the box.
 
-**根因**（读代码 + 数字吻合）：`text_field_content_height` 在父容器给出有限高度时**直接返回该高度** ✗：
+**Root cause** (from reading the code + matching numbers): when the parent gives a finite height, `text_field_content_height` **returns that height directly** ✗:
 
 ```rust
-if constraints.max_height < 1.0e9 { constraints.max_height }   // 父给多少就用多少
+if constraints.max_height < 1.0e9 { constraints.max_height }   // use whatever height the parent gives
 ```
 
-槽的 y = `container_center - slot_h/2`，于是它在"父容器给的可用高度"里居中 ✗，而不是在**字段自己的盒子**里 ✓。实测自洽：`content_h = 195 → container_center = 97.5 → y = 88` ✓（= 实测槽的偏移 ✓）。这也解释了为什么 demo 里看不出来：那些字段在**滚动列**内，父给的是无界高度 ✓ 走的是正确分支 ✓。
+the slot's y = `container_center - slot_h/2`, so it centers inside "the height the parent provided" ✗ instead of inside **the field's own box** ✓. The numbers are self-consistent: `content_h = 195 → container_center = 97.5 → y = 88` ✓ (= the measured slot offset ✓). This also explains why the demo hid it: those fields sit in a **scrolling column** where the parent gives unbounded height ✓, taking the correct branch ✓.
 
-**修法**：让它返回字段自身的盒子高 `constraints.constrain_height(input_height + supporting_h)` ✓——`constrain_height` 本身会尊重紧约束，所以固定高字段（40dp pill）依旧在自己的 40 里居中 ✓。
+**Fix**: return the field's own box height, `constraints.constrain_height(input_height + supporting_h)` ✓ — `constrain_height` itself respects tight constraints, so a fixed-height field (a 40dp pill) still centers within its own 40 ✓.
 
-**验证**：`exposed_dropdown_trailing_icon_is_inside_the_field_and_rotates` 从 `#[ignore]` 转为通过 ✓，数字：槽内着色扫描点 **5/25**（修复前 0/25 ✗）、展开后变化 **3/25**（箭头翻转 ✓）。
+**Verification**: `exposed_dropdown_trailing_icon_is_inside_the_field_and_rotates` moved from `#[ignore]` to passing ✓, with numbers: colored scan points inside the slot **5/25** (0/25 before the fix ✗) and **3/25** changing after expansion (the arrow flips ✓).
 
-**顺带修的一条 API 语义**：`ExposedDropdownMenuDefaults::trailing_icon` 收 **`State<bool>`** 而不是 `bool`（M3 收 bool）。原因：Compose 会比较参数、参数变了就重跑，而 winia 的组不比较参数 ✗ —— 用 bool 时图标只组合一次、之后被 skip ✗，箭头永远停在同一朝向（实测：展开前后 16 个探测点全无变化 ✗）。在图标**自己的组合里**读状态才会注册依赖 ✓，这是 winia 表达"变了要重画"的方式。签名按 M3 保留 `modifier` 参数（`TrailingIcon(expanded, modifier)`）✓，调用方可以挂 tag 或调尺寸。
+**An API semantics fix along the way**: `ExposedDropdownMenuDefaults::trailing_icon` takes a **`State<bool>`** rather than a `bool` (M3 takes a bool). Reason: Compose compares parameters and re-runs when they change, but winia's groups do not compare parameters ✗ — with a bool the icon composes once and is then skipped ✗, leaving the arrow stuck in one direction (measured: all 16 probe points unchanged across expansion ✗). Reading the state inside the icon's **own composition** registers the dependency ✓ — that is winia's way of saying "redraw when this changes". The signature keeps M3's `modifier` parameter (`TrailingIcon(expanded, modifier)`) ✓ so callers can attach tags or resize.
 
-### 4.9 已修：只读输入框不该画光标
+### 4.9 Fixed: a read-only field should not draw a caret
 
-M3 的真身（`foundation/text/CoreTextField.kt:449`）：
+The M3 original (`foundation/text/CoreTextField.kt:449`):
 
 ```kotlin
 val showCursor = enabled && !readOnly && windowInfo.isWindowFocused && !state.hasHighlight()
 ```
 
-**只读字段不画光标** ✓。winia 的渲染条件只有 `focused && !has_selection`（`render.rs`）✗ —— 只要能聚焦就画 ✗，于是输入框下拉那块**不能输入的**只读字段会闪一根光标 ✗（上一轮 demo 截图里 `选项 A|` 那道竖线就是它 ✓）。
+**A read-only field draws no caret** ✓. winia's render condition was only `focused && !has_selection` (`render.rs`) ✗ — it painted whenever the field could focus ✗, so the exposed dropdown's non-editable read-only field flashed a caret ✗ (the `选项 A|` bar in the previous demo screenshot was exactly that ✓).
 
-**修法**：把 `read_only` 挂到容器元素 `TextFieldVisual` 上（M3 也是从字段状态取的 ✓），渲染端沿父链读它（与取光标色 `text_field_visual_color` 同一条父链 ✓），条件变成 `enabled && !read_only` ✓；裸字段（无 variant ✓）没有该元素，默认仍画光标 ✓（与既有行为一致 ✓）。
+**Fix**: hang `read_only` on the container element `TextFieldVisual` (M3 also reads it from the field state ✓); the renderer reads it up the parent chain (the same chain as `text_field_visual_color` for the caret color ✓), making the condition `enabled && !read_only` ✓; bare fields (no variant ✓) lack the element and keep drawing the caret by default ✓ (consistent with existing behavior ✓).
 
-**验证**：单测 `a_read_only_field_draws_no_caret`（去掉 `read_only` 项即红 ✓，且第二个用例要求可编辑字段仍画光标 ✓，防止"永远返回 false"式的假通过 ✓）；demo 截图里聚焦的只读字段已无光标 ✓。
+**Verification**: the unit test `a_read_only_field_draws_no_caret` (removing the `read_only` line turns it red ✓, and a second case requires that an editable field still draws a caret ✓, guarding against a "always return false" style false pass ✓); in the demo screenshot the focused read-only field no longer shows a caret ✓.
 
-### 4.10 定位候选补全（本轮）
+### 4.10 Completing the placement candidates (this round)
 
-原先只实现了 M3 候选序列的前两档（下→上）+ 一个 `clamp` 兜底 ✗。现在按 `MenuPosition.kt` 的工厂逐个照搬，抽成纯函数 `overlay::overlay::dropdown_menu_position`（便于逐个候选做确定性单测 ✓）：
+Originally only the first two of M3's candidates (below → above) plus a `clamp` fallback were implemented ✗. They are now ported one by one from `MenuPosition.kt`'s factories, extracted into the pure function `overlay::overlay::dropdown_menu_position` (so each candidate can get a deterministic unit test ✓):
 
-| 轴 | 候选（按顺序取第一个"放得进窗口边距"的） | M3 出处 |
+| Axis | Candidates (first one that "fits inside the window margins", in order) | M3 source |
 |---|---|---|
-| 纵向 | 锚点下方 → 锚点上方 → **居中于锚点顶边**（`ay - menuH/2`） → **按锚点中心所在半窗贴顶/贴底**（`topToWindowTop`/`bottomToWindowBottom`，margin 48） | `MenuPosition.centerToAnchorTop` / `WindowAlignmentMarginPosition.Vertical` |
-| 横向 | 起始对齐 → 末端对齐 → **按锚点中心所在半窗贴左/贴右**（margin 0） | `WindowAlignmentMarginPosition.Horizontal`（M3 的 `leftToWindowLeft(margin = 0)`） |
-| 超出窗口时 | 菜单比边距带还高/还宽 → **在该轴居中**，而不是被推出窗口 | `WindowAlignmentMarginPosition`："If this is not possible, i.e. the menu is too tall, then it is centered" |
+| Vertical | below the anchor → above the anchor → **centered on the anchor's top edge** (`ay - menuH/2`) → **snapped to the window top/bottom by which half-window the anchor's center is in** (`topToWindowTop`/`bottomToWindowBottom`, margin 48) | `MenuPosition.centerToAnchorTop` / `WindowAlignmentMarginPosition.Vertical` |
+| Horizontal | start-aligned → end-aligned → **snapped to the window left/right by the anchor center's half-window** (margin 0) | `WindowAlignmentMarginPosition.Horizontal` (M3's `leftToWindowLeft(margin = 0)`) |
+| When it exceeds the window | the menu is taller/wider than the margin band → **centered on that axis** instead of being pushed out of the window | `WindowAlignmentMarginPosition`: "If this is not possible, i.e. the menu is too tall, then it is centered" |
 
-**验证**：单测 `dropdown_menu_position_follows_the_material3_candidates` 覆盖全部 5 个纵向候选（含"过高→居中"）+ 3 个横向候选（含两侧贴边）✓；现有 UI 测试的取值不变 ✓（长菜单仍是 424 高、`(520-424)/2 = 48` 正好等于 48dp 边距 ✓）。
+**Verification**: the unit test `dropdown_menu_position_follows_the_material3_candidates` covers all 5 vertical candidates (including "too tall → centered") + 3 horizontal candidates (including both edge snaps) ✓; the existing UI tests' values are unchanged ✓ (the long menu is still 424 tall, and `(520-424)/2 = 48` exactly equals the 48dp margin ✓).
 
-### 4.11 原待对齐项（现已实现）
+### 4.11 Formerly pending items (now implemented)
 
-| 项 | M3 真身 | winia 现状 |
+| Item | M3 original | winia today |
 |---|---|---|
-| 框架层 intrinsic 测量 | `IntrinsicSize.Max/Min` | **已实现**（公开 `IntrinsicSize` + `MeasurePolicy` 四默认方法 + 管线第 1.5 步，见 `docs/intrinsic-size.md` §8；菜单已改用 M3 原文链，`MenuColumnPolicy` 已删除） |
-| `PrimaryEditable` 的可编辑锚点语义 | 指针三种锚点类型**都切换**；`PrimaryEditable` 的弹层**不带焦点**打开（保住光标与 IME），Tab/ArrowUp/ArrowDown 才把键盘交出去；空格不展开；Enter 视为点击 | **已实现**，见 §4.13。唯一保留的近似是 `SecondaryEditable`（winia 没有逐元素 `menuAnchor`，见 §4.13 与 §4.12） |
+| Framework-level intrinsic measurement | `IntrinsicSize.Max/Min` | **implemented** (public `IntrinsicSize` + four `MeasurePolicy` default methods + pipeline step 1.5, see `docs/intrinsic-size.md` §8; the menu now uses M3's original chain, `MenuColumnPolicy` deleted) |
+| `PrimaryEditable`'s editable-anchor semantics | all three pointer anchor types **toggle**; `PrimaryEditable`'s popup opens **without focus** (preserving the cursor and IME), and Tab/ArrowUp/ArrowDown hand the keyboard over; Space does not expand; Enter counts as a click | **implemented**, see §4.13. The only retained approximation is `SecondaryEditable` (winia has no per-element `menuAnchor`, see §4.13 and §4.12) |
 
-### 4.12 有意保留的偏差
+### 4.12 Deliberately retained deviations
 
-- **锚点由调用方显式给出**（`build(ctx, anchor, menu)`）。M3 的 `DropdownMenu` 没有 anchor 参数，因为 popup 以“父布局节点”的 bounds 为锚（用法是把菜单与触发器放进同一个 `Box`）。winia 没有等价的隐式父锚点，故把锚点内容作为参数；语义等价（锚点即那块 `Box`），但形状不同 —— 记录而非隐藏。
-- **`SecondaryEditable` 的逐元素锚点已实现，但一条附带条件仍是偏差**（§4.14）：弹层焦点性在 M3 里取决于"是否开启无障碍服务"，winia 没有该信号，故实现的是**非可访问分支**（不带焦点打开，字段保住光标与 IME）。
-  两条锚点的角色现在都齐了：secondary 是 `Button` + expanded（已有断言），**primary 是 `Role.DropdownList`**
-  （`dropdown_menu.rs` 的 wrapper 分支，出处 `ExposedDropdownMenu.kt:1472-1474`；`SemanticsRole` 已加该变体，
-  单测 `a_primary_anchor_is_a_dropdown_list_and_a_secondary_one_is_a_button` 一并钉住 primary / editable primary / secondary 三种）。
-- **没有夹菜单宽度**：菜单宽来自 `width(IntrinsicSize.Max)`，项自身有 112–280 的上限，所以正常情况超不出窗口；
-  但 M3 还有一个兜底——`internal/MenuPosition.kt:246-259` 把 x 夹进 `[margin, windowWidth - margin - menuWidth]`，
-  并在"菜单比窗口还宽"时走专门分支。winia 的水平候选（见 §4.15）在**所有候选都放不下**时回落到第一候选，
-  既不夹宽度也不居中，所以窄窗口 + 很宽的项（自定义 `content_padding` 或长标签逼近 280）时理论上会溢到窗口外。
-  这条**没有实测**，是读 M3 与 winia 两侧代码得出的边界；要真遇到再按上面的公式补一个夹取即可。
+- **The anchor is given explicitly by the caller** (`build(ctx, anchor, menu)`). M3's `DropdownMenu` has no anchor parameter because its popup anchors to the "parent layout node"'s bounds (the idiom puts the menu and the trigger in the same `Box`). winia has no equivalent implicit parent anchor, so the anchor content is a parameter; the semantics are equivalent (the anchor is that `Box`), but the shape differs — recorded, not hidden.
+- **`SecondaryEditable`'s per-element anchor is implemented, but one attached condition remains a deviation** (§4.14): in M3 the popup's focusability depends on "whether an accessibility service is enabled"; winia has no such signal, so the implemented branch is the **non-accessible one** (opens without focus, keeping the field's cursor and IME).
+  Both anchor roles are now covered: secondary is a `Button` + expanded (already asserted), and **primary is a `Role.DropdownList`**
+  (the wrapper branch in `dropdown_menu.rs`, from `ExposedDropdownMenu.kt:1472-1474`; `SemanticsRole` gained the variant,
+  and the unit test `a_primary_anchor_is_a_dropdown_list_and_a_secondary_one_is_a_button` pins all three: primary / editable primary / secondary).
+- **The menu width is not clamped**: the menu width comes from `width(IntrinsicSize.Max)`, and items themselves are capped at 112–280, so normally it cannot exceed the window;
+  but M3 also has a fallback — `internal/MenuPosition.kt:246-259` clamps x into `[margin, windowWidth - margin - menuWidth]`,
+  with a dedicated branch for "the menu is wider than the window". winia's horizontal candidates (see §4.15) fall back to the first candidate when **no candidate fits**,
+  neither clamping the width nor centering, so with a narrow window + very wide items (custom `content_padding` or long labels approaching 280) it can theoretically overflow the window.
+  This one is **unmeasured** — a boundary derived from reading both M3's and winia's code; if it ever bites, add a clamp per the formulas above.
 
 ### 4.13 Editable anchors (`PrimaryEditable`): what was implemented
 

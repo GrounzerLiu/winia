@@ -1,4 +1,4 @@
-# UI 测试（界面级集成测试）
+# UI tests (interface-level integration tests)
 
 The suite spawns real fixture processes with a Skia Graphite/wgpu window and render loop, injects
 input (click/scroll/drag), and asserts UI state from tree JSON. This verifies recomposition, layout and
@@ -9,17 +9,17 @@ under `tests/ui_fixtures/`, one responsibility per case (Given/When/Then). Every
 into the SAME `fixture_all` binary (selected by `argv[1]`) and the harness spawns one process per
 case — isolation is unchanged, but the whole suite links skia once (see "adding a scenario").
 
-## 架构
+## Architecture
 
 ```
 cargo test --features debug-server
         │
-        ├─ tests/ui/mod.rs       UiTest 封装（进程管理 + 管道协议 + 断言辅助）
+        ├─ tests/ui/mod.rs       UiTest wrapper (process management + pipe protocol + assertion helpers)
         ├─ tests/ui_test.rs      scenario assertions (41 cases) + the pixel-read parser tests
         ├─ tests/ui_fixtures/    fixture sources + fixture_all.rs (the single dispatcher)
-        └─ tests/{event_flow,layout_snapshot,render_snapshot}.rs  库行为快照测试
+        └─ tests/{event_flow,layout_snapshot,render_snapshot}.rs  library behavior snapshot tests
                 │
-                │ stdin 管道（命令）        stdout 管道（响应）
+                │ stdin pipe (commands)        stdout pipe (responses)
                 ▼                             ▲
         ┌───────────────────────────────────────────┐
         │  fixture process (target/debug/fixture_all.exe)│
@@ -27,9 +27,9 @@ cargo test --features debug-server
         └───────────────────────────────────────────┘
 ```
 
-### 管道协议（debug-server feature，`winia/src/debug.rs`）
+### Pipe protocol (debug-server feature, `winia/src/debug.rs`)
 
-| 命令 | 作用 | 响应 |
+| Command | Purpose | Response |
 |------|------|------|
 | `c x y` | Click (hit test + on_click) | `ok click` |
 | `d x y` / `m x y` / `u` | Press / move / release (drag selection) | `ok …` |
@@ -63,15 +63,15 @@ in `docs/frame-cost-probe-round.md`. That is why it is always on in `debug-serve
 a switch: a gate would add a state machine to save three hundred nanoseconds. Builds WITHOUT the feature
 carry none of it — `crate::debug` is a set of no-op stubs there.
 
-- 命令走 **stdin 管道**（行分隔）；树响应走 **stdout 管道**（`TREE:` 前缀——测试按前缀过滤）。
-- 树 JSON 为**多窗口格式**：`[{"window":<id>,"root":[...]}, …]`——每个窗口独立存储
-  （`update_tree(window_id, json)`），互不覆盖；窗口关闭时 `remove_tree` 清理条目。
-- 树 JSON 必须是**紧凑单行**：`build_node_json` 内部不输出换行（多行会被 println 拆散，
-  UI 测试按行读无法拼回完整 JSON——历史教训）。
-- 树 JSON 中的 NaN/Inf 格式化为 0（serde_json 拒绝 NaN——历史教训）。
-- DevTools 注入事件（c/d/m/u/k/s）在 `new_events` 兜底消费——多窗口下主窗口在后台时
-  RedrawRequested 不来（window_event 不调用）→ 事件卡队列（历史教训：子窗口打开后
-  第二次点击失效）。
+- Commands go over the **stdin pipe** (line-separated); tree responses come back on the **stdout pipe** (the `TREE:` prefix — tests filter by prefix).
+- The tree JSON is a **multi-window format**: `[{"window":<id>,"root":[...]}, …]` — each window is stored
+  independently (`update_tree(window_id, json)`) without overwriting the others; when a window closes, `remove_tree` cleans up the entry.
+- The tree JSON must be **compact single-line**: `build_node_json` does not emit newlines internally (println would split multiple lines apart,
+  and UI tests reading line by line could not reassemble the full JSON — a lesson from history).
+- NaN/Inf in the tree JSON are formatted as 0 (serde_json rejects NaN — a lesson from history).
+- DevTools-injected events (c/d/m/u/k/s) are consumed as a fallback in `new_events` — with multiple windows, when the main window is in the background
+  RedrawRequested does not arrive (window_event is not called) → events get stuck in the queue (a lesson from history: after a child window opened,
+  the second click stopped working).
 
 ### The `UiTest` wrapper (`tests/ui/support.rs`)
 
@@ -101,36 +101,36 @@ and its parser unit tests run even while the UI scenarios are being rebuilt.
   `find_tag_in_overlay(tag)` — in WINDOW coordinates, since a popup's tree is in its own
   coordinates and the debug tree therefore emits each popup entry's `screen` origin —
   `click_overlay_tag(tag)` and `overlay_tag_is_focused(tag)`.
-- **`click_until(x, y, timeout, cond)`**：点击 + 轮询树直到条件满足；点击丢失自动重试
-  （最多 3 次）——**debug 点击链路的已知可靠性问题**（见下）。
+- **`click_until(x, y, timeout, cond)`**: click + poll the tree until the condition holds; lost clicks are retried automatically
+  (up to 3 times) — **a known reliability problem of the debug click path** (see below).
 
-## 已知限制（debug 模拟链路）
+## Known limitations (the debug simulation path)
 
-1. **点击偶发丢失 / 树刷新延迟**：debug 注入走 `queue_event`，在 winit `Wait` 模式下
-   `RedrawRequested` 偶发不来（渲染断）→ 状态已变但树未刷新。**真实鼠标正常**（仅模拟链路）。
-   → 会丢的交互用重试版：`click_until`、`click_tag_and_type_until`；断言用轮询版
-   （`expect_text_timeout`）。其余用例用 `click_tag`（一次性）——配合轮询断言足够，
-   且新的像素轮询（`wait_centre_luma` 每次重读都重新请求截帧）本身会唤醒渲染循环。
-   已缓解：DebugEvent 在 `new_events` 兜底消费（多窗口后台主窗口也不卡队列）。
-2. **多窗口树**：一次 `t` 查询返回**所有窗口**（按 window id 排序）——测试可同时断言
-   主/子窗口内容（`window_count()` 辅助）。`find` 返回第一个匹配窗口的坐标（点击只注入
-   父窗口——子窗口按钮不可点击，关闭走主窗口按钮）。
-3. **端口隔离**：各测试用独立 debug 端口（9100 起递增），不占用默认 9998。
-4. stderr 管道**必须被读线程消费**（不读会填满 64KB 阻塞 fixture——历史教训）。
+1. **Occasional lost clicks / delayed tree refresh**: debug injection goes through `queue_event`; in winit `Wait` mode
+   `RedrawRequested` occasionally does not arrive (the render breaks) → the state changed but the tree did not refresh. **A real mouse is fine** (only the simulated path).
+   → For interactions that can get lost use the retrying variants: `click_until`, `click_tag_and_type_until`; use the polling variants for assertions
+   (`expect_text_timeout`). Other cases use `click_tag` (one-shot) — paired with polling assertions that is enough,
+   and the new pixel polling (`wait_centre_luma` requests a fresh capture on every re-read) itself wakes the render loop.
+   Mitigated: DebugEvent is consumed as a fallback in `new_events` (the queue no longer stalls even with the main window in the background among multiple windows).
+2. **Multi-window trees**: one `t` query returns **all windows** (sorted by window id) — a test can assert
+   the main/child window contents at once (the `window_count()` helper). `find` returns the coordinates in the first matching window (a click is injected only into
+   the parent window — child-window buttons are not clickable; closing goes through the main-window button).
+3. **Port isolation**: each test uses its own debug port (incrementing from 9100), not the default 9998.
+4. The stderr pipe **must be consumed by a reader thread** (unread, it fills up 64KB and blocks the fixture — a lesson from history).
 
-## 运行
+## Running
 
 ```bash
 cd winia
-# 需要先构建带 debug-server 的 fixture exe（ui_test 直接 spawn exe，不触发 cargo 构建）
+# Build the debug-server fixture exe first (ui_test spawns the exe directly; no cargo build is triggered)
 cargo build --bin fixture_all --features debug-server
-# 跑全部测试（含 UI 测试——串行 ~60s，见下方 load sensitivity）
+# Run all tests (UI tests included — serial ~60s; see load sensitivity below)
 cargo test --features debug-server
-# 只跑 UI 测试
+# Run only the UI tests
 cargo test --features debug-server --test ui_test
 ```
 
-环境变量：`UI_TEST_STDERR=1` 转发 fixture stderr 到测试输出（诊断用）。
+Environment variable: `UI_TEST_STDERR=1` forwards the fixture stderr to the test output (for diagnostics).
 
 ⚠ Always pass `--features debug-server`. Without it the fixture binary is relinked *without* the
 debug server, and every UI test then fails in the worst possible way: the child process stays alive
@@ -152,7 +152,7 @@ keep the gesture inside the overlay, or keep the overlay open with
 `Popup::dismiss_on_outside(false)` / `Dialog::dismiss_on_outside(false)`; `click_passthrough`
 tooltips are the one overlay that deliberately lets the press through.
 
-## 新增场景测试（按测试用例设计原则）
+## Adding scenario tests (following the test-case design principles)
 
 1. Add a fixture file under `tests/ui_fixtures/` (**one scenario**, readable as Given/When/Then). It is
    NOT its own binary: it is a module of `fixture_all`, and its `pub fn main()` is what the dispatcher
@@ -182,22 +182,22 @@ tooltips are the one overlay that deliberately lets the press through.
    ```
 5. Run the suite and check for leftovers (`Get-Process fixture_all` should be empty).
 
-## 测试清单
+## Test inventory
 
-### UI 集成（fixture 驱动）
+### UI integration (fixture-driven)
 
 | Case | launch name (`UiTest::launch`) | Coverage (Given/When/Then) |
 |------|---------|------------------------|
-| click_updates_state_and_keeps_structure | click | 点击 +1 三次 → Count 更新；静态行不塌缩 |
-| toggle_switches_conditional_branch_exclusively | toggle | 切换两次 → 分支 A ↔ B 互斥 |
-| subwindow_open_close_preserves_main_and_trees | subwindow | 多窗口开/关 → 两窗口树共存（window_count 1→2→1） |
-| scroll_container_keeps_content | scroll | 滚动 ± → 内容保持不崩溃 |
-| nest_structure_switch_cycles_stably | nest | 3 态循环 6 次 → 状态重复进入节点数一致 + 按钮不漂移 |
-| text_field_focus_input_and_backspace_update_state | text_field | 点击聚焦、逐字符输入、Backspace 与状态文本重组 |
-| text_field_password_and_multiline_states_update | text_field | 密码掩码状态、长度阈值、Enter 多行与 minLines 几何 |
-| text_field_error_readonly_and_disabled_states_are_enforced | text_field | error 解除、read-only/disabled 输入约束与焦点语义 |
-| top_app_bar_variants_collapse_and_restore_with_scroll | top_app_bar | Medium/Large 高度、共享滚动 offset 折叠与回滚恢复 |
-| scaffold_fab_clicks_and_rtl_mirrors_without_changing_content_inset | scaffold | FAB 点击、content inset 与 RTL BottomEnd 镜像 |
+| click_updates_state_and_keeps_structure | click | click +1 three times → Count updates; the static rows do not collapse |
+| toggle_switches_conditional_branch_exclusively | toggle | toggling twice → branches A ↔ B are mutually exclusive |
+| subwindow_open_close_preserves_main_and_trees | subwindow | multi-window open/close → both window trees coexist (window_count 1→2→1) |
+| scroll_container_keeps_content | scroll | scrolling ± → content survives without crashing |
+| nest_structure_switch_cycles_stably | nest | cycling 6 times through 3 states → re-entering a state yields the same node count + the buttons do not drift |
+| text_field_focus_input_and_backspace_update_state | text_field | click to focus, character-by-character input, Backspace, and status-text recomposition |
+| text_field_password_and_multiline_states_update | text_field | password mask state, length threshold, Enter multi-line, and minLines geometry |
+| text_field_error_readonly_and_disabled_states_are_enforced | text_field | error clearing, read-only/disabled input constraints, and focus semantics |
+| top_app_bar_variants_collapse_and_restore_with_scroll | top_app_bar | Medium/Large heights, shared-scroll offset collapsing, and rollback restore |
+| scaffold_fab_clicks_and_rtl_mirrors_without_changing_content_inset | scaffold | FAB clicks, the content inset, and the RTL BottomEnd mirror |
 | a_popup_tap_zone_fires_the_tap_family_like_the_main_tree | popup_tap | tap + long-press in both arenas, driven with down/up |
 | a_tap_survives_its_own_popup_moving | popup_slide_tap | the popup jumps 300 px on press; the tap must still fire (frozen arena origin) |
 | a_popup_drag_target_also_taps_once | popup_tap | a tap+drag card in a popup: tap fires once, drag fires one start/one end (no double dispatch) |
@@ -262,10 +262,10 @@ What the harness does about it:
   a single interaction landing. Under a 40-burner load those can fail even with retries; each failure
   names what did not happen, so a red run there means "the machine was saturated", not "a regression".
 
-### 库行为快照（无窗口，直接驱动 Composer）
+### Library behavior snapshots (no window, driving the Composer directly)
 
-| 文件 | 覆盖 |
+| File | Coverage |
 |------|------|
-| tests/event_flow.rs | State 变化 → 增量重组/布局重算/remember 持久/跳过 |
-| tests/layout_snapshot.rs | 布局断言（leaf/column/row/padding/fill） |
-| tests/render_snapshot.rs | 渲染快照（文本/圆角矩形/嵌套不崩溃） |
+| tests/event_flow.rs | State change → incremental recomposition/layout re-measure/remember persistence/skip |
+| tests/layout_snapshot.rs | layout assertions (leaf/column/row/padding/fill) |
+| tests/render_snapshot.rs | render snapshots (text/rounded rectangles/nesting without crashing) |

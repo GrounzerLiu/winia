@@ -1,17 +1,17 @@
-# Slider 组件（material3 对齐）
+# Slider component (material3 aligned)
 
-> 分支：`slider`（从 v2 分出）
-> 对标：material3 `Slider`（新版 M3 token v2_3_5——Compose androidx-main Slider.kt）
-> M3 规格：https://m3.material.io/components/sliders/specs
+> Branch: `slider` (split off from v2)
+> Reference: material3 `Slider` (new M3 token v2_3_5 — Compose androidx-main Slider.kt)
+> M3 spec: https://m3.material.io/components/sliders/specs
 
 ## 1. API
 
 ```rust
-Slider::new(value: f32)                       // 对标 Slider(value, ...)
-    .on_value_change(|v: f32| {})             // 对标 onValueChange（拖动/点击/键盘每步）
-    .on_value_change_finished(|| {})          // 对标 onValueChangeFinished
-    .value_range(min: f32, max: f32)          // 对标 valueRange（默认 0..1）
-    .steps(i32)                               // 对标 steps（>0 离散；0 连续）
+Slider::new(value: f32)                       // Counterpart of Slider(value, ...)
+    .on_value_change(|v: f32| {})             // Counterpart of onValueChange (fires on every drag/click/keyboard step)
+    .on_value_change_finished(|| {})          // Counterpart of onValueChangeFinished
+    .value_range(min: f32, max: f32)          // Counterpart of valueRange (default 0..1)
+    .steps(i32)                               // Counterpart of steps (>0 discrete; 0 continuous)
     .enabled(bool)
     .colors(SliderColors)
     .interaction_source(source)               // hoist
@@ -31,96 +31,96 @@ Slider::new(value: f32)                       // 对标 Slider(value, ...)
   one tick with them — PageUp/PageDown `(actualSteps / 10).clamp(1, 10)` steps, so one tick when
   `steps` is small; Home/End the ends).
 
-## 2. 默认值（对标 `SliderTokens` v2_3_5 / M3 specs）
+## 2. Defaults (aligned with `SliderTokens` v2_3_5 / M3 specs)
 
-| 项 | 值 |
+| Item | Value |
 |---|---|
-| 轨道高度 | 16（`ActiveTrackHeight/InactiveTrackHeight`） |
-| 轨道形态 | **两段独立胶囊**（active/inactive 与 thumb 不粘连） |
-| 拇指-轨道间隙 | 6（`ThumbTrackGapSize = ActiveHandleLeadingSpace`） |
-| 轨道圆角 | 外端全圆 8 / 内端 2（`TrackInsideCornerSize`） |
-| 拇指尺寸 | 4×44（`HandleWidth×HandleHeight`，CornerFull 胶囊） |
-| 交互中拇指宽 | 2（press/drag/focus 时减半——Compose ThumbContent） |
-| 刻度点 | 4（`StopIndicatorSize`） |
-| 触摸目标 | 48 高（`minimumInteractiveComponentSize` 语义） |
-| 键盘默认步进 | 1% 值域（steps=0 时；Compose `actualSteps = 100`） |
+| Track height | 16 (`ActiveTrackHeight/InactiveTrackHeight`) |
+| Track shape | **two independent capsules** (active/inactive do not touch the thumb) |
+| Thumb-track gap | 6 (`ThumbTrackGapSize = ActiveHandleLeadingSpace`) |
+| Track corner radius | full 8 at the outer ends / 2 at the inner ends (`TrackInsideCornerSize`) |
+| Thumb size | 4×44 (`HandleWidth×HandleHeight`, CornerFull capsule) |
+| Thumb width during interaction | 2 (halved on press/drag/focus — Compose ThumbContent) |
+| Tick dot | 4 (`StopIndicatorSize`) |
+| Touch target | 48 tall (`minimumInteractiveComponentSize` semantics) |
+| Keyboard default step | 1% of the range (with steps=0; Compose `actualSteps = 100`) |
 
-### 颜色（`SliderColors::from_theme`——对齐 Compose `defaultSliderColors`）
+### Colors (`SliderColors::from_theme` — aligned with Compose `defaultSliderColors`)
 
-| 部件 | enabled | disabled |
+| Part | enabled | disabled |
 |---|---|---|
 | thumb | Primary | OnSurface @ 38% |
 | active track | Primary | OnSurface @ 38% |
 | inactive track | SecondaryContainer | OnSurface @ 12% |
-| active 区 tick | SecondaryContainer（交叉对比） | OnSurface @ 12% |
-| inactive 区 tick | Primary（交叉对比） | OnSurface @ 38% |
+| Active-range tick | SecondaryContainer (cross contrast) | OnSurface @ 12% |
+| Inactive-range tick | Primary (cross contrast) | OnSurface @ 38% |
 
-注：tick 色与轨道色**交叉**（active 区 tick 用 inactive 轨道色）——保证
-浅/深轨道上都可见，与 Compose `defaultSliderColors` 一致。
+Note: tick colors cross with the track colors (active-range ticks use the inactive track color) so they
+stay visible on both light and dark tracks, matching Compose `defaultSliderColors`.
 
-## 3. 实现细节
+## 3. Implementation details
 
-- **架构**（exp/modifier-node 首个真实迁移）：轨道绘制经 `SliderTrackNode`
-  （具名 DrawNode）挂载——原 `Modifier::draw` 匿名闭包已替换（`draw_slider`
-  原函数保留复用）。具名化收益：调试树可见 `node(draw:slidertrack:…)`、
-  `node_key` 精确 Skip（旧闭包 `CustomDraw` 在 `param_eq` 无分支 → 恒 Enter
-  多余重跑，迁移后参数不变即 Skip）、绘制参数结构体化可单测。
-- **轨道宽度通道**：交互回调（tap/drag）需要像素↔值换算——node 的 `draw` 内
-  把 `rect.width()` 写入 `set_silent` 的宽度 State（无重组副作用），交互回调读取。
-  回写 State 不进 `node_key`（值变化不触发 Enter，走依赖通道）。
-- **点击/拖动**：**按下立即跳转**（`on_press` 即换算位置更新值——用户规范，
-  不等 tap/drag）+ `on_tap`（finished）+ `on_drag_start`（拖动起点）+
-  `on_drag`（绝对位置跟随，无累积误差）+ `on_drag_end`（finished）；
-  与 Compose 的 tap + draggable 组合语义对齐（winia 手势系统已区分 tap/drag）。
-- **交互发射**：手势回调显式发射 interaction——`on_press` emit_press（按下
-  thumb 减半）、`on_drag_start` emit_drag_start、`on_drag_end/cancel`
-  emit_drag_end + emit_release（对齐 Compose ThumbContent 收集 press/drag——
-  手势系统本身不自动 emit，2026-08 实测补上）。
-- **绘制（M3 轨道两段独立 + 端点对齐 stop）**：
-  **轨道视觉占满组件宽度** `[0, w]`；**stop indicator 在轨道端头圆心**
-  （`corner = 8dp`，不贴边）；**thumb 端点中心 = stop 中心**——滑动范围
-  `[corner, w - corner]` 不占满（handle 正好停在 stop 上）；
-  active track `[0, value_pos - end_gap]`（Primary，左端全圆 8dp、
-  右端 2dp 小圆角）、inactive track `[value_pos + end_gap, w]`
-  （SecondaryContainer，左端 2dp、右端全圆 8dp）；
-  `end_gap = thumb宽/2 + 6dp`——**thumb 与轨道保持 6dp 间隙**
-  （`ThumbTrackGapSize`），两段轨道不粘连；非对称圆角用
-  `RRect::new_rect_radii`（每角独立半径——与旧版 v1 实现 physical_rrect_radii 同方案）；
-  **stop indicator**：两段轨道外端头中心 4dp 圆点——**开始端**（active 段左端）
-  离散时与同区 tick 同色（secondary_container，与其它 stop 一致）、连续时与
-  active track 同色（primary）；**结束端**（inactive 段右端）与 active track 同色
-  （primary——离散时恰好 = inactive tick 色，与 tick 一致）；
-  **与 thumb 重合的 stop 不绘制**（tick 与端头 stop 都判定：中心距 < (thumb宽+
-  stop直径)/2 = 4dp 即跳过——value 落在刻度上/端点时 thumb 不盖 stop）；
-  **焦点环包围 thumb 胶囊**（非整个组件）——框架新增 `Modifier::no_focus_ring()`
-  （禁用整组件自动环）+ `draw_focus` gap 参数化，slider 在 draw 闭包内渲染期读
-  焦点状态/环透明度（`focus_indicator_alpha` 动画）复用 `render::draw_focus` 画环；
-  **环带中心线 = 轨道端头**（距 thumb 中心 `end_gap` = 8dp）——环带间距与两个
-  轨道端头距离一致（16dp），基准用静止 thumb 尺寸（交互变窄不影响环位）；
-  **thumb 中心统一按 corner 内缩**：`corner + (w - 2×corner) × f`（连续/离散
-  一致，端点落在 stop 上）；tick 同式内缩；tick 用 4dp 圆点，
-  active track 范围内外分色；thumb 用圆角胶囊（交互中宽 2dp）；
-  **点击/拖动换算同步**：`value_at_x` 用 `(x - corner) / (w - 2×corner)`
-- **键盘**：`on_key_event` + `focusable`——KeyDown 步进、KeyUp 触发 finished
-  （对齐 `slideOnKeyEvents`）；按键由焦点节点消费后不会触发框架焦点导航。
-- **换算纯函数**（公开可测）：`tick_fractions` / `snap_value` / `value_at_x` /
-  `fraction_from_value`。
+- **Architecture** (the first real exp/modifier-node migration): track drawing is attached via `SliderTrackNode`
+  (a named DrawNode) — the old `Modifier::draw` anonymous closure was replaced (the original `draw_slider`
+  function is kept for reuse). Benefits of naming: the debug tree shows `node(draw:slidertrack:…)`,
+  `node_key` can Skip precisely (the old closure `CustomDraw` had no branch in `param_eq` → it always Entered
+  and re-ran redundantly; after the migration, unchanged parameters Skip), and the draw parameters are structured for unit testing.
+- **Track width channel**: interaction callbacks (tap/drag) need pixel↔value conversion — inside the node's `draw`,
+  `rect.width()` is written into a width State via `set_silent` (no recomposition side effects), which the interaction callbacks read.
+  The writeback State is excluded from `node_key` (value changes do not trigger Enter; it goes through the dependency channel).
+- **Tap/drag**: **jump immediately on press** (`on_press` converts the position and updates the value — per the user spec,
+  without waiting for tap/drag) + `on_tap` (finished) + `on_drag_start` (drag origin) +
+  `on_drag` (absolute-position follow, no accumulated error) + `on_drag_end` (finished);
+  aligned with Compose's tap + draggable combination semantics (the winia gesture system already distinguishes tap/drag).
+- **Interaction emission**: gesture callbacks emit interactions explicitly — `on_press` emit_press (thumb
+  halved while pressed), `on_drag_start` emit_drag_start, `on_drag_end/cancel`
+  emit_drag_end + emit_release (aligned with Compose ThumbContent collecting press/drag —
+  the gesture system does not emit automatically; added after real testing in 2026-08).
+- **Drawing (M3 two independent track segments + endpoint-aligned stops)**:
+  **The track visually spans the full component width** `[0, w]`; **stop indicators sit at the rounded centers of the track ends**
+  (`corner = 8dp`, not flush to the edge); **the thumb end-point center = the stop center** — the slide range
+  `[corner, w - corner]` does not span fully (the handle stops exactly on the stop);
+  the active track `[0, value_pos - end_gap]` (Primary, full 8dp radius on the left end,
+  small 2dp radius on the right end), the inactive track `[value_pos + end_gap, w]`
+  (SecondaryContainer, 2dp on the left end, full 8dp on the right end);
+  `end_gap = thumb_width/2 + 6dp` — **the thumb keeps a 6dp gap from the track**
+  (`ThumbTrackGapSize`), so the two track segments do not touch; asymmetric corner radii use
+  `RRect::new_rect_radii` (independent radius per corner — same approach as the old v1 physical_rrect_radii implementation);
+  **Stop indicators**: 4dp dots at the centers of the outer ends of the two track segments — at the **start end** (left end of the active segment)
+  the color matches the ticks of the same range when stepped (secondary_container, consistent with the other stop), and matches
+  the active track when continuous (primary); at the **end end** (right end of the inactive segment) the color matches the active track
+  (primary — when stepped this happens to equal the inactive tick color, consistent with the ticks);
+  **Stops overlapping the thumb are not drawn** (both ticks and end stops check: if the center distance < (thumb width +
+  stop diameter)/2 = 4dp, skip — when the value lands on a tick or an end point, the thumb does not cover the stop);
+  **The focus ring wraps the thumb capsule** (not the whole component) — the framework gained `Modifier::no_focus_ring()`
+  (disabling the whole-component automatic ring) + a parameterized `draw_focus` gap; the slider reads
+  the focus state/ring opacity (`focus_indicator_alpha` animation) at render time inside the draw closure and reuses `render::draw_focus` to draw the ring;
+  **The ring band centerline = the track ends** (`end_gap` = 8dp from the thumb center) — the ring band spacing matches the
+  distance between the two track ends (16dp); the reference uses the at-rest thumb size (interaction narrowing does not shift the ring);
+  **The thumb center is uniformly inset by the corner**: `corner + (w - 2×corner) × f` (the same for continuous/stepped,
+  with end points landing on the stops); ticks are inset by the same formula; ticks are 4dp dots,
+  colored differently inside and outside the active track range; the thumb is a rounded capsule (2dp wide during interaction);
+  **Tap/drag conversion stays in sync**: `value_at_x` uses `(x - corner) / (w - 2×corner)`
+- **Keyboard**: `on_key_event` + `focusable` — KeyDown steps, KeyUp triggers finished
+  (aligned with `slideOnKeyEvents`); keys consumed by the focus node do not trigger framework focus navigation.
+- **Pure conversion functions** (public, testable): `tick_fractions` / `snap_value` / `value_at_x` /
+  `fraction_from_value`.
 
-## 4. 测试
+## 4. Tests
 
-9 个：刻度分数（Compose steps+2 语义）、吸附（最近刻度）、位置↔值换算、
-颜色解析（含 tick 交叉与 disabled 透明度）、键盘步进（1%/档/Page/Home/End）、
-像素级（value=0.5 时左 primary 右 secondary、**轨道与 thumb 间隙白像素**、
-thumb 位置、steps 刻度内缩后双色）、
-点击换算（x=100/200 → value=5 实测回调）。
+9 tests: tick fractions (Compose steps+2 semantics), snapping (nearest tick), position↔value conversion,
+color resolution (including tick cross contrast and disabled opacity), keyboard stepping (1%/tick/Page/Home/End),
+pixel-level (value=0.5 left primary right secondary, **white pixels in the track-thumb gap**,
+thumb position, dual colors after steps tick insetting),
+tap conversion (x=100/200 → value=5, verified with real callbacks).
 
-## 5. 未实现项（对齐 Compose 差距）
+## 5. Unimplemented items (gaps vs Compose)
 
-- **RangeSlider**（双拇指范围滑块）——数据结构（RangeSliderState）与手势
-  （双拇指拖动判定）均未实现；
-- **M3 Expressive**：value indicator（值标签浮出）、vertical slider、
-  centered track、自定义 thumb/track slot（Compose 高级重载）；
-- **RTL 镜像**：winia 布局方向已支持，slider 未做 RTL 反转（fraction 恒从左）；
-- **语义/无障碍**：`progressSemantics`（winia 暂无 semantics 系统）；
-- 拖动 slop 判定由框架手势统一处理（Compose 的 pointerSlop 细节差异）；
-- 新版 Compose 的 corner shrinking / inset focus ring（Expressive 轨道角处理）未实现。
+- **RangeSlider** (two-thumb range slider) — neither the data structure (RangeSliderState) nor the gestures
+  (two-thumb drag detection) are implemented;
+- **M3 Expressive**: value indicator (floating value label), vertical slider,
+  centered track, custom thumb/track slots (Compose advanced overloads);
+- **RTL mirroring**: winia layout direction is already supported, but the slider does not do RTL inversion (the fraction is always from the left);
+- **Semantics/accessibility**: `progressSemantics` (winia has no semantics system yet);
+- Drag slop detection is handled uniformly by the framework gestures (differing in detail from Compose's pointerSlop);
+- The new Compose corner shrinking / inset focus ring (Expressive track corner handling) is not implemented.

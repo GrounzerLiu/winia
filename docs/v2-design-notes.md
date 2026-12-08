@@ -1,233 +1,233 @@
-# Winia v2 — 架构设计文档
+# Winia v2 — architecture design document
 
 > ⚠ **Historical record — the v1 → v2 design round, kept as written.** This is the
 > design sketch the rewrite was planned against, not a description of the tree
-> today: §二's layers and §四's module tree predate the `core/` → `runtime/` and
-> `ui/` → `components/` restructures, §五's roadmap is from that round, and the
-> workspace §七 names directories that no longer exist (`proc-macro/` is
+> today: §2's layers and §4's module tree predate the `core/` → `runtime/` and
+> `ui/` → `components/` restructures, §5's roadmap is from that round, and the
+> workspace §7 names directories that no longer exist (`proc-macro/` is
 > `winia-macros/`, `material_color_utilities/` is `material-shapes/`). For what the
 > code actually is now, read [`architecture.md`](architecture.md); this file is
-> kept for the design intent (§一), the Compose comparison (§3.7) and the decision
-> log (§六), which are still worth reading.
+> kept for the design intent (§1), the Compose comparison (§3.7) and the decision
+> log (§6), which are still worth reading.
 >
 
-> ⚠ 早期设计稿，部分内容过时。本文"设计原则现状对照"章节已随 compose-core 更新。
-> 版本: 0.1.0  
-> 状态: 设计阶段  
-> 目标: 基于 winit + skia-safe 的声明式跨平台 GUI 框架，架构对标 Jetpack Compose
+> ⚠ An early design draft; parts are outdated. The "design principles status check" chapter of this document has been updated along with compose-core.
+> Version: 0.1.0  
+> Status: design phase  
+> Goal: a declarative cross-platform GUI framework based on winit + skia-safe, with an architecture modeled on Jetpack Compose
 
 ---
 
-## 一、项目哲学
+## 1. Project philosophy
 
-### 为什么重构？
+### Why the rewrite?
 
-Winia v1 (D:\winia) 是一个功能可用的原型，但存在以下结构性问题：
+Winia v1 (D:\winia) was a functional prototype, but it had the following structural problems:
 
-| 问题 | 影响 |
+| Problem | Impact |
 |------|------|
-| `ItemData` 25+ 字段，职责混乱 | 布局/状态/动画/事件全耦合在一个 struct |
-| `ItemEvent` 22 个字段，1100+ 行 | 事件系统无法扩展，`impl_noop!` 宏难以调试 |
-| `Shared<T>` 用 PhantomData 区分读写 | 类型别名爆炸（SharedF32, SharedBool...），tokio 强依赖 |
-| 缺少组合引擎层 | 状态变化直接触发全量重算，无批处理/依赖追踪 |
-| 布局与绘制耦合 | Flex 布局 60000 行，测量/布局/绘制逻辑交错 |
-| `unwrap()`/`panic!()` 泛滥 | 渲染路径 crash = 整个窗口消失 |
+| `ItemData` with 25+ fields, mixed responsibilities | layout/state/animation/events all coupled in one struct |
+| `ItemEvent` with 22 fields, 1100+ lines | the event system could not be extended, and the `impl_noop!` macro was hard to debug |
+| `Shared<T>` used PhantomData to tell reads from writes | type-alias explosion (SharedF32, SharedBool...), a hard tokio dependency |
+| Missing a composition engine layer | state changes triggered full recomputation directly, with no batching/dependency tracking |
+| Layout and drawing coupled | 60000 lines of Flex layout, with measure/layout/draw logic interleaved |
+| `unwrap()`/`panic!()` everywhere | a crash in the render path = the whole window disappears |
 
-### 设计原则
+### Design principles
 
-1. **声明式优先** — 用户描述 UI 是什么，框架处理如何渲染
-2. **分层清晰** — 每层有明确的职责边界，可独立测试
-3. **纯 Rust** — 不使用宏 DSL，Builder + 闭包实现声明式 API
-4. **零魔法** — 不依赖 proc-macro 做语法变换（现有 proc-macro 仅用于属性生成）
-5. **增量更新** — 状态变化只触发受影响的 composable 重组
-6. **错误可恢复** — 崩溃边界，渲染失败不影响窗口存活
+1. **Declarative first** — the user describes what the UI is; the framework handles how to render it
+2. **Clear layering** — each layer has a clear responsibility boundary and can be tested independently
+3. **Pure Rust** — no macro DSL; Builder + closures implement the declarative API
+4. **Zero magic** — no reliance on proc-macros for syntax transformation (the existing proc-macro is only used for attribute generation)
+5. **Incremental updates** — a state change only triggers recomposition of the affected composables
+6. **Recoverable errors** — crash boundaries; a render failure does not affect window survival
 
-### 设计原则现状对照（2026-08，compose-core 分支）
+### Design principles status check (2026-08, the compose-core branch)
 
-> 上述原则是**设计意图**。演进后部分偏离，如实记录，避免后来者按过时原则推断现状。
+> The principles above are **design intent**. Some drifted during evolution; this is recorded honestly so later readers do not infer the current state from outdated principles.
 
-| 原则 | 现状 | 说明 |
+| Principle | Status | Notes |
 |------|------|------|
-| 1 声明式优先 | ✅ 落实 | Builder + 闭包 + `ComposeCtx`，组合/物化/布局三层分离 |
-| 2 分层清晰 | ⚠️ 部分 | 物化器已拆出（`core/materialize.rs`）；`app.rs`（事件+焦点+选择+IME）与 `composer.rs`（组合+依赖调度）仍偏大 |
-| 3 纯 Rust / 不用宏 DSL | ❌ 已偏离 | `#[composable]` 过程宏（`winia-macros`）是组合 API 的核心——嵌套 composable 靠它注入语句上下文；"宏最小化"为当前口径 |
-| 4 零魔法 | ❌ 已偏离 | 宏 + thread_local 依赖追踪（`DEP_BUFFER`/`DEP_MODE`——P2-3 已去裸指针，数据缓冲方案）；依赖注册是隐式桥接 |
-| 5 增量更新 | ✅ 落实 | slot 级 dirty + Skip 子树恢复 + 两段式依赖（组合依赖→重组 / 布局依赖→只重测不重组） |
-| 6 错误可恢复 | ❌ 未落实 | 渲染/测量路径 panic 直接崩窗口，无崩溃边界（cleanup-plan P3-3 待办） |
+| 1 Declarative first | ✅ done | Builder + closures + `ComposeCtx`, with the composition/materialization/layout layers separated |
+| 2 Clear layering | ⚠️ partial | the materializer has been split out (`core/materialize.rs`); `app.rs` (events+focus+selection+IME) and `composer.rs` (composition+dependency scheduling) are still oversized |
+| 3 Pure Rust / no macro DSL | ❌ drifted | the `#[composable]` proc macro (`winia-macros`) is the core of the composition API — nested composables rely on it to inject the statement context; "minimize macros" is the current line |
+| 4 Zero magic | ❌ drifted | macros + thread_local dependency tracking (`DEP_BUFFER`/`DEP_MODE` — P2-3 removed the raw pointers in favor of a data-buffer approach); dependency registration is an implicit bridge |
+| 5 Incremental updates | ✅ done | slot-level dirty + Skip subtree restore + two-stage dependencies (composition deps → recomposition / layout deps → re-measure only, no recomposition) |
+| 6 Recoverable errors | ❌ not done | a panic on the render/measure path crashes the window directly, with no crash boundary (cleanup-plan P3-3 is pending) |
 
 ---
 
-## 二、整体分层
+## 2. Overall layering
 
 ```
 ┌──────────────────────────────────────────────────────────┐
 │                    App / Platform                         │
-│  run_app(), winit 集成, 窗口生命周期, 事件循环              │
+│  run_app(), winit integration, window lifecycle, event loop │
 ├──────────────────────────────────────────────────────────┤
 │                    UI Components                          │
 │  Button, Text, TextField, Slider, Checkbox, Switch, ...   │
-│  纯 composable 函数，不包含布局逻辑                         │
+│  pure composable functions, no layout logic                 │
 ├──────────────────────────────────────────────────────────┤
 │                    Modifier System                        │
 │  size, padding, background, border, clip, clickable, ...  │
-│  不可变链式调用，解耦外观/行为/布局                          │
+│  immutable chaining, decouples look / behavior / layout      │
 ├──────────────────────────────────────────────────────────┤
 │                    Layout System                          │
-│  Column, Row, Box, LazyColumn, 自定义 MeasurePolicy        │
-│  标准三阶段: Constraints → Measure → Place → Draw          │
+│  Column, Row, Box, LazyColumn, custom MeasurePolicy        │
+│  standard three phases: Constraints → Measure → Place → Draw │
 ├──────────────────────────────────────────────────────────┤
 │                 Composition Engine                        │
 │  SlotTable / Composer / Recomposer / ComposeCtx            │
-│  增量更新、生命周期、状态依赖追踪、重组调度                   │
+│  incremental updates, lifecycle, state dependency tracking, recompose scheduling │
 ├──────────────────────────────────────────────────────────┤
 │                   Snapshot State                          │
-│  State<T> — 可观察值容器，读自动追踪依赖，写触发重组         │
-│  derived() — 派生状态                                      │
-│  remember() — 在组合中持久化状态                            │
+│  State<T> — observable container; reads track deps, writes trigger recompose │
+│  derived() — derived state                                 │
+│  remember() — persists state across compositions            │
 ├──────────────────────────────────────────────────────────┤
 │              Render / Platform                            │
-│  skiwin (Skia + Vulkan/GL/CPU 渲染后端)                    │
-│  material_color_utilities (Material Design 颜色工具)        │
+│  skiwin (Skia + Vulkan/GL/CPU rendering backends)          │
+│  material_color_utilities (Material Design color utilities) │
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 各层职责
+### Responsibilities of each layer
 
-| 层 | 核心文件 | 职责 |
+| Layer | Core files | Responsibilities |
 |----|---------|------|
-| State | `core/state.rs` | 响应式值容器，依赖追踪，变化通知 |
-| Composition | `core/composer.rs` | 组合树管理，SlotTable，重组调度 |
-| Modifier | `modifier/mod.rs` | 链式修饰符抽象，Layout/Draw/Input 三类 |
-| Layout | `layout/*.rs` | Constraints，MeasurePolicy trait，Column/Row/Box/LazyColumn |
-| Components | `ui/*.rs` | 具体的 composable 函数（Button, Text 等） |
-| Render | `render/*.rs` | Skia 绘制桥接，脏区域追踪 |
-| Input | `input/*.rs` | 事件枚举，命中测试，手势识别，焦点管理 |
-| Animation | `animation/*.rs` | `animateFloatAsState`, `AnimatedVisibility`, 过渡 |
-| Theme | `theme/*.rs` | Material Theme，Colors，Typography，Shapes |
-| App | `app/*.rs` | `run_app()` 入口，winit 窗口封装 |
+| State | `core/state.rs` | reactive value container, dependency tracking, change notification |
+| Composition | `core/composer.rs` | composition tree management, SlotTable, recomposition scheduling |
+| Modifier | `modifier/mod.rs` | chained modifier abstraction, in three kinds: Layout/Draw/Input |
+| Layout | `layout/*.rs` | Constraints, the MeasurePolicy trait, Column/Row/Box/LazyColumn |
+| Components | `ui/*.rs` | the concrete composable functions (Button, Text, etc.) |
+| Render | `render/*.rs` | the Skia drawing bridge, dirty-region tracking |
+| Input | `input/*.rs` | event enums, hit testing, gesture recognition, focus management |
+| Animation | `animation/*.rs` | `animateFloatAsState`, `AnimatedVisibility`, transitions |
+| Theme | `theme/*.rs` | Material Theme, Colors, Typography, Shapes |
+| App | `app/*.rs` | the `run_app()` entry point, the winit window wrapper |
 
 ---
 
-## 三、核心系统设计
+## 3. Core system design
 
-### 3.1 State 响应式系统
+### 3.1 The State reactive system
 
-**类比**: Compose 的 `MutableState<T>` + `derivedStateOf`
+**Analogy**: Compose's `MutableState<T>` + `derivedStateOf`
 
 ```
-用户代码                     框架内部
+user code                        framework internals
 ─────────                    ────────
-ctx.remember(|| 0)     →    SlotTable 存储 State<T>
-state.get()             →    thread-local 追踪依赖
-state.set(1)            →    通知 Composer 标记 dirty
-                          →  下一帧批量重组
+ctx.remember(|| 0)     →    SlotTable stores State<T>
+state.get()             →    thread-local dependency tracking
+state.set(1)            →    notify Composer to mark dirty
+                          →  batch recomposition next frame
 ```
 
-**关键决策**:
-- 使用 `thread_local!` 而非显式传参来追踪依赖——让 `State::get()` 在 composable 函数中自动生效
-- 使用 `PartialEq` 去重——`set()` 值未变化时跳过通知
-- `Clone` 廉价（Arc clone），可安全地在闭包间传递
-- 不再区分 Source/Derived 类型参数，统一为 `State<T>`
-- 不依赖 tokio（异步功能作为 optional feature）
+**Key decisions**:
+- Use `thread_local!` instead of explicit parameters to track dependencies — so `State::get()` works automatically inside composable functions
+- Use `PartialEq` dedup — `set()` skips notification when the value did not change
+- `Clone` is cheap (an Arc clone), safe to pass between closures
+- No more Source/Derived type-parameter distinction; unified as `State<T>`
+- No tokio dependency (async features are an optional feature)
 
 **API**:
 
 ```rust
-// 创建
-let count = ctx.remember(|| 0i32);         // 组合内状态
-let name = State::new(String::new());       // 外部状态，可传入 composable
+// create
+let count = ctx.remember(|| 0i32);         // state inside composition
+let name = State::new(String::new());       // external state, passable into composables
 
-// 读写
-let v = count.get();                        // 读，自动追踪依赖
-count.set(10);                              // 写，PartialEq 去重
-count.update(|v| *v += 1);                  // 原地更新，始终通知
+// read/write
+let v = count.get();                        // read; auto-tracks dependencies
+count.set(10);                              // write; PartialEq dedup
+count.update(|v| *v += 1);                  // in-place update; always notifies
 
-// 派生
-let doubled = count.derive(|v| v * 2);      // 自动追踪 count 的变化
+// derive
+let doubled = count.derive(|v| v * 2);      // auto-tracks count changes
 ```
 
-### 3.2 Composition 引擎
+### 3.2 The Composition engine
 
-**类比**: Compose 的 Composer + SlotTable
+**Analogy**: Compose's Composer + SlotTable
 
-**核心数据结构**: SlotTable（槽位表）
+**Core data structure**: SlotTable (the slot table)
 
 ```
-组合过程:
+composition process:
   Composer.compose(|ctx| {
-      ctx.start_node(key=1)          // 写入 SlotTable[0] → Group(key=1)
-          ctx.remember(|| "hello")   //    在 SlotTable[0] 中存状态
-          ctx.start_node(key=2)      //    写入 SlotTable[1] → Group(key=2)
-              ctx.remember(|| 42)    //        在 SlotTable[1] 中存状态
+      ctx.start_node(key=1)          // writes SlotTable[0] → Group(key=1)
+          ctx.remember(|| "hello")   //    stores state in SlotTable[0]
+          ctx.start_node(key=2)      //    writes SlotTable[1] → Group(key=2)
+              ctx.remember(|| 42)    //        stores state in SlotTable[1]
           ctx.end_node()             //    current++
       ctx.end_node()                 // current++
   })
 ```
 
-**重组算法**（简化版）:
+**The recomposition algorithm** (simplified):
 
-1. `State.set()` → 通知 `Composer.request_recomposition()`
-2. Recomposer 批量收集 → 下一帧执行
-3. `Composer.recompose()` → 从根开始重新遍历
-4. SlotTable.reset() → 指针归零
-5. 重新执行 composable 函数，复用 key 匹配的 Slot
-6. 多余 Slot 被 truncate() 清理
-7. 只对变化的 LayoutNode 执行 `measure()` + `place()` + `draw()`
+1. `State.set()` → notifies `Composer.request_recomposition()`
+2. The Recomposer collects in batches → executes on the next frame
+3. `Composer.recompose()` → re-walks from the root
+4. SlotTable.reset() → the pointer resets to zero
+5. The composable functions re-execute, reusing the Slots whose keys match
+6. Extra Slots are cleaned up by truncate()
+7. Only changed LayoutNodes run `measure()` + `place()` + `draw()`
 
-**待优化**: 当前原型使用 `Vec<Slot>` + 索引指针。后续迁移到 **Gap Buffer** 实现 O(1) 插入/删除。
+**To optimize**: the current prototype uses `Vec<Slot>` + an index pointer. It will later move to a **Gap Buffer** for O(1) insert/delete.
 
-### 3.3 Modifier 系统
+### 3.3 The Modifier system
 
-**类比**: Compose 的 `Modifier` 链
+**Analogy**: Compose's `Modifier` chain
 
-**核心抽象**:
+**Core abstraction**:
 
 ```rust
 pub trait ModifierNode {
-    /// 在测量约束上施加限制（LayoutModifier）
+    /// Applies size constraints (LayoutModifier)
     fn measure(&self, constraints: Constraints, next: &dyn MeasureFn) -> Size;
     
-    /// 调整子节点位置（LayoutModifier）
+    /// Adjusts child positions (LayoutModifier)
     fn place(&self, position: Point, next: &dyn PlaceFn);
     
-    /// 在绘制前后插入逻辑（DrawModifier）
+    /// Inserts logic around drawing (DrawModifier)
     fn draw(&self, canvas: &Canvas, bounds: Rect, next: &dyn DrawFn);
 
-    /// 处理输入事件（PointerInputModifier）
+    /// Handles input events (PointerInputModifier)
     fn on_pointer_event(&self, event: &PointerEvent) -> bool;
 }
 ```
 
-**链式语义**（从左到右 = 从外到内）:
+**Chain semantics** (left to right = outside to inside):
 
 ```rust
-Modifier::size(100, 100)     // ① 最外层: 限制盒子 100×100
-    .padding(10)              // ② 往内: 留 10px 边距
-    .background(Color::RED, RoundedCornerShape(8))  // ③ 最内层: 红底圆角
-    .clickable(on_click)      // ④ 点击区域 = ② 的 inner bounds
-// 内容绘制在 ③ 之上
+Modifier::size(100, 100)     // ① outermost: constrain the box to 100×100
+    .padding(10)              // ② inward: 10px padding
+    .background(Color::RED, RoundedCornerShape(8))  // ③ innermost: red background, rounded corners
+    .clickable(on_click)      // ④ click area = ②'s inner bounds
+// content is drawn on top of ③
 ```
 
-**三类 Modifier**:
+**The three kinds of Modifier**:
 
-| 类型 | 示例 | 影响阶段 |
+| Kind | Examples | Stage affected |
 |------|------|---------|
 | LayoutModifier | size, padding, margin, fillMaxWidth | Measure + Place |
 | DrawModifier | background, border, clip, shadow | Draw |
 | PointerInputModifier | clickable, focusable, scrollable | Input |
 
-### 3.4 Layout 系统
+### 3.4 The Layout system
 
-**三阶段**: Constraints → Measure → Place → Draw
+**The stages**: Constraints → Measure → Place → Draw
 
 ```
-1. Constraints: 父节点告诉子节点可用空间范围 (min/max width/height)
-2. Measure:    子节点根据 Constraints 计算所需尺寸
-3. Place:      父节点为子节点分配位置 (x, y)
-4. Draw:       按顺序绘制
+1. Constraints: the parent tells the child its available space (min/max width/height)
+2. Measure:    the child computes its required size from the Constraints
+3. Place:      the parent assigns each child a position (x, y)
+4. Draw:       drawn in order
 ```
 
-**核心类型**:
+**Core types**:
 
 ```rust
 #[derive(Copy, Clone)]
@@ -240,48 +240,48 @@ pub struct Constraints {
 
 pub trait MeasurePolicy {
     fn measure(&self, children: &[LayoutNode], constraints: Constraints) 
-        -> (Size, Vec<Placement>);  // 返回自身尺寸 + 每个子节点的位置
+        -> (Size, Vec<Placement>);  // returns own size + each child's position
 }
 ```
 
-**布局原语**:
+**Layout primitives**:
 
-| 原语 | Compose 对应 | 功能 |
+| Primitive | Compose counterpart | Function |
 |------|-------------|------|
-| Column | Column | 垂直排列子元素 |
-| Row | Row | 水平排列子元素 |
-| Box | Box | 层叠子元素（Z 轴） |
-| LazyColumn | LazyColumn | 虚拟滚动列表（仅渲染可见项） |
-| 自定义 | Layout composable | 实现 MeasurePolicy trait |
+| Column | Column | lays out children vertically |
+| Row | Row | lays out children horizontally |
+| Box | Box | stacks children (Z axis) |
+| LazyColumn | LazyColumn | virtual scrolling list (renders only visible items) |
+| Custom | Layout composable | implements the MeasurePolicy trait |
 
-### 3.5 事件 / 输入系统
+### 3.5 The event / input system
 
-**分层事件处理**:
+**Layered event handling**:
 
 ```
 winit WindowEvent
     │
     ▼
-Event Adapter  ──→  内部 UiEvent 枚举
+Event Adapter  ──→  internal UiEvent enum
     │
     ▼
-Hit Test  ──→  确定事件目标（按 LayoutNode 的 bounds 碰撞检测）
+Hit Test  ──→  determine the event target (bounds hit-testing on LayoutNode)
     │
     ▼
-Event Dispatch  ──→  冒泡/捕获传播
+Event Dispatch  ──→  bubbling / capture propagation
     │
     ▼
-Gesture Detector  ──→  识别手势（单击/双击/长按/滑动/拖拽）
+Gesture Detector  ──→  gesture recognition (tap / double-tap / long-press / scroll / drag)
     │
     ▼
-Focus Manager  ──→  Tab 键焦点链
+Focus Manager  ──→  Tab-key focus chain
 ```
 
-**统一事件枚举**（替代 v1 的 22 个字段）:
+**The unified event enum** (replacing v1's 22 fields):
 
 ```rust
 pub enum UiEvent {
-    Pointer(PointerEvent),     // 合并 click_input + pointer_button + pointer_moved + cursor_move
+    Pointer(PointerEvent),     // merges click_input + pointer_button + pointer_moved + cursor_move
     Key(KeyEvent),             // keyboard_input
     Focus(FocusEvent),         // focus_changed
     Scroll(ScrollEvent),       // mouse_wheel
@@ -289,7 +289,7 @@ pub enum UiEvent {
 }
 ```
 
-### 3.6 用户 API（最终形态）
+### 3.6 The user API (final shape)
 
 ```rust
 use winia::prelude::*;
@@ -302,21 +302,21 @@ fn counter(ctx: &mut ComposeCtx) {
         .arrangement(Arrangement::Center)
         .alignment(Alignment::CenterHorizontally)
         .build(ctx, |ctx| {
-            // 标题
+            // title
             Text::new(format!("Count: {}", count.get()))
                 .style(TextStyle::headline_large())
                 .build(ctx);
 
             Spacer::vertical(16.0).build(ctx);
 
-            // 按钮
+            // button
             Button::new()
                 .on_click({ let count = count.clone(); move || count.update(|v| *v += 1) })
                 .build(ctx, |ctx| {
                     Text::new("Increment").build(ctx);
                 });
 
-            // 条件渲染
+            // conditional rendering
             if count.get() > 0 {
                 Spacer::vertical(8.0).build(ctx);
                 OutlinedButton::new()
@@ -335,34 +335,34 @@ fn main() {
 }
 ```
 
-### 3.7 与 Jetpack Compose 的对照
+### 3.7 Comparison with Jetpack Compose
 
-| Compose | Winia v2 | 差异 |
+| Compose | Winia v2 | Difference |
 |---------|---------|------|
-| `MutableState<T>` | `State<T>` | 概念一致，实现用 RwLock 而非 snapshot |
-| `remember { }` | `ctx.remember(|| ...)` | 需要 ctx 参数（Rust 无隐式 receiver） |
-| `derivedStateOf { }` | `state.derive(|| ...)` | 同步语义 |
-| `Modifier.xxx()` | `Modifier::xxx()` → `.modifier(m)` | 链式 API |
-| `Column { }` | `Column::new().build(ctx, \|ctx\| { })` | 需要 `.build()` 终结器 |
-| `LaunchedEffect` | `ctx.launch_effect(key, ...)` | 基于 async/await |
-| `@Composable` 函数 | 普通 Rust 函数，接收 `&mut ComposeCtx` | 无特殊标记 |
-| Snapshot 系统 | 简化版（单线程，无 MVCC） | 无需并发快照隔离 |
+| `MutableState<T>` | `State<T>` | the concept matches; the implementation uses RwLock instead of snapshots |
+| `remember { }` | `ctx.remember(|| ...)` | takes a ctx argument (Rust has no implicit receiver) |
+| `derivedStateOf { }` | `state.derive(|| ...)` | synchronous semantics |
+| `Modifier.xxx()` | `Modifier::xxx()` → `.modifier(m)` | chained API |
+| `Column { }` | `Column::new().build(ctx, \|ctx\| { })` | needs the `.build()` terminator |
+| `LaunchedEffect` | `ctx.launch_effect(key, ...)` | based on async/await |
+| `@Composable` functions | plain Rust functions taking `&mut ComposeCtx` | no special marker |
+| The Snapshot system | a simplified version (single-threaded, no MVCC) | no concurrent snapshot isolation needed |
 
-### 3.8 ScrollState — 滚动控制
+### 3.8 ScrollState — scroll control
 
-**类比**: Compose 的 `ScrollState`
+**Analogy**: Compose's `ScrollState`
 
-`ScrollState` 是 Winia 中可滚动容器的状态句柄。它存储当前滚动偏移并提供编程滚动能力。
+`ScrollState` is the state handle for scrollable containers in Winia. It stores the current scroll offset and provides programmatic scrolling.
 
 ```rust
-/// 创建 ScrollState（须在 composable 中用 remember 保持）
+/// Creates a ScrollState (must be kept with remember inside a composable)
 let scroll_state = ctx.remember(|| ScrollState::new()).get();
 
-/// 应用于可滚动容器
+/// Applies to a scrollable container
 Column::new()
     .modifier(Modifier::new()
         .size(200.0, 150.0)
-        .vertical_scroll(scroll_state))  // ← 绑定 ScrollState
+        .vertical_scroll(scroll_state))  // ← binds the ScrollState
     .build(ctx, |ctx| {
         for i in 0..30 {
             Text::new(format!("Line {}", i)).build(ctx);
@@ -370,101 +370,101 @@ Column::new()
     });
 ```
 
-**核心字段**:
-| 字段 | 类型 | 说明 |
+**Core fields**:
+| Field | Type | Description |
 |------|------|------|
-| `offset` | `State<f32>` | 当前滚动偏移量（像素），可读写 |
-| `is_scroll_in_progress` | `State<bool>` | 是否正在滚动 |
+| `offset` | `State<f32>` | the current scroll offset (pixels), readable and writable |
+| `is_scroll_in_progress` | `State<bool>` | whether scrolling is in progress |
 
-**方法**:
-- `ScrollState::new()` — 创建偏移为 0 的滚动状态
-- `scroll_to(value, max_offset)` — 立即跳到指定位置（自动 clamp 到 `[0, max_offset]`）
+**Methods**:
+- `ScrollState::new()` — creates a scroll state with offset 0
+- `scroll_to(value, max_offset)` — jumps to the given position immediately (automatically clamped to `[0, max_offset]`)
 
-**注意事项**:
-- `ScrollState` 不是 `State`，它是内部包含 `State<f32>` 的容器。需要 `ctx.remember().get()` 获得克隆（廉价 Arc clone）。
-- 滚动偏移由 `MouseWheel` 事件自动更新，不需要手动管理。
-- 渲染时自动应用 `canvas.translate(0, -offset)` 进行视口平移。
-- 命中测试 (`hit_test`) 自动加上 scroll offset，保证点击坐标正确映射。
+**Notes**:
+- `ScrollState` is not a `State`; it is a container that internally holds a `State<f32>`. Use `ctx.remember().get()` to get the clone (a cheap Arc clone).
+- The scroll offset is updated automatically by `MouseWheel` events; no manual management needed.
+- Rendering automatically applies `canvas.translate(0, -offset)` to translate the viewport.
+- Hit testing (`hit_test`) automatically adds the scroll offset so click coordinates map correctly.
 
-### 3.9 remember 与 remember_at_key — 状态持久化
+### 3.9 remember and remember_at_key — state persistence
 
-**类比**: Compose 的 `remember { mutableStateOf(...) }`
+**Analogy**: Compose's `remember { mutableStateOf(...) }`
 
-`remember` 是 Winia 中跨组合（compose）持久化状态的核心原语。每次调用 `compose()` 时，slot 系统会匹配 key，返回上一次的同一个实例。
+`remember` is the core primitive for persisting state across compositions in Winia. Each `compose()` call matches keys in the slot system and returns the same instance from last time.
 
 ```rust
-// 基本用法
+// basic usage
 let count = ctx.remember(|| 0i32);
 
-// 状态管理
+// state management
 let show_window = ctx.remember(|| false);
 let scroll_state = ctx.remember(|| ScrollState::new()).get();
 let focus_req = ctx.remember(|| FocusRequester::new()).get();
 ```
 
-**内部机制**:
-1. `remember` 为每个调用分配递增的 `remember_counter` 作为 slot key
-2. 在 SlotTable 中查找 key → 存在则返回已有的 `State<T>`
-3. 不存在则执行 `init` 创建新 `State<T>` 并存入 slot
-4. slot 跨 compose 保持，直到对应的 composable 被移除
+**Internal mechanism**:
+1. `remember` assigns an incrementing `remember_counter` as the slot key for each call
+2. Look the key up in the SlotTable → if it exists, return the existing `State<T>`
+3. If not, run `init` to create a new `State<T>` and store it in the slot
+4. The slot persists across composes until the corresponding composable is removed
 
-**跨分支持久化陷阱**:
+**The cross-branch persistence trap**:
 
-`remember` 的 key 由 `remember_counter` 决定。如果同一个 composable 在不同分支中（如 `if`/`else`）的 `remember` 调用次数不同，后续 compose 中 key 会偏移，导致状态丢失。
+`remember`'s key is decided by `remember_counter`. If the same composable calls `remember` a different number of times in different branches (such as `if`/`else`), the keys shift in later composes and state is lost.
 
 ```rust
-// ❌ 问题代码：show_alt 分支改变 remember_counter
+// ❌ broken code: the show_alt branch changes remember_counter
 let show_window = ctx.remember(|| false);
 if show_alt.get() {
-    ctx.remember(|| "alt");  // ← 消耗了一个 key
+    ctx.remember(|| "alt");  // ← consumes one key
 } else {
-    // else 分支没有 remember，key 少了一个
-    Button::new()...build(ctx, |ctx| { ... });  // ← Button 内部有 remember
+// the else branch has no remember, so one key fewer is used
+    Button::new()...build(ctx, |ctx| { ... });  // Button contains a remember internally
 }
-// 这里 ctx.remember(|| 0u64) 的 key 取决于 show_alt →
-// 结果：每次 show_alt 变化时，这个 remember 得到不同的 key，
-// 导致旧的 State 找不到，值重置为 0！
+// here the key of ctx.remember(|| 0u64) depends on show_alt →
+// result: every time show_alt changes, this remember gets a different key,
+// so the old State cannot be found and its value resets to 0!
 ```
 
-**解决方案：`remember_at_key`**
+**The solution: `remember_at_key`**
 
 ```rust
-// ✅ 固定 key 存储，不受分支影响
+// ✅ fixed-key storage, unaffected by branches
 let created_id = ctx.remember_at_key(u64::MAX, || 0u64);
 ```
 
-`remember_at_key(key, init)` 使用指定的固定 key 存储状态，而非自动递增的 `remember_counter`。适合需要跨分支稳定持久化的关键值，如窗口句柄、组件 ID 等。
+`remember_at_key(key, init)` stores the state under the given fixed key instead of the auto-incrementing `remember_counter`. It suits key values that need stable persistence across branches, such as window handles and component IDs.
 
-**何时使用**:
-| 场景 | 使用 |
+**When to use which**:
+| Scenario | Use |
 |------|------|
-| 普通状态（计数、开关） | `ctx.remember(|| ...)` |
-| 跨分支稳定持久化 | `ctx.remember_at_key(fixed_key, || ...)` |
-| 引用外部 State | 直接传入 `State::new(...)` |
+| Ordinary state (counters, toggles) | `ctx.remember(|| ...)` |
+| Stable persistence across branches | `ctx.remember_at_key(fixed_key, || ...)` |
+| Referencing an external State | pass `State::new(...)` directly |
 
 
 ---
 
-## 四、模块目录结构
+## 4. Module directory structure
 
 ```
 winia/
 ├── Cargo.toml
 ├── src/
-│   ├── lib.rs                    # 公开 re-export
+│   ├── lib.rs                    # public re-exports
 │   │
-│   ├── core/                     # 运行时核心
+│   ├── core/                     # runtime core
 │   │   ├── mod.rs
-│   │   ├── state.rs              # State<T>, derive(), 依赖追踪
+│   │   ├── state.rs              # State<T>, derive(), dependency tracking
 │   │   └── composer.rs           # ComposeCtx, Composer, SlotTable
 │   │
-│   ├── modifier/                 # 修饰符系统
-│   │   ├── mod.rs                # Modifier 链, ModifierNode trait
+│   ├── modifier/                 # modifier system
+│   │   ├── mod.rs                # Modifier chain, ModifierNode trait
 │   │   ├── layout_modifier.rs    # size, padding, margin, fillMax...
 │   │   ├── draw_modifier.rs      # background, border, clip, shadow
 │   │   └── input_modifier.rs     # clickable, focusable, scrollable
 │   │
-│   ├── layout/                   # 布局系统
+│   ├── layout/                   # layout system
 │   │   ├── mod.rs
 │   │   ├── constraints.rs        # Constraints
 │   │   ├── node.rs               # LayoutNode
@@ -472,96 +472,96 @@ winia/
 │   │   ├── column.rs             # Column
 │   │   ├── row.rs                # Row
 │   │   ├── box.rs                # Box
-│   │   └── lazy_column.rs        # LazyColumn（虚拟滚动）
+│   │   └── lazy_column.rs        # LazyColumn (virtual scrolling)
 │   │
-│   ├── ui/                       # UI 组件 (composable 函数)
+│   ├── ui/                       # UI components (composable functions)
 │   │   ├── mod.rs
 │   │   ├── text.rs               # Text
 │   │   ├── button.rs             # Button, OutlinedButton, TextButton
 │   │   ├── text_field.rs         # TextField
-│   │   ├── checkbox.rs           # Checkbox（v2 新增）
-│   │   ├── switch.rs             # Switch（v2 新增）
+│   │   ├── checkbox.rs           # Checkbox (new in v2)
+│   │   ├── switch.rs             # Switch (new in v2)
 │   │   ├── slider.rs             # Slider
 │   │   ├── icon.rs               # Icon
 │   │   ├── image.rs              # Image
 │   │   ├── divider.rs            # Divider
 │   │   ├── progress.rs           # LinearProgress, CircularProgress
-│   │   └── scaffold.rs           # Scaffold（v2 新增）
+│   │   └── scaffold.rs           # Scaffold (new in v2)
 │   │
-│   ├── input/                    # 输入系统
+│   ├── input/                    # input system
 │   │   ├── mod.rs
-│   │   ├── event.rs              # UiEvent 枚举
-│   │   ├── hit_test.rs           # 命中测试
+│   │   ├── event.rs              # UiEvent enum
+│   │   ├── hit_test.rs           # hit testing
 │   │   ├── gesture.rs            # GestureDetector trait
 │   │   └── focus.rs              # FocusManager
 │   │
-│   ├── render/                   # 渲染
+│   ├── render/                   # rendering
 │   │   ├── mod.rs
-│   │   ├── skia.rs               # Skia 绘制管道
-│   │   └── damage.rs             # 脏区域追踪
+│   │   ├── skia.rs               # Skia drawing pipeline
+│   │   └── damage.rs             # dirty-region tracking
 │   │
-│   ├── theme/                    # 主题
+│   ├── theme/                    # theming
 │   │   ├── mod.rs
-│   │   ├── colors.rs             # 基于 material_color_utilities
+│   │   ├── colors.rs             # based on material_color_utilities
 │   │   ├── typography.rs         # TypeScale
-│   │   └── shapes.rs             # Shape 定义
+│   │   └── shapes.rs             # Shape definitions
 │   │
-│   ├── animation/                # 动画
+│   ├── animation/                # animation
 │   │   ├── mod.rs
 │   │   ├── core.rs               # animateFloatAsState, Animation<T>
-│   │   └── transition.rs         # AnimatedVisibility, 进入/退出过渡
+│   │   └── transition.rs         # AnimatedVisibility, enter/exit transitions
 │   │
-│   └── app/                      # 应用壳
+│   └── app/                      # app shell
 │       ├── mod.rs
-│       ├── window.rs             # winit Window 封装
-│       └── runtime.rs            # run_app() 入口
+│       ├── window.rs             # winit Window wrapper
+│       └── runtime.rs            # run_app() entry point
 ```
 
 ---
 
-### 3.8 增量重组（v2 最新）
+### 3.8 Incremental recomposition (v2 latest)
 
-**类比**：Compose 的 Positional Memoization
+**Analogy**: Compose's Positional Memoization
 
 ```
 State:count.set(1) → notify_state_changed
-  → Composer.compose() 消费 PENDING_STATES
-  → 查 slot_deps[state_id] → 标记 SlotTable.dirty_keys
-  → 重组时 start_slot 检查 dirty → clean 跳过 composable 执行
+  → Composer.compose() consumes PENDING_STATES
+  → looks up slot_deps[state_id] → marks SlotTable.dirty_keys
+  → during recomposition start_slot checks dirty → clean skips composable execution
 ```
 
-**三层脏追踪**：
+**Three layers of dirty tracking**:
 
-| 层 | 位置 | 说明 |
+| Layer | Location | Description |
 |----|------|------|
-| 全局脏标志 | `State::notify → set_global_dirty` | AtomicBool，快速检查 |
-| State→Slot 依赖 | `get() → registrar → record_dep` | 知道哪个 slot 读了哪个 state |
-| Slot 跳过 | `SlotTable::start_slot` 检查 `dirty_keys` | clean 分支不执行 |
+| Global dirty flag | `State::notify → set_global_dirty` | an AtomicBool, a fast check |
+| State→Slot dependencies | `get() → registrar → record_dep` | knows which slot read which state |
+| Slot skipping | `SlotTable::start_slot` checks `dirty_keys` | the clean branch does not execute |
 
-### 3.9 焦点系统（v2 最新）
+### 3.9 The focus system (v2 latest)
 
-- **FocusRequester** — `ctx.remember(|| FocusRequester::new()).get()`，`request_focus()` 请求焦点
-- **Modifier.focus_requester(&fr)** — 不消耗所有权（`From<&FocusRequester>`）
-- **Tab 键遍历** — `focus_next()` 深度优先 + `focus_next` 事件
-- **焦点持久化** — `AppState.focused_id: Option<u64>` 跨 compose 保持，compose 后 `focus_by_id` 恢复
+- **FocusRequester** — `ctx.remember(|| FocusRequester::new()).get()`; `request_focus()` requests focus
+- **Modifier.focus_requester(&fr)** — consumes no ownership (`From<&FocusRequester>`)
+- **Tab traversal** — `focus_next()` depth-first + the `focus_next` event
+- **Focus persistence** — `AppState.focused_id: Option<u64>` persists across composes; after compose, `focus_by_id` restores it
 
-### 3.10 动画系统（v2 最新）
+### 3.10 The animation system (v2 latest)
 
-- `animate_as_state(initial, target, duration, easing)` → `State<f32>`，每帧自动插值
-- `animate_to(state, target, duration, easing, on_finish)` — 改变目标+完成回调
-- 5 种缓动 + 全局动画列表 + `tick()` 每帧推进 + 自动 request_redraw
+- `animate_as_state(initial, target, duration, easing)` → `State<f32>`, automatically interpolated every frame
+- `animate_to(state, target, duration, easing, on_finish)` — changes the target + a completion callback
+- 5 easings + a global animation list + `tick()` advancing each frame + automatic request_redraw
 
-### 3.11 DevTools（v2 最新，可选 feature）
+### 3.11 DevTools (v2 latest, optional feature)
 
-- `debug-server` feature flag，默认不启用
-- 本地 HTTP 服务器 `http://localhost:9999`
-- `/screenshot` BMP 按需截图，`/tree` 组件树 JSON，`/click?x&y` 模拟点击
-- `/shutdown` 优雅退出，`/event?type=...` 通用事件
-- EventLoopProxy 唤醒 + ControlFlow::Poll 响应
+- The `debug-server` feature flag, off by default
+- A local HTTP server at `http://localhost:9999`
+- `/screenshot` BMP screenshot on demand, `/tree` component-tree JSON, `/click?x&y` simulated click
+- `/shutdown` graceful exit, `/event?type=...` generic event
+- EventLoopProxy wakeup + ControlFlow::Poll response
 
 ---
 
-## 五、开发路线图
+## 5. Development roadmap
 
 > Status: **historical — this is the v1 plan, kept for its reasoning, NOT a backlog.** Every phase below
 > has shipped: `Text`/`Button`/`Column`/`Row`/`Box`, the modifier chain, `LazyColumn`, the animation
@@ -573,84 +573,84 @@ State:count.set(1) → notify_state_changed
 > Companions: `docs/architecture-audit.md` (current structural review) and `docs/benchmarks.md`
 > (measured state of the frame).
 
-### Phase 1 — State + ComposeCtx 核心 ✅ 进行中
+### Phase 1 — State + ComposeCtx core ✅ in progress
 
-- [x] `State<T>` 响应式容器（读追踪、写通知、PartialEq 去重）
-- [x] `ComposeCtx` + `Composer` 骨架（SlotTable、key 管理）
-- [ ] `ctx.remember()` 功能完成
-- [ ] 单元测试：State 读写通知、remember 跨重组保持
+- [x] `State<T>` reactive container (read tracking, write notification, PartialEq dedup)
+- [x] the `ComposeCtx` + `Composer` skeleton (SlotTable, key management)
+- [ ] `ctx.remember()` feature complete
+- [ ] unit tests: State read/write notification, remember persisting across recompositions
 
-### Phase 2 — Modifier 链
+### Phase 2 — the Modifier chain
 
-- [ ] `Modifier` 链式结构
+- [ ] the `Modifier` chained structure
 - [ ] `LayoutModifier`: size, padding, margin, fillMaxWidth/Height
 - [ ] `DrawModifier`: background, border, clip
 - [ ] `PointerInputModifier`: clickable
 
-### Phase 3 — Layout 布局
+### Phase 3 — Layout
 
-- [ ] `Constraints` 约束模型
+- [ ] the `Constraints` constraint model
 - [ ] `LayoutNode` + `MeasurePolicy`
 - [ ] `Column` / `Row` / `Box`
-- [ ] 完整的 Measure → Place → Draw 管道
+- [ ] the complete Measure → Place → Draw pipeline
 
-### Phase 4 — 基础组件
+### Phase 4 — base components
 
 - [ ] `Text`
 - [ ] `Button`
-- [ ] `Column` / `Row` / `Box` 集成
-- [ ] 首个可运行示例（Counter）
+- [ ] `Column` / `Row` / `Box` integration
+- [ ] the first runnable example (Counter)
 
-### Phase 5 — 输入事件
+### Phase 5 — input events
 
-- [ ] `UiEvent` 统一枚举
-- [ ] 命中测试
-- [ ] 事件分发（冒泡/捕获）
-- [ ] 手势检测器
+- [ ] the unified `UiEvent` enum
+- [ ] hit testing
+- [ ] event dispatch (bubbling/capture)
+- [ ] gesture detectors
 
-### Phase 6 — 更多组件 + 主题
+### Phase 6 — more components + theme
 
 - [ ] `TextField`, `Slider`, `Checkbox`, `Switch`
 - [ ] `Scaffold`, `LazyColumn`
-- [ ] Material Theme 完整集成
-- [ ] 动画系统
+- [ ] full Material Theme integration
+- [ ] the animation system
 
-### Phase 7 — 清理与稳定
+### Phase 7 — cleanup and stabilization
 
-- [ ] 删除 v1 遗留代码
-- [ ] 文档完善
-- [ ] 示例项目
-- [ ] 性能基准
+- [ ] delete the v1 legacy code
+- [ ] documentation polish
+- [ ] example projects
+- [ ] performance benchmarks
 
 ---
 
-## 六、关键设计决策记录
+## 6. Key design decision log
 
-| 决策 | 选择 | 理由 |
+| Decision | Choice | Rationale |
 |------|------|------|
-| 不用宏 DSL | ✅ | IDEA 难以展开 proc-macro，纯 Rust Builder 可读性足够 |
-| Builder 模式做主力 | ✅ | IDE 补全完美，编译错误清晰，零学习成本 |
-| thread_local 追踪依赖 | ✅ | 避免在 composable 函数签名中添加额外参数 |
-| RwLock 而非 Mutex | ✅ | State 读多写少，RwLock 性能更好 |
-| 不需要 Snapshot/MVCC | ✅ | 单线程 UI 无需并发快照隔离，简化实现 |
-| SlotTable 用 Vec 起步 | ✅ | 先跑通逻辑，后续升级 Gap Buffer |
-| 不依赖 tokio（默认） | ✅ | 减小二进制体积，异步作为 optional feature |
+| No macro DSL | ✅ | proc-macros expand poorly in IDEA; plain Rust Builders are readable enough |
+| The Builder pattern as the mainstay | ✅ | perfect IDE completion, clear compile errors, zero learning cost |
+| thread_local dependency tracking | ✅ | avoids adding extra parameters to composable function signatures |
+| RwLock over Mutex | ✅ | States are read-heavy, where RwLock performs better |
+| No Snapshot/MVCC needed | ✅ | a single-threaded UI needs no concurrent snapshot isolation, simplifying the implementation |
+| SlotTable starts on a Vec | ✅ | get the logic working first, upgrade to a Gap Buffer later |
+| No tokio dependency (default) | ✅ | keeps the binary small; async is an optional feature |
 
 ---
 
-## 七、Workspace 结构
+## 7. Workspace structure
 
 ```
 D:\Projects\winia\          # workspace root
-├── Cargo.toml              # [workspace] 配置
-├── docs/                   # 本文档目录
-├── winia/                  # UI 框架核心库
-├── skiwin/                 # Skia 渲染后端（从 v1 复制）
-├── proc-macro/             # 过程宏（从 v1 复制）
-└── material_color_utilities/  # Material Design 颜色工具（从 v1 复制）
+├── Cargo.toml              # [workspace] configuration
+├── docs/                   # this documentation directory
+├── winia/                  # UI framework core library
+├── skiwin/                 # Skia rendering backend (copied from v1)
+├── proc-macro/             # proc macros (copied from v1)
+└── material_color_utilities/  # Material Design color utilities (copied from v1)
 ```
 
-### 依赖关系
+### Dependency graph
 
 ```
 winia ──→ proc-macro (path)

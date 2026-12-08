@@ -1,91 +1,91 @@
-# TabRow / Tab / ScrollableTabRow 组件（material3 对齐）
+# TabRow / Tab / ScrollableTabRow components (material3 aligned)
 
-> 分支：`tab-row`（基于 v2；当前未合并回 v2）
-> 对标：androidx-main `TabRow.kt` + `Tab.kt`（Primary/Secondary/Scrollable 变体）
-> M3 规格：https://m3.material.io/components/tabs/specs
-> 源码：`winia/src/components/tab_row.rs`；示例：`examples/tab_row_demo.rs`
-> （含 RTL/LTR 切换、Primary/Secondary 切换、LeadingIconTab 展示）
+> Branch: `tab-row` (based on v2; not yet merged back into v2)
+> Reference: androidx-main `TabRow.kt` + `Tab.kt` (Primary/Secondary/Scrollable variants)
+> M3 spec: https://m3.material.io/components/tabs/specs
+> Source: `winia/src/components/tab_row.rs`; example: `examples/tab_row_demo.rs`
+> (includes RTL/LTR toggling, Primary/Secondary switching, and a LeadingIconTab demo)
 
-## 1. 变体总览
+## 1. Variant overview
 
-| 变体 | 对应 | 布局 | 指示条 |
+| Variant | Counterpart | Layout | Indicator |
 |---|---|---|---|
-| `TabRow`（默认） | M3 PrimaryTabRow | 固定等分（fillMaxWidth/tabCount） | Primary：跟随内容宽，圆角 3dp |
-| `TabRow::secondary()` | M3 SecondaryTabRow | 固定等分 | Secondary：全 tab 宽直角 |
-| `ScrollableTabRow` | M3 Primary/SecondaryScrollableTabRow | 内容自然宽（≥90dp）+ 2×52dp 边缘 | 同上（选中居中滚动） |
+| `TabRow` (default) | M3 PrimaryTabRow | fixed equal split (fillMaxWidth/tabCount) | Primary: follows the content width, 3dp corner radius |
+| `TabRow::secondary()` | M3 SecondaryTabRow | fixed equal split | Secondary: full-tab-width square indicator |
+| `ScrollableTabRow` | M3 Primary/SecondaryScrollableTabRow | natural content width (≥90dp) + 2×52dp edges | same as above (selected scrolls to center) |
 
-M3 规范：tab 少用固定等分；tab 多/超宽用可滚动变体。
+M3 guidance: use the fixed equal split with few tabs; use the scrollable variant with many or overly wide tabs.
 
 ## 2. API
 
 ```rust
-// 固定 TabRow（Primary 默认，等分宽、48dp 高）
+// Fixed TabRow (Primary by default, equal split, 48dp tall)
 TabRow::new(selected_index, |ctx| { /* Tab ×N */ })
-    .secondary()                          // Secondary 风格（指示条全宽直角）
-    .container_color(c)                   // 默认 Surface
-    .content_color(c)                     // 默认 Primary / OnSurface
-    .divider_color(c)                     // 默认 OutlineVariant，1dp 底部分隔线
-    .indicator_color(c)                   // 默认 Primary
-    .indicator_shape(shape)               // Primary 默认 RoundedRect(3)
+    .secondary()                          // Secondary style (full-tab-width square indicator)
+    .container_color(c)                   // defaults to Surface
+    .content_color(c)                     // defaults to Primary / OnSurface
+    .divider_color(c)                     // defaults to OutlineVariant, 1dp bottom divider
+    .indicator_color(c)                   // defaults to Primary
+    .indicator_shape(shape)               // Primary defaults to RoundedRect(3)
     .modifier(m)
     .build(ctx);
 
-// 自定义指示器（Compose 的 indicator 槽）：闭包在测量期运行，scope 带本帧实测的 tab 位置。
-// 供应它之后，行自身那条动画指示条不再绘制。
+// Custom indicator (Compose's indicator slot): the closure runs at measure time, and scope carries this frame's measured tab positions.
+// Once it is supplied, the row's own animated indicator bar is no longer drawn.
 TabRow::new(selected_index, |ctx| { /* Tab ×N */ })
     .indicator(|ctx, scope| {
         let pos = scope.selected_position().unwrap();
-        // 在行坐标系里画：pos.left / pos.width / pos.content_width 都是实测值
+        // Draw in the row's coordinate system: pos.left / pos.width / pos.content_width are measured values
         MyIndicator::new(pos.content_width).offset(pos.left + (pos.width - pos.content_width) / 2.0, 0.0)
             .build(ctx);
     })
     .build(ctx);
 
-// 可滚动 TabRow（超出视口横向滚动，选中自动居中）
+// Scrollable TabRow (scrolls horizontally beyond the viewport, selected tab auto-centers)
 ScrollableTabRow::new(selected_index, |ctx| { /* Tab ×N */ })
-    .scroll_state(scroll_state)           // 缺省内部 remember 创建
-    .edge_padding(52.0)                   // 起始边缘（默认 52dp）
-    .min_tab_width(90.0)                  // 最小 tab 宽（默认 90dp）
+    .scroll_state(scroll_state)           // created internally with remember when omitted
+    .edge_padding(52.0)                   // start edge (default 52dp)
+    .min_tab_width(90.0)                  // minimum tab width (default 90dp)
     .secondary()
     .build(ctx);
 
-// Tab（默认竖排：icon 上/text 下）
+// Tab (vertical by default: icon on top / text below)
 Tab::new(selected, || on_click())
     .text(|ctx| Text::new("Tab A").build(ctx))
     .icon(|ctx| Icon::new(...).size(24.0).build(ctx))
-    .content(|ctx| { /* 自定义内容——替代 text/icon 槽 */ })
-    .leading_icon()                       // LeadingIconTab：icon 左 + 8dp + text 右
+    .content(|ctx| { /* custom content — replaces the text/icon slots */ })
+    .leading_icon()                       // LeadingIconTab: icon left + 8dp + text right
     .enabled(true)
     .selected_content_color(c)
     .unselected_content_color(c)
-    .interaction_source(src)              // 注入外部交互源（须 remember 创建）
+    .interaction_source(src)              // inject an external interaction source (must be created with remember)
     .modifier(m)
     .build(ctx);
 ```
 
-- **固定 TabRow 子节点顺序约定**：`[tab0, ..., tabN-1, divider, indicator]`——尾部两个
-  槽由组件内部追加（布局 policy 按 `children[n-2]/[n-1]` 识别）。
-- **ScrollableTabRow 相同**：tabs 按内容自然宽排列，`layout_width = 2×edgePadding + ΣtabW`。
-- Tab 点击走 `clickable_with_source` + 全节点 ripple（bounded，ripple 色 = 选中内容色）。
-- 指示条**居中于 slot**（offset = tab_left + (tabWidth − indicatorWidth)/2），
-  非贴边（对齐 M3 规范）。
+- **Fixed TabRow child order convention**: `[tab0, ..., tabN-1, divider, indicator]` — the last two
+  slots are appended by the component itself (the layout policy identifies them by `children[n-2]/[n-1]`).
+- **The same for ScrollableTabRow**: tabs are laid out at their natural content width, `layout_width = 2×edgePadding + ΣtabW`.
+- Tab clicks go through `clickable_with_source` + a whole-node ripple (bounded; the ripple color = the selected content color).
+- The indicator is **centered in its slot** (offset = tab_left + (tabWidth − indicatorWidth)/2),
+  not flush to the edge (aligned with the M3 spec).
 
-## 3. 指示条动画（两段式依赖——核心机制）
+## 3. Indicator animation (two-stage dependency — the core mechanism)
 
-- build 期创建双 `State<f32>`（offset/width，`remember(|| 0.0)`）+ `initialized` 标记
-  （Arc\<AtomicBool\>）。
-- **measure 期**（`TabRowLayoutPolicy::measure` / `ScrollableTabRowLayoutPolicy::measure`）：
-  1. **最开头** `offset_state.get()` / `width_state.get()` 注册 layout_dep（必须最先——
-     递归测量子节点后 ACTIVE_SLOT_KEY 会被改写，依赖会挂到 divider/indicator 叶）。
-  2. 计算 target（选中 slot 的物理 left + 居中偏移、宽度）。
-  3. `initialized` 未置位 → `set_silent` 直接到位（首帧免动画）；
-     已置位 → `push_animatable(state, target, spec)`（全局 pub，可在 layout 期调用）。
-  4. `peek()` 读当前动画值做 placement（零注册开销）。
-- 动画帧 → 仅重测 TabRow 节点（不重组）→ 指示条位置更新。spec =
+- At build time, two `State<f32>`s are created (offset/width, `remember(|| 0.0)`) plus an `initialized` flag
+  (Arc\<AtomicBool\>).
+- **At measure time** (`TabRowLayoutPolicy::measure` / `ScrollableTabRowLayoutPolicy::measure`):
+  1. **First of all** `offset_state.get()` / `width_state.get()` register the layout_dep (must be first —
+     after recursively measuring the children, ACTIVE_SLOT_KEY gets overwritten and the dependency would land on the divider/indicator leaf).
+  2. Compute the target (the selected slot's physical left + the centering offset, and the width).
+  3. If `initialized` is not set → `set_silent` jumps straight into place (no animation on the first frame);
+     if set → `push_animatable(state, target, spec)` (globally pub, callable during layout).
+  4. `peek()` reads the current animated value for placement (zero registration overhead).
+- Animation frame → only the TabRow node is re-measured (no recomposition) → the indicator position updates. The spec =
   `spring(damping_ratio=0.9, stiffness=700)` — M3's `DefaultSpatial` token, which `TabRow.kt:406`
   passes to the indicator (`SpringSpec::spatial_default()`).
 
-### Tab 颜色过渡（TabTransition 对齐）
+### Tab color transition (aligned with TabTransition)
 
 - `animate_color_as_state(selected ? sel : unsel, <per-direction spring>)` → `State<Color>`, following
   Compose's `TabTransition` (`material3/Tab.kt:270-291`): `DefaultEffects` when the tab is ARRIVING at
@@ -96,62 +96,62 @@ Tab::new(selected, || on_click())
   text copy to cross-fade). The layout dependency is registered by the `color_anim.get()` at the top of
   `TabLayoutPolicy::measure`, so an animation frame re-measures the Tab and repaints it.
 
-## 4. RTL——四层镜像（缺一不可）
+## 4. RTL — four layers of mirroring (all required)
 
-| 层 | 位置 | 机制 |
+| Layer | Location | Mechanism |
 |---|---|---|
-| 布局镜像 | `ScrollableTabRowLayoutPolicy::measure` | tabs 从右往左排（tab0 最右贴内容末端）；先测全部宽再放置（RTL 需总宽） |
-| render 平移镜像 | `ModifierElement::HorizontalScroll.reverse` + render.rs | offset 0 = 内容末端；`off = content_w − viewport_w − offset` |
-| 手势/动画 delta 镜像 | app.rs `apply_scroll_delta` + fling | `new = current + dx`（reverse 时）、`fling_vx = −child_velocity.x` |
-| hit_test 坐标镜像 | `scroll_offset_for_node` | reverse 时返回 `content_w − viewport_w − offset`（否则点击命中错位） |
+| Layout mirroring | `ScrollableTabRowLayoutPolicy::measure` | tabs are laid out right-to-left (tab0 rightmost, against the content end); measure all widths first, then place (RTL needs the total width) |
+| Render offset mirroring | `ModifierElement::HorizontalScroll.reverse` + render.rs | offset 0 = the content end; `off = content_w − viewport_w − offset` |
+| Gesture/animation delta mirroring | app.rs `apply_scroll_delta` + fling | `new = current + dx` (when reversed), `fling_vx = −child_velocity.x` |
+| hit_test coordinate mirroring | `scroll_offset_for_node` | when reversed, returns `content_w − viewport_w − offset` (otherwise clicks hit the wrong place) |
 
-- 居中滚动 target 镜像：`offset_rtl = available − centered`（绕 available 翻转），
-  clamp [0, available]。
-- **LeadingIconTab 内部也需镜像**（`TabLayoutPolicy.direction`）：RTL 时 icon 移右、
-  text 移左（Compose Row 自动镜像子节点顺序的物理等价）。
-- 固定 TabRow RTL：`x = row_width − (i+1)×tab_width`（TabRowLayoutPolicy）。
+- Centered-scroll target mirroring: `offset_rtl = available − centered` (flipped around available),
+  clamped to [0, available].
+- **LeadingIconTab also needs internal mirroring** (`TabLayoutPolicy.direction`): in RTL the icon moves right
+  and the text moves left (the physical equivalent of Compose Row automatically mirroring the child order).
+- Fixed TabRow RTL: `x = row_width − (i+1)×tab_width` (TabRowLayoutPolicy).
 
-### 首帧不居中根因（框架级教训）
+### Root cause of the first frame not centering (a framework-level lesson)
 
-- `measure_node` 在 `policy.measure` **之后**才回写 `fling_limit`（node.rs:1535-1551）；
-  首帧 policy 读 fling_limit 恒 0 → target 恒 0 不滚动且 `last_selected` 已消费。
-- 修复：policy 加 `layout_seen: State<bool>`——首帧只 `set(true)`（notify → 下帧重测）
-  不消费 `last_selected`；第二帧 fling_limit 就绪后触发居中滚动（`animate_scroll_to`）。
-- **方向切换重居中**：build 记 `last_dir`（0/1），direction 变化时重置
-  `last_selected=-1` → 下帧重新居中。
+- `measure_node` writes `fling_limit` back only **after** `policy.measure` (node.rs:1535-1551);
+  on the first frame the policy reads fling_limit as 0 → the target is always 0, no scrolling happens, and `last_selected` is already consumed.
+- Fix: the policy adds `layout_seen: State<bool>` — on the first frame it only does `set(true)` (notify → re-measure next frame)
+  without consuming `last_selected`; on the second frame, once fling_limit is ready, it triggers the centered scroll (`animate_scroll_to`).
+- **Re-centering on direction switch**: build records `last_dir` (0/1); when the direction changes it resets
+  `last_selected=-1` → the next frame re-centers.
 
-## 5. Tab 内部布局（TabLayoutPolicy）
+## 5. Tab internal layout (TabLayoutPolicy)
 
-| 模式 | 布局 | spec 高 |
+| Mode | Layout | spec height |
 |---|---|---|
-| text-only / icon-only | 水平+垂直居中 | 48（SmallTabHeight） |
-| text + icon（竖排） | icon 上 + 20dp + text 下，居中 | 72（LargeTabHeight） |
-| leading（`.leading_icon()`） | icon 左 + 8dp + text 右，整组居中 | 48 |
+| text-only / icon-only | horizontally + vertically centered | 48 (SmallTabHeight) |
+| text + icon (vertical) | icon on top + 20dp + text below, centered | 72 (LargeTabHeight) |
+| leading (`.leading_icon()`) | icon on the left + 8dp + text on the right, the whole group centered | 48 |
 
-- 内容用 **loose 约束**测量（TabRow 传 tight 会撑爆：72+72+20=164）；再钳制回 incoming。
-- leading 自然宽 = icon+8+text 三者之和；text 槽**不加** 16dp 水平 padding
-  （否则 icon-text 间隙被撑成 8+16）。
-- ripple leaf 最后放置、恒定全尺寸（fill_max_size 覆盖整个 tab slot）。
+- Content is measured with **loose constraints** (tight from TabRow would blow up: 72+72+20=164); then clamped back to incoming.
+- The leading natural width = icon + 8 + text summed; the text slot **gets no** 16dp horizontal padding
+  (otherwise the icon-text gap would be stretched to 8+16).
+- The ripple leaf is placed last and always full-size (fill_max_size covering the whole tab slot).
 
-## 6. Token 对照表
+## 6. Token table
 
-| Token | 值 | winia 常量 |
+| Token | Value | winia constant |
 |---|---|---|
-| ContainerHeight / SmallTabHeight | 48 | `SMALL_TAB_HEIGHT`（`TAB_ROW_HEIGHT`） |
+| ContainerHeight / SmallTabHeight | 48 | `SMALL_TAB_HEIGHT` (`TAB_ROW_HEIGHT`) |
 | LargeTabHeight | 72 | `LARGE_TAB_HEIGHT` |
 | ActiveIndicatorHeight | 3 | `ACTIVE_INDICATOR_HEIGHT` |
 | HorizontalTextPadding | 16 | `HORIZONTAL_TEXT_PADDING` |
-| 最小指示条宽 | 24 | `MIN_INDICATOR_WIDTH` |
-| IconDistanceFromBaseline 近似 | 20 | `ICON_TEXT_SPACING` |
+| Minimum indicator width | 24 | `MIN_INDICATOR_WIDTH` |
+| IconDistanceFromBaseline approximation | 20 | `ICON_TEXT_SPACING` |
 | TextDistanceFromLeadingIcon | 8 | `LEADING_ICON_TEXT_SPACING` |
 | ScrollableTabRowMinTabWidth | 90 | `SCROLLABLE_TAB_ROW_MIN_TAB_WIDTH` |
 | ScrollableTabRowEdgeStartPadding | 52 | `SCROLLABLE_TAB_ROW_EDGE_START_PADDING` |
 | ActiveIndicatorColor / LabelTextColor | Primary / TitleSmall | `TabRowDefaults::*` |
 | InactiveLabelTextColor | OnSurfaceVariant | `TabRowDefaults::unselected_content_color` |
-| DividerColor | OutlineVariant，1dp | `TabRowDefaults::divider_color` |
-| 指示条动画 | spring(0.6, 700) | `indicator_spring()` |
+| DividerColor | OutlineVariant, 1dp | `TabRowDefaults::divider_color` |
+| Indicator animation | spring(0.6, 700) | `indicator_spring()` |
 
-## 7. 已知差距（与 Compose 对照）
+## 7. Known gaps (compared with Compose)
 
 - **The content width now comes from the framework's intrinsic protocol (the old measurement
   approximation is gone).** The fixed row's `tabRowHeight` is the tallest tab's `maxIntrinsicHeight` at
@@ -165,20 +165,20 @@ Tab::new(selected, || on_click())
   `docs/intrinsic-size.md` §8. The scrollable row already queried unbounded axes, so that half is a
   behaviour-preserving rewrite — the difference lives in the fixed row's bounded main axis.
 
-- **TabIndicatorScope 自定义指示器 API 已实现**（分支 `exp/tab-indicator`，两个变体都有）：
-  `TabRow::indicator(|ctx, scope| ...)` 与 `ScrollableTabRow::indicator(...)` 的闭包在**测量期**运行，
-  `scope` 提供 `tab_positions()` / `selected_index()` / `selected_position()`，与 Compose 的 indicator
-  槽同语义（Compose 靠 SubcomposeLayout，winia 靠 `layout::subcompose`）；供应自定义指示器时行自身的
-  指示条不再绘制，与 Compose 的 `indicator` 参数一致。
-  可滚动版的位置在**滚动内容坐标系**里，因此调用方画出的指示器随 tab 一起滚（与 Compose 同）。
-  四条落地才暴露、且已修的框架级问题（详见 `docs/lookahead-probe-handover.md`）：
-  ① 采纳会把父节点尺寸覆盖成"内容尺寸"，叠加型槽必须用 `subcompose_overlay()`；
-  ② 采纳发生在测量之后，根节点自己的 `Modifier.offset` 无人施加——现在在采纳处施加，且必须在记录几何
-  之前（否则只活一帧，下一帧重放几何又把它放回原点）；
-  ③ 策略看到的 `children` 里混进了被采纳的子树，使 `tab_count` 多 1（三 tab 行按四等分算）；
-  ④ 行自身的指示条动画在自定义槽路径下每帧重推、永不收敛，窗口因此 60fps 空转——提前返回必须放在那段记账之前。
-  另：`DrawScope` 的图元走**画布坐标**（`rect()` 即节点在该空间的矩形），在 `(0,0)` 画等于画到窗口原点。
-- 无 TabBaselineLayout 基线精确数学（竖排 text+icon 居中，无 first/lastBaseline 修正）。
+- **The TabIndicatorScope custom indicator API is implemented** (branch `exp/tab-indicator`, both variants):
+  the closures of `TabRow::indicator(|ctx, scope| ...)` and `ScrollableTabRow::indicator(...)` run at **measure time**,
+  and `scope` provides `tab_positions()` / `selected_index()` / `selected_position()`, the same semantics as Compose's indicator
+  slot (Compose uses SubcomposeLayout, winia uses `layout::subcompose`); when a custom indicator is supplied, the row's own
+  indicator bar is no longer drawn, matching Compose's `indicator` parameter.
+  The scrollable version's positions are in the **scrolled-content coordinate system**, so an indicator drawn by the caller scrolls with the tabs (same as Compose).
+  Four framework-level problems that only surfaced once this landed, all fixed (see `docs/lookahead-probe-handover.md`):
+  (1) adoption overwrites the parent node's size with the "content size", so overlay-type slots must use `subcompose_overlay()`;
+  (2) adoption happens after measuring, so nobody applies the root node's own `Modifier.offset` — it is now applied at the adoption site, and must be applied before recording geometry
+  (otherwise it lives for one frame only; the next frame's geometry replay puts it back at the origin);
+  (3) the adopted subtree mixes into the `children` the policy sees, making `tab_count` one too many (a three-tab row splits four ways);
+  (4) on the custom-slot path, the row's own indicator animation is re-pushed every frame and never converges, spinning the window at 60fps — the early return must be placed before that bookkeeping.
+  Also: `DrawScope` primitives use **canvas coordinates** (`rect()` is the node's rectangle in that space), so drawing at `(0,0)` draws at the window origin.
+- No TabBaselineLayout precise baseline math (vertical text+icon is centered, with no first/lastBaseline correction).
 - **The `ScrollableTabRow` startup burst — and a correction to what this section first claimed
   (measured 2026-09-28).** Any mode that builds a `ScrollableTabRow` (`scroll`, `both`, and `plain`,
   which keeps both rows' own indicators) renders a burst of frames at startup and then goes idle;
@@ -222,30 +222,30 @@ Tab::new(selected, || on_click())
     `animation::tests::a_spring_finishes_without_waiting_for_the_extreme_parameter_protection`, which
     pins that a spring ends on its own criterion (≈0.59 s for this one) rather than at the 5 s
     extreme-parameter protection.
-- 无 icon-only 独立 API（icon-only 用 `.icon()` 即可，与 text-only 同 48dp）。
-- 固定/可滚动变体间无动画过渡（Compose 亦无——用户显式选择）。
-- windowInsets 不适用（桌面无系统栏叠加）。
+- No separate icon-only API (icon-only just uses `.icon()`, the same 48dp as text-only).
+- No animated transition between the fixed/scrollable variants (Compose has none either — it is an explicit user choice).
+- windowInsets does not apply (no system bar overlay on desktop).
 
-## 8. 测试（`components::tab_row::tests`，26 个；外加 UI fixture 测试 1 个）
+## 8. Tests (`components::tab_row::tests`, 26 of them; plus 1 UI fixture test)
 
-| 测试 | 覆盖 |
+| Test | Coverage |
 |---|---|
-| `a_custom_indicator_is_composed_with_the_measured_positions` | 自定义指示器槽：测量期运行、拿到全部位置、选中项对齐实测值 |
-| `a_custom_indicator_replaces_the_default_bar` / `a_scrollable_row_composes_a_custom_indicator_with_its_positions` | 槽顶掉默认条（默认条归零）；可滚动版位置与 tab 一致 |
-| `ui_test::a_caller_supplied_tab_indicator_is_composed_at_measure_time`（UI fixture，真窗口） | 槽在 `#[composable]` 真实帧里组合真组件、几何真实、切换选中后位移 ≈ 两个 tab 宽——前三条框架级缺陷只有这条路能抓 |
-| `tab_row_tabs_equal_width` / `tab_row_primary_indicator_position` / `tab_row_secondary_indicator_width` | 固定等分 + 指示条几何 |
+| `a_custom_indicator_is_composed_with_the_measured_positions` | custom indicator slot: runs at measure time, gets all positions, aligns the selected item to the measured values |
+| `a_custom_indicator_replaces_the_default_bar` / `a_scrollable_row_composes_a_custom_indicator_with_its_positions` | the slot replaces the default bar (the default bar zeroes out); the scrollable version's positions match the tabs |
+| `ui_test::a_caller_supplied_tab_indicator_is_composed_at_measure_time` (UI fixture, real window) | the slot composes real components in a real `#[composable]` frame, the geometry is real, and switching selection moves it by ≈ two tab widths — only this path can catch the first three framework-level defects |
+| `tab_row_tabs_equal_width` / `tab_row_primary_indicator_position` / `tab_row_secondary_indicator_width` | fixed equal split + indicator geometry |
 | `a_tab_row_prices_a_weighted_label_through_the_intrinsics` | a weighted label is priced by its own width (the old measurement pass reported the 88-wide slot; now 24) |
 | `a_tab_row_clamps_a_wide_tabs_content_width_into_its_slot` | `min(maxIntrinsicWidth, tabWidth)` clamp (an oversized tab yields 88, not 168) |
-| `tab_row_rtl_mirror` / `tab_row_rtl_indicator_mirrors` | 固定 RTL 镜像 |
-| `tab_row_0_tabs_does_not_panic` / `tab_row_selected_out_of_range_falls_back_to_origin` | 边界 |
-| `tab_row_indicator_animates_on_selected_change` | 指示条动画推进 + 收敛 |
-| `tab_content_version_ripple_covers_full_tab` | 自定义 content ripple 全尺寸 |
-| `tab_leading_icon_lays_out_horizontally` / `tab_leading_icon_rtl_mirrors_icon_to_right` | LeadingIconTab 布局 + RTL 镜像 |
-| `tab_accepts_injected_interaction_source` | 交互源注入 |
-| `scrollable_tab_row_lays_out_natural_widths_with_padding` | 自然宽 + 边缘 padding |
-| `scrollable_tab_row_indicator_centered_on_selected` | 指示条居中 |
-| `scrollable_tab_row_scrolls_selected_into_view` / `scrollable_tab_row_centers_initial_selection` | 选中居中滚动 + 首帧延迟回归 |
-| `scrollable_tab_row_rtl_mirrors_tab_positions` / `scrollable_tab_row_rtl_indicator_centered_on_selected` / `scrollable_tab_row_rtl_scrolls_selected_into_view` | RTL 布局/指示条/居中滚动 |
+| `tab_row_rtl_mirror` / `tab_row_rtl_indicator_mirrors` | fixed RTL mirroring |
+| `tab_row_0_tabs_does_not_panic` / `tab_row_selected_out_of_range_falls_back_to_origin` | boundary cases |
+| `tab_row_indicator_animates_on_selected_change` | indicator animation advancing + converging |
+| `tab_content_version_ripple_covers_full_tab` | full-size ripple on custom content |
+| `tab_leading_icon_lays_out_horizontally` / `tab_leading_icon_rtl_mirrors_icon_to_right` | LeadingIconTab layout + RTL mirroring |
+| `tab_accepts_injected_interaction_source` | interaction source injection |
+| `scrollable_tab_row_lays_out_natural_widths_with_padding` | natural widths + edge padding |
+| `scrollable_tab_row_indicator_centered_on_selected` | indicator centered |
+| `scrollable_tab_row_scrolls_selected_into_view` / `scrollable_tab_row_centers_initial_selection` | selected-centered scrolling + the first-frame delay regression |
+| `scrollable_tab_row_rtl_mirrors_tab_positions` / `scrollable_tab_row_rtl_indicator_centered_on_selected` / `scrollable_tab_row_rtl_scrolls_selected_into_view` | RTL layout/indicator/centered scrolling |
 
-另：`layout::node::tests::test_scroll_offset_rtl_reverse_mirrors`——hit_test 坐标
-转换镜像回归。
+Also: `layout::node::tests::test_scroll_offset_rtl_reverse_mirrors` — the hit_test coordinate
+conversion mirroring regression.

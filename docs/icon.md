@@ -1,122 +1,122 @@
-# Icon 组件：API、实现细节与未实现项
+# Icon component: API, implementation details, and unimplemented items
 
-> 设计目标：多来源、可动画、可控镜像的图标组件。参考 Compose `Icon`，
-> 但不照搬——默认不内置任何图标，支持 SVG path / 完整 SVG / 图片文件 /
-> 可变字体四种来源。
+> Design goal: an icon component with multiple sources, animation, and controllable mirroring. Modelled on Compose `Icon`,
+> but not copied — no icons are built in by default; supports SVG path / full SVG / image file /
+> and variable font — four sources.
 
-## 1. 设计原则
+## 1. Design principles
 
-- **默认无图标**：不开 feature 时没有内置图标集（二进制里不含字体）。
-- **不自研 SVG 解析**：所有 SVG 渲染统一走 Skia 内置 `svg::Dom`。
-  裸 path 数据（fonts.google.com/icons 复制）会被包成
-  `<svg viewBox="0 0 24 24"><path d="..."/></svg>` 再交给 Dom。
-- **tint 分来源**：`Tint::Auto`（默认）= 单色源（SvgPath/Svg/Symbol）
-  染主题 `on_surface`；File 保留原色。`.tint(color)` 强制染，`.tint(None)` 强制不染。
-- **autoMirror 是显式属性**：`.auto_mirror(true)` 后，图标在 RTL 布局方向下
-  绕中心水平镜像；默认 false。
-- **可变轴可动画**：`fill/grad/opsz/wght` 接受静态值或 `&State<f32>`/闭包，
-  渲染期求值——动画只重绘不重组。
+- **No icons by default**: without a feature flag there is no built-in icon set (no font in the binary).
+- **No in-house SVG parsing**: all SVG rendering goes through Skia's built-in `svg::Dom`.
+  Bare path data (copied from fonts.google.com/icons) is wrapped into
+  `<svg viewBox="0 0 24 24"><path d="..."/></svg>` before being handed to Dom.
+- **tint by source**: `Tint::Auto` (default) = monochrome sources (SvgPath/Svg/Symbol)
+  are tinted with the theme `on_surface`; File keeps its original colours. `.tint(color)` forces tinting, `.tint(None)` forces no tint.
+- **autoMirror is an explicit property**: after `.auto_mirror(true)`, the icon is mirrored horizontally about its centre under an RTL layout direction;
+  default false.
+- **Variable axes are animatable**: `fill/grad/opsz/wght` accept a static value or `&State<f32>`/a closure,
+  evaluated at render time — animation only redraws, it does not recompose.
 
 ## 2. API
 
 ```rust
-// 1) 裸 SVG path（Google Fonts 复制）
+// 1) Bare SVG path (copied from Google Fonts)
 Icon::svg_path("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
-    .tint(theme.primary)          // 默认 Auto：单色源染 on_surface
-    .size(32.0)                   // 默认 24×24（SvgPath/Symbol）或源固有尺寸
+    .tint(theme.primary)          // Default Auto: monochrome sources tinted with on_surface
+    .size(32.0)                   // Defaults to 24×24 (SvgPath/Symbol) or the source intrinsic size
     .build(ctx);
 
-// 2) 完整 SVG 字符串
+// 2) Full SVG string
 Icon::svg("<svg viewBox='0 0 24 24'><path d='...'/></svg>").build(ctx);
 
-// 3) 图片文件（png/jpg/webp/bmp/svg）
+// 3) Image file (png/jpg/webp/bmp/svg)
 Icon::file("assets/logo.svg").size(48.0).build(ctx);
 
-// 4) 可变字体（--features material-symbols-outlined）
+// 4) Variable font (--features material-symbols-outlined)
 Icon::symbol(winia::icon::Outlined::FAVORITE)
-    .fill(&fill_state)            // FILL 0..1 动画
+    .fill(&fill_state)            // FILL 0..1 animation
     .wght(500.0)                  // 100..700
     .grad(25.0)                   // -50..200
     .opsz(32.0)                   // 20..48
     .build(ctx);
 
-// RTL 镜像
+// RTL mirroring
 Icon::svg_path(ARROW_BACK).auto_mirror(true).build(ctx);
 ```
 
-常用链式方法：`tint` / `auto_mirror` / `size` / `content_description`
+Common chain methods: `tint` / `auto_mirror` / `size` / `content_description`
 (resolved against the content colour; an undescribed icon publishes no semantics node) / `modifier` / the four axis methods (with the symbol features on).
 
-## 3. 实现细节
+## 3. Implementation details
 
-### 3.1 渲染管线
+### 3.1 Render pipeline
 
-| 来源 | 解码 | 绘制 |
+| Source | Decode | Draw |
 |---|---|---|
-| `SvgPath` | 包成最小 SVG 文档 → `svg::Dom` | 离屏 raster → tint（SrcIn）→ Fit 居中 |
-| `Svg` | `svg::Dom`（viewBox 为固有尺寸） | 同上 |
-| `File` | 按扩展名：svg → Dom；png/jpg/webp/bmp → `Image` | Dom 同上；位图 `draw_image_rect` + tint |
-| `Symbol` | `TextBlob` + `FontArguments` 四轴 | `draw_text_blob`，Paint 着色 |
+| `SvgPath` | wrapped into a minimal SVG document → `svg::Dom` | offscreen raster → tint (SrcIn) → Fit centred |
+| `Svg` | `svg::Dom` (viewBox is the intrinsic size) | same as above |
+| `File` | by extension: svg → Dom; png/jpg/webp/bmp → `Image` | Dom same as above; bitmap `draw_image_rect` + tint |
+| `Symbol` | `TextBlob` + `FontArguments` four axes | `draw_text_blob`, coloured by the Paint |
 
-- `ModifierElement::DrawIcon` 承载 `IconSpec{source, tint, auto_mirror, axes}`，
-  走现有 Skip/param_eq（动态轴视为相等，动画不触发重组）。
-- 全局缓存：path 解码/文件解码按来源键缓存；Symbol 字形 blob 按
-  `(symbol, size, fill, grad, opsz, wght)` 位级键缓存。
-- 尺寸：显式 `.size()` > 源固有尺寸（SVG viewBox / 位图像素 / Symbol 24）
-  > 回退 24×24。无 viewBox 的 SVG 会按 24×24 缩放（可能拉伸失真），
-  建议 SVG 文档/文件都带 viewBox。
+- `ModifierElement::DrawIcon` carries `IconSpec{source, tint, auto_mirror, axes}` and
+  goes through the existing Skip/param_eq (dynamic axes compare equal, so animation does not trigger recomposition).
+- Global caches: path decoding / file decoding are cached keyed by source; Symbol glyph blobs are cached by
+  a bit-level `(symbol, size, fill, grad, opsz, wght)` key.
+- Size: explicit `.size()` > source intrinsic size (SVG viewBox / bitmap pixels / Symbol 24)
+  > fallback 24×24. An SVG without a viewBox is scaled to 24×24 (possibly stretched or distorted),
+  so SVG documents/files are advised to carry a viewBox.
 
-### 3.2 可变字体轴（官方范围）
+### 3.2 Variable font axes (official ranges)
 
-| 轴 | 范围 | 说明 |
+| Axis | Range | Notes |
 |---|---|---|
-| FILL | 0..1 | 0 描边 / 1 填充 |
-| GRAD | -50..200 | 低强调 -25，高强调 200 |
-| opsz | 20..48 | 光学尺寸，建议跟随图标大小 |
-| wght | 100..700 | 描边粗细 |
+| FILL | 0..1 | 0 outlined / 1 filled |
+| GRAD | -50..200 | low emphasis -25, high emphasis 200 |
+| opsz | 20..48 | optical size, recommended to follow the icon size |
+| wght | 100..700 | stroke weight |
 
-渲染前按上述范围钳制（常量 `FILL_RANGE` 等）。
+Clamped to the ranges above before rendering (constants `FILL_RANGE` etc.).
 
 ### 3.3 Features
 
 ```toml
-material-symbols-outlined = []   # 内嵌 Outlined 字体（~10MB）+ 4207 码点
-material-symbols-rounded  = []   # Rounded（~14MB）
-material-symbols-sharp    = []   # Sharp（~8.6MB）
+material-symbols-outlined = []   # Embedded Outlined font (~10MB) + 4207 codepoints
+material-symbols-rounded  = []   # Rounded (~14MB)
+material-symbols-sharp    = []   # Sharp (~8.6MB)
 ```
 
-默认全部关闭。码点常量形如 `winia::icon::Outlined::ADD` /
-`Rounded::ARROW_BACK` / `Sharp::SEARCH`（4207 个/主题）。
-字体与码点表来自 google/material-design-icons（Apache-2.0，见
-`winia/src/icon/NOTICE`）。
+All off by default. Codepoint constants look like `winia::icon::Outlined::ADD` /
+`Rounded::ARROW_BACK` / `Sharp::SEARCH` (4207 per theme).
+The fonts and codepoint tables come from google/material-design-icons (Apache-2.0, see
+`winia/src/icon/NOTICE`).
 
-## 4. 与 Compose 的差异 / 未实现
+## 4. Differences from Compose / unimplemented
 
-- 无内置默认图标；Compose 默认带 `Icons.Filled/Outlined/...`。
-- 来源不同：Compose 是 `ImageVector`；本实现是 SVG 文档/文件 + 字体符号。
-- `autoMirror` 是全局属性而非 AutoMirrored 变体（按需开启）。
+- No built-in default icons; Compose ships `Icons.Filled/Outlined/...` by default.
+- Different sources: Compose uses `ImageVector`; this implementation uses SVG documents/files + font symbols.
+- `autoMirror` is a global property rather than an AutoMirrored variant (opt-in).
 - `contentDescription` publishes an `Image` semantics node; an icon without one stays out of the tree entirely, which is Compose's decorative case rather than "announced as empty".
-- 可变轴动画逐帧生成新 TextBlob（有缓存但连续动画会持续 miss）；
-  后续可做离屏栅格化/位图缓存。
-- 文件缓存不监听 mtime 变化（进程内同一路径复用首次解码结果）。
+- Variable-axis animation generates a new TextBlob every frame (cached, but a continuous animation keeps missing);
+  offscreen rasterization / bitmap caching is possible later.
+- The file cache does not watch mtime changes (the same path reuses the first decode result within the process).
 
-## 6. IconButton（已实现）
+## 6. IconButton (implemented)
 
-对标 material3 `IconButton` 一族，见 `winia/src/components/icon_button.rs`：
+Tracks the material3 `IconButton` family, see `winia/src/components/icon_button.rs`:
 
-- 变体：`IconButton::new()`（标准）/ `filled()` / `filled_tonal()` /
-  `outlined()`（默认 1px outline 边框）。
+- Variants: `IconButton::new()` (standard) / `filled()` / `filled_tonal()` /
+  `outlined()` (1px outline border by default).
 - Defaults: a 40×40 round container inside a 48 dp minimum touch target (as in M3), a press
   ripple, a focus ring (theme `primary`, following the container's shape), and no response while
   disabled.
-- 颜色：`IconButtonColors`（container/content/disabled 变体），
-  `IconButtonDefaults` 提供四套默认色（标准透明底 on_surface；
-  Filled primary/on_primary；Tonal secondary_container；Outlined 透明底
-  on_surface_variant）。
-- **内容色下传**：新增 `WiniaTheme::content_color()`（对标
-  `LocalContentColor`）——IconButton 用 `with_content_color` 包裹内容，
-  `Icon` 的 `Tint::Auto` 会取容器提供的内容色（如 Filled 里图标自动
-  on_primary）。
+- Colours: `IconButtonColors` (container/content/disabled variants);
+  `IconButtonDefaults` provides four default sets (standard: transparent container, on_surface;
+  Filled: primary/on_primary; Tonal: secondary_container; Outlined: transparent container,
+  on_surface_variant).
+- **Content colour propagation**: new `WiniaTheme::content_color()` (counterpart of
+  `LocalContentColor`) — IconButton wraps its content with `with_content_color`,
+  and `Icon`'s `Tint::Auto` picks up the content colour provided by the container (e.g. in Filled the icon automatically
+  gets on_primary).
 - **Size variants**: `IconButtonSize` (XSmall 32 / Small 40 / Medium 56 /
   Large 96 / XLarge 136, set with `.size(...)`; `icon_size()` gives the suggested icon
   sizes 20/24/24/32/40, `outline_width()` gives the Outlined border width 1/1/1/2/3).
@@ -124,15 +124,15 @@ material-symbols-sharp    = []   # Sharp（~8.6MB）
   `SmallIconButtonTokens.ContainerHeight`); the 48dp touch target is **another layer**
   (`minimum_interactive_component_size`), the two are now separate — this used to say Small 48,
   which was the old behaviour that merged the two.
-- 差异：内容色默认取主题 on_surface（Compose 默认 LocalContentColor）；
-  disabled 容器 = OnSurface 10%、disabled 内容 = OnSurface 38%（M3 token）；
-  hover/press 视觉反馈由波纹指示提供（M3 的状态层同样属于 indication，
-  不在 IconButtonColors 四色模型内）。
-- Outlined 边框 = `OutlineVariant`（非 outline），disabled 38% alpha。
-- 已知边界：`with_content_color` 是 CompositionLocal，变化不注册依赖——
-  若外层内容色变化而 IconButton 自身参数未变（Skip），内部 Icon 不会
-  重解析 tint；改变颜色请通过 IconButton 的 `colors()` 参数触发
-  （`colors` 已注册进 `ctx.changed`，参数变化会重组合）。
+- Differences: the content colour defaults to the theme on_surface (Compose defaults to LocalContentColor);
+  disabled container = OnSurface 10%, disabled content = OnSurface 38% (M3 token);
+  hover/press visual feedback is provided by the ripple indication (M3's state layer also belongs to indication and
+  is not part of the IconButtonColors four-colour model).
+- The Outlined border = `OutlineVariant` (not outline), 38% alpha when disabled.
+- Known boundary: `with_content_color` is a CompositionLocal and its change registers no dependency —
+  if the outer content colour changes but IconButton's own parameters did not (Skip), the inner Icon will not
+  re-resolve the tint; change the colour through IconButton's `colors()` parameter instead,
+  (`colors` is registered into `ctx.changed`, so a parameter change recomposes).
 
 ### IconToggleButton (implemented)
 

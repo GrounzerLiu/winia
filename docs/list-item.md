@@ -1,21 +1,21 @@
 # ListItem
 
-Winia 的 `ListItem` 对齐 AndroidX Material 3 `ListItem` 的 slot 结构和高度 token，适合设置页、消息列表和可滚动内容列表。
+Winia's `ListItem` aligns with the slot structure and height tokens of AndroidX Material 3 `ListItem`, suitable for settings pages, message lists, and scrollable content lists.
 
-实现参考：
+Implementation references:
 
 - [`ListItem.kt`](https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ListItem.kt)
 - [`ListItemDefaults.kt`](https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ListItemDefaults.kt)
 - [`ListTokens.kt`](https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/ListTokens.kt)
 - [`ListSamples.kt`](https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:compose/material3/material3/samples/src/main/java/androidx/compose/material3/samples/ListSamples.kt)
 
-## 高度和间距
+## Height and spacing
 
-| 形态 | 高度 | 用法 |
+| Variant | Height | Usage |
 |---|---:|---|
-| 一行 | 56dp | 只有 headline |
-| 二行 | 72dp | headline 加 overline 或 supporting |
-| 三行 | 88dp | 同时提供 overline 和 supporting |
+| One line | 56dp | Headline only |
+| Two lines | 72dp | Headline plus overline or supporting |
+| Three lines | 88dp | Both overline and supporting provided |
 
 The horizontal inset is 16dp, and the gap between the leading slot, the text column and the trailing slot
 is 16dp as well (`LeadingContentEndPadding` / `TrailingContentStartPadding`). The vertical inset is 8dp for
@@ -37,11 +37,11 @@ ListItem::new(|ctx| {
 .build(ctx);
 ```
 
-headline 使用 Typography 的 `body_large`，supporting 使用 `body_medium`，overline 使用 `label_small`。leading、trailing 和辅助文本默认使用 `on_surface_variant`；禁用状态使用约 38% 内容色，且不会注册点击、焦点或 ripple 交互。
+The headline uses Typography's `body_large`, the supporting text uses `body_medium`, and the overline uses `label_small`. Leading, trailing, and auxiliary text default to `on_surface_variant`; the disabled state uses roughly 38% content color and does not register click, focus, or ripple interactions.
 
 ## LazyColumn
 
-ListItem 可直接作为 `LazyColumn` 的 item 内容。列表会依据测量后的实际高度更新缓存，因此一行、二行和三行项目可以混排：
+ListItem can be used directly as the item content of a `LazyColumn`. The list updates its cache based on the measured actual height, so one-line, two-line, and three-line items can be mixed:
 
 ```rust
 LazyColumn::new()
@@ -53,4 +53,4 @@ LazyColumn::new()
     .build(ctx);
 ```
 
-当前版本实现了标准 slot、颜色、enabled、interaction source 和 clickable overload；selected/checked 变体、semantics、baseline 对齐和 Material Expressive 扩展仍属于后续范围。
+The current version implements the standard slots, colors, enabled, interaction source, and clickable overloads; selected/checked variants, semantics, baseline alignment, and Material Expressive extensions remain out of scope for now.

@@ -1,33 +1,33 @@
-# Winia v2 开发者指南
+# Winia v2 Developer Guide
 
-> ⚠ 部分内容过时（项目结构/依赖版本/调试通道以当前代码为准）。
-> 让后来者快速上手的实操文档。假设读者已有 Rust 基础，不假设 GUI 框架经验。
+> ⚠ Some content is outdated (project structure / dependency versions / debug channels are subject to the current code).
+> A hands-on document to get newcomers up to speed quickly. Assumes the reader already knows Rust; does not assume GUI framework experience.
 >
-> 适用版本: 0.1.0 · 最后更新: 2026-07-21
+> Applicable version: 0.1.0 · Last updated: 2026-07-21
 
 ---
 
-## 一、一分钟了解项目结构
+## 1. Project Structure in One Minute
 
 ```
 D:\Projects\winia\
-├── winia/            ← UI 框架核心
+├── winia/            ← the UI framework core library
 │   ├── src/
-│   │   ├── lib.rs        # 公开 re-export
-│   │   ├── app.rs        # 入口 + 事件循环
+│   │   ├── lib.rs        # public re-exports
+│   │   ├── app.rs        # entry point + event loop
 │   │   ├── core/
 │   │   │   ├── composer.rs  # Composer + SlotTable + ComposeCtx
-│   │   │   └── state.rs     # State<T> 响应式值
-│   │   ├── modifier.rs   # Modifier 链 + FocusRequester + ScrollState
-│   │   ├── layout.rs + layout/*.rs  # 布局引擎 + 3 种布局策略
+│   │   │   └── state.rs     # State<T> reactive values
+│   │   ├── modifier.rs   # Modifier chain + FocusRequester + ScrollState
+│   │   ├── layout.rs + layout/*.rs  # layout engine + 3 layout strategies
 │   │   ├── ui.rs + ui/    # Window / Button / Text / Column / Row / Stack
 │   │   ├── render.rs + render/  # Skia Graphite pipeline + wgpu window backend
-│   │   ├── animation.rs  # 动画系统
-│   │   ├── input.rs + input/focus.rs  # 焦点管理
-│   │   └── debug.rs      # DevTools HTTP 服务器（可选 feature）
-│   └── examples/counter.rs  # 主要示例
+│   │   ├── animation.rs  # animation system
+│   │   ├── input.rs + input/focus.rs  # focus management
+│   │   └── debug.rs      # DevTools HTTP server (optional feature)
+│   └── examples/counter.rs  # the main example
 │
-└── docs/             ← 文档
+└── docs/             ← documentation
 ```
 
 **Core dependencies**:
@@ -37,11 +37,11 @@ D:\Projects\winia\
 
 ---
 
-## 二、核心概念
+## 2. Core Concepts
 
-### 2.1 什么是 Composable？
+### 2.1 What is a Composable?
 
-Composable 就是一个**接收 `&mut ComposeCtx` 的普通 Rust 函数**，没有特殊标记：
+A Composable is just **an ordinary Rust function that takes `&mut ComposeCtx`**, with no special marker:
 
 ```rust
 fn counter_ui(ctx: &mut ComposeCtx) {
@@ -50,52 +50,52 @@ fn counter_ui(ctx: &mut ComposeCtx) {
 }
 ```
 
-- Composable 在每次状态变化时**重新执行**（重组）
-- 通过 `ctx.remember()` **持久化**状态跨重组
-- 组件用 Builder + `.build(ctx)` 终结
+- Composables **re-execute** on every state change (recomposition)
+- State is **persisted** across recompositions via `ctx.remember()`
+- Components are finalized with a Builder + `.build(ctx)`
 
-### 2.2 三阶段渲染管线
+### 2.2 Three-Stage Rendering Pipeline
 
-每帧按顺序执行：
+Each frame executes in order:
 
 ```
 compose()  →  layout()  →  render()
    ↑              │            │
-   └── State.set() 触发 dirty   │
+   └── State.set() marks dirty  │
                                 ▼
                           Skia Canvas
 ```
 
-1. **Compose** — 执行 user composable 函数，构建 SlotTable + LayoutNode 树
-2. **Layout** — 递归测量/放置 LayoutNode（`measure_node`）
-3. **Render** — 遍历 LayoutNode 树，用 Skia Canvas 绘制
+1. **Compose** — run the user composable functions, building the SlotTable + LayoutNode tree
+2. **Layout** — recursively measure/position LayoutNodes (`measure_node`)
+3. **Render** — walk the LayoutNode tree and draw with the Skia Canvas
 
-### 2.3 State — 响应式状态
+### 2.3 State — Reactive State
 
 ```rust
-// 创建（必须通过 ctx.remember 持久化）
+// create (must be persisted via ctx.remember)
 let count = ctx.remember(|| 0i32);
 
-// 读 — 自动追踪依赖
+// read — auto-tracks dependencies
 let v = count.get();
 
-// 写 — 触发 dirty，下一帧重组
+// write — marks dirty, recomposes next frame
 count.set(42);
 count.update(|v| *v += 1);
 ```
 
-**关键机制**:
-- `State::get()` 通过 thread-local 记录"谁读了这个值"
-- `State::set()` 设全局 dirty 标志 + 记录变化 state id
-- `Composer::compose()` 消费 dirty → 标记对应 slot → 重组时只执行脏 slot
+**Key mechanisms**:
+- `State::get()` uses a thread-local to record "who read this value"
+- `State::set()` sets the global dirty flag + records the changed state id
+- `Composer::compose()` consumes the dirty set → marks the corresponding slots → during recomposition only dirty slots re-execute
 
 ---
 
-## 三、渲染管线详解
+## 3. Rendering Pipeline in Detail
 
-### 3.1 完整的帧流程
+### 3.1 The Complete Frame Flow
 
-从 winit 事件开始：
+Starting from the winit event:
 
 ```
 winit: RedrawRequested
@@ -106,90 +106,90 @@ pw.composer.compose(|ctx| (pw.content)(ctx))
   │  composer.rs L331
   │  1. slot_table.reset() + clear layout_nodes
   │  2. consume PENDING_STATES → mark dirty slots
-  │  3. execute content(ctx) — user composable 运行
-  │  4. slot_table.truncate() — 清理未访问的 slot
+  │  3. execute content(ctx) — the user composable runs
+  │  4. slot_table.truncate() — cleans up unvisited slots
   ▼
 pw.composer.layout(Constraints::new(0, w, 0, h))
   │  composer.rs L381
   │  measure_node(root, constraints)
-  │  → 遍历 modifier → 递归 children → 设置 measured_size + position
+  │  → walk the modifier → recurse children → set measured_size + position
   ▼
 sw.draw(|surface| {
     canvas.clear(WHITE);
-    canvas.scale(sf, sf);          // HiDPI 缩放
-    render::render(root, canvas);   // 单阶段渲染
+    canvas.scale(sf, sf);          // HiDPI scaling
+    render::render(root, canvas);   // single-pass rendering
 })
   │  render.rs L34
-  │  BackdropBlur 在节点内容前即时 snapshot→blur→画回（draw_backdrop_blur）
-  │  其余：背景 → 边框 → 文本 → 焦点环 → 子节点
+  │  BackdropBlur snapshots→blurs→draws back just before the node content (draw_backdrop_blur)
+  │  the rest: background → border → text → focus ring → children
   ▼
-检查 DevTools 事件 / 动画 tick / pending close
+check DevTools events / animation tick / pending close
 ```
 
-### 3.2 Layout 如何工作
+### 3.2 How Layout Works
 
-核心函数：`measure_node`（`layout/column.rs L178`）
+Core function: `measure_node` (`layout/column.rs L178`)
 
 ```
-输入: LayoutNode + Constraints
+input: LayoutNode + Constraints
                   │
-  遍历 modifier.elements() 处理:
+  walk modifier.elements() handling:
   ┌── Size:      constraints.tighten_width/height(value)
-  │── Padding:   constraints.offset(-pad*2) + 记录 pad_x/pad_y
+  │── Padding:   constraints.offset(-pad*2) + record pad_x/pad_y
   │── FillMax:   constraints.min_width = constraints.max_width
-  └── Scroll:    给子节点无限约束
+  └── Scroll:    give the child infinite constraints
                   │
-  ↓ 有 measure_policy? ──→ policy.measure(children, inner)
+  ↓ has measure_policy? ──→ policy.measure(children, inner)
         │                      ↓
         │               policy.place(children, placements)
         │                      ↓
-        │               添加 padding offset
+        │               add the padding offset
         │                      ↓
-        └──→ 设置 node.measured_size
+        └──→ set node.measured_size
 ```
 
-**Column 布局策略**:
-1. 子节点约束: `max_width = inner_max`，`max_height = remaining`
-2. 第一次遍历测量每个子节点
-3. 计算主轴总高度 → spacing
-4. 第二次遍历设置 placement (x, y)
+**Column layout strategy**:
+1. Child constraints: `max_width = inner_max`, `max_height = remaining`
+2. First pass measures each child
+3. Compute the total main-axis height → spacing
+4. Second pass sets placement (x, y)
 
-### 3.3 Render 如何绘制
+### 3.3 How Render Draws
 
 ```
 render(root, canvas)
   │
-  └─ render_pass1: 递归遍历 LayoutNode 树
+  └─ render_pass1: recursively walk the LayoutNode tree
        │
-       ├── 取出 scroll offset → canvas.translate(0, -dy)
-       ├── 处理 Background → draw_background()
-       ├── 处理 Border → draw_border()
-       ├── 记录 TextContent → 绘制文字
-       ├── 记录 Blur → saveLayer + 模糊 paint
-       ├── 记录 BackdropBlur → 节点内容前即时处理（draw_backdrop_blur）
-       ├── 绘制焦点环 → draw_focus() 蓝色边框
+       ├── take the scroll offset → canvas.translate(0, -dy)
+       ├── handle Background → draw_background()
+       ├── handle Border → draw_border()
+       ├── record TextContent → draw the text
+       ├── record Blur → saveLayer + blur paint
+       ├── record BackdropBlur → handled just before node content (draw_backdrop_blur)
+       ├── draw the focus ring → draw_focus() blue outline
        ├── scroll clip → canvas.clipRect
-       └── 递归子节点
+       └── recurse into children
             │
-  └─ draw_backdrop_blur: 节点级即时 snapshot → blur → 画回
+  └─ draw_backdrop_blur: node-level immediate snapshot → blur → draw back
        │
-       ├── 节点四角经画布矩阵 → 屏幕物理 AABB + 3σ 扩展（clamp 到 surface）
+       ├── node corners through the canvas matrix → on-screen physical AABB + 3σ expansion (clamped to the surface)
        ├── surface.image_snapshot_with_bounds(IRect)
-       ├── CropRect 限定滤镜输出 = 快照尺寸
-       ├── clip 到节点矩形（只显示节点内部）
-       └── 逆矩阵 + scale(1/缩放) + draw_image —— 像素网格 1:1 画回
+       ├── CropRect bounds the filter output = the snapshot size
+       ├── clip to the node rect (only the node interior shows)
+       └── inverse matrix + scale(1/scale) + draw_image — draws back 1:1 on the pixel grid
 ```
 
 ---
 
-## 四、事件处理
+## 4. Event Handling
 
-### 4.1 事件流
+### 4.1 Event Flow
 
 ```
 winit WindowEvent
     │
-    ├── PointerButton ──→ hit_test → 找 Clickable → on_click()
+    ├── PointerButton ──→ hit_test → find the Clickable → on_click()
     │                          │
     │                          └── count.update() → set_global_dirty()
     │                              request_redraw() → ControlFlow::Poll
@@ -208,9 +208,9 @@ winit WindowEvent
     └── SurfaceResized ──→ pw.width/height = new
 ```
 
-### 4.2 DevTools 事件（debug-server feature）
+### 4.2 DevTools Events (debug-server feature)
 
-DevTools 事件通过 HTTP 接口注入：
+DevTools events are injected through an HTTP interface:
 
 ```
 HTTP /click?x=100&y=50
@@ -218,83 +218,83 @@ HTTP /click?x=100&y=50
   └→ simulate_native_click() → QUEUED_EVENTS.push
      → wake() → proxy_wake_up → request_redraw()
      → RedrawRequested → take_queued_events()
-     → hit_test(root, x/sf, y/sf) → 找 Clickable → on_click()
+     → hit_test(root, x/sf, y/sf) → find the Clickable → on_click()
 ```
 
-### 4.3 hit_test 算法
+### 4.3 The hit_test Algorithm
 
 ```rust
 fn hit_test_recursive(node, x, y, parent_x, parent_y, path) {
     let nx = parent_x + node.position.x;
     let ny = parent_y + node.position.y;
-    // 排除超出边界的点
+    // reject points outside the bounds
     if x < nx || x > nx + nw || y < ny || y > ny + nh { return false; }
 
     path.push(node);
 
-    // 计算 scroll 偏移
+    // compute the scroll offset
     let (scroll_dx, scroll_dy) = scroll_offset_for_node(node);
 
-    // 深度优先：检查子节点
+    // depth-first: check the children
     for child in &node.children {
         if hit_test_recursive(child, x, y, nx - scroll_dx, ny - scroll_dy, path) {
-            return true;  // ← 找到第一个匹配就返回！
+            return true;  // ← return on the first match!
         }
     }
     true
 }
 ```
 
-**关键陷阱**：hit_test 找到第一个子节点就返回 `true`，不再检查同级兄弟。所以点击在按钮**边界**上可能命中前一个兄弟。使用鼠标实际点击（按钮中央）不会遇到此问题。
+**Key pitfall**: hit_test returns `true` as soon as it finds the first matching child and never checks later siblings. So a click on the **edge** of a button may hit the previous sibling. Real mouse clicks (button centers) do not run into this.
 
 ---
 
-## 五、状态更新与重组
+## 5. State Updates and Recomposition
 
-### 5.1 完整更新链
+### 5.1 The Complete Update Chain
 
 ```
 User clicks button
     │
     ▼
-on_click() 执行
+on_click() runs
     │  ├── count.set(10) → notify()
     │  │     ├── notify_state_changed(state_id)
     │  │     ├── set_global_dirty()
-    │  │     └── 遍历 subscribers 调用 callback
+    │  │     └── walk the subscribers, invoking the callback
     │  │
-    │  └── btn2.request_focus() → 直接修改 LayoutNode.focused
+    │  └── btn2.request_focus() → directly modifies LayoutNode.focused
     │
     ▼
-request_redraw() → 切 ControlFlow::Poll
+request_redraw() → switch to ControlFlow::Poll
     │
     ▼
-RedrawRequested 触发
+RedrawRequested fires
     │
     ▼
 Composer::compose()
     ├── consume_global_dirty() → take_pending_states()
-    ├── 用 state_id → slot_deps → mark_dirty(key)
-    ├── 执行 user composable
-    │   ├── 脏 slot → 重新执行 composable
-    │   └── clean slot → 跳过
-    └── 记录新依赖到 slot_deps
+    ├── via state_id → slot_deps → mark_dirty(key)
+    ├── run the user composable
+    │   ├── dirty slot → re-run the composable
+    │   └── clean slot → skip
+    └── record the new dependencies into slot_deps
     │
     ▼
-focus_by_id(root, pw.focused_id) 恢复焦点
+focus_by_id(root, pw.focused_id) restores focus
     │
     ▼
 layout() + render()
 ```
 
-### 5.2 增量重组机制
+### 5.2 Incremental Recomposition
 
 ```
 State::get()
     │
     ├── register_dependency(state_id)
     │       →
-    │   thread_local ACTIVE_SLOT_KEY → 记录 (state_id, slot_key)
+    │   thread_local ACTIVE_SLOT_KEY → records (state_id, slot_key)
     │       →
     │   RECORDED_DEPS.push((state_id, slot_key))
     │
@@ -305,64 +305,64 @@ State::set(value)
     │   └── set_global_dirty()
     │
 Composer::compose()
-    ├── take_global_dirty() → 有变化?
-    ├── take_pending_states() → 遍历 state_id
-    ├── slot_deps.get(state_id) → 取 slot_key 列表
-    ├── mark_dirty(slot_key) → 标记脏 slot
-    ├── 执行 user composable:
+    ├── take_global_dirty() → any changes?
+    ├── take_pending_states() → iterate state_id
+    ├── slot_deps.get(state_id) → get the slot_key list
+    ├── mark_dirty(slot_key) → mark the dirty slot
+    ├── run the user composable:
     │     start_node(key):
-    │       slot.dirty? → 重新执行
-    │     clean → 跳过
-    └── take_recorded_deps() → 更新 slot_deps
+    │       slot.dirty? → re-run
+    │     clean → skip
+    └── take_recorded_deps() → update slot_deps
 ```
 
-### 5.3 稳定 Key — remember 与节点复用的生命线
+### 5.3 Stable Keys — the Lifeline of remember and Node Reuse
 
-**key 的生成机制**（`composer.rs` `next_group_key` / `next_remember_key`）：
+**How keys are generated** (`composer.rs` `next_group_key` / `next_remember_key`):
 
-- **base = 语句 id**：`#[composable]` 宏在编译期按源码结构注入语句编号（`STMT_STACK`）——同一调用点在结构变化时 key 不漂移（对标 Compose 编译器调用点 key）。
-- **序号（counter）**：同 base 的第 N 次调用（for 循环迭代 / 同一语句多次调用）用帧内计数器区分——**每帧重置**，跨帧同结构 key 恒定。
-- **组 key 与 remember key 使用独立计数器**（`path_counters` vs `remember_path_counters`）。
+- **base = statement id**: the `#[composable]` macro injects statement numbers based on source structure at compile time (`STMT_STACK`) — keys at the same call site do not drift when structure changes (mirroring the Compose compiler's call-site keys).
+- **counter**: the Nth call with the same base (for-loop iterations / multiple calls in one statement) is disambiguated by an intra-frame counter — **reset every frame**, so keys stay constant across frames for the same structure.
+- **Group keys and remember keys use independent counters** (`path_counters` vs `remember_path_counters`).
 
-**⚠ 非宏组件的致命陷阱**：`TextField::build` 等**不是** `#[composable]` 函数的组件，内部 `ctx.next_key()` / `ctx.remember()` 的 base 来自**调用点**（外层宏函数的语句 id）——所有内部调用共享同一 base，仅靠**序号**区分。**条件分支（if）切换会平移序号流**：
+**⚠ Fatal pitfall for non-macro components**: components such as `TextField::build` are **not** `#[composable]` functions; the base of their internal `ctx.next_key()` / `ctx.remember()` calls comes from the **call site** (the statement id of the outer macro function) — all internal calls share one base and are distinguished only by the **counter**. **Toggling a conditional branch (if) shifts the counter stream**:
 
 ```rust
-// ❌ show_placeholder 变化时，后续所有 key 序号平移
+// ❌ when show_placeholder changes, all later key indexes shift
 if show_placeholder {
-    ctx.remember(|| State::new(0.0));   // 消耗序号
-    ctx.start_restartable_group(ctx.next_key(), ...);  // 消耗序号
+    ctx.remember(|| State::new(0.0));   // consumes an index
+    ctx.start_restartable_group(ctx.next_key(), ...);  // consumes an index
 }
-ctx.start_restartable_group(ctx.next_key(), ...);  // ← key 在 show_placeholder 切换时不同！
+ctx.start_restartable_group(ctx.next_key(), ...);  // ← the key differs when show_placeholder toggles!
 ```
 
-key 漂移的后果：remember 状态错位（拿到别的 State）、节点复用串位（复用了错误槽位的缓存——**测量缓存折叠返回旧尺寸，渲染不可见**）。
+Consequences of key drift: remember state misalignment (you get a different State) and node-reuse mixups (a node from the wrong slot is reused — **the collapsed measure cache returns the old size and the render becomes invisible**).
 
-**✅ 修复：显式 `ctx.key(id, f)`** ——在闭包内所有 key 的 base 固定为 id 的哈希：
+**✅ Fix: explicit `ctx.key(id, f)`** — inside the closure, the base of all keys is pinned to the hash of id:
 
 ```rust
 ctx.key(TextFieldSlotRole::Placeholder, |ctx| {
-    let alpha = ctx.remember(|| State::new(0.0)).get();  // key 稳定
-    ctx.start_restartable_group(ctx.next_key(), ...);    // key 稳定
+    let alpha = ctx.remember(|| State::new(0.0)).get();  // key is stable
+    ctx.start_restartable_group(ctx.next_key(), ...);    // key is stable
 });
 ```
 
-**实战教训**（text-field-v2）：placeholder 的 `show_placeholder` 条件切换平移序号流 → 槽位组 key 漂移 → placeholder 组复用了空输入节点的 `[0,0]` 测量缓存 → 快速焦点切换后 placeholder 渲染不可见。修复：TextField 内部**所有槽位**（label/placeholder/prefix/suffix/leading/trailing/input）用 `ctx.key(role, ...)` 包裹。
+**Hard-won lesson** (text-field-v2): toggling the placeholder's `show_placeholder` condition shifted the counter stream → slot group keys drifted → the placeholder group reused the empty-input node's `[0,0]` measure cache → after quick focus switches the placeholder rendered invisibly. Fix: wrap **every slot** inside TextField (label/placeholder/prefix/suffix/leading/trailing/input) with `ctx.key(role, ...)`.
 
-**规则**：
-1. 非宏组件内部、可能随条件切换的 `next_key`/`remember` 一律用 `ctx.key(id, ...)` 包裹
-2. 分支内 remember 的 State 跨分支保留时，remember 调用点必须位置固定（无 if 包裹）或显式 key
-3. 宏函数（`#[composable]`）内普通顺序调用无需显式 key（语句 id 已稳定）
+**Rules**:
+1. Inside non-macro components, always wrap `next_key`/`remember` calls that may vary with conditionals in `ctx.key(id, ...)`
+2. When a State remembered inside a branch must survive across branches, the remember call site must be position-stable (not wrapped in an if) or carry an explicit key
+3. Plain sequential calls inside macro functions (`#[composable]`) need no explicit key (statement ids are already stable)
 
 ---
 
-## 六、窗口管理
+## 6. Window Management
 
-### 6.1 声明式窗口
+### 6.1 Declarative Windows
 
 ```rust
 let show_window = ctx.remember(|| false);
 
-// 窗口由 if 条件控制生命周期
+// the window's lifetime is controlled by the if condition
 if show_window.get() {
     Window::new()
         .size(250.0, 180.0)
@@ -374,50 +374,50 @@ if show_window.get() {
 }
 ```
 
-### 6.2 窗口关闭机制
+### 6.2 The Window Close Mechanism
 
 ```
-if show_window.get() 变为 false
+if show_window.get() becomes false
     │
     ▼
-Window::build 不执行 → 对应的 slot 被 truncate
+Window::build does not run → its slot is truncated
     │
     ▼
-on_remove 回调触发 → PENDING_REMOVE_ID = window_id
+the on_remove callback fires → PENDING_REMOVE_ID = window_id
     │
     ▼
-compose 后 → has_pending_close() 返回 true
+after compose → has_pending_close() returns true
     │
     ▼
 APP_PROXY.wake_up() → proxy_wake_up
     │
     ▼
-process_detached() → 找到对应窗口 → 执行 on_close → 移除
+process_detached() → finds the matching window → runs on_close → removes it
 ```
 
-### 6.3 多窗口
+### 6.3 Multiple Windows
 
-- 主窗口由 `run_app` 在 `can_create_surfaces` 中创建
-- 子窗口通过 `Window::build` → `open_window_with_close` → `GLOBAL_PENDING` → `process_pending_windows` 创建
-- `parent_window_id` 标识主窗口（用于 DevTools 事件路由和关闭行为）
-- `PerWindow.created_id` 将声明式 Window id 和 OS WindowId 关联
+- The main window is created by `run_app` in `can_create_surfaces`
+- Child windows are created via `Window::build` → `open_window_with_close` → `GLOBAL_PENDING` → `process_pending_windows`
+- `parent_window_id` identifies the main window (used for DevTools event routing and close behavior)
+- `PerWindow.created_id` associates the declarative Window id with the OS WindowId
 
 ---
 
-## 七、焦点系统
+## 7. Focus System
 
-### 7.1 工作方式
+### 7.1 How It Works
 
 ```
-Tab 键 → focus_next(root) → 查找下一个 Focusable 节点
-  → 设置 LayoutNode.focused = true
-  → 更新 pw.focused_id（跨 compose 持久化）
+Tab key → focus_next(root) → finds the next Focusable node
+  → sets LayoutNode.focused = true
+  → updates pw.focused_id (persisted across composes)
   → request_redraw()
-  → render() 遇到 focused == true → draw_focus() 画蓝色边框
+  → render() sees focused == true → draw_focus() draws the blue outline
 
-鼠标点击 → hit_test → 匹配 Clickable → on_click()
-  → 如果有 FocusRequester.request_focus() → 修改 LayoutNode.focused
-  → 同步 pw.focused_id = get_focus_id(root)
+mouse click → hit_test → matches the Clickable → on_click()
+  → if there is a FocusRequester.request_focus() → modifies LayoutNode.focused
+  → syncs pw.focused_id = get_focus_id(root)
   → request_redraw() + ControlFlow::Poll
 ```
 
@@ -433,17 +433,17 @@ Button::new()
     .build(ctx, |ctx| { Text::new("Button 1").build(ctx); });
 ```
 
-- `FocusRequester` 是可 Clone 的（内部是 Arc<AtomicU64>）
-- `&FocusRequester` 实现了 `Into<FocusRequester>`，所以 `focus_requester(&btn)` 不消耗所有权
-- `request_focus()` 通过 thread-local `SLOT_FOCUS` 找到当前 composable 的 slot → 在 LayoutNode 上设置焦点
+- `FocusRequester` is Clone-able (internally Arc<AtomicU64>)
+- `&FocusRequester` implements `Into<FocusRequester>`, so `focus_requester(&btn)` does not consume ownership
+- `request_focus()` uses the thread-local `SLOT_FOCUS` to find the current composable's slot → sets focus on the LayoutNode
 
 ---
 
-## 八、如何添加新组件
+## 8. How to Add a New Component
 
-以添加一个 `Divider` 组件为例：
+Take adding a `Divider` component as an example:
 
-### 8.1 定义组件
+### 8.1 Define the Component
 
 ```rust
 // ui/divider.rs
@@ -463,28 +463,28 @@ impl Divider {
             .fill_max_width()
             .height(self.thickness)
             .background(self.color, Shape::Rectangle)
-            .clickable(|| {});  // 需要空 clickable 吗？不必须
+            .clickable(|| {});  // is an empty clickable needed? not required
         ctx.start_leaf(key, modifier);
         ctx.end_node();
     }
 }
 ```
 
-### 8.2 注册到模块
+### 8.2 Register It in the Module
 
 ```rust
-// ui.rs 或 lib.rs
+// ui.rs or lib.rs
 pub mod divider;
 pub use divider::Divider;
 ```
 
-### 8.3 使用
+### 8.3 Usage
 
 ```rust
 Divider::new().thickness(2.0).color(Color::GRAY).build(ctx);
 ```
 
-### 8.4 测试
+### 8.4 Testing
 
 ```rust
 #[test]
@@ -510,49 +510,49 @@ verification run in this repo does.
 
 ---
 
-## 九、调试技巧
+## 9. Debugging Tips
 
-### 9.1 启用 DevTools
+### 9.1 Enable DevTools
 
 ```bash
 cargo run -p winia --example counter --features debug-server
 ```
 
-打开 `http://localhost:9999/tree` 查看组件树。
+Open `http://localhost:9999/tree` to inspect the component tree.
 
-### 9.2 模拟点击
+### 9.2 Simulate a Click
 
 ```bash
-# physical 坐标（会被除以 scale_factor）
+# physical coordinates (divided by scale_factor)
 curl "http://localhost:9999/click?x=150&y=350"
 ```
 
-### 9.3 查看 stderr
+### 9.3 Inspect stderr
 
-框架在关键路径有 `eprintln!` 输出（发行版中移除）。可以临时加：
+The framework emits `eprintln!` output on critical paths (removed in release builds). You can temporarily add:
 
 ```rust
 eprintln!("[tag] value={}", value);
 ```
 
-### 9.4 常见问题
+### 9.4 Common Issues
 
-| 症状 | 可能原因 |
+| Symptom | Likely cause |
 |------|---------|
-| 点击无反应 | 坐标不对（参考 tree 的 pos）或 hit_test 边界问题 |
-| 窗口不关闭 | `has_pending_close()` + `wake_up()` 链路断 |
-| 焦点环不显示 | `pw.focused_id` 未同步或 ControlFlow::Wait |
-| 状态不持久化 | remember key 偏移 → 用 `remember_at_key` 固定 key |
-| 布局错位 | padding 约束 + `tighten_width` clamp 导致大小不对 |
+| Clicks do nothing | Wrong coordinates (see the tree's pos) or a hit_test boundary issue |
+| Window does not close | The `has_pending_close()` + `wake_up()` chain is broken |
+| Focus ring not drawn | `pw.focused_id` out of sync, or ControlFlow::Wait |
+| State not persisted | remember key drift → pin the key with `remember_at_key` |
+| Misaligned layout | padding constraints + the `tighten_width` clamp produce wrong sizes |
 
 ---
 
-## 十、关键代码速查
+## 10. Key Code Quick Reference
 
-| 功能 | 文件 | 行号 |
+| Feature | File | Line |
 |------|------|------|
-| 事件循环入口 | `app.rs` | `run_app` L379 |
-| 渲染管线 | `app.rs` | `RedrawRequested` L181 |
+| Event loop entry | `app.rs` | `run_app` L379 |
+| Rendering pipeline | `app.rs` | `RedrawRequested` L181 |
 | Composer::compose | `core/composer.rs` | L331 |
 | measure_node | `layout/column.rs` | L178 |
 | hit_test | `layout/node.rs` | L180 |
@@ -561,7 +561,7 @@ eprintln!("[tag] value={}", value);
 | backdrop blur | `render.rs` | L1045 (draw_backdrop_blur) |
 | Window::build | `ui/window.rs` | L91 |
 | process_detached | `ui/window.rs` | L65 |
-| modifier 链 | `modifier.rs` | L164 |
+| modifier chain | `modifier.rs` | L164 |
 | FocusRequester | `modifier.rs` | L462 |
 | ScrollState | `modifier.rs` | L433 |
 | animation tick | `animation.rs` | L130 |

@@ -1,17 +1,17 @@
-# LazyColumn / LazyRow 组件（material3 对齐）
+# LazyColumn / LazyRow components (aligned with material3)
 
-> 分支：`lazy-api`（从 v2 分出，含 LazyColumn/LazyRow 全部机制 + stickyHeader + contentPadding + reverseLayout + animateScrollToItem + 重复 key 检测）
-> 对标：Compose foundation `LazyColumn` / `LazyRow`（LazyDsl.kt / LazyListState.kt / LazyListMeasure.kt / LazyListScrollPosition.kt）
+> Branch: `lazy-api` (branched from v2, containing the full LazyColumn/LazyRow mechanism + stickyHeader + contentPadding + reverseLayout + animateScrollToItem + duplicate key detection)
+> Benchmark: Compose foundation `LazyColumn` / `LazyRow` (LazyDsl.kt / LazyListState.kt / LazyListMeasure.kt / LazyListScrollPosition.kt)
 
 ## 1. API
 
 ```rust
-// LazyColumn（垂直）——见下
-// LazyRow（水平）：同一构建器、同一 LazyListState、同一套机制换主轴
+// LazyColumn (vertical) — see below
+// LazyRow (horizontal): same builder, same LazyListState, same mechanism with the main axis swapped
 LazyRow::new()
-    .state(state)                       // 与 LazyColumn 可共用同一状态
-    .spacing(8.0)                       // 主轴（横向）间距
-    .modifier(Modifier)                 // 通常 fill_max_width/fill_max_height
+    .state(state)                       // can share the same state with LazyColumn
+    .spacing(8.0)                       // main-axis (horizontal) spacing
+    .modifier(Modifier)                 // usually fill_max_width/fill_max_height
     .items_from(list, |it: &T| it.id, |ctx, i, it| { ... })
     .items(count, |i| i as u64, |ctx, i| { ... })
     .items_plain(count, |ctx, i| { ... })
@@ -19,208 +19,208 @@ LazyRow::new()
     .item_keyed(42, |ctx| { ... })
     .build(ctx);
 
-// 滚动输入：横向拖拽 + 松手惯性 fling、横向滚轮/touchpad（dx）、
-// 程序化 state.scroll_to_item(...)（锚点权威——与垂直完全相同）
+// Scroll input: horizontal drag + fling on release, horizontal wheel/touchpad (dx),
+// programmatic state.scroll_to_item(...) (anchor-authoritative — identical to vertical)
 ```
 
 ```rust
-// 滚动状态（跨重组保持）
+// Scroll state (preserved across recompositions)
 let state = ctx.remember(|| LazyListState::new()).get();
 
 LazyColumn::new()
-    .state(state)                       // 注入外部状态（不传则内部 remember）
-    .spacing(8.0)                       // 项间距
-    .modifier(Modifier)                 // 尺寸/布局（通常 fill_max_width/height）
+    .state(state)                       // inject external state (remembered internally if omitted)
+    .spacing(8.0)                       // item spacing
+    .modifier(Modifier)                 // size/layout (usually fill_max_width/height)
 
-    // 稳定 key 迭代（推荐）：key 从数据 id 提取——列表前部增删后
-    // 滚动位置按 key 保持（对齐 Compose items(key=...)）
+    // Stable key iteration (recommended): the key is extracted from the data id — after insertions or removals at the front of the list,
+    // the scroll position is preserved by key (aligned with Compose items(key=...))
     .items_from(
         list: Arc<Vec<T>>,
-        |item: &T| item.id,             // 稳定唯一 key
-        |ctx, index, item| { ... },     // 项内容
+        |item: &T| item.id,             // stable unique key
+        |ctx, index, item| { ... },     // item content
     )
 
-    // count 项 + 索引 key 工厂
+    // count items + an index-based key factory
     .items(count, |i: usize| i as u64, |ctx, i| { ... })
-    // 无 key 项（位置即 key）
+    // keyless items (position is the key)
     .items_plain(count, |ctx, i| { ... })
-    // 单一项 / 带 key 单一项
+    // a single item / a keyed single item
     .item(|ctx| { ... })
     .item_keyed(42, |ctx| { ... })
 
-    // 主轴内边距（对齐 Compose contentPadding）：内容从 before 开始放置；
-    // 自然滚动边界处内容停在 padding 处（不贴视口边）；scrollToItem 后项仍贴顶；
-    // max_offset = before + Σ项 + after - 视口（跳末尾时底部留出 after）
-    .content_padding(40.0, 40.0)      // (before, after)，默认 (0, 0)
-    // 交叉轴内边距：缩小每项约束宽 + 项从 before 处放置
-    .content_padding_cross(16.0, 16.0) // (before, after)，默认 (0, 0)
+    // Main-axis content padding (aligned with Compose contentPadding): content is placed starting at before;
+    // at natural scroll bounds the content stops at the padding (not flush with the viewport edge); after scrollToItem items still hug the top;
+    // max_offset = before + Σ items + after - viewport (jumping to the end leaves after at the bottom)
+    .content_padding(40.0, 40.0)      // (before, after), default (0, 0)
+    // Cross-axis padding: shrinks each item's constraint width + items are placed starting at before
+    .content_padding_cross(16.0, 16.0) // (before, after), default (0, 0)
 
-    // 反向布局（对齐 Compose reverseLayout）：index 0 在视口底部/右端——
-    // 聊天风格（最新消息在底部）；offset=0 显示列表开头（项 0 在视口底），
-    // 滚动方向与正向一致（offset 增 = 向列表末尾）；scrollToItem 后项**底**贴视口底
+    // Reverse layout (aligned with Compose reverseLayout): index 0 sits at the viewport bottom/right end —
+    // chat style (newest message at the bottom); offset=0 shows the list start (item 0 at the viewport bottom),
+    // scroll direction matches forward layout (increasing offset = toward the list end); after scrollToItem the item's **bottom** hugs the viewport bottom
     .reverse_layout(true)
 
-    // 吸顶 header（对齐 Compose stickyHeader）：
-    // 滚动时钉在视口顶、内容从它下面滑过；下一个 header 到来时把前一个
-    // 推上去。key 必须全列表唯一；注册顺序不限（内部自动置顶绘制）
-    .sticky_header(1001, |ctx| { ... })  // 通常：Text + background
+    // Sticky header (aligned with Compose stickyHeader):
+    // pinned at the viewport top while scrolling, content slides past underneath it; when the next header arrives it pushes the previous one
+    // up and out. Keys must be unique across the whole list; registration order is unrestricted (drawn on top automatically)
+    .sticky_header(1001, |ctx| { ... })  // typically: Text + background
     .build(ctx);
 
-// 读取滚动位置
-state.first_visible();   // 第一个可见项索引
-state.offset();          // 像素偏移
+// Read the scroll position
+state.first_visible();   // index of the first visible item
+state.offset();          // pixel offset
 
-// 程序化滚动到指定索引（项顶部对齐视口；可带偏移——对齐 Compose scrollToItem）
-// 锚点权威：不需要高度缓存/间距；测量期消费请求，从缓存推导像素 offset，
-// 与放置共用同一 prefix 函数 → round-trip 精确（不会漂移）；越界 clamp 到末尾
+// Programmatic scroll to a given index (item top aligned with the viewport; optional offset — aligned with Compose scrollToItem)
+// Anchor-authoritative: no height cache/spacing needed; the request is consumed during measurement and the pixel offset is derived from the cache,
+// sharing the same prefix function with placement → exact round-trip (no drift); out-of-range requests clamp to the end
 state.scroll_to_item(50, 0.0);
-// 动画滚动（对齐 Compose animateScrollToItem）：Spring（阻尼 1.0 / 刚度 200，
-// 收敛 ~300-400ms）从当前 offset 平滑滚到同一目标（也 clamp 到 [0, max_offset]）
+// Animated scroll (aligned with Compose animateScrollToItem): Spring (damping 1.0 / stiffness 200,
+// settling in ~300-400ms) scrolls smoothly from the current offset to the same target (also clamped to [0, max_offset])
 state.animate_scroll_to_item(50, 0.0);
 ```
 
-> **key 唯一性**：全列表 key 必须唯一——`item_keyed` / `items` / `items_from` /
-> `sticky_header` 的 key 冲突会在 build 时 panic（对齐 Compose：key 冲突抛异常）。
-> 无 key 项（`item` / `items_plain`）用位置作 key，不会冲突。
+> **Key uniqueness**: keys must be unique across the whole list — a key collision in `item_keyed` / `items` / `items_from` /
+> `sticky_header` panics at build time (aligned with Compose: key conflicts throw).
+> Keyless items (`item` / `items_plain`) use their position as the key and cannot collide.
 
-## 2. 核心机制（对齐 Compose lazy 架构）
+## 2. Core mechanics (aligned with the Compose lazy architecture)
 
-### 2.1 锚点滚动模型
+### 2.1 Anchor scroll model
 
-- 滚动状态 = `LazyListState`：像素 offset（滚动输入通道）+ 派生锚点
-  （first_visible_index / first_visible_offset——对齐 Compose 锚点模型语义）；
-- 滚动输入走 winia 现有通道：`vertical_scroll` / `horizontal_scroll` modifier
-  + `apply_scroll_delta`（wheel/手势，双轴：垂直吃 dy、水平吃 dx）→
-  offset State → 重组 → 重新计算可见范围。
+- Scroll state = `LazyListState`: pixel offset (the scroll input channel) + a derived anchor
+  (first_visible_index / first_visible_offset — aligned with the Compose anchor-model semantics);
+- Scroll input flows through winia's existing channel: the `vertical_scroll` / `horizontal_scroll` modifier
+  + `apply_scroll_delta` (wheel/gestures, dual-axis: vertical consumes dy, horizontal consumes dx) →
+  offset State → recomposition → the visible range is recomputed.
 
-### 2.2 稳定 key 与滚动位置保持（核心需求）
+### 2.2 Stable keys and scroll position preservation (core requirement)
 
-- `items_from` 接受 `key` 工厂（数据 id 等稳定值）；
-- build 记录当前锚点项 key（`last_known_first_key`）；
-- 当列表 total 变化（数据增删）时，用 key 反查新 index，重算 offset——
-  前部插入/删除后原可见项保持在视口（对齐 Compose
-  `LazyListScrollPosition.updateScrollPositionIfTheFirstItemWasMoved`）；
-- ⚠ 仅 total 变化时校正——正常滚动时锚点变化是用户滚动结果，绝不校正
-  （实测：每帧校正会把滚动拉回 0）；
-- total 守卫（`known_total`）存在 **LazyListState 内部**而非组合级 remember——
-  外部持有 state 跨 Composer 复用（测试/多窗口）时，组合级守卫每帧误触发
-  校正把滚动拉回 0（实测：二次 render 后 offset=2000 → 0）。
+- `items_from` accepts a `key` factory (stable values such as the data id);
+- build records the key of the current anchor item (`last_known_first_key`);
+- When the list total changes (data added or removed), the key is reverse-looked-up to the new index and the offset recomputed —
+  after an insertion/removal at the front, the previously visible item stays in the viewport (aligned with Compose
+  `LazyListScrollPosition.updateScrollPositionIfTheFirstItemWasMoved`);
+- ⚠ Correction happens only when the total changes — during normal scrolling an anchor change is the result of user scrolling and is never corrected
+  (measured: correcting every frame drags the scroll back to 0);
+- The total guard (`known_total`) lives **inside LazyListState**, not in a composition-level remember —
+  when the state is held externally and reused across Composers (tests/multiple windows), a composition-level guard falsely fires every frame
+  and drags the scroll back to 0 (measured: after a second render, offset=2000 → 0).
 
-### 2.3 区间内容（IntervalList）
+### 2.3 Interval content (IntervalList)
 
-- `item/items/items_from` 注册为区间（count + key 工厂 + 内容闭包）；
-- 全局 index 经区间定位转段内局部 index（对齐 Compose LazyListIntervalContent）；
+- `item/items/items_from` register as intervals (count + key factory + content closure);
+- A global index is located through the intervals and converted into a section-local index (aligned with Compose LazyListIntervalContent);
 - The key FACTORY and the content closure both receive the index INSIDE their own section (Compose's
   `items(count, key = { index -> … })`). A section registered after a sticky header therefore still
   hands them 0, 1, 2 … — a factory that indexes its data by that number works in any position, which
   it did not while the framework passed the GLOBAL index (measured: a sticky header before an
   `items_from` panicked with "the len is 50 but the index is 50"). A section WITHOUT a factory keys
   its items by their global index, so "the position is the key" stays unique across sections.
-- key 查询：`key_of(global)` / `index_of_key(key)`——rebuild 时构建
-  key→index HashMap，O(1) 反查（对齐 Compose NearestRangeKeyIndexMap 的
-  查询语义）。
+- Key queries: `key_of(global)` / `index_of_key(key)` — at rebuild a
+  key→index HashMap is built for O(1) reverse lookup (aligned with the query semantics of
+  Compose's NearestRangeKeyIndexMap).
 
-### 2.4 懒测量（组合期预估 + 测量期校正）
+### 2.4 Lazy measurement (composition-time estimate + measurement-time correction)
 
-- **组合期**：高度缓存（实测 + 预估 48dp）预估可见范围 [start, end]，只注册
-  可见项（含上下预取 4 项）；slot key 混合 item key 实现跨帧复用/回收；
-- **测量期**：自定义 `LazyListPolicy` 真实测量子节点、写回高度缓存、
-  以**内容坐标**放置（y = prefix 累计——滚动由框架 scroll translate 处理，
-  双重偏移会导致内容滚出视口，实测）；
-- **视口高**：有限约束直接回写；无穷（Column 内容驱动）回退缓存，避免振荡。
-  ⚠ measure_node 对普通 scroll 容器把 max_height 改写成 f32::MAX——lazy 容器
-  **跳过**该改写（policy 显式控制子约束），保留有限 max_height 拿真实视口：
-  否则 clamp 的 max_offset = content_h - vh 偏大（回退 600 vs 真实 ~500），
-  跳末尾滚过头、最后一项被推出视口底部（实测 bug）；
-- **内容总高**：`LazyScroll` modifier 标记 + 测量回写 →
-  `apply_scroll_delta` 用它计算 max_offset（框架新增 `scroll_content_height`）。
-- **程序化跳转（锚点权威）**：`scroll_to_item(index, offset)` 只存跳转请求
-  （对齐 Compose `requestPositionAndForgetLastKnownKey`——scroll position 就是
-  锚点，测量从锚点开始组合）。build 按请求定组合锚点；测量期用**写回后的
-  高度缓存**推导像素 offset，与放置/锚点解析共用同一 `prefix_height` →
-  round-trip 精确：跳 500 就是 500（旧实现：空缓存预估 48px/项 vs 实测
-  ~47.5px，500 项偏差累积 → 落到 505，实测 bug）。越界 clamp 在测量期。
-- **惯性滚动（fling）**：`ScrollState::fling(velocity)` / `LazyListState::fling(v)`
-  ——`push_fling`：指数衰减（`exponential_decay(4.2)` 对齐 Compose）+ 每帧
-  clamp 到滚动极限（撞边界立即停——对齐 Compose fling 消耗完即停）。
-  极限由测量期回写（lazy：`fling_limit = content_h - vh`；普通容器：
-  measure_node 用子节点底部计算内容高）；拖拽滚动（按下滚动容器内容跟随
-  指针，松手按最小二乘速度 fling，对齐 Compose scrollable 拖拽 + fling）；
-  滚轮保持离散（不 fling）；手动输入自动取消进行中的 fling。
-  ⚠ 极限的 `0` 是**真值**（内容刚好放下 = 滚不动），"未测量"用哨兵 `f32::MAX`。
-  两者曾经混在一起（clamp 写成 `if limit > 0.0 { limit } else { f32::MAX }`），
-  于是内容刚好放下的容器**拖拽不动、松手后惯性却滚起来**（实测：三项菜单
-  offset 0 → 887）。普通容器与 lazy 两处同修，回归测试
-  `dropdown_menu_does_not_fling_when_the_content_fits`（含"能滚的菜单仍然会 fling"
-  的正对照，避免测试空转）。
-  ⚠ 滚动的**上限**要按"容器自身高度"算，不是"扣掉 padding 的约束值"：内容高把
-  padding 算在内（子节点从 pad_top 起排），两者混用会把上下 padding 多算一遍 ——
-  实测 112×424 的菜单（20 项、8dp padding）算出 568，真实末端是 552，末尾多出
-  16px 死区（用户报"底部为什么有这么多空白"）。三处同修：测量期的 fling_limit
-  （`layout/node.rs`，含水平）、滚轮/拖拽 clamp（`app.rs` 的 `apply_scroll_delta`，
-  改用节点 `measured_size`）。回归断言：滚到末端时 `offset == 内容高 − 容器高`，
-  且末项底边 == 容器底边 − 8dp。
+- **Composition time**: the height cache (measured + estimated 48dp) estimates the visible range [start, end] and only
+  visible items are registered (including 4 prefetched items above and below); slot keys mix in the item key for cross-frame reuse/recycling;
+- **Measurement time**: the custom `LazyListPolicy` measures children for real, writes back the height cache,
+  and places in **content coordinates** (y = the prefix sum — scrolling is handled by the framework's scroll translate;
+  a double offset would scroll the content out of the viewport, as measured);
+- **Viewport height**: a finite constraint is written back directly; infinity (content-driven Column) falls back to the cache to avoid oscillation.
+  ⚠ measure_node rewrites max_height to f32::MAX for ordinary scroll containers — the lazy container
+  **skips** that rewrite (the policy controls child constraints explicitly) and keeps the finite max_height to get the real viewport:
+  otherwise the clamped max_offset = content_h - vh is too large (fallback 600 vs a real ~500),
+  jumping to the end overshoots and the last item is pushed out of the viewport bottom (measured bug);
+- **Total content height**: the `LazyScroll` modifier marker + the measurement write-back →
+  `apply_scroll_delta` uses it to compute max_offset (the framework gained `scroll_content_height`).
+- **Programmatic jump (anchor-authoritative)**: `scroll_to_item(index, offset)` only stores the jump request
+  (aligned with Compose `requestPositionAndForgetLastKnownKey` — the scroll position IS
+  the anchor, and measurement composes from the anchor). build sets the composition anchor from the request; during measurement the pixel offset is derived from the **written-back
+  height cache**, sharing the same `prefix_height` with placement and anchor resolution →
+  the round-trip is exact: jumping 500 lands exactly at 500 (the old implementation: an empty cache estimated 48px per item vs the measured
+  ~47.5px, and the error accumulated over 500 items → landing at 505, a measured bug). Out-of-range clamping happens at measurement time.
+- **Inertial scrolling (fling)**: `ScrollState::fling(velocity)` / `LazyListState::fling(v)`
+  — `push_fling`: exponential decay (`exponential_decay(4.2)`, aligned with Compose) + per-frame
+  clamping to the scroll limits (stopping immediately at a boundary — aligned with Compose where a fling stops once its velocity is spent).
+  The limits are written back at measurement time (lazy: `fling_limit = content_h - vh`; ordinary containers:
+  measure_node computes the content height from the children's bottom); drag scrolling (while pressed, the scroll container's content follows the
+  pointer; on release it flings with the least-squares velocity, aligned with Compose scrollable drag + fling);
+  the wheel stays discrete (no fling); manual input automatically cancels an in-progress fling.
+  ⚠ A limit of `0` is a **real value** (the content exactly fits = cannot scroll); "not measured" uses the `f32::MAX` sentinel.
+  The two used to be conflated (the clamp read `if limit > 0.0 { limit } else { f32::MAX }`),
+  so a container whose content exactly fits **would not drag but flung away on release** (measured: a three-item menu
+  went offset 0 → 887). Ordinary containers and lazy were fixed in the same two places, with the regression test
+  `dropdown_menu_does_not_fling_when_the_content_fits` (including the positive control "a menu that can still scroll does fling",
+  so the test cannot pass vacuously).
+  ⚠ The scroll **upper limit** must be computed from "the container's own height", not "the constraint value with padding removed": the content height
+  includes the padding (children are laid out starting at pad_top), and mixing the two counts the vertical padding twice —
+  measured: a 112×424 menu (20 items, 8dp padding) computed 568 while the real end is 552, leaving
+  16px of dead space at the tail (a user asked "why is there so much blank space at the bottom"). Three sites were fixed together: the measurement-time fling_limit
+  (`layout/node.rs`, horizontal included), the wheel/drag clamp (`apply_scroll_delta` in `app.rs`,
+  switched to the node's `measured_size`). Regression assertion: when scrolled to the end, `offset == content height − container height`,
+  and the last item's bottom edge == the container's bottom edge − 8dp.
 
-### 2.5 吸顶 header（stickyHeader，对齐 Compose LazyListMeasure 的 pinned 处理）
+### 2.5 Sticky header (stickyHeader, aligned with Compose LazyListMeasure's pinned handling)
 
-- **钉住**：header 的视口位置 `final(i) = max(C(i) - s, 0)`——滚过视口顶后
-  钉在 0（内容坐标放置 = final + s，滚动 translate 负责视口位移）；
-- **推出**：相邻 header 对反向约束 `final(prev) = min(final(prev), final(next) - h(prev))`
-  ——下一个 header 距顶 h(prev) 内时前一个开始滑出，到位后完全推出
-  （两 header 无缝相邻，视觉为合并带）；
-- **绘制层级**：钉住 header 需盖住从下面滑过的内容——注册顺序把 sticky
-  项排在普通项之后（子节点渲染顺序 = 注册顺序）；children↔全局 index 用
-  显式 `globals[i]` 映射（不再能 start+i 位置映射）；
-- **窗口包含钉住 header**：build 从锚点向下回溯最后一个 C(i) ≤ s 的 sticky
-  （pin，深滚动时回溯距离 = 当前 section 长度）；再向上找 prev——仅当其
-  底部仍低于视口顶（C(prev)+h(prev) > s，即处于被推出的过渡期）才纳入
-  窗口；回溯提前终止（更上方不可能可见）；
-- **锚点语义对齐 Compose**：钉住时 `first_visible_index = pin`、
-  `first_visible_offset = 0`（policy 测量期写回——Compose 的
-  firstVisibleItemIndex 就是钉住的 header）；未钉住时自然锚点；
-- **组合数量**：仅窗口内项 + 钉住/过渡 header，不拉全列表（100 项列表
-  深滚动组合数仍 ~50）。
+- **Pinning**: the header's viewport position `final(i) = max(C(i) - s, 0)` — once scrolled past the viewport top it
+  pins at 0 (content-coordinate placement = final + s; the scroll translate handles the viewport displacement);
+- **Push-out**: adjacent headers constrain each other in reverse, `final(prev) = min(final(prev), final(next) - h(prev))`
+  — when the next header comes within h(prev) of the top, the previous one starts sliding out and is fully pushed out once reached
+  (the two headers sit flush; visually a merged band);
+- **Draw order**: a pinned header must cover the content sliding underneath — the registration order places sticky
+  items after ordinary items (children render in registration order); the children↔global index mapping uses an
+  explicit `globals[i]` mapping (a start+i positional mapping no longer works);
+- **The window includes the pinned header**: build walks back from the anchor to the last sticky item with C(i) ≤ s
+  (the pin; at deep scroll positions the walk-back distance equals the current section length); then it searches upward for prev — it joins the
+  window only if its bottom is still below the viewport top (C(prev)+h(prev) > s, i.e. it is in the push-out transition);
+  the walk-back terminates early (nothing above can be visible);
+- **Anchor semantics aligned with Compose**: while pinned, `first_visible_index = pin` and
+  `first_visible_offset = 0` (written back by the policy at measurement time — Compose's
+  firstVisibleItemIndex is exactly the pinned header); unpinned, the natural anchor applies;
+- **Composition count**: only the items in the window plus pinned/transitioning headers, never the whole list (a 100-item list
+  still composes ~50 items at deep scroll).
 
-### 2.6 主轴/交叉轴内边距（contentPadding，对齐 Compose contentPadding）
+### 2.6 Main-axis/cross-axis padding (contentPadding, aligned with Compose contentPadding)
 
-- **主轴 before/after**：内容从 `pad_before` 开始放置（所有 prefix 计算从
-  pad_before 起算，锚点解析/header 钉住判定同样含 before）；
-- **边界语义对齐 Compose**：自然滚动到边界时内容停在 padding 处（不贴
-  视口边）——`max_offset = pad_before + Σ项+间距 + pad_after - viewport`；
-  而 `scroll_to_item` 的 jump offset 含 before（`pad_before + prefix + 请求偏移`），
-  跳转后项仍贴视口顶——padding 只在自然滚动边界生效；
-- **sticky 交互**：钉住 header 钉在 `pad_before` 处（视口坐标），不是 0
-  （`final(i) = max(pad_before + C(i) - s, pad_before)`）；
-- **交叉轴 before/after**：每项约束宽 `max -= cb + ca`（项被压缩），项从
-  `cross_before` 处放置（`A::with_cross_max` 轴无关改写约束）。
-### 2.7 反向布局（reverseLayout，对齐 Compose reverseLayout）
+- **Main-axis before/after**: content is placed starting at `pad_before` (every prefix computation
+  starts from pad_before; anchor resolution and header pinning checks include before as well);
+- **Boundary semantics aligned with Compose**: at natural scroll bounds the content stops at the padding (not flush with the
+  viewport edge) — `max_offset = pad_before + Σ items + spacing + pad_after - viewport`;
+  the jump offset of `scroll_to_item` includes before (`pad_before + prefix + requested offset`),
+  and after a jump the item still hugs the viewport top — the padding only takes effect at natural scroll bounds;
+- **Sticky interaction**: the pinned header pins at `pad_before` (viewport coordinates), not at 0
+  (`final(i) = max(pad_before + C(i) - s, pad_before)`);
+- **Cross-axis before/after**: each item's constraint width `max -= cb + ca` (items get compressed), and items are placed starting
+  at `cross_before` (`A::with_cross_max` rewrites the constraint axis-independently).
+### 2.7 Reverse layout (reverseLayout, aligned with Compose reverseLayout)
 
-- **布局镜像**：index 0 在主轴末端（LazyColumn = 底部）、index 最大在开头。
-  实现 = 镜像坐标模型：锚点/可见范围/pin 回溯/jump/clamp 全部在"镜像坐标"
-  中计算（公式与正向完全相同），仅两处转换：
-  - **放置**：内容坐标 = `content_h - 镜像位置 - 项高`（sticky 同样镜像）；
-  - **render 平移**：`scroll_origin = content_h - vh - offset`（而非 offset）——
-    `LazyScroll` modifier 增 `reverse` 标志 → `LayoutNode.scroll_reverse` →
-    render 的 scroll translate 分支；
-- **offset 语义不变**：0 = 列表开头（项 0 在视口底）、max = 末尾；滚动方向
-  与正向一致（滚轮/拖拽/fling/scroll_to_item 全部无需改动）；
-- **scroll_to_item 镜像语义**：项**底**贴视口**底**（正向 = 项顶贴视口顶）——
-  公式相同（`offset = before + prefix + 请求偏移`），语义自动镜像；
-- **firstVisible 对齐 Compose**：反向时锚点 = 视口**底**的项（index 0 侧），
-  `first_visible_offset` 从底部量（镜像公式与正向同构）；
-- **首帧一致**：测量后把 `content_height` 同步回节点字段（measure_node 顶部
-  读的是上一帧值）——否则 reverseLayout 首帧平移错误（内容整体被推出视口）。
+- **Mirrored layout**: index 0 sits at the main-axis end (LazyColumn = bottom) and the largest index at the start.
+  The implementation is a mirrored coordinate model: anchor / visible range / pin walk-back / jump / clamp are all computed in "mirrored
+  coordinates" (the formulas are identical to the forward case); only two conversions exist:
+  - **Placement**: content coordinate = `content_h - mirrored position - item height` (sticky headers mirror the same way);
+  - **Render translate**: `scroll_origin = content_h - vh - offset` (instead of offset) —
+    the `LazyScroll` modifier gains a `reverse` flag → `LayoutNode.scroll_reverse` →
+    the render scroll-translate branch;
+- **Offset semantics unchanged**: 0 = list start (item 0 at the viewport bottom), max = the end; the scroll direction
+  matches the forward case (wheel/drag/fling/scroll_to_item all need no changes);
+- **scroll_to_item mirrored semantics**: the item's **bottom** hugs the viewport **bottom** (forward = the item top hugs the viewport top) —
+  the same formula (`offset = before + prefix + requested offset`), the semantics mirror automatically;
+- **firstVisible aligned with Compose**: in reverse, the anchor is the item at the viewport **bottom** (the index-0 side),
+  and `first_visible_offset` is measured from the bottom (the mirrored formula is isomorphic to the forward one);
+- **First-frame consistency**: after measurement `content_height` is synced back to the node field (the top of measure_node
+  reads the previous frame's value) — otherwise the reverseLayout first frame translates wrongly (the whole content is pushed out of the viewport).
 
-### 2.8 动画滚动（animateScrollToItem，对齐 Compose animateScrollToItem）
+### 2.8 Animated scroll (animateScrollToItem, aligned with Compose animateScrollToItem)
 
-- `LazyListState::animate_scroll_to_item(index, offset)`：与 `scroll_to_item`
-  同一锚点权威（jump_request 增 animate 标志）——测量期消费、从写回后的缓存
-  推导像素目标（`before + prefix + 偏移`，含 reverse 镜像语义），然后
-  `push_animatable(offset, target, Spring)`（默认阻尼 1.0 / 刚度 200，
-  收敛 ~300-400ms，与 Compose scroll 动画同级别）；
-- 目标 clamp 到 `[0, max_offset]`（消费移到 clamp 之后）；动画与进行中的
-  fling/动画互相替换（push_animatable 的 retarget 继承速度）。
-### 2.9 视口放大的同帧覆盖（same-frame window coverage）
+- `LazyListState::animate_scroll_to_item(index, offset)`: the same anchor authority as `scroll_to_item`
+  (the jump_request gains an animate flag) — consumed at measurement time, with the pixel target derived from the written-back cache
+  (`before + prefix + offset`, including the reverse mirrored semantics), then
+  `push_animatable(offset, target, Spring)` (default damping 1.0 / stiffness 200,
+  settling in ~300-400ms, in the same class as Compose's scroll animations);
+- The target is clamped to `[0, max_offset]` (consumption moved after the clamp); the animation and an in-progress
+  fling/animation replace each other (push_animatable's retarget inherits the velocity).
+### 2.9 Same-frame coverage when the viewport grows (same-frame window coverage)
 
 The window is chosen in `build` from the viewport the PREVIOUS measure wrote (2.4). On the frame the
 viewport GROWS that window is short — the items the new bottom needs were never composed, and no amount
@@ -296,26 +296,26 @@ of measuring can add them. The frame is CONVERGED instead of showing an empty re
   composition per measure, the policy receives only the composed root's size, and adoption happens after
   the whole tree has been measured — so a policy cannot compose, measure and place a set of items itself.
   Moving item composition into a subcomposition is also how item state reads would end up registered on the
-  inner composer. See "4. 与 Compose 的差异".
+  inner composer. See "4. Differences from Compose".
 
-## 3. 框架扩展（本组件新增）
+## 3. Framework extensions (added by this component)
 
-| 项 | 位置 | 说明 |
+| Item | Location | Description |
 | --- | --- | --- |
-| `ModifierElement::LazyScroll` | modifier.rs | lazy 内容主轴尺寸标记（高/宽共用，增 `reverse` 标志） |
-| `Modifier::lazy_scroll_reverse` / `is_lazy_scroll_reverse` | modifier.rs | reverseLayout 标记/查询 |
-| `LayoutNode.scroll_reverse` | layout/node.rs | reverse 平移标志（measure 期回写） |
-| 测量后内容高同步 | layout/node.rs | policy 测量后 content_height → 节点字段（首帧 reverse 平移正确） |
-| `Modifier::lazy_scroll(content_height)` | modifier.rs | 便捷构造 |
-| `LayoutNode.scroll_content_height` | layout/node.rs | 内容总高（lazy 滚动 clamp 用） |
-| `LayoutNode.scroll_viewport_width/scroll_content_width` | layout/node.rs | 横向对称字段 |
-| `apply_scroll_delta` 双轴 | app.rs | 垂直吃 dy、水平吃 dx；非零 delta 才消费（防 DFS 先遇节点吞轴） |
-| `HorizontalScroll` 存完整 ScrollState | modifier.rs | 与 VerticalScroll 对称（offset/进度/fling 极限） |
-| 横向输入 | app.rs/debug.rs | wheel dx、拖拽 x 轴样本、fling；stdin `s dx dy` |
-| `ScrollState` 完整入 modifier | modifier.rs | VerticalScroll 存整个 ScrollState（offset/进度/fling 极限） |
-| `push_fling` + Decay clamp | animation.rs | fling 专用：边界 clamp 撞停 |
-| 拖拽滚动 + fling 触发 | app.rs | DragScroll 会话 + 速度样本 → 松手 fling |
-| 非 lazy 内容高计算 | layout/node.rs | 子节点底部 → scroll_content_height + fling_limit |
+| `ModifierElement::LazyScroll` | modifier.rs | marker for the lazy content's main-axis size (shared by height/width, with an added `reverse` flag) |
+| `Modifier::lazy_scroll_reverse` / `is_lazy_scroll_reverse` | modifier.rs | reverseLayout marker/query |
+| `LayoutNode.scroll_reverse` | layout/node.rs | reverse translate flag (written back during measure) |
+| Post-measure content-height sync | layout/node.rs | the policy writes content_height → the node field after measuring (correct reverse translate on the first frame) |
+| `Modifier::lazy_scroll(content_height)` | modifier.rs | convenience constructor |
+| `LayoutNode.scroll_content_height` | layout/node.rs | total content height (used for lazy scroll clamping) |
+| `LayoutNode.scroll_viewport_width/scroll_content_width` | layout/node.rs | horizontal counterparts |
+| `apply_scroll_delta` dual-axis | app.rs | vertical consumes dy, horizontal consumes dx; only a non-zero delta is consumed (prevents a node hit earlier in the DFS from swallowing an axis) |
+| `HorizontalScroll` stores the full ScrollState | modifier.rs | symmetric with VerticalScroll (offset/progress/fling limits) |
+| Horizontal input | app.rs/debug.rs | wheel dx, drag x-axis samples, fling; stdin `s dx dy` |
+| The full `ScrollState` goes into the modifier | modifier.rs | VerticalScroll stores the entire ScrollState (offset/progress/fling limits) |
+| `push_fling` + Decay clamp | animation.rs | fling-specific: a boundary clamp stops it dead |
+| Drag scrolling + fling trigger | app.rs | DragScroll session + velocity samples → fling on release |
+| Non-lazy content-height computation | layout/node.rs | children bottom → scroll_content_height + fling_limit |
 | `request_compose_after_layout` / `take_compose_after_layout` | core/composer.rs | A `MeasurePolicy` asks the frame to compose again after this layout (the window it was handed cannot fill the viewport it is measured in); thread-local, consumed and cleared by the frame handler |
 | same-frame convergence | app.rs | `PerWindow::recompose_layout_render` composes and lays out again while a request is outstanding (cap 8 passes) — see 2.9 |
 
@@ -386,7 +386,7 @@ row and on the column, and the ambient-direction flip), with unit pins in
 `layout::lazy::tests` (`an_rtl_row_runs_right_to_left`, `an_rtl_column_right_aligns_its_items`,
 `an_unbounded_cross_axis_reports_the_widest_item`, and the defensive normalisation cases).
 
-## 4. 与 Compose 的差异
+## 4. Differences from Compose
 
 - winia's composition is imperative (`build` registers nodes outright), so there is no Compose
   `LazyLayout` measure-time composition: the window is estimated in `build` and corrected in measurement.
@@ -394,40 +394,40 @@ row and on the column, and the ambient-direction flip), with unit pins in
   measure asks for one more and the frame handler converges within the frame (2.9). Item heights that were
   only ESTIMATED can still leave the window short after a measurement, and that shortfall takes the same
   path — so the "empty region" case is covered on the frame it appears, not the frame after;
-- key 类型为 `u64`（Compose `Any`）；无 contentType/复用优化；
-- stickyHeader 已实现（2.5 节）；无动画项放置（后续扩展）；reverseLayout 已实现
-  （2.7 节镜像模型）；animateScrollToItem 已实现（2.8 节 spring）；LazyRow 已实现（同一
-  `LazyList<A: LazyAxis>` 构建器 + 轴无关 `LazyListPolicy`——主轴抽象对齐
-  Compose 同一套 LazyListMeasure 换轴）；
-- `index_of_key` 已 O(1) HashMap（rebuild 构建）；
-- fling 惯性滚动：拖拽 + 指数衰减 + 边界 clamp（垂直/水平均有）；
+- Keys are `u64` (Compose uses `Any`); no contentType/reuse optimization;
+- stickyHeader is implemented (section 2.5); no animated item placement (future extension); reverseLayout is implemented
+  (the mirrored model in section 2.7); animateScrollToItem is implemented (the spring in section 2.8); LazyRow is implemented (the same
+  `LazyList<A: LazyAxis>` builder + an axis-independent `LazyListPolicy` — the main-axis abstraction is aligned with
+  Compose reusing the same LazyListMeasure across axes);
+- `index_of_key` is already an O(1) HashMap (built at rebuild);
+- fling inertial scrolling: drag + exponential decay + boundary clamp (both vertical and horizontal);
 - the viewport starts at a remembered 600px before anything has been measured (2.9: the first frame is
   then short and converges on that same frame);
-- 横向 scroll 容器实测尺寸 = 内容尺寸（非视口）——fixture 布局注意
-  （滚动容器会把后续兄弟节点推出屏幕外，测试需把横向区放在前面）。
+- A horizontal scroll container's measured size = its content size (not the viewport) — mind this in fixture layout
+  (the scroll container pushes following siblings off-screen, so tests must place the horizontal section first).
 
-## 5. 运行与测试
+## 5. Running and testing
 
 ```bash
 cargo run -p winia --example lazy_layout_demo   # RTL, the unbounded cross axis, an LTR control
 cargo run -p winia --example lazy_ops_demo      # one list driven by buttons: keys, jumps, snap, lock
 cargo run -p winia --example lazy_item_animation_demo   # item placement / fade-in / fade-out
 cargo test -p winia --lib layout::lazy
-# 集成（fixture 需 debug-server feature 构建）：
+# Integration (fixtures need the debug-server feature build):
 cargo test -p winia --features debug-server --test ui_lazy_test
 cargo test -p winia --features debug-server --test ui_test
 ```
 
-测试覆盖：IntervalList 定位/key 映射、高度缓存预估/记录、锚点转换（含
-before padding）、可见范围预取、稳定 key 数据变化滚动保持；LazyRow 像素
-测试（横向只渲染可见项、横向滚动后内容变化）；stickyHeader 像素测试
-（滚动钉顶 + 锚点 = pin、过渡期合并带/推出、深滚动无界回溯、组合数量
-有界）；contentPadding 像素测试（内容从 before 内边距开始、末尾留出
-pad_after、sticky 钉在 pad_before、交叉轴压缩项）；reverseLayout 像素测试
-（offset=0 项 0 在屏幕底、滚动方向与正向一致、scroll_to_item 项底贴视口底、
-越界 clamp 两端）；animateScrollToItem（spring 收敛到 scroll_to_item 同一目标）；
-重复 key 检测（rebuild panic）；集成：横向滚轮（`s dx dy`）与横向拖拽 +
-fling（fixture_scroll）。
+Test coverage: IntervalList location/key mapping, height cache estimation/recording, anchor conversion (including
+before padding), visible-range prefetch, stable-key scroll preservation across data changes; LazyRow pixel
+tests (only visible items render horizontally, content changes after a horizontal scroll); stickyHeader pixel tests
+(pinned at top while scrolling + anchor = pin, merged band/push-out during the transition, unbounded walk-back at deep scroll, bounded
+composition count); contentPadding pixel tests (content starts at the before padding, the tail leaves
+pad_after, sticky pinned at pad_before, cross-axis compressed items); reverseLayout pixel tests
+(offset=0 puts item 0 at the screen bottom, the scroll direction matches forward, scroll_to_item hugs the item bottom to the viewport bottom,
+out-of-range clamps at both ends); animateScrollToItem (the spring converges to the same target as scroll_to_item);
+duplicate key detection (rebuild panic); integration: horizontal wheel (`s dx dy`) and horizontal drag +
+fling (fixture_scroll).
 
 ## 6. Sources
 

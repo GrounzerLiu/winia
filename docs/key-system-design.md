@@ -1,25 +1,25 @@
-# Winia Key 系统设计（定稿）
+# Winia Key System Design (Final)
 
-> 分支：`key-stability-research`
-> 状态：**已实施**（396 个单元测试全绿 + 29 个 demo 实测通过）
-> 设计演变：初稿主张"编译期替换 remember/next_key/animate 为编号版本"——实施中发现 per-base 独立计数已解决漂移根因，**砍掉替换机制，只保留语句注入**（定稿，见 §9 演变记录）；后续补 seq 链哈希（修滚动卡死）与 overlay active 参数化（修闪烁/无法关闭）。
+> Branch: `key-stability-research`
+> Status: **implemented** (396 unit tests all green + 29 demos verified in practice)
+> Design evolution: the first draft proposed "compile-time replacement of remember/next_key/animate with numbered versions" — during implementation, per-base independent counting proved to solve the root cause of drift, so **the replacement mechanism was dropped and only statement injection kept** (final; see §9 evolution record); later additions: the seq chain hash (fixes scroll freeze) and overlay active parameterization (fixes flicker/cannot-close).
 
 ---
 
-## 1. 背景与问题
+## 1. Background and Problem
 
-### 1.1 key 的作用
+### 1.1 What key does
 
-key 是组合系统**跨帧身份**——组合、物化、布局三阶段靠 key 找回对象：
+key is the composition system's **cross-frame identity** — composition, materialization, and layout all recover objects by key:
 
-| 阶段 | 按 key 找回 | 位置 |
+| Phase | Recovered by key | Location |
 |---|---|---|
-| 组合 | `start_slot(key)` 匹配槽位（Enter/Skip） | composer.rs |
-| 组合 | `remembered.get(key)` 找回 State | composer.rs |
-| 物化 | `prev_node_by_key` 恢复/复用节点 | materialize.rs |
-| 物化 | `prev_nodes.get(key)` 恢复测量缓存 | materialize.rs |
-| 布局 | `find_node_id_by_slot_key` 恢复焦点 | node.rs |
-| dirty 传播 | `mark_dirty_path_scope(key)` | composer.rs |
+| Composition | `start_slot(key)` matches the slot (Enter/Skip) | composer.rs |
+| Composition | `remembered.get(key)` recovers State | composer.rs |
+| Materialization | `prev_node_by_key` restores/reuses the node | materialize.rs |
+| Materialization | `prev_nodes.get(key)` restores the measure cache | materialize.rs |
+| Layout | `find_node_id_by_slot_key` restores focus | node.rs |
+| dirty propagation | `mark_dirty_path_scope(key)` | composer.rs |
 
 **How far an invalidation spreads** (the one place winia is deliberately coarser than Compose): a
 `State` write marks the slot that READ it plus every ancestor on the path to it — the ancestors are
@@ -32,67 +32,67 @@ the value it captured last frame. Compose invalidates only the reading scope. A 
 feeds values that cannot be compared at all (fresh `Arc<dyn Fn>` callbacks, as `NavigationSuiteScaffold`
 hands its items) asks for the whole subtree with `ComposeCtx::mark_subtree_dirty()`.
 
-**key 不稳定 = 三阶段全部错位**。
+**An unstable key = all three phases misaligned**.
 
-### 1.2 漂移根因与解决
+### 1.2 Drift root cause and the fix
 
-**旧机制**：remember/next_key 的语句内序号由运行时计数（`remember_path_counters` 按 base 计数、每帧清零）——条件分支（`if show_placeholder`）插入/移除 remember → 平移后续**同 base** 的序号 → key 漂移 → 复用错误对象（placeholder 复用空输入节点的 `[0,0]` 测量缓存 → 渲染不可见）。
+**Old mechanism**: the in-statement ordinals of remember/next_key were counted by the runtime (`remember_path_counters`, counted per base and cleared every frame) — a conditional branch (`if show_placeholder`) inserting/removing a remember shifts the ordinals of later remembers with the **same base** → key drift → the wrong object is reused (the placeholder reuses the empty-input node's `[0,0]` measure cache → renders invisibly).
 
-**解决（两个独立机制叠加）**：
+**Fix (two independent mechanisms combined)**:
 
-1. **语句 id 编译期固定**（宏注入 `enter_stmt(id)`）→ base = fnv(scope, 语句id, 迭代seq) 编译期确定——不同语句的 remember **base 不同**，序号按 base **独立计数**（`path_counters`/`remember_path_counters` per-base）——插入/移除一个 remember 只影响**同语句**内的后续 remember，跨语句不漂移。
-2. **同语句内**多 remember 数量变化 → 序号平移 → key 变 → **状态重置**（Compose 同语义：可预测、不冲突）。
+1. **Statement ids fixed at compile time** (the macro injects `enter_stmt(id)`) → base = fnv(scope, statement id, iteration seq) is determined at compile time — remembers in different statements have **different bases**, and ordinals are counted **independently per base** (`path_counters`/`remember_path_counters` per-base) — inserting/removing one remember only affects later remembers **within the same statement**; no cross-statement drift.
+2. **Within the same statement**, a change in the number of remembers → ordinal shift → key change → **state reset** (same semantics as Compose: predictable, no conflicts).
 
-### 1.3 实战教训（text-field-v2）
+### 1.3 Lessons from practice (text-field-v2)
 
-- placeholder `show_placeholder` 切换 → remember 序号平移 → alpha State 每帧新建 → 动画每帧从 0 重启 → 持续重组
-- 修复路径：`ctx.key(role)` 显式固定 base（槽位）+ 组件 build 宏化（`#[composable]`——内部语句注入）
-- 结论：**跨语句的序号平移是 bug（已由 per-base 计数根除）；同语句内的平移是 Compose 语义（重置）**。
-
----
-
-## 2. 核心原则
-
-1. **一切 key 派生自"调用点 key"**——组件实例不自己生成 key，由调用它的位置决定（Compose 同语义）
-2. **调用点 base 编译期固定**：`fnv(scope哈希, 语句id, 迭代seq)`——宏注入语句 id；迭代 seq = **slot 树完整 child_counters 链哈希**（位置而非执行次数——start_slot 每帧无条件执行，滚动时 Skip/Enter 交替不漂移）
-3. **语句内序号按 base 独立分配**（per-base counter）——跨语句互不漂移；同语句多实例由 per-base 序号 + 迭代 seq 共同区分
-4. **无稳定 key 源即 panic**——不允许静默降级
-5. **列表/动态结构**：用户 `ctx.key()` 显式兜底（Compose 语义）
+- placeholder `show_placeholder` toggling → remember ordinal shift → the alpha State is recreated every frame → the animation restarts from 0 every frame → continuous recomposition
+- Fix path: `ctx.key(role)` explicitly pins the base (slot) + macro-izing the component build (`#[composable]` — internal statement injection)
+- Conclusion: **cross-statement ordinal shifts are a bug (eradicated by per-base counting); within-statement shifts are Compose semantics (reset)**.
 
 ---
 
-## 3. key 的构成
+## 2. Core Principles
+
+1. **Every key derives from the "call-site key"** — a component instance does not generate its own key; the position calling it decides (same semantics as Compose)
+2. **Call-site base fixed at compile time**: `fnv(scope hash, statement id, iteration seq)` — the macro injects the statement id; iteration seq = **fnv hash of the full child_counters chain of the slot tree** (position, not execution count — start_slot runs unconditionally every frame, so Skip/Enter alternation while scrolling does not drift)
+3. **In-statement ordinals allocated independently per base** (per-base counter) — no drift across statements; multiple instances within one statement are distinguished by the per-base ordinal + iteration seq together
+4. **No stable key source → panic** — silent degradation is not allowed
+5. **Lists/dynamic structures**: the user provides an explicit fallback via `ctx.key()` (Compose semantics)
+
+---
+
+## 3. Anatomy of a key
 
 ```
-最终 key = mix_key(base, per-base序号)     = fnv(base, 序号) 全 64 位混合
-base     = 调用点链哈希（编译期固定）    ← 身份来源
-序号     = 该 base 下第 N 次调用（运行时，per-base 独立计数） ← 同语句多实例区分
+final key  = mix_key(base, per-base ordinal)     = fnv(base, ordinal), full 64-bit mix
+base       = call-site chain hash (fixed at compile time)    ← identity source
+ordinal    = the Nth call under this base (runtime, per-base independent count) ← distinguishes instances within one statement
 ```
 
-⚠ 不能用拼接方案：`(base << 32) | 序号` 丢弃 base 高 32 位、`base 高 32 位 | 序号` 丢弃低 32 位——身份空间只剩 2^32（生日悖论 ~4300 调用点后 50% 碰撞概率，checkbox 循环子项即碰撞）。`mix_key = fnv(base, 序号)` 全 64 位混合，不丢熵。
+⚠ Concatenation schemes are unusable: `(base << 32) | sequence number` discards the high 32 bits of base and `base high 32 bits | sequence number` discards the low 32 bits — the identity space shrinks to 2^32 (birthday paradox: ~50% collision probability after ~4300 call sites; checkbox loop children collide immediately). `mix_key = fnv(base, sequence number)` mixes the full 64 bits and loses no entropy.
 
-**迭代 seq（for 循环多实例）**：`enter_stmt` 的 seq 分量 = slot 树完整 `child_counters` 链的 fnv 哈希（`sibling_position`）。链含父层 index——content 闭包内语句不同行实例哈希不同 → 行间不冲突。位置跨帧稳定（start_slot 每帧无条件执行），滚动时部分行 Skip/Enter 交替不漂移（替代旧执行计数——计数每 compose 清空 + Skip 帧不执行 → 漂移 → dup-key，animation_demo 滚动卡死根因）。
+**Iteration seq (multiple instances in a for loop)**: `enter_stmt`'s seq component = the fnv hash of the full `child_counters` chain of the slot tree (`sibling_position`). The chain includes the parent-level index — statements inside a content closure hash differently per row → no collisions between rows. The position is stable across frames (start_slot runs unconditionally every frame), so Skip/Enter alternation on some rows while scrolling does not drift (replacing the old execution count — the count was cleared every compose + not executed on Skip frames → drift → dup-key; root cause of the animation_demo scroll freeze).
 
-**base 的三个来源（优先级）**：
+**The three sources of base (by priority)**:
 
-| 来源 | 值 | 稳定 |
+| Source | Value | Stable |
 |---|---|---|
-| `ctx.key(id)` 显式作用域 | fnv(id, 调用链) | ✅ 用户保证 |
-| 宏注入语句（`enter_stmt`） | fnv(scope, 语句id, 迭代seq) | ✅ 编译期固定 |
-| 无 → **panic** | — | fail-fast |
+| `ctx.key(id)` explicit scope | fnv(id, call chain) | ✅ guaranteed by the user |
+| Macro-injected statement (`enter_stmt`) | fnv(scope, statement id, iteration seq) | ✅ fixed at compile time |
+| None → **panic** | — | fail-fast |
 
-**实例隔离的关键**：base 用**调用链**（STMT_STACK 栈顶 = 调用点语句）——组件方法宏化后，16 个字段的**组件内语句 id/scope 相同**，只有**父调用点**（content 闭包内独立语句 id）不同——`start_scope_callchain` 的 key = try_stable_base()（父调用点链）→ 多实例隔离。
+**The key to instance isolation**: base uses the **call chain** (top of STMT_STACK = the call-site statement) — after component methods are macro-ized, all 16 fields share the **same in-component statement id/scope**, and only the **parent call site** (a separate statement id inside the content closure) differs — `start_scope_callchain`'s key = try_stable_base() (the parent call-site chain) → multi-instance isolation.
 
 ---
 
-## 4. 宏设计（只注入，不替换）
+## 4. Macro Design (inject only, no replacement)
 
-### 4.1 宏做什么
+### 4.1 What the macro does
 
-**`#[composable]` 展开（全部注入，无替换）**：
+**`#[composable]` expansion (all injection, no replacement)**:
 
 ```rust
-// 源码
+// Source
 #[composable]
 fn my_ui(ctx: &mut ComposeCtx) {
     let a = ctx.remember(|| 0);
@@ -100,7 +100,7 @@ fn my_ui(ctx: &mut ComposeCtx) {
     Column::new().build(ctx, |ctx| { Text::new("x").build(ctx); });
 }
 
-// 展开
+// Expanded
 fn my_ui(ctx: &mut ComposeCtx) {
     let __composable_scope = ctx.start_scope_callchain(fn_hash);  // RAII scope
     let a = { let __stmt_guard = ctx.enter_stmt(0u32); ctx.remember(|| 0) };
@@ -108,149 +108,149 @@ fn my_ui(ctx: &mut ComposeCtx) {
     {
         let __stmt_guard = ctx.enter_stmt(2u32);
         Column::new().build(ctx, |ctx| {
-            { let __stmt_guard = ctx.enter_stmt(3u32); Text::new("x").build(ctx); }  // content 闭包内也注入
+            { let __stmt_guard = ctx.enter_stmt(3u32); Text::new("x").build(ctx); }  // also injected inside the content closure
         });
     }
 }
 ```
 
-- **`ctx.remember` / `ctx.next_key` / `ctx.animate_*_as_state` 原样保留**——不替换、无 `_at` 变体（定稿：见 §9）
-- 语句 id（0/1/2/3...）编译期按源码顺序固定——结构变化不漂移
-- 迭代 seq：`enter_stmt` 用 **slot 树完整 child_counters 链哈希**（`sibling_position`）——start_slot 每帧无条件执行（Skip 帧也执行）→ 位置跨帧稳定，**不随执行次数漂移**（替代旧执行计数——滚动时 Skip/Enter 交替导致执行计数漂移 → seq≠迭代位置 → key 漂移 → dup-key panic，animation_demo 滚动卡死根因）。链含父层 index：content 闭包内语句不同行实例哈希不同 → 行间不冲突
+- **`ctx.remember` / `ctx.next_key` / `ctx.animate_*_as_state` kept as-is** — no replacement, no `_at` variants (final; see §9)
+- Statement ids (0/1/2/3...) fixed at compile time in source order — structural changes do not drift
+- Iteration seq: `enter_stmt` uses the **fnv hash of the full child_counters chain of the slot tree** (`sibling_position`) — start_slot runs unconditionally every frame (Skip frames included) → the position is stable across frames and **does not drift with execution count** (replacing the old execution count — Skip/Enter alternation while scrolling made the execution count drift → seq ≠ iteration position → key drift → dup-key panic; root cause of the animation_demo scroll freeze). The chain includes the parent-level index: statements inside a content closure hash differently per row → no collisions between rows
 
-### 4.2 两种注入模式
+### 4.2 The two injection modes
 
-**模式 A：`#[composable]`（全量注入，默认）**
+**Mode A: `#[composable]` (full injection, default)**
 
-- RAII scope（`start_scope_callchain`，Drop 自动 end_scope——支持返回值/提前 return）
-- 每条**含 ctx 调用**的语句注入 `enter_stmt(id)`（智能注入——纯计算语句零 guard）
-- 递归注入 content 闭包体（参数名 == ctx_ident）
-- 适合：复杂 UI 函数、组件 build 方法
+- RAII scope (`start_scope_callchain`, Drop ends the scope automatically — supports return values / early return)
+- Every statement **containing a ctx call** gets `enter_stmt(id)` injected (smart injection — pure-calculation statements get zero guards)
+- Recursively injects content closure bodies (parameter name == ctx_ident)
+- Fits: complex UI functions, component build methods
 
-**模式 B：`#[composable_keyed]` + `keyed_stmt!`（轻量）**
+**Mode B: `#[composable_keyed]` + `keyed_stmt!` (lightweight)**
 
 ```rust
-#[composable_keyed]                  // 只注入 RAII scope，不注入语句 id
+#[composable_keyed]                  // injects only the RAII scope, not the statement id
 fn light_ui(ctx: &mut ComposeCtx) {
-    let x = ctx.remember(|| 0);      // scope 提供稳定 base
-    keyed_stmt!({                    // 标记语句 → 注入 enter_stmt（含块内递归）
+    let x = ctx.remember(|| 0);      // the scope provides a stable base
+    keyed_stmt!({                    // marks the statement → injects enter_stmt (including recursion inside the block)
         Text::new("x").build(ctx);
     });
 }
 ```
 
-- `keyed_stmt!` 展开时**对块内语句递归注入**（attribute 宏看不到 function-like 宏内容——keyed_stmt 自己注入），块内并列组件/嵌套 content 闭包都获得语句 id
-- 语句 id 从**调用点位置哈希 + 1** 起编号（offset）——不同 keyed_stmt 调用点不串位，且与 keyed_stmt 自身 guard 的 id（=位置哈希）不重复
-- 未标记的组件调用内部 next_key 无稳定源 → 运行期 panic（fail-fast）
+- When expanded, `keyed_stmt!` **recursively injects the statements inside the block** (attribute macros cannot see function-like macro content — keyed_stmt does its own injection); sibling components and nested content closures inside the block all get statement ids
+- Statement ids start numbering from **call-site position hash + 1** (offset) — different keyed_stmt call sites do not step on each other, and do not collide with the id of keyed_stmt's own guard (= the position hash)
+- A next_key inside an unmarked component call has no stable source → runtime panic (fail-fast)
 
-### 4.3 指定组合参数名
+### 4.3 Designating the composable parameter name
 
-`#[composable(c)]` / `#[composable_keyed(c)]` 指定组合参数标识符（默认 `ctx`）：
+`#[composable(c)]` / `#[composable_keyed(c)]` designate the composable parameter identifier (default `ctx`):
 
 ```rust
 #[composable(c)]
 fn my_ui(c: &mut ComposeCtx) {
     c.remember(|| 0);
-    Column::new().build(c, |c| { ... });   // content 闭包参数名必须跟随 c
+    Column::new().build(c, |c| { ... });   // the content closure parameter name must follow c
 }
 ```
 
-- content 闭包识别 = 闭包参数名 == 宏的 ctx_ident（显式契约，不猜测）——`|c|` 注入，`|ctx|` 不注入
-- `keyed_stmt!` 支持前缀：`keyed_stmt!(c; { ... })`（纯块默认 `ctx`）
+- Content closure recognition = closure parameter name == the macro's ctx_ident (an explicit contract, no guessing) — `|c|` gets injected, `|ctx|` does not
+- `keyed_stmt!` supports a prefix: `keyed_stmt!(c; { ... })` (plain blocks default to `ctx`)
 
-### 4.4 RAII scope（支持返回值）
+### 4.4 RAII scope (supports return values)
 
-- `start_scope_callchain(fallback)`：key = try_stable_base()（调用链）或 fallback（调用链空——测试/组合顶层）
-- `ScopeGuard` Drop → end_scope——支持返回值函数与提前 return（修复显式 end_scope 泄漏隐患）
-- fn_hash = fnv(签名@源码位置)——签名相同的方法（不同结构体 build）靠源码位置区分
+- `start_scope_callchain(fallback)`: key = try_stable_base() (the call chain) or fallback (empty call chain — tests / composition top level)
+- `ScopeGuard` Drop → end_scope — supports functions returning values and early return (fixes the leak hazard of explicit end_scope)
+- fn_hash = fnv(signature@source location) — methods with identical signatures (build on different structs) are distinguished by source location
 
-### 4.5 智能注入（减少展开膨胀）
+### 4.5 Smart injection (reducing expansion bloat)
 
-**原则：只对"含 ctx 组合调用"的语句注入 `enter_stmt`**——纯计算语句零 guard、零展开：
+**Principle: only statements "containing a ctx composable call" get `enter_stmt` injected** — pure-calculation statements get zero guards and zero expansion:
 
 ```rust
-// 注入（含 ctx）——enter_stmt(id)
+// Injected (contains ctx) — enter_stmt(id)
 { let __stmt_guard = ctx.enter_stmt(3); TextField::new(...).build(ctx); }
 { let __stmt_guard = ctx.enter_stmt(9); let a = ctx.remember(|| 0); }
 
-// 不注入（纯计算）——零 guard
+// Not injected (pure computation) — zero guards
 let w = width - 32.0;
 let label = format!("{} items", count);
 ```
 
-- `stmt_uses_ctx` 递归判定（方法 receiver/调用参数/content 闭包/控制流体）
-- 判定偏保守，方向安全：**漏判方向是 panic（安全），多注入方向无害（性能）**
+- `stmt_uses_ctx` decides recursively (method receiver / call arguments / content closures / control-flow bodies)
+- The decision errs conservative, and is safe in direction: **a missed detection ends in panic (safe); over-injection is harmless (performance)**
 
 ---
 
-## 5. 稳定 key 的判定
+## 5. Determining a stable key
 
 ```rust
 pub(crate) fn try_stable_base(&self) -> Option<u64> {
     if let Some(&k) = self.key_override_stack.last() {
-        // ctx.key(id)：显式 id 混合调用链（**不含迭代 seq**——列表重排时
-        // 同 id 位置变但 base 不变，兜底稳定；16 字段同 role 靠 scope_src/sid
-        // 隔离，多实例靠 per-base counter 区分）
+        // ctx.key(id): the explicit id is mixed with the call chain (**no iteration seq** — when a list
+        // reorders, the same id changes position but keeps its base, so the fallback stays stable; 16 fields with the same role are isolated by scope_src/sid,
+        // and multiple instances are distinguished by the per-base counter)
         Some(fnv(k, chain_hash_no_seq().unwrap_or(0)))
     } else {
-        chain_hash()   // STMT_STACK 栈顶（宏注入语句）→ fnv(scope, 语句id, 迭代seq)
+        chain_hash()   // top of the STMT_STACK (the macro-injected statement) → fnv(scope, statement id, iteration seq)
     }
 }
 ```
 
-- **稳定 = 当前调用点位于编译期已知的 key 链上**（宏注入语句 / ctx.key 作用域）
-- 无稳定源 → `panic_no_stable_key`（fail-fast，带可操作信息）
-- 测试路径（cfg!(test)）：退化为路径哈希（测试自控结构，漂移由测试负责）
+- **Stable = the current call site sits on a compile-time-known key chain** (macro-injected statement / ctx.key scope)
+- No stable source → `panic_no_stable_key` (fail-fast, with actionable information)
+- Test path (cfg!(test)): degrades to a path hash (tests control their own structure; drift is the tests' responsibility)
 
 ---
 
-## 6. 三层兜底
+## 6. Three layers of fallback
 
-| 层 | 判定 | 结果 |
+| Layer | Check | Result |
 |---|---|---|
-| 编译期（宏） | 语句注入 + `#[composable(c)]` 参数名校验 | 注入即稳定；参数名不匹配 → 编译 panic |
-| 运行期（composer） | `try_stable_base` | 有稳定源 = 继续；无 = **panic**（带修复选项） |
-| 物化期（defense） | `collect_node_keys` dup-key 检测 | 同 slot_key 两节点 = **panic**（带节点位置/尺寸） |
-| 组合尾（invariant repair，`compose()`） | `prune_stale_child_links`（`core/materialize.rs`） | **Slot identity rule**: a node must be reachable from `arena.root` or from `transition_layer` — exactly once. A detached flight ghost is a legitimate root, so the layer seeds the walk. Listings owned by an unreachable parent are stale and are cleared; a repeated child index inside a reachable parent collapses to one. It runs for EVERY composer on EVERY compose — the call sits in `compose()` right after `retain_shared_sources`, not inside a hook that can return early — and BEFORE the prev drain, so a stale listing's node is still reclaimed. `parent_id` is deliberately NOT consulted: a measured case had it naming a node that no longer existed. |
+| Compile time (macro) | statement injection + `#[composable(c)]` parameter-name validation | injected means stable; parameter-name mismatch → compile-time panic |
+| Runtime (composer) | `try_stable_base` | stable source present = continue; absent = **panic** (with fix options) |
+| Materialization (defense) | `collect_node_keys` dup-key detection | two nodes with the same slot_key = **panic** (with node position/size) |
+| Compose tail (invariant repair, `compose()`) | `prune_stale_child_links` (`core/materialize.rs`) | **Slot identity rule**: a node must be reachable from `arena.root` or from `transition_layer` — exactly once. A detached flight ghost is a legitimate root, so the layer seeds the walk. Listings owned by an unreachable parent are stale and are cleared; a repeated child index inside a reachable parent collapses to one. It runs for EVERY composer on EVERY compose — the call sits in `compose()` right after `retain_shared_sources`, not inside a hook that can return early — and BEFORE the prev drain, so a stale listing's node is still reclaimed. `parent_id` is deliberately NOT consulted: a measured case had it naming a node that no longer existed. |
 
 ---
 
-## 7. 组件宏化清单（现状）——什么需要宏化
+## 7. Component Macro-ization Inventory (Current State) — What Needs Macro-izing
 
-### 7.1 判定标准（两个条件都要满足）
+### 7.1 Criteria (both conditions must hold)
 
-**宏化 = 组件成为"自包含组合单元"**。前提：
+**Macro-izing = the component becomes a "self-contained composition unit"**. Prerequisites:
 
-1. **内部用 `remember`/`next_key`/`animate_*`**——否则宏化没意义（白加 scope/注入开销）
-2. **内部 State 的失效不需要父容器感知**——宏化引入内部 scope 成为依赖注册目标，若内部 `State.get()` 的失效需冒泡给父（父重跑），内部 scope 会拦截 → 父 Skip → 逻辑断
+1. **It uses `remember`/`next_key`/`animate_*` internally** — otherwise macro-izing is pointless (adds scope/injection overhead for nothing)
+2. **Invalidation of internal State need not be perceived by the parent container** — macro-izing introduces an internal scope that becomes the dependency-registration target; if an internal `State.get()` invalidation must bubble up to the parent (the parent re-runs), the internal scope intercepts it → the parent Skips → the logic breaks
 
-**判定实操**：看内部 `State.get()` 注册的依赖"谁需要知道"——只有自己 → 宏化；需要父级/内容闭包 → 不宏化。
+**Practical test**: look at who "needs to know" about the dependencies registered by internal `State.get()` — only itself → macro-ize; the parent / content closure needs to know → do not macro-ize.
 
-### 7.2 现状清单（实测验证）
+### 7.2 Current inventory (verified in practice)
 
-| 类别 | 组件 | 状态 |
+| Category | Components | Status |
 |---|---|---|
-| 自包含叶子/交互组件 | Text/Button/Card/Checkbox/TriStateCheckbox/`checkbox_impl`/Icon/IconButton/IconToggleButton/Image/RichText/SelectionContainer/Switch/TextField/Window `build` | ✅ `#[composable]` |
+| Self-contained leaf/interactive components | Text/Button/Card/Checkbox/TriStateCheckbox/`checkbox_impl`/Icon/IconButton/IconToggleButton/Image/RichText/SelectionContainer/Switch/TextField/Window `build` | ✅ `#[composable]` |
 | effect | `LaunchedEffect::build`/`DisposableEffect::build`/`remember_coroutine_scope`/`observe_watch`/`attach_cleanup` | ✅ `#[composable]` |
 | overlay | Popup/Dialog/DropdownMenu `build` | ✅ `#[composable]` |
-| **布局容器** | **Column/Row/Stack** | ❌ **不宏化**——content 闭包顶层 `State.get()`（如 ps 计算）必须注册到容器自身（子项变化 → 容器 Enter → 内容重跑）；宏化引入内部 scope 拦截 → 父 Skip → 联动断（checkbox_demo 全选不联动即此；该 demo 已重建，现按本规则在容器内容闭包内推导父状态） |
-| **动画容器** | **AnimatedVisibility/Crossfade/AnimatedContent/AnimatedSize** | ❌ **不宏化**——内部 `progress.get()` 每帧检测（淡出完成/removed）需父容器每帧重跑；宏化 → 父 Skip → 检测冻结 → 内容残留/动画断 |
-| **透传 caller 闭包的容器** | **Chip（`build_chip`）/SplitButtonLayout** | ❌ **不宏化**——`label`/`leading`/`trailing` 是调用方闭包，原样透传给主题 scope；闭包顶层 `State.get()` 只有注册到父容器才会刷新。两者内部确用 `animate_*`/`remember`，但那份状态由组件自己消费（满足条件 1、2），闭包本身不进组件 scope |
+| **Layout containers** | **Column/Row/Stack** | ❌ **not macro-ized** — top-level `State.get()` in the content closure (e.g. ps computation) must register on the container itself (child change → container Enters → content re-runs); macro-izing introduces an internal scope that intercepts → parent Skips → the linkage breaks (checkbox_demo's select-all not propagating was exactly this; that demo has been rebuilt and now derives the parent state inside the container's content closure per this rule) |
+| **Animation containers** | **AnimatedVisibility/Crossfade/AnimatedContent/AnimatedSize** | ❌ **not macro-ized** — the internal `progress.get()` per-frame check (fade-out finished/removed) needs the parent container to re-run every frame; macro-izing → parent Skips → the check freezes → stale content/broken animation |
+| **Containers passing caller closures through** | **Chip (`build_chip`)/SplitButtonLayout** | ❌ **not macro-ized** — `label`/`leading`/`trailing` are caller closures passed as-is to the theme scope; top-level `State.get()` in the closure only refreshes if registered on the parent container. Both do use `animate_*`/`remember` internally, but that state is consumed by the component itself (satisfying conditions 1 and 2); the closures themselves do not enter the component scope |
 
-**经验教训**：容器类组件（有 content 闭包、内部状态依赖需冒泡给父）**不能宏化**；叶子/自包含组件（内部状态只自己消费）**宏化收益大**。已宏化的 16 组件 + effect + overlay 均满足两条件。
+**Lesson learned**: container-type components (with a content closure whose internal state dependencies must bubble to the parent) **must not be macro-ized**; leaf/self-contained components (internal state consumed only by themselves) **benefit greatly from macro-izing**. The 16 macro-ized components + effect + overlay all satisfy both conditions.
 
-**实测计数**（按**文件**计，与上一行按**组件**点的 16 不是同一口径——一个文件可含多个带宏函数）：`components/` 下含 restartable group 的文件 45 个，其中 39 个 `#[composable]`；不宏化的 6 个是四个动画容器 + `chip` + `split_button`（按真实属性行统计，不认注释里的提及）。布局容器 Column/Row/Stack 不在此统计内——它们在 `layout/` 下。`docs/component-authoring.md` §1.2 记的是同一组数字。
+**Measured counts** (counted by **file**, not the same basis as the 16 counted by **component** in the previous line — one file can contain multiple macro-attributed functions): 45 files under `components/` contain a restartable group, 39 of them `#[composable]`; the 6 not macro-ized are the four animation containers + `chip` + `split_button` (counted by actual attribute lines, ignoring mentions in comments). Layout containers Column/Row/Stack are not in this count — they live under `layout/`. `docs/component-authoring.md` §1.2 records the same numbers.
 
-**`start_restartable_group` 不是 scope**：它只 `push` 一个 key 分组并 `set_current_scope(false)`（`runtime/composer/engine.rs`），不建立组合 scope。所以上表后三行的组件即使内部有 `remember`/`animate_*`，"组件自己消费的内部状态"与"闭包的依赖注册目标"仍是两回事——补 `#[composable]` 会凭空插入后者所禁止的那层 scope。
+**`start_restartable_group` is not a scope**: it only `push`es a key grouping and `set_current_scope(false)` (`runtime/composer/engine.rs`), establishing no composition scope. So for the components in the last three rows of the table above, even if they use `remember`/`animate_*` internally, "internal state consumed by the component itself" and "the dependency-registration target of the closures" remain two different things — adding `#[composable]` would insert, out of thin air, exactly the scope layer the latter forbids.
 
-### 7.3 overlay 生命周期（Popup/Dialog 参数化）
+### 7.3 Overlay lifecycle (Popup/Dialog parameterization)
 
-**Popup/Dialog 必须 `new(visible)` 参数化**（对齐 `DropdownMenu::new(expanded)`）——build **总执行**并调用 `ctx.record_overlay_active(id, visible)` 记录 active 状态：
+**Popup/Dialog must be parameterized with `new(visible)`** (aligning with `DropdownMenu::new(expanded)`) — build **always executes** and calls `ctx.record_overlay_active(id, visible)` to record the active state:
 
-- **主动关闭**（`visible=false`）→ sync_overlays 按 active=false **删除**（先触发 on_dismiss）
-- **注册方 Skip**（主树无变化帧，build 未执行 → 本帧无记录）→ **保留**
+- **Explicit close** (`visible=false`) → sync_overlays **deletes** on active=false (triggering on_dismiss first)
+- **Registrant Skip** (a frame where the main tree is unchanged; build did not execute → no record this frame) → **kept**
 
-**为什么不能 `if visible { Popup::new()...build() }` 包裹**：build 不执行时，主树 Skip 帧与主动关闭在 slot 层**无法区分**——旧实现用 recomposed+alive 推断关闭，Skip 帧被误判为关闭 → 删掉 → 下帧重建 → **闪烁**（overlay_demo Popup 闪烁根因）。组合期显式记录 active 是唯一正解。
+**Why not wrap with `if visible { Popup::new()...build() }`**: when build does not execute, a main-tree Skip frame and an explicit close are **indistinguishable** at the slot layer — the old implementation inferred closing from recomposed+alive, misjudged Skip frames as closes → deleted → rebuilt next frame → **flicker** (root cause of the overlay_demo Popup flicker). Recording active explicitly during composition is the only correct solution.
 
 ---
 
@@ -361,42 +361,42 @@ rather than a drive-by edit.
 
 ---
 
-## 9. 设计演变记录（2026-08-12）
+## 9. Design Evolution Record (2026-08-12)
 
-**初稿主张**（`docs/key-system-design.md` 旧版）：remember/next_key/animate 宏替换为编译期编号版本（`remember_at(FN_HASH, SID, SEQ)` 三参 + animate `_at` 变体 7 个）——"运行时零序号分配"。
+**First draft position** (old version of `docs/key-system-design.md`): macro-replace remember/next_key/animate with compile-time numbered versions (`remember_at(FN_HASH, SID, SEQ)` three params + 7 animate `_at` variants) — "zero runtime ordinal allocation".
 
-**实施结论**：替换机制**砍掉**——per-base 独立计数已根除跨语句漂移（§1.2），同语句内序号变化是 Compose 语义（重置）。替换机制引入 fn_hash/sid/seq 三参、7 个 animate `_at` 变体、宏替换器（约 300 行）——复杂度高、收益有限。
+**Implementation conclusion**: the replacement mechanism was **dropped** — per-base independent counting already eradicates cross-statement drift (§1.2), and within-statement ordinal changes are Compose semantics (reset). The replacement mechanism would introduce the three params fn_hash/sid/seq, 7 animate `_at` variants, and a macro replacer (~300 lines) — high complexity, limited benefit.
 
-**定稿**：
+**Final design**:
 
-- 宏只做**语句注入**（enter_stmt + RAII scope）——概念最简（"调用点位置 = key 身份"）
-- `remember`/`next_key`/`animate_*_as_state` **原样保留**——无 `_at` 变体、无 fn_hash/sid/seq
-- 运行时 `try_stable_base` + per-base 序号是唯一 key 来源
-- 新增：`#[composable(c)]` 参数名指定、`keyed_stmt!(c; ...)` 前缀、keyed_stmt 块内递归注入
-- 收益：宏代码量约减半（-300 行替换器），API 面不变（用户代码零迁移），风险更低
+- The macro only does **statement injection** (enter_stmt + RAII scope) — conceptually the simplest ("call-site position = key identity")
+- `remember`/`next_key`/`animate_*_as_state` **kept as-is** — no `_at` variants, no fn_hash/sid/seq
+- Runtime `try_stable_base` + per-base ordinals are the only key source
+- Added: `#[composable(c)]` parameter-name designation, the `keyed_stmt!(c; ...)` prefix, and keyed_stmt recursive injection inside the block
+- Benefit: macro code roughly halved (-300 lines of replacer), API surface unchanged (zero migration for user code), lower risk
 
-**演进保留项**（对比初稿）：
+**Evolutions retained** (vs. the first draft):
 
-| 演进 | 说明 |
+| Evolution | Description |
 |---|---|
-| scope key = 调用链哈希 | `start_scope_callchain`——多实例隔离落实到 scope 层（初稿用签名哈希） |
-| fn_hash = 签名@源码位置 | 区分不同结构体同签名 build 方法 |
-| `ctx.key()` 混合调用链 | 同 id 跨调用点（16 字段同 role Label）不碰撞 |
-| `compose!` 宏 | 测试/嵌套场景根闭包（line:column 哈希） |
-| dup-key 物化 panic | debug 告警升级为 hard panic（fail-fast） |
+| scope key = call-chain hash | `start_scope_callchain` — multi-instance isolation implemented at the scope layer (first draft used a signature hash) |
+| fn_hash = signature@source location | distinguishes build methods with the same signature on different structs |
+| `ctx.key()` mixes the call chain | the same id across call sites (16 fields with the same role Label) does not collide |
+| `compose!` macro | root closure for test/nested scenarios (line:column hash) |
+| dup-key materialization panic | debug warning upgraded to a hard panic (fail-fast) |
 
-**2026-08-13 补充（滚动卡死 + overlay 修复后的演进）**：
+**2026-08-13 addendum (evolutions after the scroll-freeze and overlay fixes)**:
 
-| 演进 | 说明 |
+| Evolution | Description |
 |---|---|
-| **迭代 seq = slot 树链哈希** | `enter_stmt` 的 seq 从"执行计数"（STMT_SEQ，每 compose 清空 + Skip 帧不执行 → 滚动漂移 → dup-key）改为**完整 child_counters 链的 fnv**（`sibling_position`）——start_slot 每帧无条件执行 → 位置跨帧稳定。删除 STMT_SEQ/SCOPE_SRC_STACK。修 animation_demo 滚动卡死（WS 复现 60 滚动 → 0 dup-key） |
-| **mix_key 全 64 位混合** | key = `fnv(base, 序号)`（`mix_key`）——拼接方案（`<< 32` 或 `高 32 位 |`）都把 base 截到 32 位身份空间（2^32 碰撞概率高），混合不丢熵（review 发现，`acf3e6a`） |
-| **overlay active 参数化** | Popup/Dialog 改 `new(visible)`（对齐 DropdownMenu::new(expanded)）——build 总执行 + `record_overlay_active` 组合期记录 active；sync 按 active=false 删除（主动关闭），无记录保留（Skip 帧）。修 overlay 闪烁（retain 误删）+ Dialog 无法关闭 |
+| **iteration seq = slot-tree chain hash** | `enter_stmt`'s seq changed from an "execution count" (STMT_SEQ, cleared every compose + not executed on Skip frames → scroll drift → dup-key) to the **fnv of the full child_counters chain** (`sibling_position`) — start_slot runs unconditionally every frame → position stable across frames. Removed STMT_SEQ/SCOPE_SRC_STACK. Fixes animation_demo scroll freeze (WS reproduced 60 scrolls → 0 dup-key) |
+| **mix_key full 64-bit mix** | key = `fnv(base, sequence number)` (`mix_key`) — concatenation schemes (`<< 32` or `high 32 bits |`) both truncate base to a 32-bit identity space (high collision probability at 2^32); mixing loses no entropy (found in review, `acf3e6a`) |
+| **overlay active parameterization** | Popup/Dialog changed to `new(visible)` (aligning with DropdownMenu::new(expanded)) — build always executes + `record_overlay_active` records active during composition; sync deletes when active=false (explicit close), keeps when no record (Skip frame). Fixes overlay flicker (retain mis-deleting) + Dialog cannot close |
 
 ---
 
-## 10. 参考
+## 10. References
 
-- 现有实现：`try_stable_base`/`panic_no_stable_key`（composer.rs）、`enter_stmt`/`start_scope_callchain`（composer.rs）、`collect_node_keys`（materialize.rs）
-- 宏实现：winia-macros `#[composable]`/`#[composable_keyed]`/`keyed_stmt!`/`compose!`/`app_root!`
-- 实战教训记录：`docs/developer-guide.md` 5.3 稳定 Key
+- Existing implementation: `try_stable_base`/`panic_no_stable_key` (composer.rs), `enter_stmt`/`start_scope_callchain` (composer.rs), `collect_node_keys` (materialize.rs)
+- Macro implementation: winia-macros `#[composable]`/`#[composable_keyed]`/`keyed_stmt!`/`compose!`/`app_root!`
+- Lessons from practice: `docs/developer-guide.md` 5.3 Stable Key

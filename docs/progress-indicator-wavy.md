@@ -1,48 +1,48 @@
-# Wavy Progress Indicator 实现笔记
+# Wavy Progress Indicator Implementation Notes
 
-> 状态：**已实现（分支 `progress-indicator-wavy`）**。Compose 源码已通读并归档在
-> `.reasonix/compose_wavy_ref/`。
-> 分支计划：`progress-indicator-wavy`（从 v2 分出）。
-> 前置：Morph/RoundedPolygon 基建已通过 `material-shapes` crate 落地进 workspace
-> （见 [docs/loading-indicator.md](loading-indicator.md)），落地时直接复用即可。
-> 实现：`winia/src/components/wavy_progress_indicator.rs`；demo：
-> `winia/examples/wavy_progress_indicator_demo.rs`。
+> Status: **Implemented (branch `progress-indicator-wavy`)**. The Compose sources have been read in full and archived in
+> `.reasonix/compose_wavy_ref/`.
+> Branch plan: `progress-indicator-wavy` (branched from v2).
+> Prerequisite: the Morph/RoundedPolygon infrastructure has landed in the workspace via the `material-shapes` crate
+> (see [docs/loading-indicator.md](loading-indicator.md)); reuse it directly during implementation.
+> Implementation: `winia/src/components/wavy_progress_indicator.rs`; demo:
+> `winia/examples/wavy_progress_indicator_demo.rs`.
 
-## 1. 背景与定位
+## 1. Background and Positioning
 
-- Wavy 是 **M3 Expressive（实验性扩展）** 的 progress indicator 变体：经典 M3 配置表里标
-  `--`（未提供），M3 Expressive 标 Available（m3.material.io/components/progress-indicators/specs）。
-- Compose 已实现（androidx-main，2025）：公开 API 在 `WavyProgressIndicator.kt`，
-  核心绘制在 `internal/LinearWavyProgressModifiers.kt` + `internal/CircularWavyProgressModifiers.kt`。
-- 与 flat 版共用 token 体系；额外 token（已预留）：
-  - Linear：`ActiveWaveAmplitude 3dp`、`ActiveWaveWavelength 40dp`、
-    `IndeterminateActiveWaveWavelength 20dp`、`WaveHeight 10dp`
-  - Circular：`ActiveWaveAmplitude 1.6dp`、`ActiveWaveWavelength 15dp`、`WaveSize 48dp`
-- 规范定义（原文）：*Wavy indicators use amplitude and wavelength to determine the shape of
+- Wavy is an **M3 Expressive (experimental extension)** progress indicator variant: the classic M3 config table marks it
+  `--` (not provided), while M3 Expressive marks it Available (m3.material.io/components/progress-indicators/specs).
+- Implemented in Compose (androidx-main, 2025): the public API lives in `WavyProgressIndicator.kt`,
+  with core drawing in `internal/LinearWavyProgressModifiers.kt` + `internal/CircularWavyProgressModifiers.kt`.
+- Shares the token system with the flat variant; extra tokens (already reserved):
+  - Linear: `ActiveWaveAmplitude 3dp`, `ActiveWaveWavelength 40dp`,
+    `IndeterminateActiveWaveWavelength 20dp`, `WaveHeight 10dp`
+  - Circular: `ActiveWaveAmplitude 1.6dp`, `ActiveWaveWavelength 15dp`, `WaveSize 48dp`
+- Spec definition (original text): *Wavy indicators use amplitude and wavelength to determine the shape of
   the wave. Amplitude measures from the center of the resting position to the center of the
   peak. Wavelength measures the distance between two adjacent peaks. Height is the overall
   container height.*
 
-## 2. API 面（对齐 Compose WavyProgressIndicator.kt）
+## 2. API Surface (Aligned with Compose WavyProgressIndicator.kt)
 
 ```kotlin
-// Linear —— determinate
+// Linear — determinate
 LinearWavyProgressIndicator(
     progress: () -> Float,
 
     modifier: Modifier = Modifier,
     color = Defaults.indicatorColor,        // Primary
     trackColor = Defaults.trackColor,       // SecondaryContainer
-    stroke = linearIndicatorStroke,         // Stroke(4dp, Round)——ActiveThickness
-    trackStroke = linearTrackStroke,        // Stroke(4dp, Round)——TrackThickness
+    stroke = linearIndicatorStroke,         // Stroke(4dp, Round) — ActiveThickness
+    trackStroke = linearTrackStroke,        // Stroke(4dp, Round) — TrackThickness
     gapSize = 4.dp,                         // LinearIndicatorTrackGapSize = TrackActiveSpace
     stopSize = 4.dp,                        // LinearTrackStopIndicatorSize = StopSize
     amplitude: (progress) -> Float = Defaults.indicatorAmplitude,
     wavelength: Dp = 40.dp,                 // LinearDeterminateWavelength = ActiveWaveWavelength
-    waveSpeed: Dp = wavelength,             // 默认 = 波长（每秒移动一个波长）
+    waveSpeed: Dp = wavelength,             // default = wavelength (moves one wavelength per second)
 )
 
-// Linear —— indeterminate（无 progress/stopSize；amplitude 为固定 Float，默认 1f）
+// Linear — indeterminate (no progress/stopSize; amplitude is a fixed Float, default 1f)
 LinearWavyProgressIndicator(
     modifier, color, trackColor, stroke, trackStroke, gapSize,
     amplitude: Float = 1f,
@@ -50,7 +50,7 @@ LinearWavyProgressIndicator(
     waveSpeed: Dp = wavelength,
 )
 
-// Circular —— determinate（无 stopSize；容器 48dp = WaveSize）
+// Circular — determinate (no stopSize; container 48dp = WaveSize)
 CircularWavyProgressIndicator(
     progress, modifier, color, trackColor, stroke, trackStroke, gapSize,
     amplitude: (progress) -> Float = Defaults.indicatorAmplitude,
@@ -58,29 +58,29 @@ CircularWavyProgressIndicator(
     waveSpeed: Dp = wavelength,
 )
 
-// Circular —— indeterminate（amplitude 固定 Float = 1f，wavelength 15dp）
-// 容器 48dp（CircularContainerSize = WaveSize）；indeterminate 用 Box 包裹 Spacer
-// （progressSemantics 与绘制分离——TalkBack 噪音问题 b/347736702，winia 可简化）
+// Circular — indeterminate (amplitude fixed Float = 1f, wavelength 15dp)
+// container 48dp (CircularContainerSize = WaveSize); indeterminate wraps Spacer in a Box
+// (progressSemantics is separated from drawing — TalkBack noise issue b/347736702; winia can simplify this)
 ```
 
-### 默认值（WavyProgressIndicatorDefaults）
+### Defaults (WavyProgressIndicatorDefaults)
 
-| 项 | 值 | 备注 |
+| Item | Value | Notes |
 | --- | --- | --- |
-| ProgressAnimationSpec | `tween(DurationLong2, LinearEasing)` | ⚠ 与 flat 版不同！flat 是 Spring，wavy 是 tween 线性 |
-| indicatorColor / trackColor | Primary / SecondaryContainer | 同 flat |
+| ProgressAnimationSpec | `tween(DurationLong2, LinearEasing)` | ⚠ differs from the flat variant! flat uses Spring, wavy uses a linear tween |
+| indicatorColor / trackColor | Primary / SecondaryContainer | same as flat |
 | linearIndicatorStroke | Stroke(ActiveThickness 4dp, Round) | |
 | linearTrackStroke / circularTrackStroke | Stroke(TrackThickness 4dp, Round) | |
 | circularIndicatorStroke | Stroke(ActiveThickness 4dp, Round) | |
 | LinearDeterminateWavelength | 40dp | ActiveWaveWavelength |
 | LinearIndeterminateWavelength | 20dp | IndeterminateActiveWaveWavelength |
-| LinearContainerHeight / Width | 10dp / 240dp | WaveHeight / 规范宽 |
+| LinearContainerHeight / Width | 10dp / 240dp | WaveHeight / spec width |
 | CircularContainerSize | 48dp | WaveSize |
 | LinearTrackStopIndicatorSize | 4dp | StopSize |
-| indicatorAmplitude | `progress<=0.1 或 >=0.95 → 0f，否则 1f` | 两端退化为直线 |
-| Increasing/DecreasingAmplitudeAnimationSpec | tween(DurationLong2, Standard) / tween(DurationLong2, EmphasizedAccelerate) | 振幅过渡 |
+| indicatorAmplitude | `progress<=0.1 or >=0.95 → 0f, otherwise 1f` | degrades to a straight line at both ends |
+| Increasing/DecreasingAmplitudeAnimationSpec | tween(DurationLong2, Standard) / tween(DurationLong2, EmphasizedAccelerate) | amplitude transitions |
 
-### winia API（builder 风格，命名贴近 Compose）
+### winia API (builder style, naming close to Compose)
 
 ```rust
 // Linear determinate
@@ -93,10 +93,10 @@ LinearWavyProgressIndicator::new(0.5)
     .stop_size(4.0)
     .amplitude_fn(|p| if p <= 0.1 || p >= 0.95 { 0.0 } else { 1.0 })
     .wavelength(40.0)
-    .wave_speed(40.0)           // 默认 = wavelength
+    .wave_speed(40.0)           // default = wavelength
     .build(ctx);
 
-// Linear indeterminate（amplitude 固定 Float）
+// Linear indeterminate (amplitude is a fixed Float)
 LinearWavyProgressIndicator::indeterminate()
     .amplitude(1.0)
     .wavelength(20.0)
@@ -109,57 +109,57 @@ CircularWavyProgressIndicator::new(0.5)
 CircularWavyProgressIndicator::indeterminate().build(ctx);
 ```
 
-## 3. Linear 核心绘制（internal/LinearWavyProgressModifiers.kt）
+## 3. Linear Core Drawing (internal/LinearWavyProgressModifiers.kt)
 
-架构：`DelegatingNode` + `CacheDrawModifierNode`，绘制缓存 `LinearProgressDrawingCache`
-（波路径/PathMeasure 按 size/wavelength/振幅缓存，避免每帧重建）。winia 对应：
-`Modifier::draw()` 闭包 + `LinearShapesCache`（满幅波路径/长度缓存）与
-`CircularShapesCache`（RoundedPolygon + `Morph::morph_match` 缓存）。
+Architecture: `DelegatingNode` + `CacheDrawModifierNode`, with a `LinearProgressDrawingCache` draw cache
+(wave paths/PathMeasure cached by size/wavelength/amplitude to avoid per-frame rebuilds). winia counterparts:
+`Modifier::draw()` closure + `LinearShapesCache` (full-wave path/length cache) and
+`CircularShapesCache` (RoundedPolygon + `Morph::morph_match` cache).
 
-### 3.1 满幅波路径构造（updateFullPaths）
+### 3.1 Full-Wave Path Construction (updateFullPaths)
 
 ```kotlin
-// stroke cap 预留宽度：max(stroke.width/2, trackStroke.width/2)
-//（两端都是 Butt 或 height>width 时为 0——退化条件同 flat）
+// stroke cap reserved width: max(stroke.width/2, trackStroke.width/2)
+// (0 when both ends are Butt or height>width — same degenerate condition as flat)
 currentStrokeCapWidth = if (stroke.cap==Butt && trackStroke.cap==Butt || height>width) 0
                        else max(stroke.width/2, trackStroke.width/2)
 
 fullProgressPath.moveTo(0f, 0f)
 if (amplitude == 0f) {
-    fullProgressPath.lineTo(width, 0f)          // 平面 → 直线
+    fullProgressPath.lineTo(width, 0f)          // flat → straight line
 } else {
-    // 二次贝塞尔波：半波长交替上下
+    // quadratic Bezier wave: alternate up/down per half-wavelength
     val halfWavelengthPx = wavelength / 2f
     var anchorX = halfWavelengthPx
     var controlX = halfWavelengthPx / 2f
-    var controlY = height - stroke.width        // 满幅控制点高
-    val widthWithExtraPhase = width + wavelength * 2  // 多画两个波长供滚动
+    var controlY = height - stroke.width        // full-height control point
+    val widthWithExtraPhase = width + wavelength * 2  // draw two extra wavelengths for scrolling
     while (anchorX <= widthWithExtraPhase) {
         fullProgressPath.quadraticTo(controlX, controlY, anchorX, 0f)
         anchorX += halfWavelengthPx
         controlX += halfWavelengthPx
-        controlY *= -1f                          // 上下交替
+        controlY *= -1f                          // alternate up/down
     }
 }
-fullProgressPath.translate(0f, height / 2f)    // 垂直居中
+fullProgressPath.translate(0f, height / 2f)    // center vertically
 pathMeasure.setPath(fullProgressPath)
 progressPathScale = pathMeasure.length / pathBounds.width
-// ⚠ 二次贝塞尔波峰 = 控制点高度的一半（quadratic 特性），注释明确说明
-// 控制点满幅 → 波峰实际为 (height - strokeWidth) / 2
+// ⚠ the quadratic Bezier peak = half the control point height (a quadratic property); the comments state it explicitly:
+// full-height control point → the actual peak is (height - strokeWidth) / 2
 ```
 
-### 3.2 按 progress 截段（updateDrawPaths）
+### 3.2 Segmenting by progress (updateDrawPaths)
 
 ```kotlin
-// progressFractions：determinate [0, progress]；indeterminate [tail1, head1, tail2, head2]
+// progressFractions: determinate [0, progress]; indeterminate [tail1, head1, tail2, head2]
 val barTail = startFraction * width
 val barHead = endFraction * width
 
-// 第一段：进度小时 gap 收缩（与 flat 相同的自适应）
+// first segment: the gap shrinks at small progress (same adaptation as flat)
 adjustedTrackGapSize = if (barHead < capWidth) 0
                        else min(barHead - capWidth, gapSize)
 
-// 端点 clamp 预留 cap 空间
+// clamp endpoints to reserve cap space
 adjustedBarHead = barHead.coerceIn(capWidth, width - capWidth)
 adjustedBarTail = barTail.coerceIn(capWidth, width - capWidth)
 
@@ -170,7 +170,7 @@ if (abs(endFraction - startFraction) > 0) {
         stopDistance  = (adjustedBarHead + waveShift) * progressPathScale,
         destination  = progressPathToDraw,
     )
-    // 平移回原位置 + 按振幅 Y 缩放（满幅路径 → 目标振幅）
+    // translate back to the original position + scale Y by amplitude (full path → target amplitude)
     progressPathToDraw.transform(Matrix {
         translate(if (waveShift > 0) -waveShift else 0, (1 - amplitude) * halfHeight)
         if (amplitude != 1f) scale(y = amplitude)
@@ -178,112 +178,112 @@ if (abs(endFraction - startFraction) > 0) {
 }
 ```
 
-### 3.3 track 绘制（从右往左 + gap）
+### 3.3 Track Drawing (right-to-left + gap)
 
 ```kotlin
-// track 从右端开始画（nextEndTrackOffset = width - capWidth），每段 progress 之间留 gap：
+// the track starts at the right end (nextEndTrackOffset = width - capWidth), leaving a gap between progress segments:
 val adaptiveTrackSpacing = if (activeIndicatorVisible)
                                adjustedTrackGapSize + capWidth * 2
                            else adjustedTrackGapSize
-// 每段 progress 右侧：track 画到 (barHead + spacing)，然后跳过进度段继续向左
-// 最终 fill 到最左端 capWidth
+// to the right of each progress segment: draw the track up to (barHead + spacing), then skip the progress segment and continue leftward
+// finally fill to capWidth at the far left
 ```
 
-### 3.4 stop indicator（drawStopIndicator）
+### 3.4 Stop Indicator (drawStopIndicator)
 
 ```kotlin
 stopIndicatorSize = min(trackStroke.width, stopSize)
 indicatorX = width - stopSize - (stopSize == trackStroke.width ? 0 : trackStroke.width/4)
 progressX = width * progressEnd + horizontalInsets  // horizontalInsets = capWidth
-// 进度逼近末端时 stop 收缩至消失（Compose 注释：constant until near end, then shrinks）
+// the stop shrinks to zero as progress nears the end (Compose comment: constant until near end, then shrinks)
 if (indicatorX <= progressX) {
     stopIndicatorSize = max(0f, stopIndicatorSize - (progressX - indicatorX))
     indicatorX = progressX
 }
-// Round cap → drawCircle；Butt → drawRect
+// Round cap → drawCircle; Butt → drawRect
 ```
 
-### 3.5 waveOffset 滚动动画（updateOffsetAnimation）
+### 3.5 waveOffset Scrolling Animation (updateOffsetAnimation)
 
 ```kotlin
-// 仅当 waveSpeed > 0 且 wavelength > 0 时运行
+// runs only when waveSpeed > 0 and wavelength > 0
 val durationMillis = ((wavelength / waveSpeed) * 1000).roundToInt().coerceAtLeast(50)
 val startValue = waveOffset.floatValue
 Animatable(startValue).animateTo(startValue + 1f,
     infiniteRepeatable(tween(durationMillis, LinearEasing), RepeatMode.Restart)
 ) { waveOffset.floatValue = value % 1f }
-// 语义：默认 waveSpeed = wavelength → 1 秒移动一个波长
+// semantics: default waveSpeed = wavelength → one wavelength per second
 ```
 
-### 3.6 振幅过渡（updateAmplitudeAnimation）
+### 3.6 Amplitude Transition (updateAmplitudeAnimation)
 
 ```kotlin
-// determinate：amplitude 是 progress 的函数，变化时平滑过渡
-if (target 变了 && 动画未在跑) {
+// determinate: amplitude is a function of progress and transitions smoothly on change
+if (target changed && animation not running) {
     amplitudeAnimatable.animateTo(target,
-        if (当前值 < target) IncreasingAmplitudeAnimationSpec  // tween(Long2, Standard)
+        if (current value < target) IncreasingAmplitudeAnimationSpec  // tween(Long2, Standard)
         else                DecreasingAmplitudeAnimationSpec  // tween(Long2, EmphasizedAccelerate)
     )
 }
 ```
 
-### 3.7 indeterminate（复用 flat 动画）
+### 3.7 indeterminate (reuses the flat animations)
 
-- 4 条 head/tail 无限动画**完全复用 flat 的** `linearIndeterminate*AnimationSpec`
-  （1750ms 周期，delay 0/250/650/900ms，EmphasizedAccelerate）——上轮已实现 ✓
+- The 4 head/tail infinite animations **fully reuse the flat** `linearIndeterminate*AnimationSpec`
+  (1750ms cycle, delays 0/250/650/900ms, EmphasizedAccelerate) — already implemented in the previous round ✓
 - progressFractions = [firstTail, firstHead, secondTail, secondHead]
-- amplitude 是固定参数（默认 1f），无振幅函数
+- amplitude is a fixed parameter (default 1f); there is no amplitude function
 
-## 4. Circular 核心绘制（internal/CircularWavyProgressModifiers.kt）
+## 4. Circular Core Drawing (internal/CircularWavyProgressModifiers.kt)
 
-### 4.1 形状模型：圆 ↔ 星形多边形 Morph（关键！）
+### 4.1 Shape Model: Circle ↔ Star Polygon Morph (key point!)
 
 ```kotlin
 // CircularShapes.update(size, wavelength, strokeWidth, requiresMorph)
 val r = size.minDimension / 2 - strokeWidth / 2
-val numVertices = max(5, round(2 * PI * r / wavelength))   // 每波长一个顶点
+val numVertices = max(5, round(2 * PI * r / wavelength))   // one vertex per wavelength
 
 trackPolygon = RoundedPolygon.circle(numVertices).normalized()
 activeIndicatorPolygon = RoundedPolygon.star(
     numVerticesPerRadius = numVertices,
-    innerRadius = 0.75f,                                   // 谷半径 = 0.75R
-    rounding = CornerRounding(radius = 0.35f, smoothing = 0.4f),   // 峰圆角
-    innerRounding = CornerRounding(radius = 0.5f),                  // 谷圆角
+    innerRadius = 0.75f,                                   // valley radius = 0.75R
+    rounding = CornerRounding(radius = 0.35f, smoothing = 0.4f),   // peak rounding
+    innerRounding = CornerRounding(radius = 0.5f),                  // valley rounding
 ).normalized()
 
-// 需要振幅过渡时创建 Morph：
+// create the Morph when an amplitude transition is needed:
 activeIndicatorMorph = Morph(start = trackPolygon, end = activeIndicatorPolygon)
 ```
 
-### 4.2 绘制路径选择（getProgressPath）
+### 4.2 Draw Path Selection (getProgressPath)
 
 ```kotlin
-// amplitude ∈ [0,1]：Morph.toPath(progress = amplitude)
-//   → 0 = 纯圆（track），1 = 满星形
-// 无 Morph 时（从未需要过渡）：amplitude==1 → star path；否则 circle path
-// track 恒为 circle path（同顶点数 → morph 平滑）
+// amplitude ∈ [0,1]: Morph.toPath(progress = amplitude)
+//   → 0 = pure circle (track), 1 = full star
+// without a Morph (a transition was never needed): amplitude==1 → star path; otherwise circle path
+// the track is always the circle path (same vertex count → smooth morph)
 ```
 
-### 4.3 滚动（startOffsetAnimation + updateDrawPaths）
+### 4.3 Scrolling (startOffsetAnimation + updateDrawPaths)
 
 ```kotlin
-// durationMillis = (wavelength / waveSpeed) * 1000 * vertexCount  // 每波长一个顶点
-// waveOffset 0→1 无限动画（同 Linear 模式）
+// durationMillis = (wavelength / waveSpeed) * 1000 * vertexCount  // one vertex per wavelength
+// waveOffset 0→1 infinite animation (same pattern as Linear)
 
-// 路径重复两圈（supportMotion=true → repeatPath），便于偏移取段：
+// the path repeats for two loops (supportMotion=true → repeatPath) to ease offset-based segment extraction:
 progressPathMeasure.setPath(fullProgressPath, forceClosed = true)
 progressPathLength = if (enableProgressMotion) length / 2 else length
 
-// 取段：
+// segment extraction:
 val startStopShift = waveOffset * progressPathLength
 progressPathMeasure.getSegment(pStart + shift, pStop + shift, progressPathToDraw)
 
-// 然后整体绕中心旋转补偿：
+// then rotate the whole path around the center to compensate:
 val offsetAngle = waveOffset * 360 % 360
 progressPathToDraw.translate(-center).transform(rotateZ(-offsetAngle)).translate(center)
 ```
 
-### 4.4 track 段（同 flat gap 语义）
+### 4.4 Track Segment (same gap semantics as flat)
 
 ```kotlin
 val trackGapSize = min(pStop, gapSize)
@@ -293,40 +293,40 @@ trackPathMeasure.getSegment(endProgress * trackPathLength + trackSpacing,
                              trackPathLength - trackSpacing, trackPathToDraw)
 ```
 
-### 4.5 归一化与缩放（processPath）
+### 4.5 Normalization and Scaling (processPath)
 
 ```kotlin
-// RoundedPolygon 归一化到 (0.5, 0.5) 中心 → 路径先 scale(width-stroke.width, height-stroke.width)
-// 再 translate 到容器中心（scaleMatrix 缓存复用）
+// RoundedPolygon normalizes to a (0.5, 0.5) center → the path first scales by (width-stroke.width, height-stroke.width)
+// then translates to the container center (scaleMatrix cache reused)
 ```
 
-## 5. winia 移植方案
+## 5. winia Porting Plan
 
-### 5.1 基建盘点
+### 5.1 Infrastructure Inventory
 
-| 依赖 | winia 状态 | 说明 |
+| Dependency | winia Status | Notes |
 | --- | --- | --- |
-| 二次贝塞尔 Path | ✓ skia `Path::quad_to` | 直接可用 |
-| PathMeasure 截段 | ✓ skia `PathMeasure` | `getSegment` 语义对齐 |
-| 无限滚动动画 | ✓ `InfiniteRepeatableSpec::restart_tween`（上轮新增） | waveOffset 0→1 循环 |
-| 振幅过渡 | ✓ `ctx.animate_float_as_state` + TweenSpec | Standard/EmphasizedAccelerate 已有 CubicBezier |
-| 缓存（避免每帧重建波路径） | 需新增 | draw 闭包内按 (size, wavelength, amplitude) 缓存 |
-| RoundedPolygon（circle/star/归一化） | ✗ 无 | 需移植（Morph 前置） |
-| Morph（圆↔星插值 + repeatPath + rotate pivot） | ✗ 无 | **作者已在另一台设备移植过**——复用其实现 |
-| CornerRounding（radius + smoothing） | ✗ 无 | Morph 配套 |
+| Quadratic Bezier Path | ✓ skia `Path::quad_to` | directly usable |
+| PathMeasure segmentation | ✓ skia `PathMeasure` | `getSegment` semantics aligned |
+| Infinite scrolling animation | ✓ `InfiniteRepeatableSpec::restart_tween` (added last round) | waveOffset 0→1 loop |
+| Amplitude transition | ✓ `ctx.animate_float_as_state` + TweenSpec | Standard/EmphasizedAccelerate already have CubicBezier |
+| Cache (avoid per-frame wave path rebuilds) | needs adding | cache by (size, wavelength, amplitude) inside the draw closure |
+| RoundedPolygon (circle/star/normalization) | ✗ none | needs porting (prerequisite for Morph) |
+| Morph (circle↔star interpolation + repeatPath + rotate pivot) | ✗ none | **the author already ported it on another machine** — reuse that implementation |
+| CornerRounding (radius + smoothing) | ✗ none | companion of Morph |
 
-### 5.2 建议拆分
+### 5.2 Suggested Breakdown
 
-1. **阶段 A：Linear wavy**（不依赖 Morph）——贝塞尔波 + PathMeasure + 已有动画基建，
-   可完整对齐官方源码。含 determinate/indeterminate、振幅函数、stop indicator、gap 语义。
-2. **阶段 B：Morph/RoundedPolygon 基建**——从作者已有移植落地到 winia（skia 路径化：
-   多边形 → Path，顶点间圆角用圆弧/贝塞尔逼近）。
-3. **阶段 C：Circular wavy**——Morph 之上实现圆↔星形 + 滚动旋转。
+1. **Phase A: Linear wavy** (no Morph dependency) — Bezier wave + PathMeasure + existing animation infrastructure,
+   fully aligned with the official sources. Covers determinate/indeterminate, amplitude functions, stop indicator, and gap semantics.
+2. **Phase B: Morph/RoundedPolygon infrastructure** — land the author's existing port into winia (skia path conversion:
+   polygon → Path, with rounded corners between vertices approximated by arcs/Beziers).
+3. **Phase C: Circular wavy** — implement circle↔star + scrolling rotation on top of Morph.
 
-### 5.3 组件结构建议（镜像现有 progress_indicator.rs）
+### 5.3 Suggested Component Structure (mirrors the existing progress_indicator.rs)
 
 ```rust
-// winia/src/components/wavy_progress_indicator.rs（或并入 progress_indicator.rs）
+// winia/src/components/wavy_progress_indicator.rs (or merged into progress_indicator.rs)
 pub struct LinearWavyProgressIndicator {
     progress: f32,
     indeterminate: bool,
@@ -335,46 +335,46 @@ pub struct LinearWavyProgressIndicator {
     track_stroke_width: f32, // TrackThickness 4dp
     gap_size: f32,
     stop_size: f32,
-    amplitude: 闭包或枚举（默认 indicatorAmplitude 语义）,
-    wavelength: f32,        // 默认 40 / 20
-    wave_speed: f32,        // 默认 = wavelength
+    amplitude: closure or enum (default indicatorAmplitude semantics),
+    wavelength: f32,        // default 40 / 20
+    wave_speed: f32,        // default = wavelength
 }
-// draw 闭包：满幅波路径（按 wavelength 缓存）→ PathMeasure 截段 → 振幅缩放 → track → stop
-// waveOffset：remember_infinite_transition + restart_tween
+// draw closure: full-wave path (cached by wavelength) → PathMeasure segmentation → amplitude scaling → track → stop
+// waveOffset: remember_infinite_transition + restart_tween
 ```
 
-## 6. 测试要点
+## 6. Testing Focus
 
-- 波几何：quadraticTo 锚点/控制点位置、波峰高度 = (h - strokeWidth)/2 断言
-- PathMeasure 截段：给定 waveOffset 下 startDistance/stopDistance 与 Compose 公式一致
-- progressPathScale：波浪路径长/宽 > 1 的缩放正确性
-- 振幅过渡：0↔1 切换时动画规格选择（增 Standard / 减 EmphasizedAccelerate）
-- stop indicator 收缩：进度逼近 1 时尺寸单调减至 0
-- 像素测试：amplitude=0 时应与 flat 视觉一致（回归锚点）
-- Circular：numVertices = max(5, round(2πr/λ))；amplitude=0 → 纯圆（与 flat 对比）
-- 缓存失效：wavelength/size/振幅变化触发重建
-- DrawNode 迁移（exp/wavy-node）：4 具名节点（Linear/Circular × determinate/
-  indeterminate，`pub(crate)`）+ LoadingIndicatorNode；node_key 全静态参数
-  （无限动画值/amplitude_state peek 不进 key；amplitude_token 进 key；
-  路径缓存 Arc<Mutex> 不进 key，手写 Debug）；双路像素对照逐字节。
+- Wave geometry: quadraticTo anchor/control point positions; assert peak height = (h - strokeWidth)/2
+- PathMeasure segmentation: startDistance/stopDistance match the Compose formulas for a given waveOffset
+- progressPathScale: correct scaling when the wave path length/width > 1
+- Amplitude transition: spec selection when switching 0↔1 (increasing Standard / decreasing EmphasizedAccelerate)
+- Stop indicator shrink: size decreases monotonically to 0 as progress nears 1
+- Pixel tests: amplitude=0 must look identical to flat (regression anchor)
+- Circular: numVertices = max(5, round(2πr/λ)); amplitude=0 → pure circle (compare with flat)
+- Cache invalidation: wavelength/size/amplitude changes trigger rebuilds
+- DrawNode migration (exp/wavy-node): 4 named nodes (Linear/Circular × determinate/
+  indeterminate, `pub(crate)`) + LoadingIndicatorNode; node_key takes only static parameters
+  (infinite animation values/amplitude_state peeks are excluded from the key; amplitude_token is included;
+  the path cache Arc<Mutex> is excluded from the key, with a hand-written Debug); dual-path pixel comparison byte-by-byte.
 
-## 7. TODO（作者备注）
+## 7. TODO (Author Notes)
 
-- [x] Morph/RoundedPolygon 移植已复制进 workspace（`material-shapes` crate，见 loading-indicator）
-- [x] 阶段 A：Linear wavy（分支 `progress-indicator-wavy`）
-- [x] 阶段 B：Morph 基建落地（`material-shapes` 已入 workspace）
-- [x] 阶段 C：Circular wavy
-- [x] demo + docs + 测试（`wavy_progress_indicator_demo.rs` + 14 个单测）
-- [x] review 问题修复（wave 动画按需启停、Linear/Circular 路径/Morph 缓存、锁恢复、振幅 token 跟踪）
-- [x] Circular 相位稳定性：Morph 中间帧与 amplitude=1 统一走 Morph，避免波峰角度跳变
-- [x] 移除依赖全局 `is_animating()` 的竞态测试（并行下会互相污染）
-- [x] review → 合并 v2（已验收）
+- [x] Morph/RoundedPolygon port copied into the workspace (`material-shapes` crate, see loading-indicator)
+- [x] Phase A: Linear wavy (branch `progress-indicator-wavy`)
+- [x] Phase B: Morph infrastructure landed (`material-shapes` is in the workspace)
+- [x] Phase C: Circular wavy
+- [x] demo + docs + tests (`wavy_progress_indicator_demo.rs` + 14 unit tests)
+- [x] review issue fixes (wave animation start/stop on demand, Linear/Circular path/Morph caches, lock recovery, amplitude token tracking)
+- [x] Circular phase stability: Morph intermediate frames and amplitude=1 both go through Morph to avoid peak-angle jumps
+- [x] removed the race tests that depended on the global `is_animating()` (they pollute each other under parallelism)
+- [x] review → merge to v2 (accepted)
 
-## 8. 参考
+## 8. References
 
-- Compose 源码（androidx-main，已归档 `.reasonix/compose_wavy_ref/`）：
-  - `WavyProgressIndicator.kt`（504 行）
-  - `internal/LinearWavyProgressModifiers.kt`（1145 行）
-  - `internal/CircularWavyProgressModifiers.kt`（1408 行）
-- M3 规范：https://m3.material.io/components/progress-indicators/specs
-- 关键差异：wavy 的 ProgressAnimationSpec 是 **tween 线性**（flat 是 Spring）
+- Compose sources (androidx-main, archived under `.reasonix/compose_wavy_ref/`):
+  - `WavyProgressIndicator.kt` (504 lines)
+  - `internal/LinearWavyProgressModifiers.kt` (1145 lines)
+  - `internal/CircularWavyProgressModifiers.kt` (1408 lines)
+- M3 spec: https://m3.material.io/components/progress-indicators/specs
+- Key difference: wavy's ProgressAnimationSpec is **a linear tween** (flat uses Spring)

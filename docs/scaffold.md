@@ -1,6 +1,6 @@
 # Scaffold
 
-`Scaffold` 是 Winia 的页面布局骨架，负责组织 top bar、bottom bar、内容区、SnackbarHost 和 Floating Action Button（FAB）overlay。
+`Scaffold` is Winia's page layout skeleton, responsible for organizing the top bar, bottom bar, content area, SnackbarHost, and Floating Action Button (FAB) overlay.
 
 ## API
 
@@ -21,7 +21,7 @@ Scaffold::new(|ctx, padding| {
     TopAppBar::new(|ctx| Text::new("Title").build(ctx)).build(ctx);
 })
 .bottom_bar(|ctx| {
-    // 任意 bottom bar 内容
+    // any bottom bar content
 })
 .snackbar_host(|ctx| {
     SnackbarHost::new(snackbar_state.clone()).build(ctx);
@@ -37,13 +37,13 @@ Scaffold::new(|ctx, padding| {
 .build(ctx);
 ```
 
-`content` 收到的 `ScaffoldContentPadding` 就是 Compose 的 `PaddingValues`：content 根节点必须自己应用它。
+The `ScaffoldContentPadding` received by `content` is Compose's `PaddingValues`: the content root node must apply it itself.
 
-`content_window_insets` 默认使用 `ScaffoldDefaults::content_window_insets()`，也就是当前窗口的 system bars。需要自己处理 Insets 时传 `Insets::ZERO`。
+`content_window_insets` defaults to `ScaffoldDefaults::content_window_insets()`, which is the current window's system bars. Pass `Insets::ZERO` when you need to handle insets yourself.
 
-## 布局规则
+## Layout rules
 
-`Scaffold` 以五个稳定 slot 进行测量和放置：
+`Scaffold` measures and places with five stable slots:
 
 ```text
 Scaffold
@@ -54,29 +54,29 @@ Scaffold
 └── snackbar_host
 ```
 
-- top bar 放在顶部，bottom bar 放在底部；bar 自己负责处理 system insets，和 Compose 一致。
-- content 按全尺寸测量并放在 `(0, 0)`，通过 `ScaffoldContentPadding` 自己避让 bar 和 system insets。
-- `content` 的 padding 计算方式：
-  - `top`：有 top bar 时是 top bar 高度，没有 top bar 时是顶部 system inset。
-  - `bottom`：有 bottom bar 时是 bottom bar 高度，没有 bottom bar 时是底部 system inset。
-  - `start` / `end`：始终来自 system insets。
-  - `.content_padding(...)` 是额外的显式 inset，会加在以上数值上。
-- content padding 在布局阶段写入 `State`，content 会在下一帧带着真实 bar 高度重新组合。
-- snackbar host 放在 bottom bar（或底部 system inset）上方、FAB 上方，水平居中。
-- FAB 是 overlay，不会缩小 content。
-- 默认 FAB 为逻辑 `BottomEnd`，与 bottom bar（或底部 system inset）、额外 bottom inset、16dp edge margin 保持间距。
-- RTL 下 BottomEnd 自动镜像到左侧；`ScaffoldFabPosition::Center` 则水平居中。
+- The top bar goes at the top and the bottom bar at the bottom; each bar handles system insets itself, matching Compose.
+- Content is measured at full size and placed at `(0, 0)`; it avoids the bars and system insets itself via `ScaffoldContentPadding`.
+- How `content` padding is computed:
+  - `top`: the top bar height when a top bar exists, otherwise the top system inset.
+  - `bottom`: the bottom bar height when a bottom bar exists, otherwise the bottom system inset.
+  - `start` / `end`: always from the system insets.
+  - `.content_padding(...)` is an extra explicit inset added on top of the values above.
+- Content padding is written into `State` during layout, and content recomposes on the next frame with the real bar heights.
+- The snackbar host sits above the bottom bar (or the bottom system inset) and above the FAB, horizontally centered.
+- The FAB is an overlay and does not shrink the content.
+- The default FAB position is logical `BottomEnd`, keeping spacing from the bottom bar (or the bottom system inset), the extra bottom inset, and the 16dp edge margin.
+- Under RTL, `BottomEnd` mirrors to the left automatically; `ScaffoldFabPosition::Center` is horizontally centered.
 
-`Scaffold` 会自然使用 TopAppBar 的动态高度，因此 Medium/Large TopAppBar 折叠时 content 的 `padding.top` 会随其实际高度更新。
+`Scaffold` naturally uses the TopAppBar's dynamic height, so when a Medium/Large TopAppBar collapses, the content's `padding.top` updates with its actual height.
 
-## 当前边界
+## Current boundaries
 
-尚未实现：
+Not yet implemented:
 
-- Snackbar queue（当前 SnackbarHost 自己管理单条显示）
+- Snackbar queue (currently SnackbarHost manages a single snackbar display itself)
 - Drawer
-- TopAppBar 与内容的 nested-scroll delta 消费协调
-- content 的第一帧会先以默认 padding 组合，布局测得 bar 高度后再重组一次；真正的 Compose 在 measure 内 subcompose，不存在这一帧。
+- Nested-scroll delta consumption coordination between TopAppBar and content
+- The first frame of content composes with default padding and recomposes once after layout measures the bar heights; real Compose subcomposes inside measure and has no such frame.
 
 ## Deferred
 
@@ -85,7 +85,7 @@ Scaffold
   (`winia/src/components/scaffold.rs:18`) exposes `End` and `Center` only. `EndOverlay` is the
   position that overlaps the bottom bar (`Scaffold.kt:231`); `Start` pins the FAB to the start edge.
 
-## 测试
+## Testing
 
 ```bash
 cargo test -p winia --lib scaffold

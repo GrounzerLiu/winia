@@ -1,63 +1,63 @@
-# Divider 组件（material3 对齐）
+# Divider component (material3-aligned)
 
-> 分支：`divider`（从 v2 分出）
-> 对标：material3 `HorizontalDivider` / `VerticalDivider`（Compose androidx-main Divider.kt + M3 token v0_117）
-> M3 规格：https://m3.material.io/components/divider/specs
+> Branch: `divider` (split from v2)
+> Reference: material3 `HorizontalDivider` / `VerticalDivider` (Compose androidx-main Divider.kt + M3 token v0_117)
+> M3 spec: https://m3.material.io/components/divider/specs
 
 ## 1. API
 
 ```rust
-// 水平分隔线（对标 HorizontalDivider：fillMaxWidth × thickness）
+// Horizontal divider (counterpart of HorizontalDivider: fillMaxWidth × thickness)
 Divider::horizontal()
-    .thickness(f32)                  // 线宽 dp，默认 1（DividerTokens.Thickness）
-    .color(Color)                    // 默认 OutlineVariant
-    .modifier(Modifier)              // 可加 padding 实现 inset/middle-inset 变体
+    .thickness(f32)                  // Thickness in dp, default 1 (DividerTokens.Thickness)
+    .color(Color)                    // Defaults to OutlineVariant
+    .modifier(Modifier)              // Add padding for the inset/middle-inset variants
     .build(ctx);
 
-// 垂直分隔线（对标 VerticalDivider：thickness × fillMaxHeight）
+// Vertical divider (counterpart of VerticalDivider: thickness × fillMaxHeight)
 Divider::vertical()...
 
-// 常量
-DIVIDER_THICKNESS: f32 = 1.0;   // 默认厚度
+// Constants
+DIVIDER_THICKNESS: f32 = 1.0;   // Default thickness
 DIVIDER_HAIRLINE: f32 = NAN;    // sentinel: one DEVICE pixel (Compose's Dp.Hairline)
 ```
 
-## 2. 设计要点（对齐项）
+## 2. Design notes (alignment items)
 
 ### 2.1 Token（DividerTokens）
 
-- **Color** = `OutlineVariant`（light ≈ #CAC4D0 / dark ≈ #49454F）
+- **Color** = `OutlineVariant` (light ≈ #CAC4D0 / dark ≈ #49454F)
 - **Thickness** = 1dp
 
-### 2.2 尺寸（M3 Measurements）
+### 2.2 Dimensions (M3 Measurements)
 
-| 变体 | 值 | 实现方式 |
+| Variant | Value | Implementation |
 | --- | --- | --- |
-| Full-width | 100% | 默认（fillMaxWidth） |
-| Inset | 左 16dp / 右 0dp | `.modifier(padding_start(16.0))` |
-| Middle-inset | 左右各 16dp | `.modifier(padding_horizontal(16.0))` |
-| 与 supporting-text 间距 | 4dp | 用户布局 |
+| Full-width | 100% | Default (fillMaxWidth) |
+| Inset | 16dp left / 0dp right | `.modifier(padding_start(16.0))` |
+| Middle-inset | 16dp on both sides | `.modifier(padding_horizontal(16.0))` |
+| Spacing to supporting-text | 4dp | User layout |
 
-组件本身不内置 inset 参数（Compose 同——仅 modifier 支持）。
+The component itself has no built-in inset parameter (same as Compose — only the modifier supports it).
 
-### 2.4 已知框架限制
+### 2.4 Known framework limitations
 
-- **CustomDraw 用节点 rect**：winia 的 `Modifier::draw()` 闭包收到的是节点 rect（含
-  padding 区域），不感知 padding。Divider 组件内部读取 `get_padding_sides()` 并内缩
-  绘制 rect（对齐 DrawIcon 语义）——用户 modifier 的 padding（inset/middle-inset）
-  正确生效；
-- **VerticalDivider 在无高度 Row 中塌陷**：Row 高度内容驱动（无固定高度）时，
-  `fill_max_height` 因父约束无界而跳过，高度为 0。需显式给高度
-  （`.modifier(Modifier::new().height(20.0))`）与兄弟文本对齐——Compose 同样依赖
-  父容器有确定高度。
-- **发丝线的设备行吸附假设变换是轴对齐的**：`draw_divider_line` 的吸附用
-  `canvas.local_to_device_as_3x3()` 的 `scale_x/scale_y` 与 `translate_x/y`
-  （`divider.rs:247-252`），在缩放+平移下正确；winia 另有 `rotation_z/x/y`
-  （`modifier.rs:1666`、`:1684`），旋转之后"设备行"不再平行于本地 y 轴，吸附会落到错误
-  轴上（最多半像素偏差）。分数平移的情况已经在三条用例里覆盖（`:527`、`:555`、`:587`），
-  旋转没有。
+- **CustomDraw uses the node rect**: winia's `Modifier::draw()` closure receives the node rect (including
+  the padding area) and is not padding-aware. The Divider component internally reads `get_padding_sides()` and insets
+  the drawing rect (aligned with DrawIcon semantics) — the user modifier's padding (inset/middle-inset)
+  therefore takes effect correctly;
+- **VerticalDivider collapses in a Row without height**: when the Row height is content-driven (no fixed height),
+  `fill_max_height` is skipped because the parent constraint is unbounded and the height becomes 0. Give an explicit height
+  (`.modifier(Modifier::new().height(20.0))`) to align with sibling text — Compose likewise relies on
+  the parent container having a definite height.
+- **The hairline's device-row snapping assumes an axis-aligned transform**: `draw_divider_line` snaps using
+  the `scale_x/scale_y` and `translate_x/y` of `canvas.local_to_device_as_3x3()`
+  (`divider.rs:247-252`), correct under scale+translate; winia also has `rotation_z/x/y`
+  (`modifier.rs:1666`, `:1684`); after rotation the "device row" is no longer parallel to the local y axis and the snap lands on the wrong
+  axis (up to half a pixel off). The fractional-translation case is already covered by three tests (`:527`, `:555`, `:587`),
+  rotation is not.
 
-### 2.3 绘制
+### 2.3 Drawing
 
 - The line is stroked on the canvas, centred on the thickness (`y = thickness / 2`), which
   keeps a real thickness's stroke inside its own box at any density;
@@ -75,39 +75,39 @@ DIVIDER_HAIRLINE: f32 = NAN;    // sentinel: one DEVICE pixel (Compose's Dp.Hair
   the element having size; winia's `render_pass1` returns early for `w <= 0.0 || h <= 0.0`, so a
   zero-height divider paints NOTHING (measured). One logical px is the smallest extent that
   still draws.
-- `DividerNode` 具名绘制（exp/divider-node 迁移，原 `.draw` 匿名闭包 ×2，
-  `pub(crate)`）：`{vertical/thickness/color/pad_s/pad_t/pad_e/pad_b}`——
-  padding 内缩解耦为四个静态 f32（build 期 `get_padding_sides()` 快照；
-  inset 变体为静态值，动态 padding 快照一次，存 Modifier 进 node 涉 Debug/key）；
-  `node_key` 全参数 `to_bits`（同 payload NaN key 相等）。
-  **Skip 判定读的是 `Modifier::param_eq`**（`modifier.rs:3397-3412`：node 轨道按
-  `node_key_of` 字符串比、元素按值比），而 `build` 让哨兵只进**绘制**厚度、布局厚度仍取
-  1.0（`divider.rs:108`），所以发丝线的整条链在两个实例间比较**相等**、组照常 Skip。
-  曾经的注释（以及一轮审计）写"Hairline 无 Skip 收益"，那是把 `ctx.changed` 的
-  `PartialEq` 当成了判定路径——`build` 丢弃了 `changed` 的返回值（`:90-92`），它不决定
-  任何事。真正的陷阱在别处：若把 NaN 也当成**布局**尺寸（`Size{height: Static(NaN)}`），
-  元素比较里 `NaN != NaN` 会让链自身不相等，Skip 才会失效。
-  `a_hairline_dividers_chain_compares_equal_so_it_can_skip` 把这一正一反都钉住了。
+- `DividerNode` named draw node (exp/divider-node migration; formerly two anonymous `.draw` closures,
+  `pub(crate)`): `{vertical/thickness/color/pad_s/pad_t/pad_e/pad_b}` —
+  the padding inset is decoupled into four static f32s (a `get_padding_sides()` snapshot at build time;
+  inset variants are static values, dynamic padding is snapshotted once; storing the Modifier in the node would drag in Debug/key issues);
+  `node_key` runs `to_bits` on every parameter (equal payload gives equal keys, NaN included).
+  **The Skip decision reads `Modifier::param_eq`** (`modifier.rs:3397-3412`: node tracks compare by
+  the `node_key_of` string, elements by value), and `build` lets the sentinel feed only the **drawing** thickness while the layout thickness stays
+  1.0 (`divider.rs:108`), so a hairline's whole chain compares **equal** across two instances and the group Skips as usual.
+  A former comment (and one audit round) claimed "hairlines gain nothing from Skip" — that mistook the
+  `PartialEq` of `ctx.changed` for the decision path — `build` discards `changed`'s return value (`:90-92`); it decides
+  nothing. The real trap is elsewhere: if NaN is also used as a **layout** size (`Size{height: Static(NaN)}`),
+  `NaN != NaN` in the element comparison makes the chain unequal to itself, and only then does Skip fail.
+  `a_hairline_dividers_chain_compares_equal_so_it_can_skip` pins both the positive and the negative case.
 
-## 3. 与 Compose 的差异
+## 3. Differences from Compose
 
-- Compose 旧 `Divider` 名已废弃改名 `HorizontalDivider`；winia 用
-  `Divider::horizontal()/vertical()` 双构造（无历史包袱）。
+- Compose's old `Divider` name is deprecated and renamed to `HorizontalDivider`; winia uses
+  the `Divider::horizontal()/vertical()` twin constructors (no legacy baggage).
 - `Dp.Hairline` is expressed in winia as the `f32::NAN` sentinel — `Divider::thickness` takes an `f32`, so the sentinel rides in the thickness rather than in a `Dp` (winia has one; it is in the prelude).
-- **负厚度静默变成发丝线**：`divider.rs:108` 与 `:208` 的判定是"NaN 或 <= 0"，所以
-  `.thickness(-2.0)` 既不会报错也不会画 2 逻辑像素的线，而是画发丝线。Compose 的 `Dp` 在
-  `height`/`width` 上不接受负值（构造期就抛），winia 选择宽容处理；文档这一条以前只写了 0
-  与哨兵，没写负数。
-- 无无障碍语义（winia 语义系统未覆盖，同其它组件）。
+- **Negative thickness silently becomes a hairline**: the check at `divider.rs:108` and `:208` is "NaN or <= 0", so
+  `.thickness(-2.0)` neither errors nor draws a 2-logical-px line — it draws a hairline. Compose's `Dp` refuses
+  negative values for `height`/`width` (it throws at construction); winia chooses to be lenient. This doc entry previously mentioned only 0
+  and the sentinel, not negatives.
+- No accessibility semantics (not covered by winia's semantics system, same as the other components).
 
-## 4. 运行与测试
+## 4. Running and testing
 
 ```bash
 cargo run -p winia --example divider_demo
 cargo test -p winia --lib components::divider
 ```
 
-测试覆盖：默认值（1dp/OutlineVariant）、水平/垂直像素渲染、自定义颜色+厚度、
-Hairline 单像素、padding 内缩、Hairline 链可比较相等（可 Skip，含 NaN 布局尺寸的反例）；
-DrawNode 迁移：node_key 全覆盖（含 Hairline NaN 语义）、双路像素对照
-（横线 padding 内缩 + 垂直线逐字节）。
+Test coverage: defaults (1dp/OutlineVariant), horizontal/vertical pixel rendering, custom color+thickness,
+single-pixel Hairline, padding inset, a Hairline chain comparing equal (Skippable, including the NaN-layout-size counterexample);
+DrawNode migration: full node_key coverage (including Hairline NaN semantics), dual-path pixel comparison
+(horizontal line padding inset + vertical line byte-for-byte).

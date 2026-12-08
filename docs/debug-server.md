@@ -1,142 +1,142 @@
-# Debug Server 使用指南
+# Debug Server User Guide
 
-`debug-server` feature 提供运行时调试通道：**注入输入事件、读取布局树、抓取帧像素**——
-UI 自动化测试与交互问题排查的基础设施。随 `run_app!` 自动启动（app.rs 的
-`debug::start_stdin_channel()` / `start_ws_server()`）。
+The `debug-server` feature provides a runtime debug channel: **injecting input events, reading the layout tree, capturing frame pixels** —
+the infrastructure for UI automation testing and interaction troubleshooting. It starts automatically with `run_app!` (from app.rs:
+`debug::start_stdin_channel()` / `start_ws_server()`).
 
-## 启用方式
+## Enabling the Feature
 
 ```bash
-# 运行任何 example / 应用时加上 feature
+# Add the feature when running any example / app
 cargo run -p winia --example navigation_rail_demo --features debug-server
 
-# 起始端口（并行测试/多实例必备），默认 9998；占用时自动向后搜索
+# Starting port (required for parallel tests / multi-instance), default 9998; tries later ports automatically when occupied
 WINIA_DEBUG_PORT=10077 cargo run --features debug-server ...
 ```
 
-启用后同时开启两个通道：
+Enabling it opens two channels at once:
 
-| 通道 | 地址 | 适用场景 |
+| Channel | Address | Use case |
 |------|------|---------|
-| WebSocket | `ws://127.0.0.1:<实际端口>` | 脚本驱动（Python + websockets） |
-| stdin | 进程标准输入，每行一条命令 | 手动验证：`echo 'c 190 130' \| ./app` |
+| WebSocket | `ws://127.0.0.1:<actual-port>` | Script-driven (Python + websockets) |
+| stdin | Process standard input, one command per line | Manual verification: `echo 'c 190 130' \| ./app` |
 
-## 端口搜索与发现
+## Port Search and Discovery
 
-- `WINIA_DEBUG_PORT` 是起始端口，默认 9998。端口被占用时，服务端依次尝试 +1 到 +100，实际端口打印为
-  `[DevTools] WebSocket → ws://localhost:<port>`。
-- 设置 `WINIA_DEBUG_PORT_FILE=/path/to/port` 后，服务端会把实际端口以一行十进制写入该文件，方便工具
-  发现。
-- 并行实例可以设置不同的起始端口或不同的 port file，互不冲突。
-- Android 应用无法通过 `am start` 接收环境变量；主机侧工具应从 logcat 的 `RustStdoutStderr` 行解析
-  `localhost:<port>`，再做 `adb forward`。
-- 连接任意调试端口后发送 `info` 即可识别对应应用。桌面端由 `winia dev` 注入
-  `WINIA_DEBUG_APP_NAME`、`WINIA_DEBUG_APP_VERSION`、`WINIA_DEBUG_APP_ID`、`WINIA_DEBUG_TARGET`；
-  Android 由 `winia dev` 把同一组信息写入应用私有 `files/winia-debug-info.json`，无文件时
-  `app`/`id` 回退为进程包名，`version` 可能为空。
+- `WINIA_DEBUG_PORT` is the starting port, default 9998. When the port is occupied, the server tries +1 through +100 in order; the actual port is printed as
+  `[DevTools] WebSocket → ws://localhost:<port>`.
+- Once `WINIA_DEBUG_PORT_FILE=/path/to/port` is set, the server writes the actual port to that file as a single decimal line so tools can
+  discover it.
+- Parallel instances can use different starting ports or different port files without conflicting with each other.
+- Android apps cannot receive environment variables via `am start`; host-side tools should parse `localhost:<port>`
+  from the logcat `RustStdoutStderr` lines, then run `adb forward`.
+- After connecting to any debug port, send `info` to identify the corresponding app. On desktop, `winia dev` injects
+  `WINIA_DEBUG_APP_NAME`, `WINIA_DEBUG_APP_VERSION`, `WINIA_DEBUG_APP_ID`, `WINIA_DEBUG_TARGET`;
+on Android, `winia dev` writes the same set of information into the app-private `files/winia-debug-info.json`; when the file is absent,
+`app`/`id` fall back to the process package name, and `version` may be empty.
 
-## 命令参考
+## Command Reference
 
-WebSocket 文本命令（空格分隔参数）；stdin 同协议，响应走 stdout（`t` 带 `TREE:` 前缀）。
+WebSocket text commands (space-separated arguments); stdin follows the same protocol, with responses on stdout (`t` carries the `TREE:` prefix).
 
-| 命令 | 作用 | WS 响应 |
+| Command | Effect | WS response |
 |------|------|--------|
-| `c <x> <y>` | 模拟点击（内部拆 down+up） | `ok click` |
-| `d` / `m` / `u` `<x> <y>` | 指针按下 / 移动 / 释放（手势、拖拽序列） | `ok down/move/up` |
-| `k <key...>` | 键盘事件（如 `k Return`） | `ok key` |
-| `back start <x> <y> [left\|right\|none]` | 注入一次预测返回的开始（走 JNI 同一 inbox） | `ok back` |
-| `back progress <p> [x] [y]` | 注入一帧手势进度（0..1） | `ok back` |
-| `back cancel` / `back complete` | 注入取消 / 完成 | `ok back` |
-| `target <window id>` | 后续 `back` 只投递到该窗口；`0` 或不设置表示 focused 窗口 | `ok target` |
-| `s <dy>` 或 `s <dx> <dy>` | 滚轮（双参形式测横向滚动） | `ok scroll` |
-| `r` | 请求截图：置标志 + 唤醒循环，下一帧渲染后像素可取 | `screenshot <W>x<H>` |
-| `p` | 取最近一帧像素——**二进制帧** = 8 字节头（W、H 各 u32 LE）+ RGBA | binary / `no frame` |
-| `t` | 读全部窗口布局树 JSON | JSON 字符串 |
-| `info` | 返回应用识别信息 JSON：`app`、`version`、`id`、`target`、`platform`、`arch`、`pid`、`port` | JSON 字符串（stdin: `INFO:` 前缀） |
-| `info` | 返回应用识别信息 JSON：`app`、`version`、`id`、`target`、`platform`、`arch`、`pid`、`port` | JSON 字符串（stdin: `INFO:` 前缀） |
-| `px <x> <y>` | one pixel of the current frame as TEXT — `WxH:x y r g b a`, `WxH:out-of-frame` or `none`. The line form of `p`, usable over the stdin channel (a UI test) and easy for a script to parse; the frame must be captured first (`r`). Coordinates are FRAME (physical) pixels — the exception to the note below — and `WxH` comes back with the answer, so a caller that only knows logical coordinates can scale. The four color bytes are RGBA, premultiplied by alpha. The layout tree cannot replace it: a theme-derived color is resolved at build time, so every `bg(...)` prints as `<dynamic>`. | `<W>x<H>:…`（不带 `PIXEL:` 前缀） |
+| `c <x> <y>` | Simulates a click (split into down+up internally) | `ok click` |
+| `d` / `m` / `u` `<x> <y>` | Pointer down / move / up (gesture and drag sequences) | `ok down/move/up` |
+| `k <key...>` | Keyboard event (e.g. `k Return`) | `ok key` |
+| `back start <x> <y> [left\|right\|none]` | Injects the start of one predictive back (through the same JNI inbox) | `ok back` |
+| `back progress <p> [x] [y]` | Injects one frame of gesture progress (0..1) | `ok back` |
+| `back cancel` / `back complete` | Injects cancel / complete | `ok back` |
+| `target <window id>` | Later `back` events are delivered only to that window; `0` or unset means the focused window | `ok target` |
+| `s <dy>` or `s <dx> <dy>` | Mouse wheel (the two-argument form tests horizontal scrolling) | `ok scroll` |
+| `r` | Requests a screenshot: sets a flag and wakes the loop; pixels become available after the next frame renders | `screenshot <W>x<H>` |
+| `p` | Returns the pixels of the most recent frame — **binary frame** = 8-byte header (W and H, each u32 LE) + RGBA | binary / `no frame` |
+| `t` | Reads the layout tree JSON of all windows | JSON string |
+| `info` | Returns the app identification JSON: `app`, `version`, `id`, `target`, `platform`, `arch`, `pid`, `port` | JSON string (stdin: `INFO:` prefix) |
+| `info` | Returns the app identification JSON: `app`, `version`, `id`, `target`, `platform`, `arch`, `pid`, `port` | JSON string (stdin: `INFO:` prefix) |
+| `px <x> <y>` | one pixel of the current frame as TEXT — `WxH:x y r g b a`, `WxH:out-of-frame` or `none`. The line form of `p`, usable over the stdin channel (a UI test) and easy for a script to parse; the frame must be captured first (`r`). Coordinates are FRAME (physical) pixels — the exception to the note below — and `WxH` comes back with the answer, so a caller that only knows logical coordinates can scale. The four color bytes are RGBA, premultiplied by alpha. The layout tree cannot replace it: a theme-derived color is resolved at build time, so every `bg(...)` prints as `<dynamic>`. | `<W>x<H>:…` (without the `PIXEL:` prefix) |
 | `sem` | The SEMANTICS tree of the last rendered frame — role / name / state / bounds per accessible element, once per window: `{"main":[…],"overlays":[{"id":N,"tree":[…]}]}`. Published on every rendered frame while this feature is on, so it says what the frame that just drew declared, not what a later frame will. See `docs/semantics.md`. | JSON string (stdin: `SEMANTICS:` prefix) |
-| `fp` | 每帧的 compose+layout 轮数（环形缓冲 32 条）：`frames=<n> multi=<m> passes=<csv>`。唯一能区分"一帧内跑了 2 轮收敛"与"两帧各 1 轮"的通道——树查询看不到这个差别（查询被回答时帧已经过去了）。测输入前先 `fpc` 清空。 | `FRAME_PASSES:…` |
-| `fpc` | 清空帧轮数记录与帧计数 | `ok fpc` |
-| `al` | 当前运行中的动画：首行 `ANIMATIONS:<n>`，随后每行 `ANIM:`（状态 id、spec 及其数值、from/target、elapsed、velocity）。一个值因为错误原因在动时，没有这个只能猜。 | `ANIMATIONS:…` |
-| `save <path>` | 把**已捕获**的帧（先发 `r`）写成 PNG——进程内出图，fixture/demo 不必自己解二进制。 | `SAVED:<path> <W>x<H>` 或 `SAVED:error …` |
-| `q` | 强制退出应用（测试收尾兜底）。**仅 stdin 通道**——socket 上的一条杂散消息不该能杀掉运行中的应用。 | （进程退出） |
+| `fp` | compose+layout passes per frame (ring buffer of 32 entries): `frames=<n> multi=<m> passes=<csv>`. The only channel that can distinguish "2 passes converging within one frame" from "two frames with 1 pass each" — tree queries cannot see this difference (by the time a query is answered, the frame is already gone). Send `fpc` to clear before measuring input. | `FRAME_PASSES:…` |
+| `fpc` | Clears the frame-pass record and the frame counter | `ok fpc` |
+| `al` | Currently running animations: first line `ANIMATIONS:<n>`, then one `ANIM:` line per animation (state id, spec and its values, from/target, elapsed, velocity). When a value is animating for the wrong reason, without this you can only guess. | `ANIMATIONS:…` |
+| `save <path>` | Writes the **already captured** frame (send `r` first) out as a PNG — produced in-process, so fixtures/demos do not have to decode the binary themselves. | `SAVED:<path> <W>x<H>` or `SAVED:error …` |
+| `q` | Force-quits the app (a safety fallback for test teardown). **stdin channel only** — a stray message on a socket must not be able to kill a running app. | (process exits) |
 
-上表所有命令两条通道都支持，只有两处例外：`p` 的**二进制帧**只有 WebSocket 能承载
-（stdin 侧用 `px`/`save`），`q` 只有 stdin 有。
+All commands in the table above work on both channels, with two exceptions: the **binary frame** of `p` can only be carried over WebSocket
+(`px`/`save` on the stdin side), and `q` exists only on stdin.
 
-预测返回的回归可以这样驱动（坐标是逻辑像素）：
+A predictive-back regression can be driven like this (coordinates are logical pixels):
 
 ```text
 back start 100 400 left
 back progress 0.4 500 400
-back cancel            # 或 back complete
+back cancel            # or back complete
 ```
 
-关闭中的二次手势也能复现：先 `back start` + `back complete`，紧接着再发 `back start` 和
-`back progress`——面板应当继续关闭，而不是被第二次手势拖回去。
+A second gesture while closing can also be reproduced: first `back start` + `back complete`, then immediately send another `back start` and
+`back progress` — the panel should continue closing instead of being dragged back by the second gesture.
 
-多窗口时先 `target <window id>`（窗口 id 可从 `t` 的 `window` 字段取），再发 `back`；
-不设置 target 的事件仍然投给 focused 窗口。`target` 是连接级状态：stdin 在整个进程内有效，
-WebSocket 则每条连接各自维护，必须在同一个连接里先 `target` 再发 `back`。
+With multiple windows, first `target <window id>` (the window id comes from the `window` field of `t`), then send `back`;
+events without a target are still delivered to the focused window. `target` is connection-level state: on stdin it lasts for the whole process,
+while each WebSocket connection maintains its own; you must send `target` and then `back` on the same connection.
 
-⚠ **坐标均为逻辑像素**（非物理像素；HiDPI 下物理 = 逻辑 × scale_factor，
-demo 截图 1350x720 = 窗口 900x480 × 1.5）。**例外：`px` 与 `p` 的坐标是帧/物理像素**
-（截图像素本来就是物理的，回包带 `WxH` 便于换算）。
+⚠ **All coordinates are logical pixels** (not physical pixels; under HiDPI physical = logical × scale_factor,
+demo screenshot 1350x720 = window 900x480 × 1.5). **Exception: coordinates for `px` and `p` are frame/physical pixels**
+(screenshot pixels are physical by nature, and the reply carries `WxH` to make conversion easy).
 
-## 布局树 JSON
+## Layout Tree JSON
 
-`t` 返回所有窗口及其顶层弹出层：
+`t` returns all windows and their top-level popups:
 
 ```json
 [
-  {"window": 7408332, "root": [ ...主树节点... ]},
-  {"window": 7408332, "overlay": 0, "id": 1, "root": [ ...弹出层节点... ]}
+  {"window": 7408332, "root": [ ...main tree nodes... ]},
+  {"window": 7408332, "overlay": 0, "id": 1, "root": [ ...popup nodes... ]}
 ]
 ```
 
-- 主条目：`window` = winit window id，无 `overlay` 字段
-- 弹出层条目（Popup/Dialog/DropdownMenu/ModalRail 等）：`overlay` = z 序索引
-  （0 最底），`id` = OverlayDesc 稳定 id。**每帧整体替换**——弹出层关闭后
-  条目自动消失，可据此断言「浮层是否真正关闭」（见下方排查案例）
-- 无弹出层时输出与旧版完全一致（既有解析脚本兼容）
-- 树在每帧渲染后更新（RedrawRequested → build_tree_json）；渲染停止则树冻结
+- Main entry: `window` = the winit window id, no `overlay` field
+- Popup entries (Popup/Dialog/DropdownMenu/ModalRail, etc.): `overlay` = the z-order index
+  (0 is the bottommost), `id` = the stable OverlayDesc id. **Replaced as a whole every frame** — once a popup closes,
+  its entry disappears automatically, which lets you assert "whether the overlay has really closed" (see the troubleshooting case below)
+- With no popups, the output is exactly identical to the old version (compatible with existing parsing scripts)
+- The tree updates after every rendered frame (RedrawRequested → build_tree_json); when rendering stops, the tree freezes
 
-### 节点结构
+### Node Structure
 
 ```json
 {"pos": [86,48], "size": [48,48], "mod": "size(Fixed(48.0),Fixed(48.0))|bg(<dynamic>)|click",
  "tag": null, "focused": false, "children": [...]}
 ```
 
-- `mod`：modifier 摘要（click/focus/hover/ripple/text(...)、pad(...)、size(...)；
-  动态闭包显示 `<dynamic>`）
-- ⚠ **`pos` 是相对父节点的坐标**！求屏幕绝对位置必须沿根到该节点路径累加：
+- `mod`: a modifier summary (click/focus/hover/ripple/text(...), pad(...), size(...);
+  dynamic closures display `<dynamic>`)
+- ⚠ **`pos` is a coordinate relative to the parent node**! To get the absolute screen position you must accumulate along the path from the root to that node:
 
 ```python
 def walk(node, ox=0.0, oy=0.0, out=None):
-    if isinstance(node, list):          # root 本身是数组
+    if isinstance(node, list):          # the root itself is an array
         for n in node: walk(n, ox, oy, out)
         return out
     x, y = node.get("pos", [0, 0])
-    ax, ay = ox + x, oy + y             # 累加父链偏移 → 绝对坐标
+    ax, ay = ox + x, oy + y             # accumulate parent offsets → absolute coordinates
     out.append((ax, ay, node))
     for c in node.get("children", []):
         walk(c, ax, ay, out)
     return out
 ```
 
-## 截图像素格式
+## Screenshot Pixel Format
 
-`p` 的二进制负载：
+Binary payload of `p`:
 
 ```
-[0..4)   width  u32 LE（物理像素）
+[0..4)   width  u32 LE(physical pixels)
 [4..8)   height u32 LE
-[8..]    像素 RGBA（读回时按 RGBA8888 转换，与 surface 内存序 N32/BGRA 无关）
+[8..]    pixel RGBA (converted to RGBA8888 when read back, independent of the surface memory order N32/BGRA)
 ```
 
-Python 解码（直接按 RGBA 读；不要做 R/B 互换）：
+Python decoding (read directly as RGBA; do not swap R/B):
 
 ```python
 w, h = struct.unpack("<II", resp[:8])
@@ -144,49 +144,49 @@ img = Image.frombytes("RGBA", (w, h), resp[8:])
 img.save("frame.png")
 ```
 
-## 典型排查工作流
+## Typical Troubleshooting Workflow
 
-以「ModalWideNavigationRail 关闭后遮罩残留」为例（tools/ws_modal_seq.py，
-2026-08 实战定位 `visible` 缺响应式依赖导致 overlay 永不移除；该组件后已移除，
-排查方法论仍适用于一切基于 overlay 的浮层组件）：
+Take "ModalWideNavigationRail leaves scrim residue after closing" as the worked example (tools/ws_modal_seq.py,
+field debugging in 2026-08 located the cause: a missing reactive dependency on `visible` kept the overlay from ever being removed; that component has since been removed,
+but the troubleshooting methodology still applies to every overlay-based floating component):
 
-1. 启动 demo（带 feature + 独立端口），WS 带重试连接
-2. `t` 找目标文本节点 → 累加得绝对坐标 → `d`+`u` 点击
-3. **树条目存在性做状态断言**：开 → 有 overlay 条目；关 → 条目应消失
-4. 像素反推视觉量：空白区基线色 vs 当前色比值 = 遮罩 alpha
-   （实测开启态 0.625 = 内建模态遮罩 0.431 + 组件 scrim 0.32 叠加）
-5. 时间线采样（每 ~150ms 一轮 t+p）区分「慢收敛」vs「永久卡死」
+1. Start the demo (with the feature + a dedicated port) and connect over WS with retries
+2. Use `t` to find the target text node → accumulate offsets to absolute coordinates → click with `d`+`u`
+3. **Assert state via tree-entry existence**: open → an overlay entry exists; closed → the entry should disappear
+4. Derive visual quantities from pixels: blank-area baseline color vs current color ratio = scrim alpha
+   (measured 0.625 when open = built-in modal scrim 0.431 + component scrim 0.32 composited)
+5. Sample a timeline (one t+p round every ~150ms) to distinguish "slow convergence" from "permanently stuck"
 
-### 经验教训（踩过的坑）
+### Lessons Learned (Pitfalls Hit)
 
-- **`p` 只在有截图请求后有数据**——纯 `p` 轮询拿到陈旧帧或 `no frame`
-- **`r` 会唤醒事件循环**（wake + request_redraw），观测动画节奏时会扰动时序；
-  `t` 不唤醒。判断「卡死」用 `t`，看画面用 `r`+`p`
-- Windows 上重编译前先 `taskkill //F //IM <demo>.exe`——残留进程锁 exe 导致
-  link 失败（exit 1104），此时跑的是**旧二进制**，结论全部作废
-- 树 pos 忘记累加父链 → 点击落空且无报错（打在错误组件上）
-- `WINIA_RECOMPOSE_TRACE=1` 输出每帧重组决策日志（stderr），配合时间线定位
-  「哪一帧之后不再重组」
+- **`p` has data only after a screenshot request** — pure `p` polling returns a stale frame or `no frame`
+- **`r` wakes the event loop** (wake + request_redraw), which perturbs timing when observing animation cadence;
+`t` does not. Use `t` to judge "stuck", and `r`+`p` to watch the picture
+- On Windows, before recompiling run `taskkill //F //IM <demo>.exe` — a leftover process locks the exe and causes
+a link failure (exit 1104); what runs then is the **old binary**, and all conclusions are void
+- Forgetting to accumulate the parent chain for tree pos → the click lands nowhere with no error (it hits the wrong component)
+- `WINIA_RECOMPOSE_TRACE=1` prints a per-frame recomposition decision log (to stderr); combine it with a timeline to locate
+"after which frame recomposition stops"
 
-## 测试集成
+## Test Integration
 
 ```bash
 cargo test --test ui_test --features debug-server
 ```
 
-- 并行隔离：每个测试实例设不同 `WINIA_DEBUG_PORT`
-- 收尾统一发 `q` 强制退出（正常关闭路径之外的安全兜底）
-- stdin 树断言按 stdout 的 `TREE:` 前缀过滤（其他输出可能污染管道）
+- Parallel isolation: set a different `WINIA_DEBUG_PORT` for each test instance
+- Send `q` at teardown to force exit (a safety fallback beyond the normal shutdown path)
+- For stdin tree assertions, filter stdout by the `TREE:` prefix (other output may pollute the pipe)
 
-## 现成驱动脚本
+## Ready-Made Driver Scripts
 
-`tools/` 目录不进版本库（本地工作区工具），以下为仓库开发者常用的本地脚本，
-克隆后需自行照上文协议实现（核心模式已在上文给出）：
+The `tools/` directory is not tracked in version control (local workspace tools); the following are local scripts commonly used by the repo developers,
+and after cloning you must implement them yourself against the protocol above (the core patterns are already given above):
 
-| 脚本 | 用途 |
+| Script | Purpose |
 |------|------|
-| ws_drive.py | 通用：启动→连 WS→抓树→点击 |
-| ws_screenshot_png.py | 前后对比截图存 PNG |
-| ws_modal_debug.py | modal 开关状态机断言（overlay 树条目） |
-| ws_modal_seq.py | 逐帧时间线（alpha 演化 + overlay 存在性） |
+| ws_drive.py | General purpose: start → connect WS → grab tree → click |
+| ws_screenshot_png.py | Save before/after screenshots as PNG for comparison |
+| ws_modal_debug.py | Modal open/close state machine assertions (overlay tree entries) |
+| ws_modal_seq.py | Per-frame timeline (alpha evolution + overlay existence) |
 

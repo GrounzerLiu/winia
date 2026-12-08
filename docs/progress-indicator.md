@@ -1,137 +1,137 @@
-# Progress Indicator 组件（material3 对齐）
+# Progress Indicator component (material3-aligned)
 
-> 分支：`progress-indicator`（从 v2 分出）
-> 对标：material3 `LinearProgressIndicator` / `CircularProgressIndicator`
-> （Compose androidx-main ProgressIndicator.kt + M3 token v0_7_0）
-> M3 规格：https://m3.material.io/components/progress-indicators/specs
+> Branch: `progress-indicator` (branched from v2)
+> Counterpart: material3 `LinearProgressIndicator` / `CircularProgressIndicator`
+> (Compose androidx-main ProgressIndicator.kt + M3 token v0_7_0)
+> M3 spec: https://m3.material.io/components/progress-indicators/specs
 
 ## 1. API
 
 ```rust
 // Linear —— determinate
-LinearProgressIndicator::new(progress: f32)     // 对标 LinearProgressIndicator(progress, ...)
-    .color(Color)                                // 对标 color（默认 Primary）
-    .track_color(Color)                          // 对标 trackColor（默认 SecondaryContainer）
-    .stroke_cap(ProgressIndicatorStrokeCap)      // 对标 strokeCap（默认 Round）
-    .gap_size(f32)                               // 对标 gapSize（默认 4dp——TrackActiveSpace）
-    .draw_stop_indicator(bool)                   // 对标 drawStopIndicator（默认 true）
+LinearProgressIndicator::new(progress: f32)     // counterpart: LinearProgressIndicator(progress, ...)
+    .color(Color)                                // counterpart: color (default Primary)
+    .track_color(Color)                          // counterpart: trackColor (default SecondaryContainer)
+    .stroke_cap(ProgressIndicatorStrokeCap)      // counterpart: strokeCap (default Round)
+    .gap_size(f32)                               // counterpart: gapSize (default 4dp — TrackActiveSpace)
+    .draw_stop_indicator(bool)                   // counterpart: drawStopIndicator (default true)
     .modifier(Modifier)
     .build(ctx);
 
-// Linear —— indeterminate（无限双线动画，忽略 progress）
+// Linear — indeterminate (infinite dual-line animation, ignores progress)
 LinearProgressIndicator::indeterminate()
     .color(...).track_color(...)...
     .build(ctx);
 
 // Circular —— determinate
-CircularProgressIndicator::new(progress: f32)   // 对标 CircularProgressIndicator(progress, ...)
+CircularProgressIndicator::new(progress: f32)   // counterpart: CircularProgressIndicator(progress, ...)
     .color(Color)
     .track_color(Color)
-    .stroke_width(f32)                           // 对标 strokeWidth（默认 4dp——TrackThickness）
+    .stroke_width(f32)                           // counterpart: strokeWidth (default 4dp — TrackThickness)
     .stroke_cap(ProgressIndicatorStrokeCap)
     .gap_size(f32)
     .modifier(Modifier)
     .build(ctx);
 
-// Circular —— indeterminate（旋转 + 进度呼吸，无 track）
+// Circular — indeterminate (rotation + progress breathing, no track)
 CircularProgressIndicator::indeterminate()...
 
-// determinate 进度切换动画规格（Spring 无弹跳 + 极低刚度，阈值 1/1000）
+// determinate progress transition animation spec (Spring without bounce + very low stiffness, threshold 1/1000)
 let animated = ctx.animate_float_as_state(target, ProgressIndicatorDefaults::progress_animation_spec());
 ```
 
-## 2. 设计要点（对齐项）
+## 2. Design notes (alignment items)
 
-### 2.1 形态与尺寸
+### 2.1 Shape and dimensions
 
-| 项 | Linear | Circular |
+| Item | Linear | Circular |
 | --- | --- | --- |
-| 默认尺寸 | 240×4dp（`LinearIndicatorWidth/Height`） | 40×40dp（`Size`） |
-| 描边宽度 | = 组件高度（strokeWidth = size.height） | 4dp（`TrackThickness`） |
-| 端点 | Round（`LinearStrokeCap`） | Round（`CircularDeterminateStrokeCap`） |
-| 指示器/轨道间隙 | 4dp（`TrackActiveSpace`） | 4dp（`TrackActiveSpace`） |
-| stop indicator | 末端 4dp 圆点（`StopSize`，距端 ≤6dp `StopIndicatorTrailingSpace`） | — |
+| Default size | 240×4dp (`LinearIndicatorWidth/Height`) | 40×40dp (`Size`) |
+| Stroke width | = component height (strokeWidth = size.height) | 4dp (`TrackThickness`) |
+| Cap | Round (`LinearStrokeCap`) | Round (`CircularDeterminateStrokeCap`) |
+| Indicator/track gap | 4dp (`TrackActiveSpace`) | 4dp (`TrackActiveSpace`) |
+| stop indicator | 4dp dot at the end (`StopSize`, ≤6dp from the end `StopIndicatorTrailingSpace`) | — |
 
-### 2.2 颜色（`ProgressIndicatorTokens`）
+### 2.2 Colors (`ProgressIndicatorTokens`)
 
-- **指示器**（ActiveIndicatorColor）：Primary
-- **轨道**（TrackColor）：SecondaryContainer
-- **stop indicator**（StopColor）：Primary（与指示器同色）
-- indeterminate circular 无轨道（`circularIndeterminateTrackColor = Transparent`）
+- **Indicator** (ActiveIndicatorColor): Primary
+- **Track** (TrackColor): SecondaryContainer
+- **stop indicator** (StopColor): Primary (same color as the indicator)
+- indeterminate circular has no track (`circularIndeterminateTrackColor = Transparent`)
 
-### 2.3 几何细节
+### 2.3 Geometry details
 
-- **Round cap 间隙**：视觉间隙 = `gap + strokeWidth`（两端 cap 各延伸半宽）——
-  `adjustedGapSize = if (cap == Butt || height > width) gap else gap + strokeWidth`；
-  退化条件 `height > width` 与 Compose 一致。
-- **Linear track 起点**：`progress + min(progress, gapFraction)`——进度小时 gap 收缩，
-  避免 indicator 与 track 在起点重叠。
-- **Linear stop indicator**：`stopSize = min(4dp, height)`，
-  `stopOffset = min((height - stopSize)/2, 6dp)`，圆心在 `(w - stopSize/2 - offset, h/2)`；
-  Butt cap 时画方形。
-- **Circular 弧**：包围盒内缩 `strokeWidth/2`（stroke 中心线落在直径上）；
-  `startAngle = 270°`（12 点方向）顺时针扫 `progress × 360°`；
-  track 起点 = `startAngle + sweep + min(sweep, gapSweep)`，
-  track 扫过 = `360 - sweep - 2 × min(sweep, gapSweep)`——gap 用弧长/周长换算角度。
+- **Round cap gap**: visual gap = `gap + strokeWidth` (each end cap extends by half its width) —
+  `adjustedGapSize = if (cap == Butt || height > width) gap else gap + strokeWidth`;
+  The degenerate condition `height > width` matches Compose.
+- **Linear track start**: `progress + min(progress, gapFraction)` — when progress is small the gap shrinks,
+  avoiding indicator/track overlap at the start.
+- **Linear stop indicator**: `stopSize = min(4dp, height)`,
+  `stopOffset = min((height - stopSize)/2, 6dp)`, center at `(w - stopSize/2 - offset, h/2)`;
+  drawn as a square when the cap is Butt.
+- **Circular arc**: bounding box inset by `strokeWidth/2` (the stroke centerline lies on the diameter);
+  `startAngle = 270°` (12 o'clock direction), sweeping clockwise over `progress × 360°`;
+  track start = `startAngle + sweep + min(sweep, gapSweep)`,
+  track sweep = `360 - sweep - 2 × min(sweep, gapSweep)` — gap angles are converted from arc length/circumference.
 
-### 2.4 Indeterminate 动画（对标 Compose 无限 keyframes）
+### 2.4 Indeterminate animation (counterpart of Compose infinite keyframes)
 
-**Linear**（周期 1750ms，`LinearAnimationDuration`）：
+**Linear** (period 1750ms, `LinearAnimationDuration`):
 
-| 线 | delay | 时长 | easing |
+| Line | delay | duration | easing |
 | --- | --- | --- | --- |
 | first line head | 0ms | 1000ms | EmphasizedAccelerate (0.3, 0, 0.8, 0.15) |
-| first line tail | 250ms | 1000ms | 同上 |
-| second line head | 650ms | 850ms | 同上 |
-| second line tail | 900ms | 850ms | 同上 |
+| first line tail | 250ms | 1000ms | same as above |
+| second line head | 650ms | 850ms | same as above |
+| second line tail | 900ms | 850ms | same as above |
 
-绘制顺序（Compose 同）：line1 前 track → line1 → 两线间 track → line2 → line2 后 track；
-每段以 `head/tail` 分数开合。
+Draw order (same as Compose): track before line1 → line1 → track between the two lines → line2 → track after line2;
+Each segment opens/closes by the `head/tail` fractions.
 
-**Circular**（周期 6000ms）：
+**Circular** (period 6000ms):
 
-| 动画 | 规格 | easing |
+| Animation | spec | easing |
 | --- | --- | --- |
-| 全局旋转 | 0→1080° 线性 tween | Linear |
-| 额外旋转 | 90° 步进 keyframes（300ms 到 90°，保持至 1500ms，随后每 300ms 动画+保持至 4800ms 到 360°） | **全 Linear**——Compose `using` 属于段起点帧，`90f at 300 using Decelerate` 只作用于 hold 段 [300,1500]（值不变，零视觉作用）；0ms 为隐式补入帧（LinearEasing），故所有动画段实际全线性 |
-| 进度呼吸 | 0.1→0.87→0.1 keyframes（3000ms 峰值） | 上升段 Linear（0ms 隐式帧）；下降段 Standard (0.2, 0, 0, 1)（`0.87 at 3000 using Standard`） |
+| Global rotation | 0→1080° linear tween | Linear |
+| Additional rotation | 90° stepped keyframes (300ms to 90°, hold until 1500ms, then animate+hold every 300ms until reaching 360° at 4800ms) | **all Linear** — a Compose `using` belongs to the segment start frame; `90f at 300 using Decelerate` only applies to the hold segment [300,1500] (value unchanged, zero visual effect); 0ms is an implicitly injected frame (LinearEasing), so all animation segments are effectively fully linear |
+| Progress breathing | 0.1→0.87→0.1 keyframes (peak at 3000ms) | rising segment Linear (0ms implicit frame); falling segment Standard (0.2, 0, 0, 1) (`0.87 at 3000 using Standard`) |
 
-绘制：`rotate(global + additional)` 后画 `0°→sweep` 弧（Compose 同）。
+Draw: after `rotate(global + additional)`, draw the `0°→sweep` arc (same as Compose).
 
-## 3. 架构说明
+## 3. Architecture notes
 
-- 绘制经 4 个具名 `DrawNode`（exp/progress-node 迁移，原 `.draw` 匿名闭包）：
+- Drawing goes through 4 named `DrawNode`s (exp/progress-node migration, formerly `.draw` anonymous closures):
   `LinearDeterminateNode` / `LinearIndeterminateNode` /
   `CircularDeterminateNode` / `CircularIndeterminateNode`
-  （`pub(crate)`——第三方照抄形状自定类型，不复用）；
-  无交互/焦点（progress indicator 不可交互）。
-- `node_key` 规则：静态视觉参数全进（颜色/cap/gap/stroke/progress/draw_stop）；
-  无限动画值（linear fh/ft/sh/st、circular global/additional/progress_anim）
-  渲染期 `peek` 直读、不进 key——重绘由动画引擎每帧 `request_redraw` 驱动，
-  与 Skip 无关（`linear_indeterminate_node_skips_on_animation_frames` 回归）。
-- 动画：`ctx.remember_infinite_transition()` + `InfiniteRepeatableSpec::restart_keyframes(...)`
-  ——本组件新增框架能力：无限动画支持 keyframes 曲线（含段间 easing），
-  对标 Compose `infiniteRepeatable(keyframes{...})`；组合点移除自动 dispose。
-- 尺寸默认 `Modifier::size(240, 4)` / `(40, 40)`，用户 `.modifier()` 可覆盖（如 `.fill_max_width()`）。
+  (`pub(crate)` — third parties should copy the shape into their own custom types instead of reusing);
+  no interaction/focus (progress indicators are not interactive).
+- `node_key` rule: all static visual parameters go into the key (color/cap/gap/stroke/progress/draw_stop);
+  infinite animation values (linear fh/ft/sh/st, circular global/additional/progress_anim)
+  are read directly via `peek` at render time and excluded from the key — redraw is driven by the animation engine's per-frame `request_redraw`,
+  unrelated to Skip (`linear_indeterminate_node_skips_on_animation_frames` regression).
+- Animation: `ctx.remember_infinite_transition()` + `InfiniteRepeatableSpec::restart_keyframes(...)`
+  — new framework capability added for this component: infinite animation supports keyframes curves (including per-segment easing),
+  counterpart of Compose `infiniteRepeatable(keyframes{...})`; automatic dispose when removed from composition.
+- Default sizes are `Modifier::size(240, 4)` / `(40, 40)`; user `.modifier()` can override (e.g. `.fill_max_width()`).
 
-## 4. 与 Compose 的差异
+## 4. Differences from Compose
 
-- winia 无 Dp 类型参与绘制：默认尺寸/gap 均为 dp 数值（1x 缩放），文档同。
-- `ProgressIndicatorStrokeCap` 为组件自用枚举（Butt/Round），未暴露完整 skia Cap。
-- 无 wavy（波形）变体——Compose 该分支尚未实现（token 已预留 WaveSize 等）。
-- 无无障碍 progressBarRangeInfo（winia 语义系统未覆盖）。
+- winia has no Dp type involved in drawing: default sizes/gap are plain dp numbers (1x scale), same in this document.
+- `ProgressIndicatorStrokeCap` is a component-private enum (Butt/Round); the full skia Cap is not exposed.
+- No wavy variant — that Compose branch is not yet implemented (tokens already reserve WaveSize etc.).
+- No accessibility progressBarRangeInfo (not covered by winia's semantics system).
 
-## 5. 运行与测试
+## 5. Running and testing
 
 ```bash
-cargo run -p winia --example progress_indicator_demo        # 交互演示
-cargo run -p winia --example progress_indicator_demo --features debug-server  # 调试
-cargo test -p winia --lib progress_indicator                # 单元 + 像素测试
+cargo run -p winia --example progress_indicator_demo        # interactive demo
+cargo run -p winia --example progress_indicator_demo --features debug-server  # debugging
+cargo test -p winia --lib progress_indicator                # unit + pixel tests
 ```
 
-测试覆盖：gap/stop 几何换算、动画规格数值（与 Compose keyframes 对齐）、
-默认色解析、Linear/Circular determinate 像素渲染、indeterminate 无 track、
-height>width 退化 Butt、无限动画注册/清理；
-DrawNode 迁移：node_key 全覆盖（含 determinate progress 进 key /
-indeterminate 动画值不进 key）、双路像素对照（node vs 旧闭包逐字节）、
-无限动画帧 Skip+peek 探针。
+Test coverage: gap/stop geometry conversion, animation spec values (aligned with Compose keyframes),
+default color resolution, Linear/Circular determinate pixel rendering, indeterminate without track,
+height>width degenerate Butt, infinite animation registration/cleanup;
+DrawNode migration: full node_key coverage (including determinate progress in the key /
+indeterminate animation values excluded from the key), dual-path pixel comparison (node vs old closure, byte-for-byte),
+infinite animation frame Skip+peek probe.
