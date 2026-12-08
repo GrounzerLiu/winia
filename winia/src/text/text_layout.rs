@@ -227,6 +227,18 @@ impl<'a> TextLayout<'a> {
         Some(start..end.max(start))
     }
 
+    /// How many laid-out lines the paragraph has (Compose's `lineCount`).
+    ///
+    /// The paragraph exposes no count, so this walks the metrics until one is missing; page
+    /// navigation needs the LAST line to clamp against and the walk is bounded by the paragraph.
+    pub fn line_count(&self) -> usize {
+        let mut count = 0;
+        while self.get_line_range(count).is_some() {
+            count += 1;
+        }
+        count
+    }
+
     /// The content offset one VISUAL step left or right of `offset` — what ArrowLeft/ArrowRight mean
     /// in a bidi layout, where a logical step and a visual step disagree inside an RTL run.
     ///

@@ -129,6 +129,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 | ← / → | move to the previous/next grapheme; Shift extends | LEFT/RIGHT_CHAR, SELECT_* |
 | Ctrl+← / Ctrl+→ | jump to the word start/end; Shift extends | LEFT/RIGHT_WORD, SELECT_* |
 | Ctrl+↑ / Ctrl+↓ | previous/next paragraph edge (`\n` approximation); Shift extends | PREV_PARAGRAPH, NEXT_PARAGRAPH, SELECT_* |
+| PageUp / PageDown | move by the field's visible height, keeping the caret column; Shift extends | PAGE_UP/PAGE_DOWN, SELECT_* |
 | Ctrl+H | delete the previous grapheme (the same helper as Backspace) | DELETE_PREV_CHAR |
 | Alt+Delete | delete the selection, or to the end of the `\n` line | DELETE_TO_LINE_END |
 | ↑ / ↓ | the previous/next line start (`\n` approximation); single line hands off to focus navigation | UP/DOWN |
@@ -252,7 +253,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | 5 | **undo merging semantics** | staging merge (consecutive inserts/same-direction deletes/newlines do not merge/5s timeout) | staging merge for typing runs (same kind/direction, contiguous, no newline, 5 s window); a selection-replacing edit stays its own entry |
 | 6 | **Ctrl+H** | DELETE_PREV_CHAR | mapped (shared `delete_prev_char` with Backspace) |
 | 7 | **Alt+Delete / Ctrl+Shift+Backspace** | DELETE_TO_LINE_END / delete previous word | Alt+Delete mapped over the `\n` line; Ctrl+Shift+Backspace already deleted the previous word |
-| 8 | **PageUp/PageDown, Ctrl+↑/↓ (paragraph)** | PAGE_UP/DOWN, PREV/NEXT_PARAGRAPH | Ctrl+↑/↓ mapped (`\n` approximation); PageUp/PageDown still unmapped — they need the visible line height the fallback path does not have |
+| 8 | **PageUp/PageDown, Ctrl+↑/↓ (paragraph)** | PAGE_UP/DOWN, PREV/NEXT_PARAGRAPH | all mapped; Ctrl+↑/↓ use the `\n` approximation, PageUp/PageDown convert the focused container's measured height into lines in the visual path |
 
 ### P1 (API surface)
 
@@ -300,6 +301,8 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 - Ctrl+H maps to `DELETE_PREV_CHAR` and shares `delete_prev_char` with Backspace.
 - Alt+Delete maps to `DELETE_TO_LINE_END` (`delete_to_line_end`).
 - Ctrl+↑/↓ map to Compose's paragraph commands (`paragraph_prev` / `paragraph_next`).
+- PageUp/PageDown move by the field's visible height (`TextLayout::line_count` plus the focused
+  container's `measured_size.height`), keeping the wanted column like Up/Down.
 - Undo groups a typing run into one entry (Compose's staging merge): same kind and direction,
   contiguous with the previous edit, no newline insertion, 5 s window.
 - Backspace and Delete route through the same clamped helpers as the new keys, so a stale
@@ -313,7 +316,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 - With `single_line`, Up/Down are handed to framework focus navigation (same as Compose).
 - Alt+Delete deletes to the end of the `\n` line rather than the laid-out soft-wrapped line: the
   fallback keyboard path has no layout query (the same approximation Home/End used before the
-  visual path was added). PageUp/PageDown stay unmapped for the same reason.
+  visual path was added).
 - The container group now checks `GroupStatus`: when neither the parameters nor the content signature changed it Skips, and slot closures do not re-run. The content signature (`TextFieldContentSignature`) covers the displayed text, selection, composition range, caret visibility, focus, and placeholder visibility — without those in the signature, Skip would freeze input.
 - A field with a custom `visual_transformation` builds a fresh offset mapping every frame (a new `Arc`), unequal on the chain, so it does not participate in Skip; behavior is identical to before the optimization, just without the benefit.
 

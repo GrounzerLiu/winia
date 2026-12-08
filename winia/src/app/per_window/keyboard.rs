@@ -17,7 +17,7 @@ pub(crate) fn dispatch_key_to_focus(pw: &PerWindow, ke: &crate::input::KbEvent) 
 fn handle_text_navigation(
     nodes: &[crate::layout::node::LayoutNode],
     root: usize,
-    _fid: u64,
+    fid: u64,
     ke: &crate::input::KbEvent,
 ) -> bool {
     use winit::keyboard::{Key, NamedKey};
@@ -36,6 +36,8 @@ fn handle_text_navigation(
         Down,
         Home,
         End,
+        PageUp,
+        PageDown,
     }
     let nav = match &ke.key {
         Key::Named(NamedKey::ArrowLeft) => Nav::Left,
@@ -46,6 +48,10 @@ fn handle_text_navigation(
         // `\n`, which is the paragraph boundary in a soft-wrapped field.
         Key::Named(NamedKey::Home) => Nav::Home,
         Key::Named(NamedKey::End) => Nav::End,
+        // PageUp/PageDown move by the field's VISIBLE height, the way Compose's
+        // `moveCursorUpByPage` / `moveCursorDownByPage` do.
+        Key::Named(NamedKey::PageUp) => Nav::PageUp,
+        Key::Named(NamedKey::PageDown) => Nav::PageDown,
         _ => return false,
     };
     // The focused node is the field's CONTAINER; the input leaf is what carries the measured
@@ -86,6 +92,13 @@ fn handle_text_navigation(
     if matches!(nav, Nav::Up | Nav::Down) && max_lines == 1 {
         return false;
     }
+    // PageUp/PageDown move by the field's VISIBLE height (Compose's `visibleInnerTextFieldRect`):
+    // the focused container is the clipped box, while the input leaf's height is the whole
+    // paragraph. A container that cannot be resolved falls back to the leaf.
+    let visible_height = crate::layout::node::find_node_by_id(nodes, root, fid)
+        .map(|index| nodes[index].measured_size.height)
+        .filter(|height| *height > 0.0)
+        .unwrap_or(input.measured_size.height);
     let edit_offset = input.cursor_index.get();
     let offset = to_display(edit_offset);
     let target = {
@@ -145,6 +158,39 @@ fn handle_text_navigation(
                 input.caret_column.set(Some((target, column)));
                 Some(target)
             }
+            Nav::PageUp | Nav::PageDown => {
+                let Some((x, _, height)) = layout.get_cursor_position(offset) else {
+                    return false;
+                };
+                let line = layout.get_line_for_offset(offset);
+                // A page is the visible height in lines, at least one: when the whole text fits,
+                // the target line clamps and the caret keeps its column (Compose's y-based jump).
+                let lines = (visible_height / height.max(1.0)).round().max(1.0) as usize;
+                let last = layout.line_count().saturating_sub(1);
+                let target_line = if matches!(nav, Nav::PageUp) {
+                    line.saturating_sub(lines)
+                } else {
+                    (line + lines).min(last)
+                };
+                let Some(range) = layout.get_line_range(target_line) else {
+                    return true;
+                };
+                let column = match input.caret_column.get() {
+                    Some((at, column)) if at == edit_offset => column,
+                    _ => x,
+                };
+                let (top, line_height) = layout
+                    .get_cursor_position(range.start)
+                    .map(|(_, y, height)| (y, height))
+                    .unwrap_or((0.0, height));
+                let target = to_original(
+                    layout
+                        .get_offset_for_position((column, top + line_height / 2.0))
+                        .clamp(range.start, range.end),
+                );
+                input.caret_column.set(Some((target, column)));
+                Some(target)
+            }
         }
     };
     // A document edge has nowhere to go: consume the key so the field's logical step cannot move
@@ -159,7 +205,7 @@ fn handle_text_navigation(
     callback(crate::layout::node::ImeEdit::MoveVisual {
         target,
         extend: ke.is_shift_pressed,
-        backward: matches!(nav, Nav::Left | Nav::Up),
+        backward: matches!(nav, Nav::Left | Nav::Up | Nav::PageUp),
     });
     // A key repeat can arrive before the next compose: keep the node's caret in step so the next
     // navigation reads where this one left off.

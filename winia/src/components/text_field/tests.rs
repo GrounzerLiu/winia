@@ -2198,6 +2198,65 @@ fn a_preedit_reports_through_on_value_change() {
     );
 }
 
+// PageUp/PageDown move by the field's VISIBLE height (Compose's jumpByPagesOffset). The harness
+// lays the field out 200 px high, so 60 lines are several pages tall.
+fn page_key_text() -> String {
+    (0..60)
+        .map(|index| format!("line {index}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn page_keys_jump_by_the_visible_height() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let text = page_key_text();
+    let len = text.len();
+    let at = |selection: std::ops::Range<usize>| TextFieldValue {
+        text: text.clone(),
+        selection,
+        composing_range: None,
+    };
+    let down = text_field_nav_key(
+        LayoutDirection::Ltr,
+        at(0..0),
+        &[Key::Named(NamedKey::PageDown)],
+        false,
+        false,
+    );
+    assert!(down.start > 0, "PageDown leaves the first line");
+    assert!(down.start < len, "PageDown stays inside the text");
+    let back = text_field_nav_key(
+        LayoutDirection::Ltr,
+        at(down.clone()),
+        &[Key::Named(NamedKey::PageUp)],
+        false,
+        false,
+    );
+    assert_eq!(back, 0..0, "PageUp returns to where the jump started");
+}
+
+#[test]
+fn shift_page_down_extends_the_selection() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let text = page_key_text();
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text,
+            selection: 0..0,
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::PageDown)],
+        true,
+        false,
+    );
+    assert_eq!(selection.start, 0, "the anchor stays at the origin");
+    assert!(selection.end > 0, "the moving edge follows the page jump");
+}
+
 fn text_field_nav(
     direction: crate::layout::LayoutDirection,
     initial: TextFieldValue,
