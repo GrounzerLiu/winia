@@ -1,7 +1,7 @@
-//! 渲染快照测试 — skia CPU 光栅化，无窗口、无 GPU。
+//! Render snapshot tests — skia CPU rasterization, no window, no GPU.
 //!
-//! 验证 compose → layout → render 端到端正确性。所有断言均为语义级
-//!（允许 ±10 颜色容差），不依赖像素精确匹配。
+//! Verifies compose → layout → render end-to-end correctness. All assertions are semantic-level
+//! (±10 color tolerance allowed) and do not depend on exact pixel matching.
 
 use winia::components::{Button, FloatingActionButton, FloatingActionButtonSize, Icon, Text};
 use winia::graphics::{Color, Shape};
@@ -13,7 +13,7 @@ use winia::prelude::*;
 use winia::render;
 use winia::runtime::composer::{ComposeCtx, Composer};
 
-// ── 辅助 ──
+// ── Helpers ──
 
 fn raster_surface(w: i32, h: i32) -> skia_safe::Surface {
     skia_safe::surfaces::raster_n32_premul((w, h)).expect("raster surface")
@@ -54,7 +54,7 @@ fn render_ui(w: f32, h: f32, ui: impl FnOnce(&mut ComposeCtx)) -> (skia_safe::Su
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 测试
+// Tests
 // ═══════════════════════════════════════════════════════════════
 
 #[test]
@@ -66,7 +66,7 @@ fn empty_canvas_is_white() {
 
 #[test]
 fn solid_background_fills_rect() {
-    // 40×30 红色矩形，不填满 100×60 surface
+    // A 40×30 red rectangle that does not fill the 100×60 surface
     let (mut surface, _) = render_ui(
         100.0,
         60.0,
@@ -88,7 +88,7 @@ fn solid_background_fills_rect() {
         "center should be red, got ({r},{g},{b})"
     );
 
-    // 右下角在矩形外，应保持白色
+    // The bottom-right corner is outside the rectangle and should stay white
     let (r2, g2, b2, _) = pixel(&mut surface, 90, 50);
     assert!(
         color_close((r2, g2, b2), (255, 255, 255), 5),
@@ -119,7 +119,7 @@ fn blue_rounded_rect() {
 
 #[test]
 fn text_renders_something() {
-    // 不测精确字形——只确保文字区域不是全白
+    // Do not test exact glyphs — just ensure the text area is not all white
     let (mut surface, _) = render_ui(
         200.0,
         40.0,
@@ -326,7 +326,7 @@ fn text_overflow_ellipsis_stays_inside_its_box() {
 
 #[test]
 fn column_stacks_vertically() {
-    // Column: 上方 30px 红色 + 下方填满蓝色
+    // Column: 30px red on top + blue filling the rest below
     let (mut surface, _) = render_ui(
         200.0,
         100.0,
@@ -353,18 +353,18 @@ fn column_stacks_vertically() {
         }),
     );
 
-    // y=10 在红色区域
+    // y=10 is in the red area
     let (r, _, _, _) = pixel(&mut surface, 100, 10);
     assert!(r > 200, "top region should be reddish, R={r}");
 
-    // y=60 在蓝色区域
+    // y=60 is in the blue area
     let (_, _, b, _) = pixel(&mut surface, 100, 60);
     assert!(b > 200, "bottom region should be bluish, B={b}");
 }
 
 #[test]
 fn row_arranges_horizontally() {
-    // Row: 左 50px 红色 + 右 50px 蓝色
+    // Row: 50px red on the left + 50px blue on the right
     let (mut surface, _) = render_ui(
         100.0,
         40.0,
@@ -399,7 +399,7 @@ fn row_arranges_horizontally() {
 
 #[test]
 fn button_with_text_does_not_crash() {
-    // 最基本的集成——确保不 panic
+    // The most basic integration — just ensure no panic
     let (_surface, _) = render_ui(
         200.0,
         60.0,
@@ -553,7 +553,7 @@ fn nested_layout_does_not_crash() {
 
 #[test]
 fn smoke_render_counter_ui() {
-    // 类似 counter 示例的完整 UI 结构
+    // A complete UI structure similar to the counter example
     use winia::prelude::*;
 
     let (_surface, _) = render_ui(
@@ -586,7 +586,7 @@ fn smoke_render_counter_ui() {
                                 .build(ctx);
                         });
 
-                    // 滚动区域
+                    // Scroll area
                     let scroll = ctx.remember(ScrollState::new).get();
                     Column::new()
                         .modifier(Modifier::new().size(200.0, 100.0).vertical_scroll(scroll))

@@ -1,6 +1,6 @@
-//! 布局快照测试 — 不渲染像素，直接验证 LayoutNode 树结构。
+//! Layout snapshot tests — no pixel rendering; directly verify the LayoutNode tree structure.
 //!
-//! compose + layout 后检查节点的 position、size、children 关系。
+//! After compose + layout, check node position, size and children relationships.
 
 use winia::components::Text;
 use winia::layout::constraints::Constraints;
@@ -70,11 +70,11 @@ fn column_children_stacked_vertically() {
     let child0 = &nodes[root.children[0]];
     let child1 = &nodes[root.children[1]];
 
-    // 第一个子节点 y=0
+    // First child at y=0
     assert_eq!(child0.position.y, 0.0);
     assert_eq!(child0.measured_size.height, 30.0);
 
-    // 第二个子节点 y = 第一个的高度（垂直堆叠）
+    // Second child at y = first child's height (vertical stacking)
     assert_eq!(child1.position.y, 30.0);
     assert_eq!(child1.measured_size.height, 20.0);
 }
@@ -103,7 +103,7 @@ fn row_children_arranged_horizontally() {
     assert_eq!(child0.position.x, 0.0);
     assert_eq!(child0.measured_size.width, 50.0);
 
-    assert_eq!(child1.position.x, 50.0); // 紧接第一个之后
+    assert_eq!(child1.position.x, 50.0); // immediately after the first one
     assert_eq!(child1.measured_size.width, 70.0);
 }
 
@@ -126,7 +126,7 @@ fn padding_offsets_children() {
     let root = &nodes[root_idx];
     let child = &nodes[root.children[0]];
 
-    // padding 10 应该让子节点偏移 (10, 10)
+    // padding 10 should offset children by (10, 10)
     assert_eq!(child.position.x, 10.0, "padding should offset x");
     assert_eq!(child.position.y, 10.0, "padding should offset y");
 }
@@ -194,7 +194,7 @@ fn nested_column_in_row() {
                     ctx.start_leaf(k2, Modifier::new().size(80.0, 30.0));
                     ctx.end_node();
                 });
-            // 第二个 Column
+            // Second Column
             Column::new()
                 .modifier(Modifier::new().fill_max_width().fill_max_height())
                 .build(ctx, |ctx| {
@@ -211,12 +211,12 @@ fn nested_column_in_row() {
     let root = &nodes[root_idx];
     assert_eq!(root.children.len(), 2, "Row should have 2 Column children");
 
-    // 第一个 Column 宽度 80
+    // First Column has width 80
     let col0 = &nodes[root.children[0]];
     assert_eq!(col0.measured_size.width, 80.0);
     assert_eq!(col0.children.len(), 2);
 
-    // 第二个 Column 填满剩余宽度 120
+    // Second Column fills the remaining width of 120
     let col1 = &nodes[root.children[1]];
     assert_eq!(col1.measured_size.width, 120.0);
     assert_eq!(col1.children.len(), 1);

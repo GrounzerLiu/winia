@@ -1,6 +1,6 @@
-//! 事件流测试 — State 变化 → 重组 → 验证 LayoutNode 树更新。
+//! Event flow tests — state change → recomposition → verify LayoutNode tree updates.
 //!
-//! 不涉及渲染，纯测试 compose → layout 在 state 变更后的行为。
+//! No rendering involved; purely tests compose → layout behavior after state changes.
 
 use winia::components::Text;
 use winia::layout::Column;
@@ -18,10 +18,10 @@ fn compose_and_layout(composer: &mut Composer, w: f32, h: f32, ui: impl FnOnce(&
 #[test]
 fn state_change_triggers_recomposition() {
     let mut composer = Composer::new();
-    // State 必须经 remember 创建（注册 owner 队列——notify 才推送 → 增量重组）
+    // State must be created via remember (registers with the owner queue — notify then pushes → incremental recomposition)
     let holder = std::cell::RefCell::new(None::<State<i32>>);
 
-    // 首次 compose
+    // First compose
     compose_and_layout(
         &mut composer,
         200.0,
@@ -34,21 +34,21 @@ fn state_change_triggers_recomposition() {
     );
     assert!(composer.layout_root().is_some());
 
-    // 记住首次的 measured 尺寸
+    // Remember the initially measured size
     let first_w = composer.layout_root().unwrap().measured_size.width;
 
-    // 修改 state
+    // Modify the state
     let count = holder.into_inner().unwrap();
     count.set(42);
 
-    // 重组
+    // Recompose
     composer.recompose(winia::app_root!(|ctx| {
         Text::new(format!("Count: {}", count.get())).build(ctx);
     }));
     composer.layout(Constraints::new(0.0, 200.0, 0.0, 40.0));
 
     let second_w = composer.layout_root().unwrap().measured_size.width;
-    // "Count: 42" 比 "Count: 0" 宽
+    // "Count: 42" is wider than "Count: 0"
     assert!(
         second_w > first_w,
         "text with larger number should be wider: {} → {}",
@@ -62,7 +62,7 @@ fn conditional_node_appears_after_state_change() {
     let mut composer = Composer::new();
     let holder = std::cell::RefCell::new(None::<State<bool>>);
 
-    // 首次：不显示额外节点
+    // First: the extra node is not shown
     compose_and_layout(
         &mut composer,
         200.0,
@@ -89,11 +89,11 @@ fn conditional_node_appears_after_state_change() {
     let root = &nodes[root_idx];
     assert_eq!(root.children.len(), 1, "initially 1 child");
 
-    // 切换 show（remember 注册的 State——notify 推送 → 增量重组）
+    // Toggle show (State registered via remember — notify pushes → incremental recomposition)
     let show = holder.into_inner().unwrap();
     show.set(true);
 
-    // 重组
+    // Recompose
     composer.compose(winia::app_root!(|ctx| {
         Column::new().build(ctx, |ctx| {
             let k1 = ctx.next_key();
@@ -117,7 +117,7 @@ fn conditional_node_appears_after_state_change() {
         2,
         "after show=true, should have 2 children"
     );
-    // 总高度增加
+    // Total height increases
     let total_h: f32 = root
         .children
         .iter()
@@ -133,7 +133,7 @@ fn conditional_node_appears_after_state_change() {
 fn state_remember_persists_across_recompose() {
     let mut composer = Composer::new();
 
-    // 首次 compose：remember 创建 state，set 为 10
+    // First compose: remember creates the state, set to 10
     composer.compose(winia::app_root!(|ctx| {
         let s = ctx.remember(|| 0i32);
         s.set(10);
@@ -143,7 +143,7 @@ fn state_remember_persists_across_recompose() {
 
     let w1 = composer.layout_root().unwrap().measured_size.width;
 
-    // 重组：remember 应返回同一个 state（值仍为 10）
+    // Recompose: remember should return the same state (value still 10)
     composer.recompose(winia::app_root!(|ctx| {
         let s: State<i32> = ctx.remember(|| 999);
         assert_eq!(s.get(), 10, "remember should return persisted value");
@@ -160,7 +160,7 @@ fn multiple_state_changes_in_one_frame() {
     let mut composer = Composer::new();
     let holder = std::cell::RefCell::new(None::<(State<i32>, State<i32>)>);
 
-    // 首次 compose
+    // First compose
     compose_and_layout(
         &mut composer,
         200.0,
@@ -173,12 +173,12 @@ fn multiple_state_changes_in_one_frame() {
         }),
     );
 
-    // 修改两个 state
+    // Modify both states
     let (a, b) = holder.into_inner().unwrap();
     a.set(100);
     b.set(200);
 
-    // 重组
+    // Recompose
     composer.recompose(winia::app_root!(|ctx| {
         Text::new(format!("{} + {}", a.get(), b.get())).build(ctx);
     }));
@@ -187,7 +187,7 @@ fn multiple_state_changes_in_one_frame() {
     let root_idx = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
     let root = &nodes[root_idx];
-    // 新文本更长："100 + 200" > "1 + 10"
+    // The new text is longer: "100 + 200" > "1 + 10"
     assert!(
         root.measured_size.width > 60.0,
         "wider text after larger numbers, got {}",
@@ -200,7 +200,7 @@ fn recompose_skips_when_no_changes() {
     let mut composer = Composer::new();
     let holder = std::cell::RefCell::new(None::<State<i32>>);
 
-    // 首次 compose
+    // First compose
     compose_and_layout(
         &mut composer,
         200.0,
@@ -214,18 +214,18 @@ fn recompose_skips_when_no_changes() {
     let w1 = composer.layout_root().unwrap().measured_size.width;
     let count = holder.into_inner().unwrap();
 
-    // 重组（无 state 变化，recompose 应跳过）
+    // Recompose (no state change; recompose should be skipped)
     let did_recompose = composer.recompose(winia::app_root!(|ctx| {
         Text::new(format!("Count: {}", count.get())).build(ctx);
     }));
 
     if did_recompose {
         composer.layout(Constraints::new(0.0, 200.0, 0.0, 40.0));
-        // 即使重组了，内容相同，宽度应不变
+        // Even if recomposed, the content is identical, so the width should not change
         let w2 = composer.layout_root().unwrap().measured_size.width;
         assert_eq!(w1, w2);
     }
-    // 如果 recompose 返回 false（增量跳过），也是一种正确的行为
+    // If recompose returns false (incremental skip), that is also correct behavior
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn nested_state_propagates_layout_recalculation() {
     let h1 = root.measured_size.height;
     assert!(h1 < 50.0, "initial height small, got {}", h1);
 
-    // 显示额外行（remember 注册——notify 推送 → 增量重组）
+    // Show the extra row (registered via remember — notify pushes → incremental recomposition)
     let show_extra = holder.into_inner().unwrap();
     show_extra.set(true);
     composer.compose(winia::app_root!(|ctx| {

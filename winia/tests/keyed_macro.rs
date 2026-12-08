@@ -1,15 +1,15 @@
-//! keyed_stmt! + composable_keyed 宏冒烟测试——展开/运行不 panic。
+//! keyed_stmt! + composable_keyed macro smoke tests — expansion/run must not panic.
 //!
-//! ⚠ 定稿契约（key-system-design.md §9：编译期替换机制已砍）：
-//! `#[composable_keyed]` 只注入 RAII scope guard，**不做** remember/next_key
-//! 编译期替换——裸 ctx 调用必须用 `keyed_stmt!` 标记获得语句级稳定 base，
-//! 否则运行期 fail-fast panic（见下方 negative test）。
+//! ⚠ Final contract (key-system-design.md §9: the compile-time substitution mechanism was cut):
+//! `#[composable_keyed]` only injects an RAII scope guard, and does **not** perform remember/next_key
+//! compile-time substitution — bare ctx calls must be marked with `keyed_stmt!` to get a statement-stable base,
+//! otherwise it fail-fast panics at runtime (see the negative test below).
 use winia::prelude::*;
 use winia::runtime::composer::Composer;
 
 #[composable_keyed]
 fn light_ui(ctx: &mut ComposeCtx, flag: bool) {
-    // 定稿契约：remember 也需 keyed_stmt! 标记（语句 id = 调用位置哈希）
+    // Final contract: remember also needs the keyed_stmt! marker (statement id = hash of the call site)
     let count = keyed_stmt!({ ctx.remember(|| 0) });
     if flag {
         keyed_stmt!({
@@ -34,7 +34,7 @@ fn composable_keyed_runs() {
     }
     composer.layout(winia::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     let root = composer.layout_root_idx().unwrap();
-    // keyed_stmt 内的 Text 物化并测量（layout 后 size 非零）
+    // The Text inside keyed_stmt is materialized and measured (size is non-zero after layout)
     let n = &composer.arena_nodes()[root];
     assert!(
         n.measured_size.width > 0.0 && n.measured_size.height > 0.0,
@@ -49,8 +49,8 @@ fn keyed_returns(ctx: &mut ComposeCtx) -> i32 {
     v.get()
 }
 
-/// 定稿 fail-fast 契约：composable_keyed 内裸 remember（无 keyed_stmt!/ctx.key）
-/// 必须 panic——静默降级会重新引入跨语句 key 漂移（设计文档 §1.2 根因）。
+/// Final fail-fast contract: a bare remember inside composable_keyed (without keyed_stmt!/ctx.key)
+/// must panic — silent degradation would reintroduce cross-statement key drift (root cause per design doc §1.2).
 #[test]
 fn composable_keyed_bare_remember_fails_fast() {
     use std::panic::{AssertUnwindSafe, catch_unwind};

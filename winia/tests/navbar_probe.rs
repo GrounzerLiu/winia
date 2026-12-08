@@ -1,4 +1,4 @@
-//! 临时探针：scaffold_demo 结构下 bottom bar 区域是否被内容侵入
+//! Temporary probe: whether content bleeds into the bottom bar area in the scaffold_demo structure
 use winia::components::{
     Icon, NavigationBar, NavigationBarItem, Scaffold, Text, TopAppBar, TopAppBarScrollBehavior,
 };
@@ -80,7 +80,7 @@ fn probe_bar_region_bleed() {
     }));
     composer.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
 
-    // 滚动到中部：渲染期直接读 ScrollState 最新 offset，无需重组
+    // Scroll to the middle: read the latest ScrollState offset directly at render time, no recomposition needed
     scroll_state.offset.set(300.0);
     composer.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
 
@@ -107,7 +107,7 @@ fn probe_bar_region_bleed() {
     println!("内容区底部 (5,555)  = {:?}", px(5, 555));
     println!("内容区 (5,500)      = {:?}", px(5, 500));
 
-    // bar 区域（y 561..639）逐行扫描非容器色像素（排除 item 图标/label 列区域）
+    // Scan the bar area (y 561..639) row by row for non-container-color pixels (excluding item icon/label column areas)
     let mut bleed_rows = Vec::new();
     for y in 561..640 {
         let mut odd = 0;

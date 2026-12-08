@@ -558,9 +558,9 @@ fn material_visual_matrix_custom_typography_changes_textfield_geometry() {
     );
 }
 
-// ── NavigationBar 视觉矩阵 ──
+// ── NavigationBar visual matrix ──
 
-/// 渲染一个 360x80 的 NavigationBar：3 个 item（第 0 个选中，均带 label）。
+/// Renders a 360x80 NavigationBar: 3 items (item 0 selected, all with labels).
 fn render_navigation_bar_case(direction: LayoutDirection) -> skia_safe::Surface {
     let theme = ThemeColors::default_light();
     let mut composer = Composer::new();
@@ -599,26 +599,26 @@ fn navigation_bar_visual_matrix_pill_container_and_rtl_mirror() {
     let to_rgba = |c: Color| (c.r, c.g, c.b, c.a);
 
     let mut ltr = render_navigation_bar_case(LayoutDirection::Ltr);
-    // 容器底色（左下角背景区）
+    // Container base color (bottom-left background area)
     assert_eq!(
         pixel(&mut ltr, 5, 75),
         to_rgba(container),
         "容器应为 surfaceContainer"
     );
-    // 选中项指示器胶囊：item0 中心 x≈57.3，胶囊横跨 29.3..85.3、y 12..44；
-    // 取 (35, 28)——在胶囊内且避开图标（图标占 45.3..69.3）
+    // Selected item indicator pill: item0 center x≈57.3; pill spans 29.3..85.3, y 12..44;
+    // sample (35, 28) — inside the pill and away from the icon (icon spans 45.3..69.3)
     assert_eq!(
         pixel(&mut ltr, 35, 28),
         to_rgba(indicator),
         "选中项应有 SecondaryContainer 胶囊"
     );
-    // 未选中项无胶囊：item1 中心 x≈180，取 (155, 28)（避开其图标 168..192）
+    // Unselected item has no pill: item1 center x≈180, sample (155, 28) (away from its icon 168..192)
     assert_eq!(
         pixel(&mut ltr, 155, 28),
         to_rgba(container),
         "未选中项不应有胶囊"
     );
-    // 选中项 label 已渲染（y 48..64 区域存在非容器色像素）
+    // Selected item label is rendered (non-container-color pixels exist in the y 48..64 area)
     let mut label_pixels = 0;
     for y in 50..62 {
         for x in 38..78 {
@@ -629,7 +629,7 @@ fn navigation_bar_visual_matrix_pill_container_and_rtl_mirror() {
     }
     assert!(label_pixels > 0, "选中项 label 应可见");
 
-    // RTL：选中项镜像到最右三分之一，胶囊跟随
+    // RTL: the selected item mirrors to the rightmost third, and the pill follows
     let mut rtl = render_navigation_bar_case(LayoutDirection::Rtl);
     assert_eq!(
         pixel(&mut rtl, 325, 28),
@@ -680,8 +680,8 @@ fn navigation_bar_horizontal_item_pill_wraps_icon_label_group() {
     let root = composer.layout_root_idx().unwrap();
     render::render(composer.arena_nodes(), root, surface.canvas());
 
-    // 从布局树取选中项（水平）指示器几何——胶囊应横向包裹 [icon+gap+label] 整组，高 40
-    // （children[0] = 彩色胶囊；最后一个子节点为恒定全尺寸的 ripple 状态层载体）
+    // Take the selected item's (horizontal) indicator geometry from the layout tree — the pill should horizontally wrap the whole [icon+gap+label] group, height 40
+    // (children[0] = colored pill; the last child is the constant full-size ripple state-layer carrier)
     let nodes = composer.arena_nodes();
     let item0 = nodes[nodes[root].children[0]].children[0];
     let pill = &nodes[item0];
@@ -693,7 +693,7 @@ fn navigation_bar_horizontal_item_pill_wraps_icon_label_group() {
     let px = pill.position.x;
     let py = pill.position.y;
     let pw = pill.measured_size.width;
-    // 胶囊内四角附近（避开 CornerFull 圆角）：中心行/列取色
+    // Sample near the four corners inside the pill (avoiding CornerFull rounding): center row/column
     let mut s = surface;
     assert_eq!(
         pixel(&mut s, (px + 6.0) as i32, (py + 20.0) as i32),
@@ -710,7 +710,7 @@ fn navigation_bar_horizontal_item_pill_wraps_icon_label_group() {
         to_rgba(indicator),
         "胶囊顶部（40 高居中于 80 bar）"
     );
-    // 胶囊外左右应为容器色（leading/trailing 各 16dp 之外）
+    // Left and right outside the pill should be container color (beyond the 16dp leading/trailing edges)
     assert_eq!(
         pixel(&mut s, (px - 8.0) as i32, (py + 20.0) as i32),
         to_rgba(container),

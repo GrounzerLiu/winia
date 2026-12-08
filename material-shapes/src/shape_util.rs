@@ -178,8 +178,8 @@ fn path_from_cubics(
                 .atan2(cubics[0].anchor_0_x() - rotation_pivot_x),
         );
         // Rotate the Path so it starts from the requested `start_angle`.
-        // 原实现误旋转为 `angle_to_first_cubic`，导致 start_angle 参数不生效；
-        // 正确做法是旋转 `start_angle - angle_to_first_cubic`。
+        // The original implementation mistakenly rotated by `angle_to_first_cubic`, so the start_angle parameter had no effect;
+        // The correct approach is to rotate by `start_angle - angle_to_first_cubic`.
         let rotation = start_angle as f32 - angle_to_first_cubic;
         path.transform(&Matrix::rotate_deg(rotation));
     }

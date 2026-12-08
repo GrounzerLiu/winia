@@ -1,19 +1,19 @@
-//! UI 集成测试（真实窗口 + stdin/stdout 管道驱动）。
+//! UI integration tests (real window + stdin/stdout pipe driven).
 //!
-//! 前提：fixture 已用 debug-server feature 构建（测试会检查 exe 存在）：
+//! Prerequisite: the fixture is built with the debug-server feature (tests check for the exe):
 //! ```sh
 //! cargo test --features debug-server --no-run
 //! cargo test --test ui_test --features debug-server
 //! ```
 //!
-//! 原理：测试 spawn fixture 进程并持有其 stdin/stdout 管道——写命令
-//! （c 点击 / s 滚动 / k 键盘 / t 树查询）→ 读 `TREE:` 前缀的树 JSON
-//! 响应 → 断言（带重试——等待异步重组）。
+//! Mechanism: the test spawns the fixture process and holds its stdin/stdout pipes — writes commands
+//! (c click / s scroll / k keyboard / t tree query) → reads the tree JSON with the `TREE:` prefix
+//! response → asserts (with retries — waiting for asynchronous recomposition).
 //!
-//! 相比 WS：零网络/零握手/零帧协议/无端口冲突——请求-响应天然配对，
-//! 每进程独立管道（测试天然并行隔离）。
+//! Compared with WS: zero network / zero handshake / zero framing protocol / no port conflicts — requests and responses pair naturally,
+//! each process has its own pipe (tests are naturally parallel and isolated).
 //!
-//! 注意：UI 测试需要图形环境（真实窗口）。
+//! Note: UI tests require a graphics environment (real window).
 use winia::layout::LayoutDirection;
 
 use std::io::Write;
@@ -37,18 +37,18 @@ pub const DEFAULT_WAIT: Duration = Duration::from_secs(5);
 /// (focus, input). Serial execution is fine — 25 cases run in ~60 s.
 static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 与 demo 进程的管道封装
+/// Pipe wrapper around the demo process
 pub struct UiTest {
     child: Child,
     child_stdin: std::process::ChildStdin,
-    /// stdout 读线程（mpsc——树响应/日志行）
+    /// stdout reader thread (mpsc — tree responses/log lines)
     stdout_rx: Receiver<String>,
-    /// 串行锁 guard（整个测试生命周期持有——防互杀/窗口干扰）
+    /// Serial lock guard (held for the whole test lifetime — prevents mutual kills/window interference)
     _serial: std::sync::MutexGuard<'static, ()>,
     tree: Value,
     /// Deadline used by the no-timeout wait/assert helpers.
     default_timeout: Duration,
-    /// 窗口尺寸（根节点 size）
+    /// Window size (root node size)
     pub width: f32,
     pub height: f32,
 }
@@ -90,7 +90,7 @@ impl FramePasses {
 
 impl Drop for UiTest {
     fn drop(&mut self) {
-        // 优雅关闭：发 q（force_shutdown → 事件循环退出）→ 限时等待 → 超时 kill
+        // Graceful shutdown: send q (force_shutdown → event loop exits) → bounded wait → kill on timeout
         let _ = self.child_stdin.write_all(b"q\n");
         let _ = self.child_stdin.flush();
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -109,15 +109,15 @@ impl Drop for UiTest {
 }
 
 impl UiTest {
-    /// 启动测试 fixture（`tests/ui_fixtures/`，单一 `[[bin]]` 构建的 exe——不依赖
-    /// examples；cargo test 不执行 bin，仅构建）。exe 路径固定
-    /// `target/debug/fixture_all.exe`，场景名作为 argv[1]（`fixture_all.rs` 分发到
-    /// 对应模块——每个场景仍是独立进程，隔离性不变；但整个套件只链接一次 skia，
-    /// 不再是每场景一个 exe + 一份 PDB）。
-    /// 注意：持有全局串行锁（防 taskkill 互杀 + 窗口干扰）——UiTest drop 释放。
+    /// Starts the test fixture (`tests/ui_fixtures/`, an exe built from a single `[[bin]]` — does not depend
+    /// on examples; cargo test does not run the bin, it only builds it). The exe path is fixed:
+    /// `target/debug/fixture_all.exe`, with the scenario name as argv[1] (`fixture_all.rs` dispatches to
+    /// the corresponding module — each scenario is still an independent process, isolation unchanged; but the whole suite links skia only once,
+    /// instead of one exe + one PDB per scenario).
+    /// Note: holds the global serial lock (prevents taskkill mutual kills + window interference) — released on UiTest drop.
     pub fn launch(fixture: &str) -> Self {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        // 定位 fixture exe（workspace 共享 target——在 crate 目录上一级）
+        // Locate the fixture exe (workspace-shared target — one level above the crate directory)
         let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("crate 不在 workspace 根下一级");
@@ -154,11 +154,11 @@ impl UiTest {
                 .arg(fixture)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped()) // 日志走 stderr——读线程消费（防阻塞）
+                .stderr(Stdio::piped()) // logs go to stderr — consumed by the reader thread (prevents blocking)
                 .spawn()
                 .expect("spawn demo 失败");
 
-            // stdout 读线程（行 → mpsc）
+            // stdout reader thread (lines → mpsc)
             let stdout = child.stdout.take().expect("stdout piped");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
@@ -179,7 +179,7 @@ impl UiTest {
                 }
             });
 
-            // stderr 读线程（消费防阻塞——日志可选转发到测试 stdout）
+            // stderr reader thread (consume to prevent blocking — logs optionally forwarded to the test stdout)
             if let Some(mut stderr) = child.stderr.take() {
                 std::thread::spawn(move || {
                     use std::io::Read;
@@ -203,7 +203,7 @@ impl UiTest {
             match Self::wait_for_first_frame(&mut child, &mut child_stdin, &rx, FIRST_FRAME_TIMEOUT)
             {
                 Ok(tree) => {
-                    // 解析窗口尺寸（根节点 size）
+                    // Parse the window size (root node size)
                     let (width, height) = tree_size(&tree);
                     return Self {
                         child,
@@ -308,23 +308,23 @@ impl UiTest {
         }
     }
 
-    /// 发送一条命令（stdin 写——无响应；命令异步处理，断言靠 expect_* 轮询）
+    /// Sends one command (stdin write — no response; commands are processed asynchronously, assertions rely on expect_* polling)
     pub fn send(&mut self, cmd: &str) {
         let _ = self.child_stdin.write_all(cmd.as_bytes());
         let _ = self.child_stdin.write_all(b"\n");
         let _ = self.child_stdin.flush();
     }
 
-    /// 点击坐标（scene 坐标）
+    /// Click coordinates (scene coordinates)
     pub fn click(&mut self, x: f32, y: f32) {
         self.send(&format!("c {} {}", x as i32, y as i32));
         std::thread::sleep(Duration::from_millis(150));
     }
 
-    /// 真实指针点击：down + 原地 up，即物理点击走的路径（`tap_pointer_down` → `gesture_down`），
-    /// **不是**合成的 debug `c` 指令。两者有一个可观测差别，凡是"这次点击不该抢焦点"的测试都必须
-    /// 用这一个：debug 点击按设计会聚焦命中路径上最深的 focusable 节点（这样紧随其后的 `k <char>`
-    /// 才有目标），而真实路径把聚焦交给组件自己。
+    /// Real pointer click: down + up in place, i.e. the path a physical click takes (`tap_pointer_down` → `gesture_down`),
+    /// **not** the synthetic debug `c` command. The two have one observable difference: any test where "this click should not steal focus" must
+    /// use this one: the debug click by design focuses the deepest focusable node on the hit path (so that a following `k <char>`
+    /// has a target), while the real path leaves focusing to the component itself.
     pub fn tap(&mut self, x: f32, y: f32) {
         self.send(&format!("d {} {}", x as i32, y as i32));
         std::thread::sleep(Duration::from_millis(40));
@@ -332,7 +332,7 @@ impl UiTest {
         std::thread::sleep(Duration::from_millis(150));
     }
 
-    /// 按下/移动/释放（拖拽选择）
+    /// Press/move/release (drag selection)
     pub fn drag(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
         self.send(&format!("d {} {}", x1 as i32, y1 as i32));
         let steps = 8;
@@ -364,26 +364,26 @@ impl UiTest {
         self.send(&format!("u {} {}", x as i32, y_to as i32));
     }
 
-    /// 键盘输入（Key 名称——winit 命名）
+    /// Keyboard input (Key name — winit naming)
     pub fn key(&mut self, key: &str) {
         self.send(&format!("k {key}"));
         std::thread::sleep(Duration::from_millis(80));
     }
 
-    /// 滚动（dy；横向用 scroll_delta）
+    /// Scroll (dy; use scroll_delta for horizontal)
     pub fn scroll(&mut self, dy: f32) {
         self.send(&format!("s {}", dy as i32));
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    /// 滚动（双轴：dx dy）
+    /// Scroll (two-axis: dx dy)
     pub fn scroll_delta(&mut self, dx: f32, dy: f32) {
         self.send(&format!("s {} {}", dx as i32, dy as i32));
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    /// 模拟窗口 resize（w <width> <height> 命令——逻辑像素，走真实
-    /// request_surface_size → SurfaceResized 事件通路）
+    /// Simulates a window resize (w <width> <height> command — logical pixels, goes through the real
+    /// request_surface_size → SurfaceResized event path)
     pub fn resize(&mut self, w: f32, h: f32) {
         self.send(&format!("w {} {}", w as i32, h as i32));
         let deadline = Instant::now() + self.default_timeout;
@@ -462,7 +462,7 @@ impl UiTest {
         self.send("fpc");
     }
 
-    /// 查询最新树 JSON（写 t → 读 TREE: 响应；超时/无窗口返回 None）
+    /// Queries the latest tree JSON (write t → read the TREE: response; returns None on timeout/no window)
     pub fn tree(&mut self) -> Option<Value> {
         let (t, _) = query_tree(
             &mut self.child_stdin,
@@ -470,7 +470,7 @@ impl UiTest {
             Duration::from_secs(2),
         );
         if let Some(t) = t {
-            // 至少一个窗口的树才视为有效（空数组 `[]` = 未渲染）
+            // Only a tree with at least one window counts as valid (empty array `[]` = not rendered)
             let has_window = t
                 .as_array()
                 .map(|arr| arr.iter().any(|w| w.get("root").is_some()))
@@ -486,7 +486,7 @@ impl UiTest {
         None
     }
 
-    /// 刷新树（记录到 self.tree）
+    /// Refreshes the tree (recorded into self.tree)
     pub fn refresh(&mut self) {
         if let Some(t) = self.tree() {
             self.tree = t;
@@ -740,7 +740,7 @@ impl UiTest {
         }
     }
 
-    /// 深度遍历树，收集所有 mod 描述文本
+    /// Walks the tree depth-first and collects all mod description texts
     pub fn all_texts(&self) -> Vec<String> {
         let mut out = Vec::new();
         collect_texts(&self.tree, &mut out);
@@ -757,12 +757,12 @@ impl UiTest {
         out
     }
 
-    /// 断言 popup 条目中出现 `text`（带重试）
+    /// Asserts that `text` appears among popup entries (with retries)
     pub fn expect_overlay_text(&mut self, text: &str) {
         self.expect_overlay_text_timeout(text, self.default_timeout);
     }
 
-    /// 断言 popup 条目中出现 `text`（带超时）——与 `expect_text_timeout` 同语义，但只看弹层。
+    /// Asserts that `text` appears among popup entries (with timeout) — same semantics as `expect_text_timeout`, but only looks at popup layers.
     pub fn expect_overlay_text_timeout(&mut self, text: &str, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         loop {
@@ -781,15 +781,15 @@ impl UiTest {
         }
     }
 
-    /// 提取树中所有 mod 文本（供 click_until 闭包使用）
+    /// Extracts all mod texts from the tree (for use in click_until closures)
     pub fn tree_texts(tree: &serde_json::Value) -> Vec<String> {
         let mut out = Vec::new();
         collect_texts(tree, &mut out);
         out
     }
 
-    /// 当前树中的窗口数量（多窗口树；仅主窗口——overlay 条目不计入，
-    /// 断言弹层用 overlay_count）
+    /// Number of windows in the current tree (multi-window tree; main window only — overlay entries not counted,
+    /// use overlay_count for popup assertions)
     pub fn window_count(&self) -> usize {
         self.tree
             .as_array()
@@ -801,7 +801,7 @@ impl UiTest {
             .unwrap_or(0)
     }
 
-    /// 当前打开的顶层弹出层数量（全部窗口累计；0 = 无 Popup/Dialog 残留）
+    /// Number of top-level popup layers currently open (accumulated across all windows; 0 = no Popup/Dialog left)
     pub fn overlay_count(&self) -> usize {
         self.tree
             .as_array()
@@ -813,12 +813,12 @@ impl UiTest {
             .unwrap_or(0)
     }
 
-    /// 通过稳定的 `Modifier::test_tag` 查找首个窗口节点，返回 (abs_x, abs_y, width, height)。
+    /// Finds the first window node via the stable `Modifier::test_tag` and returns (abs_x, abs_y, width, height).
     pub fn find_tag(&self, tag: &str) -> Option<(f32, f32, f32, f32)> {
         find_node_tag(&self.tree, tag)
     }
 
-    /// 点击稳定 tag 节点。焦点和输入结果由调用方的场景断言验证。
+    /// Clicks the stable tag node. Focus and input results are verified by the caller's scenario assertions.
     /// Size `(w, h)` of the node carrying `tag`, if the tree has it.
     ///
     /// `find_tag` gives the origin and size of a clickable box; a test that asserts on a
@@ -835,7 +835,7 @@ impl UiTest {
         std::thread::sleep(Duration::from_millis(120));
     }
 
-    /// 查询主窗口中 tag 节点的焦点状态。
+    /// Queries the focus state of the tag node in the main window.
     pub fn tag_is_focused(&mut self, tag: &str) -> bool {
         self.refresh();
         node_tag_is_focused(&self.tree, tag)
@@ -933,18 +933,18 @@ impl UiTest {
         node_tag_is_focused_in_overlay(&self.tree, tag)
     }
 
-    /// 在树中查找第一个 mod 包含 `label` 的节点，返回 (abs_x, abs_y, width, height)。
-    /// ⚠ 仅对主窗口可靠（debug 注入事件只作用于主窗口）——多窗口请用 `find_in_window`。
+    /// Finds the first node in the tree whose mod contains `label` and returns (abs_x, abs_y, width, height).
+    /// ⚠ Reliable only for the main window (debug-injected events only affect the main window) — use `find_in_window` for multi-window.
     pub fn find(&self, label: &str) -> Option<(f32, f32, f32, f32)> {
         find_node(&self.tree, label)
     }
 
-    /// 在指定窗口内查找节点（多窗口精确定位）
+    /// Finds a node within the specified window (precise multi-window targeting)
     pub fn find_in_window(&self, window_id: u64, label: &str) -> Option<(f32, f32, f32, f32)> {
         find_node_in_window(&self.tree, window_id, label)
     }
 
-    /// 断言树中出现 `text`（带重试——等待异步重组/动画）
+    /// Asserts that `text` appears in the tree (with retries — waiting for async recomposition/animation)
     pub fn expect_text(&mut self, text: &str) {
         self.expect_text_timeout(text, self.default_timeout);
     }
@@ -967,8 +967,8 @@ impl UiTest {
         }
     }
 
-    /// 点击并在 timeout 内轮询 `until`（树最新状态）；点击丢失（debug 渲染断——
-    /// RedrawRequested 偶发不来，树不刷新）时自动重试点击，最多 3 次。
+    /// Clicks and polls `until` (latest tree state) within timeout; when the click is lost (debug render break —
+    /// RedrawRequested occasionally never arrives and the tree does not refresh), the click is retried automatically, up to 3 times.
     pub fn click_until(&mut self, x: f32, y: f32, until: impl FnMut(&serde_json::Value) -> bool) {
         let timeout = self.default_timeout;
         self.click_until_timeout(x, y, timeout, until);
@@ -990,7 +990,7 @@ impl UiTest {
                     return;
                 }
                 if Instant::now() > deadline {
-                    break; // 本轮未生效——重试点击
+                    break; // did not take effect this round — retry the click
                 }
                 std::thread::sleep(Duration::from_millis(150));
             }
@@ -1035,7 +1035,7 @@ impl UiTest {
         }
     }
 
-    /// 断言树中不出现 `text`
+    /// Asserts that `text` does not appear in the tree
     pub fn expect_no_text(&mut self, text: &str) {
         self.refresh();
         let all = self.all_texts();
@@ -1046,7 +1046,7 @@ impl UiTest {
         );
     }
 
-    /// 断言树节点总数（精确）
+    /// Asserts the total number of tree nodes (exact)
     pub fn expect_node_count(&mut self, count: usize) {
         self.refresh();
         let n = count_nodes(&self.tree);
@@ -1550,8 +1550,8 @@ fn find_node_tag_id(tree: &Value, tag: &str) -> Option<u64> {
     found
 }
 
-/// 写 `t` 命令并读 TREE: 响应（跳过污染行——demo 可能向 stdout 打印日志）。
-/// 返回 (树 JSON, 是否收到过 TREE 前缀响应)——空 JSON 表示 DEBUG_STATE 未就绪。
+/// Writes the `t` command and reads the TREE: response (skips polluted lines — the demo may print logs to stdout).
+/// Returns (tree JSON, whether a TREE-prefixed response was received) — empty JSON means DEBUG_STATE is not ready.
 fn query_tree(
     stdin: &mut std::process::ChildStdin,
     rx: &Receiver<String>,
@@ -1574,7 +1574,7 @@ fn query_tree(
                 if let Some(json) = line.strip_prefix("TREE:") {
                     return (serde_json::from_str(json).ok(), true);
                 }
-                // 其他行（demo 日志）忽略
+                // Ignore other lines (demo logs)
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return (None, false),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return (None, false),
@@ -1582,10 +1582,10 @@ fn query_tree(
     }
 }
 
-// ── 树 JSON 辅助 ──
+// ── Tree JSON helpers ──
 
-/// 多窗口树格式：`[{"window":<id>,"root":{...}}, ...]`（debug.rs 按 window id 排序）。
-/// 遍历所有窗口的 root，对每个调用 `f(window_id, root)`。
+/// Multi-window tree format: `[{"window":<id>,"root":{...}}, ...]` (debug.rs sorts by window id).
+/// Iterates the roots of all windows, calling `f(window_id, root)` for each.
 fn for_each_window(tree: &Value, mut f: impl FnMut(u64, &Value)) {
     for_each_window_scoped(tree, false, |id, _, _, root| f(id, root));
 }
@@ -1621,13 +1621,13 @@ fn for_each_window_scoped(
     }
 }
 
-/// 第一个窗口的根节点（root 可能是数组——取第一个元素；单窗口退化兼容）
+/// Root node of the first window (root may be an array — take the first element; fallback for the single-window case)
 fn root_of(tree: &Value) -> &Value {
     if let Some(arr) = tree.as_array()
         && let Some(first) = arr.first()
         && let Some(root) = first.get("root")
     {
-        // root 值可能是根节点数组——取第一个节点
+        // The root value may be an array of root nodes — take the first node
         if let Some(rarr) = root.as_array()
             && let Some(node) = rarr.first()
         {
@@ -1657,7 +1657,7 @@ fn collect_texts(tree: &Value, out: &mut Vec<String>) {
 /// Collect the `mod` strings of one root node (a window's tree, or a popup entry's).
 fn collect_texts_of(root: &Value, out: &mut Vec<String>) {
     fn walk(n: &Value, out: &mut Vec<String>) {
-        // root 可能是数组（根节点列表）
+        // root may be an array (list of root nodes)
         if let Some(arr) = n.as_array() {
             for el in arr {
                 walk(el, out);
@@ -1676,7 +1676,7 @@ fn collect_texts_of(root: &Value, out: &mut Vec<String>) {
     walk(root, out);
 }
 
-/// 查找 tag 精确匹配的节点，并返回绝对位置和尺寸。
+/// Finds the node whose tag matches exactly and returns its absolute position and size.
 fn find_node_tag(tree: &Value, tag: &str) -> Option<(f32, f32, f32, f32)> {
     find_node_tag_scoped(tree, tag, false)
 }
@@ -1858,13 +1858,13 @@ fn count_nodes(tree: &Value) -> usize {
     total
 }
 
-/// 查找 mod 包含 label 的节点 → (abs_x, abs_y, w, h)。
-/// ⚠ 仅对主窗口有效：遍历所有窗口（按 window id 顺序）返回第一个匹配，坐标是该
-/// 窗口内的绝对坐标——但 debug 注入事件只作用于主窗口。多窗口场景请用
-/// `find_in_window` 精确定位。
+/// Finds the node whose mod contains label → (abs_x, abs_y, w, h).
+/// ⚠ Valid only for the main window: iterates all windows (in window id order) and returns the first match; the coordinates are absolute
+/// within that window — but debug-injected events only affect the main window. For multi-window scenarios use
+/// `find_in_window` for precise targeting.
 fn find_node(tree: &Value, label: &str) -> Option<(f32, f32, f32, f32)> {
     fn walk(n: &Value, ax: f32, ay: f32, label: &str) -> Option<(f32, f32, f32, f32)> {
-        // root 可能是数组（根节点列表）
+        // root may be an array (list of root nodes)
         if let Some(arr) = n.as_array() {
             for el in arr {
                 if let Some(r) = walk(el, ax, ay, label) {
@@ -1911,8 +1911,8 @@ fn find_node(tree: &Value, label: &str) -> Option<(f32, f32, f32, f32)> {
     found
 }
 
-/// 在指定窗口内查找节点（多窗口精确定位——坐标是该窗口内的绝对坐标；
-/// 注意 debug 注入事件仍只作用于主窗口，坐标用于断言/记录）
+/// Finds a node within the specified window (precise multi-window targeting — coordinates are absolute within that window;
+/// note that debug-injected events still only affect the main window; coordinates are for assertions/logging)
 fn find_node_in_window(tree: &Value, window_id: u64, label: &str) -> Option<(f32, f32, f32, f32)> {
     fn walk(n: &Value, ax: f32, ay: f32, label: &str) -> Option<(f32, f32, f32, f32)> {
         if let Some(arr) = n.as_array() {

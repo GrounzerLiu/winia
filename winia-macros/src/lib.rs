@@ -1,35 +1,35 @@
-//! `winia` 组合系统属性宏。
+//! Attribute macros of the `winia` composition system.
 //!
 //! ## `#[composable]`
 //!
-//! 标记一个"组合函数"（第一个参数必须是 `ctx: &mut ComposeCtx`）为**函数级组合 scope**：
-//! 函数体开头自动注入 `ctx.start_scope()`、结尾自动注入 `ctx.end_scope()`。
-//! 函数体内（组件外）的 `State::get()` 表达式注册到该函数 scope——
-//! 依赖的 State 变化 → scope 失效 → **函数整体重跑**（对标 Compose @Composable）。
+//! Marks a "composable function" (whose first parameter must be `ctx: &mut ComposeCtx`) as a **function-level composition scope**:
+//! Injects `ctx.start_scope()` automatically at the start of the function body and `ctx.end_scope()` at the end.
+//! `State::get()` expressions inside the function body (outside components) register with this function scope —
+//! a dependent State change → scope invalidated → **the whole function re-runs** (modeled after Compose @Composable).
 //!
 //! ```rust,ignore
-//! // 示例片段：winia-macros crate 无法依赖 winia（循环依赖）——仅展示 API 形状
+//! // Example snippet: the winia-macros crate cannot depend on winia (circular dependency) — only shows the API shape
 //! use winia::ComposeCtx;
 //! use winia::core::state::State;
 //!
 //! #[composable]
 //! fn section2(ctx: &mut ComposeCtx, alpha: &State<f32>) {
-//!     // 表达式直接写——注册到本函数 scope，alpha 变化 → 本函数重跑
+//!     // Write expressions directly — they register with this function scope; alpha changes → this function re-runs
 //!     let w = alpha.get() * 200.0 + 50.0;
 //!     Column::new().modifier(Modifier::new().size(w, 30.0)).build(ctx, |ctx| { /* ... */ });
 //! }
 //! ```
 //!
-//! 限制（v1）：
-//! - 函数必须有一个名为 `ctx` 且类型含 `ComposeCtx` 的参数（放在任意位置）
-//! - **不支持提前 `return`**（return 前不会自动 end_scope；用末尾表达式）
-//! - 不支持 `async fn` / 泛型 / `where` 子句（v1 简化）
+//! Limitations (v1):
+//! - The function must have a parameter named `ctx` whose type contains `ComposeCtx` (in any position)
+//! - **Early `return` is not supported** (end_scope would not run automatically before a return; use a trailing expression)
+//! - `async fn` / generics / `where` clauses are not supported (simplified in v1)
 
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{ItemFn, Stmt, parse_macro_input};
 
-/// FNV-1a 字符串哈希（函数名 → scope 源码哈希；语句 id 的 key 基）
+/// FNV-1a string hash (function name → scope source hash; the key base of statement ids)
 fn fnv64(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.as_bytes() {
@@ -39,10 +39,10 @@ fn fnv64(s: &str) -> u64 {
     h
 }
 
-/// 语句是否含 ctx 组合调用（智能注入判定——决定是否注入 enter_stmt）：
-/// 递归检查表达式树——方法 receiver 是 ctx_ident（ctx.remember/ctx.next_key/
-/// ctx.animate_*）、调用参数含 ctx（foo(ctx)、build(ctx, ...)）、content 闭包
-/// （参数名 == ctx_ident）。纯计算语句（不含）不注入——零 guard 零展开。
+/// Whether a statement contains ctx composition calls (the smart-injection test — decides whether enter_stmt is injected):
+/// recursively checks the expression tree — method receivers that are ctx_ident (ctx.remember/ctx.next_key/
+/// ctx.animate_*), call arguments containing ctx (foo(ctx), build(ctx, ...)), and content closures
+/// (parameter name == ctx_ident). Pure computation statements (without ctx) are not injected — zero guards, zero expansion.
 fn stmt_uses_ctx(stmt: &Stmt, ctx: &syn::Ident) -> bool {
     match stmt {
         Stmt::Local(l) => l
@@ -74,8 +74,8 @@ fn expr_uses_ctx(expr: &syn::Expr, ctx: &syn::Ident) -> bool {
             c.args.iter().any(|a| expr_uses_ctx(a, ctx))
         }
         syn::Expr::Closure(cl) => {
-            // content 闭包（参数名 == ctx_ident）→ 其体在语句级注入时单独处理——
-            // 此处只标记"含 ctx"（其体随后由注入递归覆盖）
+            // content closures (parameter name == ctx_ident) → their body is handled separately at statement-level injection time —
+            // here we only mark "contains ctx" (its body is covered by the recursive injection right after)
             if cl.inputs.iter().any(|p| closure_pat_is_ctx(p, ctx)) {
                 return true;
             }
@@ -120,9 +120,9 @@ fn closure_pat_is_ctx(pat: &syn::Pat, ctx: &syn::Ident) -> bool {
     }
 }
 
-/// 解析 `#[composable]` / `#[composable(ident)]` 的属性参数：空 → 默认 `ctx`；
-/// 非空 → 必须是单个标识符（指定组合参数名）。解析失败 panic（编译期错误）。
-/// 收 proc_macro2（宏入口转一次；单元测试可直测）。
+/// Parses the attribute arguments of `#[composable]` / `#[composable(ident)]`: empty → default `ctx`;
+/// non-empty → must be a single identifier (the composition parameter name). Panics on parse failure (compile-time error).
+/// Takes proc_macro2 (converted once at the macro entry; unit tests can test it directly).
 fn parse_ctx_ident(attr: proc_macro2::TokenStream) -> syn::Ident {
     if attr.is_empty() {
         syn::Ident::new("ctx", proc_macro2::Span::call_site())
@@ -132,15 +132,15 @@ fn parse_ctx_ident(attr: proc_macro2::TokenStream) -> syn::Ident {
     }
 }
 
-/// 语句 id 注入：每条语句包裹 `ctx.enter_stmt(id)`（RAII guard）——
-/// id 为编译期按源码结构固定的序号（结构变化不漂移——对标 Compose 调用点 key）。
-/// 递归进入控制流体（if/for/while/block/match 的语句块）继续注入；闭包体跳过
-/// （content 执行时机不定，由外层调用点管理）。
-/// ⚠ 智能注入：只对含 ctx 组合调用的语句注入（stmt_uses_ctx）——纯计算语句
-/// 零 guard 零展开（展开体积随实际组合调用数而非语句数）。
+/// Statement id injection: every statement is wrapped in `ctx.enter_stmt(id)` (an RAII guard) —
+/// the id is a sequence number fixed at compile time by the source structure (does not drift on structure change — modeled after Compose call-site keys).
+/// Recurses into control-flow bodies (the statement blocks of if/for/while/block/match) to keep injecting; closure bodies are skipped
+/// (content runs at an unpredictable time and is managed by the outer call site).
+/// ⚠ Smart injection: only statements containing ctx composition calls are injected (stmt_uses_ctx) — pure computation statements
+/// get zero guards and zero expansion (expansion size scales with the number of actual composition calls, not the statement count).
 ///
-/// 语句 id 是 remember/next_key 的编译期 key 成分（key_for(fn_hash, id, 序号)）——
-/// 运行时 `remember_at(KEY)` 混合调用链 + 迭代 seq，结构变化/滚动不漂移。
+/// Statement ids are the compile-time key components of remember/next_key (key_for(fn_hash, id, sequence)) —
+/// at runtime `remember_at(KEY)` mixes the call chain + iteration seq; structure changes/scrolling do not drift.
 fn inject_stmt_ids(stmts: Vec<Stmt>, ctx: &syn::Ident, counter: &mut u32) -> Vec<Stmt> {
     let mut out = Vec::new();
     let last = stmts.len().saturating_sub(1);
@@ -153,28 +153,28 @@ fn inject_stmt_ids(stmts: Vec<Stmt>, ctx: &syn::Ident, counter: &mut u32) -> Vec
         // written without a semicolon, so they were treated as tails and silently lost their guard
         // (measured: `if a > 0 { … }` in the middle of a body emitted with no wrapping block).
         let is_tail = index == last;
-        // 先递归注入（if/while/for/match 条件与体、闭包体、let init、表达式嵌套的
-        // content 闭包）——再按语句形态决定包裹方式（尾表达式不包 / let init guard
-        // 块包 / 其他 guard 块包）。⚠ 此注入点必须对每条语句执行——漏掉会导致
-        // 嵌套闭包体 key 退化路径哈希（结构变化漂移复发）
+        // Inject recursively first (if/while/for/match conditions and bodies, closure bodies, let inits, and content closures nested
+        // in expressions) — then decide the wrapping by statement shape (tail expression unwrapped / let init wrapped in a guard
+        // block / others wrapped in a guard block). ⚠ This injection point must run for every statement — missing it makes
+        // nested closure-body keys degrade to path hashing (structure-change drift would recur)
         let stmt = inject_nested(stmt, ctx, counter);
-        // 智能注入：语句不含 ctx 组合调用 → 原样放回（不注入）
+        // Smart injection: a statement without ctx composition calls goes back unchanged (no injection)
         if !stmt_uses_ctx(&stmt, ctx) {
             out.push(stmt);
             continue;
         }
         match stmt {
-            // 尾表达式不包裹 push/pop——包裹会吞掉尾值
-            // （`{ 300.0 }` 变 `{ push; 300.0; pop }` → 块值变 ()，if/块表达式类型错）。
-            // 尾表达式通常是值表达式（组合函数返回 ()，无 build）——递归仍注入内部块。
+            // Tail expressions are not wrapped in push/pop — wrapping would swallow the tail value
+            // (`{ 300.0 }` becoming `{ push; 300.0; pop }` → the block value turns into (), breaking if/block expression typing).
+            // Tail expressions are usually value expressions (composable functions return (), no build) — recursion still injects inner blocks.
             // The `None` arm is the "no semicolon" case; combined with `is_tail` it means
             // "the block's final expression", which is the only shape that must stay bare.
             Stmt::Expr(e, None) if is_tail => {
                 out.push(Stmt::Expr(e, None));
             }
-            // let：init 用 guard 块包（`let x = { guard; <init> };`）——init 表达式内
-            // 的提前 return/panic 离开块时 guard drop 自动 pop（显式 push/pop 会泄漏）；
-            // 块包不破坏变量作用域（let 在块外，值 = init 块的值）
+            // let: the init is wrapped in a guard block (`let x = { guard; <init> };`) — when an early return/panic inside the init expression
+            // leaves the block, the guard drop pops automatically (explicit push/pop would leak);
+            // the block wrapper does not break variable scoping (the let stays outside the block; value = the init block's value)
             Stmt::Local(mut l) => {
                 if let Some(init) = l.init.take() {
                     let pat = l.pat;
@@ -201,13 +201,13 @@ fn inject_stmt_ids(stmts: Vec<Stmt>, ctx: &syn::Ident, counter: &mut u32) -> Vec
                     });
                     out.push(Stmt::Local(new_l));
                 } else {
-                    // 无 init（`let x;`）——无 build——不注入
+                    // No init (`let x;`) — no build — no injection
                     out.push(Stmt::Local(l));
                 }
             }
-            // 其他语句：RAII guard 块包——语句块退出（含 return/break/continue/
-            // panic 提前退出）guard drop 自动 pop_stmt（显式 pop 会因提前退出泄漏
-            // stmt 栈 → 后续语句 key 静默错位）
+            // Other statements: wrapped in an RAII guard block — when the statement block exits (including return/break/continue/
+            // panic early exits), the guard drop pops_stmt automatically (an explicit pop would leak the stmt
+            // stack on early exit → later statement keys silently misalign)
             stmt => {
                 out.push(syn::parse_quote!({
                     let __stmt_guard = #ctx.enter_stmt(#id);
@@ -219,15 +219,15 @@ fn inject_stmt_ids(stmts: Vec<Stmt>, ctx: &syn::Ident, counter: &mut u32) -> Vec
     out
 }
 
-/// 递归注入嵌套语句块（控制流体），重建 AST
+/// Recursively injects into nested statement blocks (control-flow bodies), rebuilding the AST
 fn inject_nested(stmt: Stmt, ctx: &syn::Ident, counter: &mut u32) -> Stmt {
     match stmt {
         Stmt::Expr(expr, semi) => {
             let e = inject_expr_blocks(expr, ctx, counter);
             Stmt::Expr(e, semi)
         }
-        // let 的 init 表达式也递归注入（`let x = if a { build } else {...}` 的
-        // 分支内 build 获得语句级 key——与"语句级 key 不漂移"承诺一致）
+        // The let init expression is injected recursively too (the build inside a branch of `let x = if a { build } else {...}`
+        // gets a statement-level key — consistent with the "statement-level keys do not drift" promise)
         Stmt::Local(mut l) => {
             if let Some(init) = l.init.take() {
                 let injected = inject_expr_blocks(*init.expr, ctx, counter);
@@ -239,7 +239,7 @@ fn inject_nested(stmt: Stmt, ctx: &syn::Ident, counter: &mut u32) -> Stmt {
             }
             Stmt::Local(l)
         }
-        other => other, // item 不深入（内嵌闭包/块由语句级 push 覆盖）
+        other => other, // items are not descended into (nested closures/blocks are covered by statement-level push)
     }
 }
 
@@ -292,13 +292,13 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
                         block: injected,
                     });
                 } else {
-                    // 非 Block 臂体（表达式臂）也递归
+                    // Non-Block arm bodies (expression arms) are recursed into as well
                     *arm.body = inject_expr_blocks(*body, ctx, counter);
                 }
             }
             syn::Expr::Match(e)
         }
-        // 函数调用：func + 参数都遍历（content 闭包通常在 build(...) 参数位）
+        // Function calls: traverse both func + arguments (content closures usually sit in a build(...) argument position)
         syn::Expr::Call(mut e) => {
             let f = std::mem::replace(&mut *e.func, syn::parse_quote!(0));
             *e.func = inject_expr_blocks(f, ctx, counter);
@@ -308,7 +308,7 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             }
             syn::Expr::Call(e)
         }
-        // 方法调用（build(ctx, |ctx| {...})）：receiver + 参数都遍历（链式 receiver 漏注入修复）
+        // Method calls (build(ctx, |ctx| {...})): traverse both receiver + arguments (fixes missing injection for chained receivers)
         syn::Expr::MethodCall(mut e) => {
             let recv = std::mem::replace(&mut *e.receiver, syn::parse_quote!(0));
             *e.receiver = inject_expr_blocks(recv, ctx, counter);
@@ -318,22 +318,22 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             }
             syn::Expr::MethodCall(e)
         }
-        // 闭包：**首参**为 ctx_ident → content 闭包（约定），注入其体。
-        // 多余的参数是允许的：框架本就提供双参内容 API（`BoxWithConstraints::build(ctx, |ctx, scope| ..)`、
-        // `TabRow::indicator(|ctx, scope| ..)`），而"恰好一个参数"的旧判定让这些闭包体**没有**
-        // 注入语句 key——里面放组件会在 next_key 里 panic（"无稳定 key 源"）。
-        // 实测：tab-indicator demo 在放宽前直接 panic。
+        // Closures: **first parameter** == ctx_ident → content closure (by convention); inject its body.
+        // Extra parameters are allowed: the framework already provides two-parameter content APIs (`BoxWithConstraints::build(ctx, |ctx, scope| ..)`,
+        // `TabRow::indicator(|ctx, scope| ..)`), while the old "exactly one parameter" test left these closure bodies **without**
+        // injected statement keys — putting a component inside would panic in next_key ("no stable key source").
+        // Verified: the tab-indicator demo panicked outright before this was relaxed.
         syn::Expr::Closure(mut e) => {
             let is_content = match e.inputs.first() {
                 Some(syn::Pat::Ident(pi)) if pi.ident == *ctx => true,
-                // 带类型标注的写法 `|ctx: &mut ComposeCtx|`（Pat::Type 内层是 Pat::Ident）
+                // The type-annotated form `|ctx: &mut ComposeCtx|` (the inner pattern of Pat::Type is a Pat::Ident)
                 Some(syn::Pat::Type(pt)) => {
                     matches!(&*pt.pat, syn::Pat::Ident(pi) if pi.ident == *ctx)
                 }
                 _ => false,
             };
             if is_content {
-                // async 闭包排除（延迟执行——注入的 guard 会在错误时机执行）
+                // async closures excluded (deferred execution — the injected guard would run at the wrong time)
                 if !e.asyncness.is_some() {
                     let body = std::mem::replace(&mut e.body, Box::new(syn::parse_quote!(())));
                     let injected = inject_expr_blocks(*body, ctx, counter);
@@ -342,7 +342,7 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             }
             syn::Expr::Closure(e)
         }
-        // 括号/引用/解引用/一元：子表达式递归
+        // Paren/reference/deref/unary: recurse into the subexpression
         syn::Expr::Paren(mut e) => {
             *e.expr = inject_expr_blocks(*e.expr, ctx, counter);
             syn::Expr::Paren(e)
@@ -355,7 +355,7 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             *e.expr = inject_expr_blocks(*e.expr, ctx, counter);
             syn::Expr::Unary(e)
         }
-        // 二元/赋值：左右递归
+        // Binary/assign: recurse into both sides
         syn::Expr::Binary(mut e) => {
             *e.left = inject_expr_blocks(*e.left, ctx, counter);
             *e.right = inject_expr_blocks(*e.right, ctx, counter);
@@ -366,7 +366,7 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             *e.right = inject_expr_blocks(*e.right, ctx, counter);
             syn::Expr::Assign(e)
         }
-        // 字面量集合：元素/字段递归
+        // Collection literals: recurse into elements/fields
         syn::Expr::Array(mut e) => {
             for el in e.elems.iter_mut() {
                 let a = std::mem::replace(el, syn::parse_quote!(0));
@@ -393,7 +393,7 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             }
             syn::Expr::Struct(e)
         }
-        // 索引/字段访问：base 递归
+        // Index/field access: recurse into the base
         syn::Expr::Index(mut e) => {
             *e.expr = inject_expr_blocks(*e.expr, ctx, counter);
             *e.index = inject_expr_blocks(*e.index, ctx, counter);
@@ -403,13 +403,13 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             *e.base = inject_expr_blocks(*e.base, ctx, counter);
             syn::Expr::Field(e)
         }
-        // 循环/块变体：体注入
+        // Loop/block variants: inject the body
         syn::Expr::Loop(mut e) => {
             e.body = inject_block(e.body, ctx, counter);
             syn::Expr::Loop(e)
         }
-        // async 块排除（延迟恢复——await 期间事件循环继续，guard 会悬挂在
-        // thread_local 栈上串扰其他窗口组合；与 async 闭包排除一致）
+        // async blocks excluded (deferred resumption — the event loop keeps running across awaits, and the guard would hang on
+        // the thread_local stack and cross-talk with other windows' compositions; consistent with the async closure exclusion)
         syn::Expr::Async(e) => syn::Expr::Async(e),
         syn::Expr::Unsafe(mut e) => {
             e.block = inject_block(e.block, ctx, counter);
@@ -419,14 +419,14 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
             e.block = inject_block(e.block, ctx, counter);
             syn::Expr::TryBlock(e)
         }
-        _ => expr, // 字面量/路径/宏调用等无子或不可见（宏内容不注入——接受）
+        _ => expr, // literals/paths/macro calls etc. have no (visible) children (macro contents are not injected — accepted)
     }
 }
 
-/// 将函数变换为组合 scope：开头 `ctx.start_scope_keyed(源码哈希)`（函数级 key 稳定），
-/// 每条语句包裹 push_stmt/pop_stmt（语句级 key 稳定），结尾 `ctx.end_scope()`。
-/// scope key = 调用链哈希（多实例隔离——同一方法 16 字段、列表多实例均靠
-/// 调用点链区分）；调用链空（测试/组合顶层）时 fallback 签名哈希。
+/// Transforms the function into a composition scope: `ctx.start_scope_keyed(source hash)` at the start (stable function-level key),
+/// each statement wrapped in push_stmt/pop_stmt (stable statement-level key), and `ctx.end_scope()` at the end.
+/// scope key = call-chain hash (multi-instance isolation — the same method's 16 fields and list multi-instances are all
+/// distinguished by the call-site chain); when the call chain is empty (tests/composition top level), fall back to the signature hash.
 #[proc_macro_attribute]
 pub fn composable(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as ItemFn);
@@ -437,8 +437,8 @@ pub fn composable(attr: TokenStream, item: TokenStream) -> TokenStream {
         block,
     } = input;
 
-    // 校验：函数须有名为 ctx_ident 的参数（#[composable(c)] 指定 c，默认 ctx；
-    // 拿到其标识符用于注入调用）
+    // Validate: the function must have a parameter named ctx_ident (#[composable(c)] specifies c, default ctx;
+    // its identifier is captured for the injected calls)
     let attr_ident = parse_ctx_ident(attr.into());
     let ctx_ident = sig
         .inputs
@@ -459,34 +459,34 @@ pub fn composable(attr: TokenStream, item: TokenStream) -> TokenStream {
             )
         });
 
-    // 提取函数体语句（RAII scope guard 支持返回值——函数体保持原样，
-    // 尾表达式自然返回；guard 声明在开头、函数返回时最后 drop）
+    // Extract the function body statements (the RAII scope guard supports return values — the function body stays as-is,
+    // the tail expression returns naturally; the guard is declared at the start and dropped last when the function returns)
     let mut stmts: Vec<Stmt> = block.stmts.clone();
     let tail = stmts.pop();
 
-    // 函数级源码哈希：签名 token + 定义位置（line:column）——签名相同的方法
-    // （不同结构体的 build 签名 token 相同）靠源码位置区分——fnv64(sig@loc)
-    // 唯一；proc_macro::Span 的 call_site 指向属性所在处（函数定义位置）
+    // Function-level source hash: signature tokens + definition location (line:column) — methods with identical signatures
+    // (different structs share identical build signature tokens) are distinguished by source location — fnv64(sig@loc)
+    // is unique; proc_macro::Span's call_site points at the attribute location (the function definition site)
     let sig_str = quote!(#sig).to_string();
     let span = proc_macro::Span::call_site();
     let loc = format!("{}:{}", span.line(), span.column());
     let fn_hash = fnv64(&format!("{sig_str}@{loc}"));
-    // 开头注入 RAII scope guard（Drop 自动 end_scope——支持返回值/提前 return；
-    // scope key = 调用链哈希（多实例隔离），调用链空时 fallback 签名@位置哈希）
+    // Inject the RAII scope guard at the start (Drop runs end_scope automatically — supports return values/early return;
+    // scope key = call-chain hash (multi-instance isolation); when the chain is empty, fall back to the signature@location hash)
     let start = quote! { let __composable_scope = #ctx_ident.start_scope_callchain(#fn_hash); };
 
     let mut body_stmts = stmts;
     if let Some(o) = tail {
-        body_stmts.push(o); // 尾表达式/let/item 原样放回——返回值自然保留
+        body_stmts.push(o); // tail expression/let/item put back unchanged — the return value is preserved naturally
     }
-    // 语句 id 注入（每条语句 push_stmt/pop_stmt——语句级 key 稳定；
-    // 智能注入：只注入含 ctx 组合调用的语句；remember/next_key 编译期替换）
+    // Statement id injection (push_stmt/pop_stmt for every statement — stable statement-level keys;
+    // smart injection: only statements containing ctx composition calls are injected; remember/next_key replaced at compile time)
     let mut stmt_counter: u32 = 0;
     let injected = inject_stmt_ids(body_stmts, &ctx_ident, &mut stmt_counter);
 
     let mut new_stmts = vec![syn::parse2::<Stmt>(start).unwrap()];
     new_stmts.extend(injected);
-    // 不再注入 end_scope——由 __composable_scope guard drop 自动执行
+    // end_scope is no longer injected — it runs automatically when the __composable_scope guard drops
 
     let new_block = syn::Block {
         brace_token: block.brace_token,
@@ -500,37 +500,37 @@ pub fn composable(attr: TokenStream, item: TokenStream) -> TokenStream {
     TokenStream::from(output)
 }
 
-/// 根组合入口宏（闭包版 #[composable]——保留外部捕获）。
+/// Root composition entry macro (the closure-based #[composable] — preserves outer captures).
 ///
-/// 用法：`winia::app_root!(|ctx| { ... })` 得到注入语句级 key 的根闭包，
-/// 传给 `app::run_app`。日常用法请直接使用 `winia::run_app!`（合并入口）。
+/// Usage: `winia::app_root!(|ctx| { ... })` yields a root closure with statement-level keys injected,
+/// to be passed to `app::run_app`. For everyday use, prefer `winia::run_app!` (the combined entry).
 ///
-/// 展开：闭包体注入 `start_scope_keyed(固定根哈希)` + 每条语句 `enter_stmt`
-/// （语句级稳定 key——结构变化不漂移）+ `end_scope()`——根闭包内所有组件
-/// 调用点获得与 #[composable] 相同的稳定 key。
+/// Expansion: the closure body gets `start_scope_keyed(fixed root hash)` + a per-statement `enter_stmt`
+/// (stable statement-level keys — no drift on structure change) + `end_scope()` — every component
+/// call site inside the root closure gets the same stable keys as #[composable].
 ///
-/// 与 #[composable] 的区别：作用于闭包（可捕获 main 局部变量，如 tokio runtime），
-/// 且只有一个根入口（scope key 固定常量——无需源码哈希）。
+/// Difference from #[composable]: it applies to a closure (which can capture main's locals, e.g. a tokio runtime),
+/// and there is only one root entry (the scope key is a fixed constant — no source hash needed).
 #[proc_macro]
 pub fn app_root(input: TokenStream) -> TokenStream {
     TokenStream::from(transform_root_closure(input))
 }
 
-/// 应用入口宏（合并写法）：`winia::run_app!(|ctx| { ... })`——
-/// 等价 `app::run_app(winia::app_root!(|ctx| { ... }))`，根闭包自动获得
-/// 语句级稳定 key（结构变化不漂移）。
+/// Application entry macro (combined form): `winia::run_app!(|ctx| { ... })` —
+/// equivalent to `app::run_app(winia::app_root!(|ctx| { ... }))`; the root closure automatically gets
+/// stable statement-level keys (no drift on structure change).
 #[proc_macro]
 pub fn run_app(input: TokenStream) -> TokenStream {
     let closure = transform_root_closure(input);
-    // 展开为 run_app(注入闭包)——用绝对路径（宏展开处 crate 名为 winia）
+    // Expand into run_app(injected closure) — use the absolute path (at the expansion site the crate name is winia)
     TokenStream::from(quote!(::winia::app::run_app(#closure)))
 }
 
-/// 测试/嵌套场景顶层闭包宏：`let scene = compose!(|ctx| { ... })`——
-/// 与 app_root! 相同注入（scope + 语句级 key），但 scope hash 用**调用位置**
-/// （line:column 哈希）——同一测试内多个场景/跨测试不冲突。返回注入后的
-/// 闭包表达式（可传给 `composer.compose(scene)`）。组件 build 调用点在闭包
-/// 语句内 → 多实例（列表/同场景多组件）靠调用链隔离。
+/// Top-level closure macro for tests/nested scenes: `let scene = compose!(|ctx| { ... })` —
+/// same injections as app_root! (scope + statement-level keys), but the scope hash uses the **call location**
+/// (line:column hash) — multiple scenes within one test / across tests do not collide. Returns the injected
+/// closure expression (which can be passed to `composer.compose(scene)`). Component build call sites live inside the closure
+/// statements → multi-instances (lists / multiple components in one scene) are isolated by the call chain.
 #[proc_macro]
 pub fn compose(input: TokenStream) -> TokenStream {
     let span = proc_macro::Span::call_site();
@@ -539,40 +539,40 @@ pub fn compose(input: TokenStream) -> TokenStream {
     TokenStream::from(transform_root_closure_with_hash(input, root_hash))
 }
 
-/// 单语句 key 标记（`#[composable_keyed]` 轻量模式下使用）：
-/// 展开为 `{ let __stmt_guard = ctx.enter_stmt(位置哈希); <语句> }`——
-/// 语句 id 由**调用位置**（line:column 哈希）派生——全局唯一（编译期固定），
-/// 无需宏扫描序号。语句块内可直接使用外层 `ctx`。
+/// Single-statement key marker (used under the `#[composable_keyed]` lightweight mode):
+/// expands to `{ let __stmt_guard = ctx.enter_stmt(location hash); <statement> }` —
+/// the statement id derives from the **call location** (line:column hash) — globally unique (fixed at compile time),
+/// with no macro-scanned sequence numbers. The outer `ctx` can be used directly inside the statement block.
 ///
-/// 组合参数名非 `ctx` 时（`#[composable_keyed(c)]`）用前缀指定：
-/// `keyed_stmt!(c; { ... })`；纯块形式默认 `ctx`。
+/// When the composition parameter is not `ctx` (`#[composable_keyed(c)]`), specify it with a prefix:
+/// `keyed_stmt!(c; { ... })`; the plain block form defaults to `ctx`.
 ///
 /// ```rust,ignore
 /// #[composable_keyed]
 /// fn light_ui(ctx: &mut ComposeCtx) {
-///     keyed_stmt!({ Text::new("x").build(ctx); });   // 注入 enter_stmt
+///     keyed_stmt!({ Text::new("x").build(ctx); });   // injects enter_stmt
 /// }
 /// ```
 #[proc_macro]
 pub fn keyed_stmt(input: TokenStream) -> TokenStream {
-    // proc_macro::Span（非 proc_macro2）stable 提供 line()/column()——
-    // 调用位置全局唯一（文件+行+列由编译器保证）
+    // proc_macro::Span (not proc_macro2) stably provides line()/column() —
+    // the call location is globally unique (file+line+column guaranteed by the compiler)
     let span = proc_macro::Span::call_site();
     let loc = format!("{}:{}", span.line(), span.column());
     let id = fnv64(&loc) as u32;
-    // `keyed_stmt!(ident; { ... })`：显式组合参数标识符（配合
-    // #[composable_keyed(c)]）；纯块形式默认 `ctx`（块以 `{` 开头——
-    // 与 ident 前缀无歧义）
+    // `keyed_stmt!(ident; { ... })`: explicit composition parameter identifier (paired with
+    // #[composable_keyed(c)]); the plain block form defaults to `ctx` (a block starts with `{` —
+    // unambiguous against the ident prefix)
     let parsed = syn::parse::<KeyedStmtInput>(input)
         .expect("keyed_stmt! 需要一个语句块（keyed_stmt!({ ... })）或显式 ctx 前缀（keyed_stmt!(c; { ... })）");
     let KeyedStmtInput { ctx_ident, block } = parsed;
-    // 块内语句递归注入：attribute 宏看不到 function-like 宏内容——keyed_stmt!
-    // 自己展开时对块内容做语句 id 注入 + remember/next_key 编译期替换
-    // （inject_stmt_ids——含 content 闭包递归）。语句 id 从**调用点位置哈希 + 1**
-    // 起编号（counter 初值）：① 不同 keyed_stmt 调用点块内语句 id 不串位；
-    // ② 与 keyed_stmt 自身的 enter_stmt(id) 不重复（同 id 双层嵌套虽能工作
-    // ——base 取栈顶——但 STMT_SEQ 计数共享，跨帧多一层语义混乱）。
-    // keyed_stmt 自身的 enter_stmt(id) 在外层，块内语句 push 其上——链完整。
+    // Statements inside the block are injected recursively: the attribute macro cannot see function-like macro contents — keyed_stmt!
+    // itself performs statement id injection + remember/next_key compile-time replacement on the block contents when expanding
+    // (inject_stmt_ids — including content closure recursion). Statement ids are numbered from **call-site location hash + 1**
+    // (the counter's initial value): ① statement ids inside different keyed_stmt call sites do not shift;
+    // ② they do not collide with keyed_stmt's own enter_stmt(id) (same-id double nesting would still work
+    // — base takes the stack top — but the STMT_SEQ counters are shared, adding a semantically messy layer across frames).
+    // keyed_stmt's own enter_stmt(id) sits at the outer layer; the block's statements push on top of it — the chain stays complete.
     let scope_hash = fnv64(&loc);
     let mut counter = (scope_hash as u32).wrapping_add(1);
     let stmts = inject_stmt_ids(block.stmts, &ctx_ident, &mut counter);
@@ -582,7 +582,7 @@ pub fn keyed_stmt(input: TokenStream) -> TokenStream {
     }))
 }
 
-/// keyed_stmt! 输入：可选 `ident;` 前缀 + 语句块
+/// keyed_stmt! input: an optional `ident;` prefix + a statement block
 struct KeyedStmtInput {
     ctx_ident: syn::Ident,
     block: syn::Block,
@@ -604,12 +604,12 @@ impl syn::parse::Parse for KeyedStmtInput {
     }
 }
 
-/// 轻量组合函数宏：**不注入语句 id、不替换 remember/next_key**（区别于
-/// #[composable] 全量注入；编译期替换机制已在 key-system 定稿中砍掉——
-/// 见 docs/key-system-design.md §9）——只注入 RAII scope guard。
-/// 所有含 ctx 组合调用的语句（remember/next_key/build…）都需用 `keyed_stmt!`
-/// 标记获得语句级稳定 base——未标记的调用无稳定 key 源 → 运行期 panic
-/// （fail-fast，不静默降级）。
+/// Lightweight composable-function macro: **injects no statement ids and does not replace remember/next_key** (unlike
+/// #[composable]'s full injection; the compile-time replacement mechanism was dropped in the key-system finalization —
+/// see docs/key-system-design.md §9) — only the RAII scope guard is injected.
+/// Every statement containing ctx composition calls (remember/next_key/build…) must be marked with `keyed_stmt!`
+/// to get a stable statement-level base — unmarked calls have no stable key source → runtime panic
+/// (fail-fast, no silent degradation).
 #[proc_macro_attribute]
 pub fn composable_keyed(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as ItemFn);
@@ -646,10 +646,10 @@ pub fn composable_keyed(attr: TokenStream, item: TokenStream) -> TokenStream {
     let fn_hash = fnv64(&format!("{sig_str}@{loc}"));
     let start = quote! { let __composable_scope = #ctx_ident.start_scope_callchain(#fn_hash); };
 
-    // 轻量模式：不注入语句 id——函数体原样保留（remember/next_key 从 scope
-    // 的稳定 base 取 per-base 运行时序号；组件调用（build）需用 keyed_stmt!
-    // 标记获得语句 id——未标记的组件调用内部 next_key 无稳定源 → 运行期
-    // panic（fail-fast））
+    // Lightweight mode: no statement id injection — the function body stays as-is (remember/next_key take per-base runtime
+    // sequence numbers from the scope's stable base; component calls (build) must be marked with keyed_stmt!
+    // to get statement ids — an unmarked component call has no stable source inside next_key → runtime
+    // panic (fail-fast))
     let mut new_stmts = vec![syn::parse2::<Stmt>(start).unwrap()];
     new_stmts.extend(block.stmts.clone());
 
@@ -664,10 +664,10 @@ pub fn composable_keyed(attr: TokenStream, item: TokenStream) -> TokenStream {
     TokenStream::from(output)
 }
 
-/// 根闭包变换共享逻辑：注入 start_scope_keyed + 语句级 key + end_scope。
+/// Shared root-closure transformation logic: injects start_scope_keyed + statement-level keys + end_scope.
 fn transform_root_closure(input: proc_macro::TokenStream) -> proc_macro2::TokenStream {
-    // 根 scope key：固定常量（应用唯一根入口——无跨模块碰撞问题）
-    let root_hash = 0xA11C_E0F0_0000_0001u64; // app_root 根入口专用（完整 64 位）
+    // Root scope key: a fixed constant (the app's single root entry — no cross-module collision problem)
+    let root_hash = 0xA11C_E0F0_0000_0001u64; // dedicated to the app_root root entry (full 64 bits)
     transform_root_closure_with_hash(input, root_hash)
 }
 
@@ -677,13 +677,13 @@ fn transform_root_closure_with_hash(
 ) -> proc_macro2::TokenStream {
     let closure = syn::parse::<syn::ExprClosure>(input)
         .expect("app_root!/run_app!/compose! 需要一个闭包参数（|ctx| { ... }）");
-    // 校验：单参且名为 ctx（与 run_app 签名一致）——兼容 `|ctx|` 与 `|ctx: &mut ComposeCtx|`
+    // Validate: a single parameter named ctx (consistent with the run_app signature) — accepts both `|ctx|` and `|ctx: &mut ComposeCtx|`
     let ctx_ident = closure
         .inputs
         .iter()
         .find_map(|arg| match arg {
             syn::Pat::Ident(pat_ident) if pat_ident.ident == "ctx" => Some(pat_ident.ident.clone()),
-            // 带类型注解的参数（Pat::Type）——解包内层 ident
+            // Parameter with a type annotation (Pat::Type) — unwrap the inner ident
             syn::Pat::Type(pt) => match &*pt.pat {
                 syn::Pat::Ident(pat_ident) if pat_ident.ident == "ctx" => {
                     Some(pat_ident.ident.clone())
@@ -694,7 +694,7 @@ fn transform_root_closure_with_hash(
         })
         .expect("app_root! 闭包必须有一个名为 `ctx` 的参数（如 |ctx| { ... }）");
 
-    // 闭包体取 Block 的语句（Box<Block> 字段自动解引用）
+    // Take the closure body's Block statements (the Box<Block> field auto-derefs)
     let body_stmts = match &*closure.body {
         syn::Expr::Block(b) => b.block.stmts.clone(),
         _other => panic!("app_root! 闭包体必须是块表达式（|ctx| {{ ... }}）"),
@@ -704,8 +704,8 @@ fn transform_root_closure_with_hash(
         _ => unreachable!(),
     };
 
-    // 语句级 key 注入（与 #[composable] 相同——递归覆盖 content 闭包；
-    // remember/next_key 编译期替换用 root_hash 作 fn_hash）
+    // Statement-level key injection (same as #[composable] — recursion covers content closures;
+    // remember/next_key compile-time replacement uses root_hash as the fn_hash)
     let mut stmt_counter: u32 = 0;
     let injected = inject_stmt_ids(body_stmts, &ctx_ident, &mut stmt_counter);
     let start = quote! { let __app_root_scope = #ctx_ident.start_scope_guarded(#root_hash); };
@@ -718,7 +718,7 @@ fn transform_root_closure_with_hash(
         stmts: new_stmts,
     };
 
-    // 重建闭包（保留捕获/属性，body 换注入后的块）
+    // Rebuild the closure (keep captures/attributes, replace body with the injected block)
     let mut out_closure = closure;
     *out_closure.body = syn::Expr::Block(syn::ExprBlock {
         attrs: Vec::new(),
@@ -736,8 +736,8 @@ mod inject_tests {
         syn::Ident::new("ctx", proc_macro2::Span::call_site())
     }
 
-    /// 防回归：content 闭包（单参 ctx）必须被注入（嵌套 enter_stmt）——
-    /// 若 inject_nested 统一注入点被误删，闭包体 key 退化路径哈希（结构变化漂移复发）
+    /// Regression guard: a content closure (single ctx parameter) must be injected (nested enter_stmt) —
+    /// if the unified injection point in inject_nested is removed by mistake, closure-body keys degrade to path hashing (structure-change drift would recur)
     #[test]
     fn test_content_closure_body_injected() {
         let body: syn::Block = syn::parse_quote!({
@@ -755,7 +755,7 @@ mod inject_tests {
         );
     }
 
-    /// 防回归：if 分支内的 build（带分号语句）也应注入（控制流体递归）
+    /// Regression guard: a build inside an if branch (a semicolon-terminated statement) must be injected too (control-flow recursion)
     #[test]
     fn test_if_branch_injected() {
         let body: syn::Block = syn::parse_quote!({
@@ -772,7 +772,7 @@ mod inject_tests {
         assert!(n >= 3, "顶层（带分号非尾）+ if 两分支都应注入（实际 {n}）");
     }
 
-    /// 防回归：let init 内嵌闭包（content）也应注入
+    /// Regression guard: a closure nested in a let init (content) must be injected too
     #[test]
     fn test_let_init_closure_injected() {
         let body: syn::Block = syn::parse_quote!({
@@ -787,7 +787,7 @@ mod inject_tests {
         assert!(n >= 2, "let init 内 content 闭包应注入（实际 {n}）");
     }
 
-    /// 尾表达式（无分号）不包裹——但内部块仍注入
+    /// Tail expression (no semicolon) is not wrapped — but inner blocks are still injected
     #[test]
     fn test_tail_expr_not_wrapped_but_inner_injected() {
         let body: syn::Block = syn::parse_quote!({
@@ -797,7 +797,7 @@ mod inject_tests {
         let mut counter = 0;
         let stmts = inject_stmt_ids(body.stmts, &ctx_ident(), &mut counter);
         let out = quote!(#(#stmts)*).to_string();
-        // 智能注入：let v = if c {...} 为纯计算（无 ctx）——不注入（零 guard）
+        // Smart injection: let v = if c {...} is pure computation (no ctx) — not injected (zero guards)
         assert!(
             !out.contains("enter_stmt"),
             "纯计算语句不应注入（实际含 enter_stmt）"
@@ -856,7 +856,7 @@ mod inject_tests_extra {
 
     #[test]
     fn test_nested_closure_injected() {
-        // content 闭包内的 content 闭包——双层注入
+        // a content closure inside a content closure — double-layer injection
         let body: syn::Block = syn::parse_quote!({
             Column::new().build(ctx, |ctx| {
                 Row::new().build(ctx, |ctx| {
@@ -876,11 +876,11 @@ mod inject_tests_extra {
             };
         });
         let n = enter_count(body);
-        // 智能注入：let-else 纯计算（无 ctx）——不注入
+        // Smart injection: let-else is pure computation (no ctx) — not injected
         assert_eq!(n, 0, "纯计算 let-else 不应注入（实际 {n}）");
     }
 
-    /// 智能注入：纯计算语句不注入（零 guard）——只注入含 ctx 组合调用的语句
+    /// Smart injection: pure computation statements are not injected (zero guards) — only statements containing ctx composition calls are
     #[test]
     fn test_smart_inject_skips_pure_calc() {
         let body: syn::Block = syn::parse_quote!({
@@ -904,9 +904,9 @@ mod inject_tests_extra {
         );
     }
 
-    /// keyed_stmt! 块内语句应递归注入（attribute 宏看不到 function-like 宏
-    /// 内容——keyed_stmt 展开时自己注入）：并列组件获得不同语句 id（offset
-    /// 编号——从调用点位置哈希起），实例隔离不碰撞。
+    /// Statements inside a keyed_stmt! block must be injected recursively (the attribute macro cannot see function-like macro
+    /// contents — keyed_stmt injects them itself when expanding): side-by-side components get different statement ids (offset
+    /// numbering — starting from the call-site location hash), so instance isolation does not collide.
     #[test]
     fn test_keyed_stmt_block_injects_inner() {
         let body: syn::Block = syn::parse_quote!({
@@ -923,9 +923,9 @@ mod inject_tests_extra {
             "块内两条 build 都应注入 enter_stmt（实际 {}）",
             out.matches("enter_stmt").count()
         );
-        // 两条语句 id 从 offset（fnv(loc)+1）起编号且不同（并列组件实例隔离；
-        // 不与 keyed_stmt 自身 enter_stmt(fnv(loc)) 重复）——
-        // quote 美化输出在方法名与括号间有空格（`enter_stmt (id`），按数字段断言
+        // The two statement ids are numbered from the offset (fnv(loc)+1) and differ (instance isolation for side-by-side components;
+        // no collision with keyed_stmt's own enter_stmt(fnv(loc))) —
+        // quote pretty-printing puts a space between the method name and the parentheses (`enter_stmt (id`), so assert by the numeric segment
         let first = (loc_hash as u32).wrapping_add(1);
         let second = (loc_hash as u32).wrapping_add(2);
         assert!(
@@ -936,7 +936,7 @@ mod inject_tests_extra {
             out.contains(&format!("{second}u32")),
             "第二条语句 id 应递增（实际 {out}）"
         );
-        // 嵌套 content 闭包内语句也注入（不同 id——继续递增）
+        // statements inside a nested content closure are injected too (different ids — the counter keeps incrementing)
         let body: syn::Block = syn::parse_quote!({
             Row::new().build(ctx, |ctx| {
                 Icon::svg_path("M0 0h1v1z").build(ctx);
