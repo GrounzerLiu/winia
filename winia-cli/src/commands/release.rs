@@ -959,7 +959,9 @@ fn replace_zip_executable(zip_path: &Path, signed_exe: &Path) -> Result<()> {
         let mut writer = zip::ZipWriter::new(output);
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index)?;
-            let name = entry.name().to_owned();
+            // zip 9 validates entry names on read (the dual-header cloaking fix), so the accessor
+            // returns a Result; repackaging wants the validated central-directory name.
+            let name = entry.name()?.into_owned();
             let options =
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             if entry.is_dir() {
