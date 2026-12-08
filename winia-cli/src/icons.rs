@@ -50,7 +50,7 @@ pub fn ensure(root: &Path, config: &WiniaConfig) -> Result<Option<IconSet>> {
             PathBuf::from("default-icon.svg"),
         ),
     };
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = hex::encode(Sha256::digest(&bytes));
     let icons = icon_root(root);
     if marker_matches(&icons, &digest, &config.app.id) {
         return Ok(Some(paths(&icons)));
@@ -66,7 +66,7 @@ pub fn generate(root: &Path, config: &WiniaConfig, source: Option<&Path>) -> Res
     };
     let bytes = std::fs::read(&source)
         .with_context(|| format!("reading icon source {}", source.display()))?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = hex::encode(Sha256::digest(&bytes));
     generate_from_bytes(root, config, &bytes, &source, &digest)
 }
 
@@ -206,7 +206,7 @@ impl Source {
             .to_ascii_lowercase();
         if extension == "svg" {
             let options = usvg::Options::default();
-            let tree = usvg::Tree::from_data(bytes, &options)
+            let tree = usvg::Tree::from_data(bytes, &options, &usvg::Resolvers::default())
                 .with_context(|| format!("parsing SVG icon {}", path.display()))?;
             Ok(Source::Svg(Box::new(tree)))
         } else {

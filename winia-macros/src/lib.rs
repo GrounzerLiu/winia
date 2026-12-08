@@ -188,6 +188,7 @@ fn inject_stmt_ids(stmts: Vec<Stmt>, ctx: &syn::Ident, counter: &mut u32) -> Vec
                     let mut new_l = syn::Local {
                         attrs: l.attrs,
                         let_token: l.let_token,
+                        modifiers: l.modifiers,
                         pat,
                         init: None,
                         semi_token: l.semi_token,
@@ -279,9 +280,10 @@ fn inject_expr_blocks(expr: syn::Expr, ctx: &syn::Ident, counter: &mut u32) -> s
         syn::Expr::Match(mut e) => {
             e.expr = Box::new(inject_expr_blocks(*e.expr, ctx, counter)); // scrutinee
             for arm in e.arms.iter_mut() {
-                if let Some((_, guard)) = &mut arm.guard {
-                    let g = std::mem::replace(guard, Box::new(syn::parse_quote!(true)));
-                    **guard = inject_expr_blocks(*g, ctx, counter);
+                // syn 3 folds match guards into the pattern as Pat::Guard(PatGuard)
+                if let syn::Pat::Guard(guard) = &mut arm.pat {
+                    let g = std::mem::replace(&mut guard.guard, Box::new(syn::parse_quote!(true)));
+                    guard.guard = Box::new(inject_expr_blocks(*g, ctx, counter));
                 }
                 let body = std::mem::replace(&mut arm.body, Box::new(syn::parse_quote!(())));
                 if let syn::Expr::Block(b) = *body {
@@ -433,6 +435,7 @@ pub fn composable(attr: TokenStream, item: TokenStream) -> TokenStream {
     let ItemFn {
         attrs,
         vis,
+        modifiers,
         sig,
         block,
     } = input;
@@ -493,11 +496,16 @@ pub fn composable(attr: TokenStream, item: TokenStream) -> TokenStream {
         stmts: new_stmts,
     };
 
-    let output = quote! {
-        #(#attrs)*
-        #vis #sig #new_block
+    // Rebuild the item and let its ToTokens emit it — syn 3's FnModifiers does not implement
+    // ToTokens on its own, so a hand-written quote would drop the new modifier slots.
+    let new_item = syn::ItemFn {
+        attrs,
+        vis,
+        modifiers,
+        sig,
+        block: Box::new(new_block),
     };
-    TokenStream::from(output)
+    TokenStream::from(quote!(#new_item))
 }
 
 /// Root composition entry macro (the closure-based #[composable] — preserves outer captures).
@@ -616,6 +624,7 @@ pub fn composable_keyed(attr: TokenStream, item: TokenStream) -> TokenStream {
     let ItemFn {
         attrs,
         vis,
+        modifiers,
         sig,
         block,
     } = input;
@@ -657,11 +666,15 @@ pub fn composable_keyed(attr: TokenStream, item: TokenStream) -> TokenStream {
         brace_token: block.brace_token,
         stmts: new_stmts,
     };
-    let output = quote! {
-        #(#attrs)*
-        #vis #sig #new_block
+    // Same as #[composable]: rebuild the item so syn 3's FnModifiers is emitted via ToTokens.
+    let new_item = syn::ItemFn {
+        attrs,
+        vis,
+        modifiers,
+        sig,
+        block: Box::new(new_block),
     };
-    TokenStream::from(output)
+    TokenStream::from(quote!(#new_item))
 }
 
 /// Shared root-closure transformation logic: injects start_scope_keyed + statement-level keys + end_scope.

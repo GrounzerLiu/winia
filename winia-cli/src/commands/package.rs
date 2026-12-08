@@ -1302,7 +1302,7 @@ fn artifact_size(path: &Path) -> u64 {
 
 fn sha256_of(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
-    Some(format!("{:x}", Sha256::digest(&bytes)))
+    Some(hex::encode(Sha256::digest(&bytes)))
 }
 
 /// Read an existing SHA256SUMS into memory (name -> hash).

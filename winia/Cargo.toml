@@ -50,9 +50,8 @@ material-shapes = { workspace = true }
 letclone = { workspace = true }
 # SVG, text layout, WebP, and Graphite/wgpu are enabled on every platform.
 skia-safe = { workspace = true, features = ["svg", "textlayout", "webp", "wgpu"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 futures-util = "0.3"
-tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-tungstenite = "0.30"
 material-colors = "0.5"
 dark-light = "3.0"

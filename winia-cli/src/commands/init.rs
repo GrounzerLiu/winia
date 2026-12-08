@@ -352,7 +352,7 @@ fn set_dependency_features(
 fn cargo_lib_path(root: &Path) -> String {
     let parsed = std::fs::read_to_string(root.join("Cargo.toml"))
         .ok()
-        .and_then(|text| text.parse::<toml::Value>().ok());
+        .and_then(|text| text.parse::<toml::Table>().ok());
     parsed
         .as_ref()
         .and_then(|value| value.get("lib"))
@@ -366,7 +366,7 @@ fn cargo_lib_path(root: &Path) -> String {
 fn cargo_lib_name(root: &Path) -> Option<String> {
     let parsed = std::fs::read_to_string(root.join("Cargo.toml"))
         .ok()
-        .and_then(|text| text.parse::<toml::Value>().ok());
+        .and_then(|text| text.parse::<toml::Table>().ok());
     parsed
         .as_ref()
         .and_then(|value| value.get("lib"))
@@ -452,7 +452,7 @@ fn relative_module_path(module: &Path, target: &Path) -> Result<String> {
 fn cargo_package_name(root: &Path, config: &WiniaConfig) -> String {
     let parsed = std::fs::read_to_string(root.join("Cargo.toml"))
         .ok()
-        .and_then(|text| text.parse::<toml::Value>().ok());
+        .and_then(|text| text.parse::<toml::Table>().ok());
     parsed
         .as_ref()
         .and_then(|value| value.get("package"))
@@ -508,7 +508,7 @@ fn package_version(root: &Path, doc: &DocumentMut) -> Option<String> {
     while let Some(current) = directory {
         let manifest = current.join("Cargo.toml");
         if let Ok(text) = std::fs::read_to_string(&manifest)
-            && let Ok(value) = text.parse::<toml::Value>()
+            && let Ok(value) = text.parse::<toml::Table>()
             && let Some(version) = value
                 .get("workspace")
                 .and_then(|workspace| workspace.get("package"))

@@ -195,7 +195,7 @@ fn classify(existing: Option<&str>, contents: &str, force: bool) -> &'static str
 fn android_package_configured(path: &Path) -> bool {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|text| text.parse::<toml::Value>().ok())
+        .and_then(|text| text.parse::<toml::Table>().ok())
         .and_then(|value| {
             value
                 .get("android")
@@ -257,7 +257,7 @@ fn render_vars(root: &Path, config: &WiniaConfig) -> [(&'static str, String); 5]
 fn cargo_package_name(root: &Path, config: &WiniaConfig) -> String {
     let parsed = std::fs::read_to_string(root.join("Cargo.toml"))
         .ok()
-        .and_then(|text| text.parse::<toml::Value>().ok());
+        .and_then(|text| text.parse::<toml::Table>().ok());
     parsed
         .as_ref()
         .and_then(|value| value.get("package"))

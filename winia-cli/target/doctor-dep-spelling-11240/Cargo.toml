@@ -1,0 +1,8 @@
+[package]
+name = "demo"
+
+[target.'cfg( target_os = "android" )'.dependencies]
+winia = { path = "winia" }
+
+[target.'cfg( not( target_os = "android" ) )'.dependencies]
+winia = { path = "winia" }

@@ -65,9 +65,17 @@ pub fn collect(root: &Path, config: &WiniaConfig) -> Result<AssetManifest> {
             .metadata()
             .map(|metadata| metadata.len())
             .with_context(|| format!("reading asset {}", path.display()))?;
+        // digest 0.11 dropped the io::Write impl, so hash in explicit chunks to keep streaming.
         let mut hasher = Sha256::new();
-        std::io::copy(&mut file, &mut hasher)
-            .with_context(|| format!("hashing asset {}", path.display()))?;
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            let read = std::io::Read::read(&mut file, &mut chunk)
+                .with_context(|| format!("hashing asset {}", path.display()))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&chunk[..read]);
+        }
         let digest = hasher.finalize();
         let (id, density) = asset_identity(&relative);
         let variant_key = format!("{}@{:.3}", id, density.unwrap_or(1.0));
@@ -79,7 +87,7 @@ pub fn collect(root: &Path, config: &WiniaConfig) -> Result<AssetManifest> {
             packaged: relative.clone(),
             path: relative.clone(),
             bytes,
-            sha256: format!("{digest:x}"),
+            sha256: hex::encode(&digest),
             density,
         });
     }
@@ -119,7 +127,7 @@ pub fn stage_desktop(root: &Path, config: &WiniaConfig, stage: &Path) -> Result<
             path: relative.to_owned(),
             packaged: relative.to_owned(),
             bytes: bytes.len() as u64,
-            sha256: format!("{digest:x}"),
+            sha256: hex::encode(digest),
             density: None,
         });
         manifest.window_icon = Some(relative.to_owned());
@@ -167,7 +175,7 @@ pub fn stage_android(root: &Path, config: &WiniaConfig) -> Result<AssetManifest>
             path: logical.clone(),
             packaged: format!("winia-assets/{relative}"),
             bytes: bytes.len() as u64,
-            sha256: format!("{digest:x}"),
+            sha256: hex::encode(digest),
             density: None,
         });
         manifest.window_icon = Some(logical);
@@ -187,7 +195,7 @@ fn copy_entry(root: &Path, entry: &AssetEntry, destination: &Path) -> Result<()>
     let data =
         std::fs::read(destination).with_context(|| format!("reading {}", destination.display()))?;
     let digest = Sha256::digest(&data);
-    if data.len() as u64 != entry.bytes || format!("{digest:x}") != entry.sha256 {
+    if data.len() as u64 != entry.bytes || hex::encode(digest) != entry.sha256 {
         bail!("asset verification failed for {}", entry.path);
     }
     Ok(())

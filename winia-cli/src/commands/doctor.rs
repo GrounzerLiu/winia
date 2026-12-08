@@ -498,9 +498,11 @@ fn dependency_check(root: &Path) -> Check {
     let Ok(text) = std::fs::read_to_string(&manifest) else {
         return Check::missing(NAME, "no Cargo.toml next to winia.toml", true);
     };
-    let Ok(value) = text.parse::<toml::Value>() else {
+    // toml 1.x parses a string into Value as a bare value; documents must go through Table.
+    let Ok(value) = text.parse::<toml::Table>() else {
         return Check::missing(NAME, "Cargo.toml is not valid TOML", true);
     };
+    let value = toml::Value::Table(value);
     let desktop = target_dependency(&value, false);
     let android = target_dependency(&value, true);
     let plain = value.get("dependencies").and_then(|deps| deps.get("winia"));
