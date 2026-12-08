@@ -18,6 +18,7 @@ mod colors;
 mod edit;
 mod field;
 mod ime;
+mod input;
 mod layout;
 mod value;
 
@@ -25,11 +26,15 @@ pub(crate) use edit::*;
 #[cfg(test)]
 pub(crate) use field::*;
 pub(crate) use ime::*;
+pub(crate) use input::*;
 pub(crate) use layout::*;
 pub(crate) use value::*;
 
 pub use field::TextField;
 pub use ime::{ImeAction, KeyboardActions};
+pub use input::{
+    InputTransformation, TextFieldBuffer, all_caps, max_length_reject, max_length_trim,
+};
 pub use value::{TextChange, TextFieldValue};
 
 #[cfg(test)]

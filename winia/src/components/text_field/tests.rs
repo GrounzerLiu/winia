@@ -1090,6 +1090,84 @@ fn ctrl_shift_up_extends_the_selection_to_the_paragraph_edge() {
     );
 }
 
+// ── InputTransformation (Compose `inputTransformation`) ──
+
+#[test]
+fn an_input_transformation_can_reject_an_edit() {
+    let value = State::new(TextFieldValue::new(""));
+    let m = build_field(TextField::new(value.clone()).input_transformation(max_length_reject(3)));
+    for ch in ["a", "b", "c", "d"] {
+        assert!(fire_key(
+            &m,
+            winit::keyboard::Key::Character(ch.into()),
+            false,
+            false,
+            false
+        ));
+    }
+    assert_eq!(value.get().text, "abc", "the fourth edit is rejected");
+}
+
+#[test]
+fn an_input_transformation_rewrites_the_edit() {
+    let value = State::new(TextFieldValue::new(""));
+    let m = build_field(TextField::new(value.clone()).input_transformation(all_caps()));
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Character("a".into()),
+        false,
+        false,
+        false
+    ));
+    assert_eq!(value.get().text, "A");
+    assert_eq!(
+        value.get().selection,
+        1..1,
+        "the caret follows the rewritten text"
+    );
+}
+
+#[test]
+fn an_input_transformation_trims_an_over_long_edit() {
+    let value = State::new(TextFieldValue::new(""));
+    let m = build_field(TextField::new(value.clone()).input_transformation(max_length_trim(3)));
+    for ch in ["a", "b", "c", "d"] {
+        assert!(fire_key(
+            &m,
+            winit::keyboard::Key::Character(ch.into()),
+            false,
+            false,
+            false
+        ));
+    }
+    assert_eq!(value.get().text, "abc", "the over-long edit is truncated");
+}
+
+#[test]
+fn a_caret_move_skips_the_input_transformation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let value = State::new(TextFieldValue {
+        text: "ab".to_owned(),
+        selection: 2..2,
+        composing_range: None,
+    });
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let transform = InputTransformation::new(move |_buffer| {
+        seen.fetch_add(1, Ordering::Relaxed);
+    });
+    let m = build_field(TextField::new(value.clone()).input_transformation(transform));
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft),
+        false,
+        false,
+        false
+    ));
+    assert_eq!(value.get().selection, 1..1, "the caret moved");
+    assert_eq!(calls.load(Ordering::Relaxed), 0, "a move is not an edit");
+}
+
 // ── UndoManager（Ctrl+Z / Ctrl+Shift+Z）──
 
 // Typing runs: Compose merges consecutive edits of one kind into the run's first snapshot
@@ -1761,6 +1839,41 @@ fn an_ime_delete_surrounding_edit_reaches_the_field_value() {
     });
     assert_eq!(value.get().text, "helorld");
     assert_eq!(value.get().selection, 3..3);
+}
+
+#[test]
+fn an_input_transformation_filters_a_committed_ime_edit() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue {
+        text: "ab".to_owned(),
+        selection: 2..2,
+        composing_range: None,
+    });
+    let mut composer = Composer::new();
+    {
+        let v = value.clone();
+        composer.compose(move |ctx| {
+            TextField::new(v)
+                .input_transformation(max_length_reject(3))
+                .build(ctx);
+        });
+    }
+    let nodes = composer.arena_nodes();
+    let index = nodes
+        .iter()
+        .position(|node| node.ime_edit_callback.borrow().is_some())
+        .expect("the TextField input leaf registers an IME edit callback");
+    let callback = nodes[index].ime_edit_callback.borrow();
+    let callback = callback.as_ref().expect("callback present");
+    callback(crate::layout::node::ImeEdit::Commit("c".into()));
+    assert_eq!(value.get().text, "abc");
+    callback(crate::layout::node::ImeEdit::Commit("d".into()));
+    assert_eq!(value.get().text, "abc", "the over-long commit is reverted");
+    assert_eq!(value.get().selection, 3..3, "and the caret stays put");
 }
 
 /// The leading/trailing icons centre in the 56 dp container, NOT in the input line: filled padding

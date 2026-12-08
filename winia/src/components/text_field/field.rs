@@ -50,6 +50,9 @@ pub struct TextField {
     /// None = identity)
     pub(crate) visual_transformation:
         Option<std::sync::Arc<dyn crate::text::transformation::VisualTransformation>>,
+    /// Input transformation (matches Compose `inputTransformation`): rewrites or rejects a user
+    /// edit before it is committed; `None` = identity.
+    pub(crate) input_transformation: Option<InputTransformation>,
     /// Leading icon (M3 leadingIcon — composable content closure: vertically centered with a 12dp inset,
     /// 16dp gap to the text)
     pub(crate) leading_icon: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
@@ -92,6 +95,7 @@ impl TextField {
             label: None,
             supporting_text: None,
             visual_transformation: None,
+            input_transformation: None,
             leading_icon: None,
             trailing_icon: None,
             prefix: None,
@@ -262,6 +266,17 @@ impl TextField {
         t: impl Into<std::sync::Arc<dyn crate::text::transformation::VisualTransformation>>,
     ) -> Self {
         self.visual_transformation = Some(t.into());
+        self
+    }
+
+    /// Input transformation (matches Compose `inputTransformation`): rewrite or reject the edit
+    /// about to be committed. Runs for keyboard edits, pasted text and committed IME edits; a
+    /// preedit is not transformed (rewriting the composing run would desynchronise the IME).
+    ///
+    /// The closure receives the value BEFORE the edit and a mutable candidate; return `false` to
+    /// drop the edit (Compose's `revertAllChanges()`).
+    pub fn input_transformation(mut self, t: InputTransformation) -> Self {
+        self.input_transformation = Some(t);
         self
     }
 
@@ -557,16 +572,48 @@ impl TextField {
             // What the user SEES, for the clipboard: a masked field copies the mask, not the secret.
             let display = display_content.clone();
             let blink_reset = blink_reset.clone();
-            // Edit commit: after updating value, sync reg (prevents build's reg_leads from pulling back with a stale
-            // selection — after Preedit/keyboard deletion reg keeps the old selection → spurious deletion during composition)
-            macro_rules! commit {
-                ($val:expr) => {{
+            // The input filter runs BEFORE the value is written, so a rejected edit leaves the
+            // field untouched (Compose `InputTransformation` / `revertAllChanges`). A caret move
+            // keeps the text unchanged and is committed without asking the filter.
+            let transform = self.input_transformation.clone();
+            let apply_edit = {
+                let v = value.clone();
+                let registrar = registrar.clone();
+                let mapping = mapping.clone();
+                move |mut candidate: TextFieldValue| -> Option<TextFieldValue> {
+                    let original = v.get();
+                    if candidate.text != original.text
+                        && let Some(transform) = transform.as_ref()
+                    {
+                        let mut buffer = TextFieldBuffer::new(original.clone(), candidate);
+                        transform.transform_input(&mut buffer);
+                        candidate = buffer.into_value();
+                    }
+                    // A rejected edit (or a no-op) leaves the field exactly as it was: no write
+                    // and no onValueChange, like Compose's `revertAllChanges()`.
+                    if candidate == original {
+                        return None;
+                    }
+                    candidate.selection = clamped_range(
+                        &candidate.text,
+                        candidate.selection.start,
+                        candidate.selection.end,
+                    );
                     // value (edit offsets) → reg (display offsets)
                     registrar.set_selection(
-                        mapping.original_to_transformed($val.selection.start),
-                        mapping.original_to_transformed($val.selection.end),
+                        mapping.original_to_transformed(candidate.selection.start),
+                        mapping.original_to_transformed(candidate.selection.end),
                     );
-                    v.set($val);
+                    v.set(candidate.clone());
+                    Some(candidate)
+                }
+            };
+            // Edit commit: the helper above writes the value and syncs reg (prevents build's
+            // reg_leads from pulling back with a stale selection — after Preedit/keyboard deletion
+            // reg keeps the old selection → spurious deletion during composition).
+            macro_rules! commit {
+                ($val:expr) => {{
+                    drop(apply_edit($val));
                 }};
             }
             // Selection-only moves (arrows, Home/End, Ctrl+A) change the value exactly as an edit
@@ -574,9 +621,10 @@ impl TextField {
             // the selection outside the field would otherwise never hear about it.
             macro_rules! commit_and_notify {
                 ($val:expr) => {{
-                    commit!($val.clone());
-                    if let Ok(cb) = cb.lock() {
-                        cb($val);
+                    if let Some(candidate) = apply_edit($val) {
+                        if let Ok(cb) = cb.lock() {
+                            cb(candidate);
+                        }
                     }
                 }};
             }
@@ -1711,6 +1759,7 @@ impl TextField {
                     let undo = undo.clone();
                     let notify = on_change.clone();
                     let read_only = self.read_only;
+                    let transform = self.input_transformation.clone();
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
                         // Read-only keeps selection and caret movement and refuses every edit.
                         if read_only
@@ -1723,6 +1772,7 @@ impl TextField {
                             return;
                         }
                         let mut val = v.get();
+                        let original = val.clone();
                         // A caret move is not an edit: it must not create an undo entry.
                         if !matches!(
                             &edit,
@@ -1739,6 +1789,20 @@ impl TextField {
                             end_composition(&mut val);
                         }
                         val.apply_ime_edit(&edit);
+                        // Committed IME text is user input: a filter can rewrite or revert it, and a
+                        // reverted edit writes nothing.
+                        if val.text != original.text
+                            && let Some(transform) = transform.as_ref()
+                        {
+                            let mut buffer = TextFieldBuffer::new(original.clone(), val);
+                            transform.transform_input(&mut buffer);
+                            val = buffer.into_value();
+                        }
+                        if val == original {
+                            return;
+                        }
+                        val.selection =
+                            clamped_range(&val.text, val.selection.start, val.selection.end);
                         registrar.set_selection(
                             mapping.original_to_transformed(val.selection.start),
                             mapping.original_to_transformed(val.selection.end),

@@ -260,7 +260,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | # | Gap | Compose | winia |
 |---|---|---|---|
 | 9 | **imeAction / keyboard actions** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | `ImeAction` + `KeyboardActions` (on_done/go/next/previous/search/send) are wired to Enter; `keyboardType` is still missing (winia never opens a soft keyboard, so there is no consumer) |
-| 10 | **inputTransformation** | filters user input (keyboard/paste/drag), leaves programmatic setText alone | output only (visualTransformation), no input filtering |
+| 10 | **inputTransformation** | filters user input (keyboard/paste/drag), leaves programmatic setText alone | implemented: `InputTransformation` + `TextFieldBuffer` for keyboard edits, pasted text and committed IME edits; a preedit is not filtered; programmatic writes bypass it |
 | 11 | **scrollState** | internal scroll state (horizontal scrolling for long input) | single line already shifts horizontally by caret position (`render/pass.rs`'s `horizontal_window_offset`); no public scrollState |
 | 12 | **contentPadding / shape customization** | customizable | `shape` takes effect (Filled defaults to the top two corners only); padding is still hardcoded per variant, no contentPadding |
 | 13 | **labelPosition** | Inside / Cutout | Outlined cutout style only |
@@ -308,12 +308,26 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 - Backspace and Delete route through the same clamped helpers as the new keys, so a stale
   selection degrades to an edit there too instead of reaching `replace_range` unclamped.
 
+### Input transformations (2026-12-08)
+
+`TextField::input_transformation(InputTransformation::new(|buffer| { .. }))` runs before a user edit
+is committed. `TextFieldBuffer` mirrors Compose's subset: `text`, `original_text`, `selection`,
+`set_selection`, `replace`, `insert`, `delete`, `has_changes` and `revert_all_changes`. A reverted
+edit writes nothing and fires no `on_value_change`; the selection is clamped after every accepted
+edit. Prebuilt filters: `max_length_reject`, `max_length_trim` and `all_caps` (lengths count chars).
+
+Scope: keyboard edits, pasted text and committed IME edits. A caret move has unchanged text and
+skips the filter, and a preedit is never filtered — rewriting the composing run would desynchronise
+the IME.
+
 ### Known limitations (design trade-offs)
 
 - ↑/↓ have no TextLayoutResult (winia has no public layout query API) — line-start approximation.
 - No selection handles (desktop touch scenarios not done).
 - Undo merging covers typing runs only (character insert, Backspace, Delete): word deletes and menu commands each record a standalone entry, and the 5 s window is not reset by a mouse caret move.
 - With `single_line`, Up/Down are handed to framework focus navigation (same as Compose).
+- A rejected input edit still leaves the undo snapshot taken before the key press, so one Ctrl+Z
+  after a rejection can be a visible no-op.
 - Alt+Delete deletes to the end of the `\n` line rather than the laid-out soft-wrapped line: the
   fallback keyboard path has no layout query (the same approximation Home/End used before the
   visual path was added).
