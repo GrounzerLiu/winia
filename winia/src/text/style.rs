@@ -368,6 +368,38 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
+    /// Compose's `TextStyle.merge(other)`: every `Some` in `other` wins, everything else is kept.
+    ///
+    /// The single place the precedence is decided, so `ProvideTextStyle` and the text field cannot
+    /// disagree about what "merged" means (a decoration is REPLACED, not ORed).
+    pub fn merge(&self, other: &TextStyle) -> TextStyle {
+        TextStyle {
+            color: other.color.or(self.color),
+            font_size: other.font_size.or(self.font_size),
+            font_weight: other.font_weight.or(self.font_weight),
+            font_style: other.font_style.or(self.font_style),
+            text_align: other.text_align.or(self.text_align),
+            overflow: other.overflow.or(self.overflow),
+            max_lines: other.max_lines.or(self.max_lines),
+            soft_wrap: other.soft_wrap.or(self.soft_wrap),
+            letter_spacing: other.letter_spacing.or(self.letter_spacing),
+            line_height: other.line_height.or(self.line_height),
+            min_lines: other.min_lines.or(self.min_lines),
+            font_family: other.font_family.clone().or_else(|| self.font_family.clone()),
+            decoration: other.decoration.or(self.decoration),
+            background: other.background.or(self.background),
+            shadow: other.shadow.or(self.shadow),
+            font_feature_settings: other
+                .font_feature_settings
+                .clone()
+                .or_else(|| self.font_feature_settings.clone()),
+            draw_style: other.draw_style.or(self.draw_style),
+            text_geometric_transform: other.text_geometric_transform.or(self.text_geometric_transform),
+            brush: other.brush.clone().or_else(|| self.brush.clone()),
+            line_height_style: other.line_height_style.or(self.line_height_style),
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             color: None,

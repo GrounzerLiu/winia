@@ -12,58 +12,60 @@ pub struct TextField {
     pub(crate) keyboard_actions: KeyboardActions,
     pub(crate) modifier: Modifier,
     pub(crate) font_size: Option<crate::unit::TextUnit>,
-    /// 是否启用（禁用：不聚焦不响应键盘，视觉 50% alpha——对标 Compose enabled）
+    /// The input's own text style (Compose's `textStyle`), merged over `typography.body_large`.
+    pub(crate) text_style: Option<TextStyle>,
+    /// Whether enabled (disabled: not focusable, ignores keyboard, visuals at 50% alpha — matches Compose enabled)
     pub(crate) enabled: bool,
-    /// 只读（可聚焦/选中，不可编辑——编辑键吞掉不生效，导航键保留）
+    /// Read-only (focusable/selectable, not editable — editing keys are swallowed and do nothing, navigation keys are kept)
     pub(crate) read_only: bool,
-    /// 占位文字（值空时显示——组合内容闭包，如
-    /// `|ctx| { Text::new("Enter name").build(ctx); }`；仅显示条件满足时构建）。
-    /// 默认文字样式由 TextField 提供（LOCAL_TEXT_STYLE：on_surface_variant
-    /// 色 + 淡入 alpha）——闭包内 Text 无需显式样式，可自行覆盖
+    /// Placeholder text (shown when the value is empty — a composable content closure, e.g.
+    /// `|ctx| { Text::new("Enter name").build(ctx); }`; built only when the show condition holds).
+    /// The default text style is provided by TextField (LOCAL_TEXT_STYLE: on_surface_variant
+    /// color + fade-in alpha) — the Text inside the closure needs no explicit style and may override it
     pub(crate) placeholder: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
-    /// 单行模式（Enter 吞掉不换行——对标 Compose singleLine）
+    /// Single-line mode (Enter is swallowed instead of inserting a newline — matches Compose singleLine)
     pub(crate) single_line: bool,
-    /// 最大行数（对标 Compose maxLines，默认无限）
+    /// Maximum line count (matches Compose maxLines, unlimited by default)
     pub(crate) max_lines: usize,
-    /// 最小行数（对标 Compose minLines，默认 1——空内容也占位）
+    /// Minimum line count (matches Compose minLines, default 1 — reserves space even when empty)
     pub(crate) min_lines: usize,
-    /// 交互源（None = build 时内部 remember——对标 Compose TextField 可选注入）
+    /// Interaction source (None = remembered internally at build — matches Compose TextField's optional injection)
     pub(crate) interaction_source: Option<crate::input::interaction::MutableInteractionSource>,
-    /// 错误状态（对标 Compose isError——文字/边框错误色，供按状态取色）
+    /// Error state (matches Compose isError — error colors for text/border, for state-based color lookup)
     pub(crate) is_error: bool,
-    /// 容器变体（None = 无容器视觉——裸输入；Filled/Outlined 对齐 M3）
+    /// Container variant (None = no container visuals — bare input; Filled/Outlined align with M3)
     pub(crate) variant: Option<TextFieldVariant>,
-    /// 状态色（None = 按 variant 从主题生成——M3 默认）
+    /// State colors (None = generated from the theme per variant — M3 defaults)
     pub(crate) colors: Option<TextFieldColors>,
     /// Container shape; `None` uses `TextFieldDefaults::shape()` (a 4 dp rounded rectangle).
     pub(crate) shape: Option<crate::graphics::Shape>,
-    /// 浮动 label（聚焦或非空时悬浮到容器顶部；组合内容闭包——text-field-v2
-    /// 容器化：子节点由 TextFieldLayout 定位，悬浮/展开位置动画内部控制）。
-    /// 默认文字样式由 TextField 提供（LOCAL_TEXT_STYLE：展开 16sp ↔ 悬浮 12sp
-    /// 动画字号 + on_surface_variant 色）——闭包内 Text 无需显式字号
+    /// Floating label (floats to the container top when focused or non-empty; composable content closure — text-field-v2
+    /// containerization: child nodes are positioned by TextFieldLayout, with the floating/expanded position animation controlled internally).
+    /// The default text style is provided by TextField (LOCAL_TEXT_STYLE: expanded 16sp ↔ floating 12sp
+    /// animated font size + on_surface_variant color) — the Text inside the closure needs no explicit size
     pub(crate) label: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
-    /// 支持文本（容器底部外侧 12sp）
+    /// Supporting text (12sp, outside the container bottom)
     pub(crate) supporting_text: Option<String>,
-    /// 视觉变换（密码掩码/格式化输入——对标 Compose visualTransformation；
-    /// None = 恒等）
+    /// Visual transformation (password masking / formatted input — matches Compose visualTransformation;
+    /// None = identity)
     pub(crate) visual_transformation:
         Option<std::sync::Arc<dyn crate::text::transformation::VisualTransformation>>,
-    /// 前置图标（M3 leadingIcon——组合内容闭包：12dp 边距垂直居中，
-    /// 与文本 16dp 间距）
+    /// Leading icon (M3 leadingIcon — composable content closure: vertically centered with a 12dp inset,
+    /// 16dp gap to the text)
     pub(crate) leading_icon: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
-    /// 后置图标（M3 trailingIcon——右 12dp 垂直居中）
+    /// Trailing icon (M3 trailingIcon — vertically centered, 12dp from the right)
     pub(crate) trailing_icon: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
-    /// 前缀（输入文本前——组合内容闭包）
+    /// Prefix (before the input text — composable content closure)
     pub(crate) prefix: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
-    /// 后缀（右对齐——组合内容闭包）
+    /// Suffix (right-aligned — composable content closure)
     pub(crate) suffix: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
 }
 
 impl TextField {
-    /// 创建文本输入框（仅绑定文本状态）。
+    /// Create a text input field (bound to the text state only).
     ///
-    /// 值变化回调默认忽略（`|_| {}`）；需要监听编辑结果（受控更新外部
-    /// 状态）时用 `.on_value_change(f)` 单独设置。
+    /// The value-change callback is ignored by default (`|_| {}`); to observe edits (controlled updates of external
+    /// state), set `.on_value_change(f)` separately.
     pub fn new(value: State<TextFieldValue>) -> Self {
         Self {
             value,
@@ -73,6 +75,7 @@ impl TextField {
             keyboard_actions: KeyboardActions::new(),
             modifier: Modifier::new(),
             font_size: None,
+            text_style: None,
             enabled: true,
             read_only: false,
             placeholder: None,
@@ -81,8 +84,8 @@ impl TextField {
             min_lines: 1,
             interaction_source: None,
             is_error: false,
-            // 默认 M3 Filled 容器（对齐 material3 TextField 默认变体）——
-            // 裸输入（无容器视觉）用 .no_container() 显式选择
+            // Default M3 Filled container (aligned with the material3 TextField default variant) —
+            // bare input (no container visuals) is chosen explicitly with .no_container()
             variant: Some(TextFieldVariant::Filled),
             colors: None,
             shape: None,
@@ -96,8 +99,8 @@ impl TextField {
         }
     }
 
-    /// 值变化回调（受控更新——编辑后同步外部状态；new 默认忽略）。
-    /// 参数为编辑后的新 TextFieldValue（text/selection）
+    /// Value-change callback (controlled update — syncs external state after edits; new ignores by default).
+    /// The argument is the edited TextFieldValue (text/selection)
     pub fn on_value_change(mut self, f: impl Fn(TextFieldValue) + Send + Sync + 'static) -> Self {
         self.on_value_change = Box::new(f);
         self
@@ -129,27 +132,34 @@ impl TextField {
         self
     }
 
-    /// 设置字号（支持 .sp() / .px() / f32，默认 14.sp()）
+    /// Set the font size (accepts .sp() / .px() / f32, default 14.sp())
+    /// The input's text style, merged over the typography default (Compose's `textStyle`). A field
+    /// it sets wins over `font_size`, which is the narrower convenience.
+    pub fn text_style(mut self, style: TextStyle) -> Self {
+        self.text_style = Some(style);
+        self
+    }
+
     pub fn font_size(mut self, size: impl Into<crate::unit::TextUnit>) -> Self {
         self.font_size = Some(size.into());
         self
     }
 
-    /// 启用状态（禁用：不聚焦不响应键盘，视觉 50% alpha）
+    /// Enabled state (disabled: not focusable, ignores keyboard, visuals at 50% alpha)
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// 只读（可聚焦/选中，不可编辑——编辑键吞掉不生效，导航键保留）
+    /// Read-only (focusable/selectable, not editable — editing keys are swallowed and do nothing, navigation keys are kept)
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
         self
     }
 
-    /// 占位文字（值空时显示——组合内容闭包；仅显示条件满足时构建）。
-    /// 默认文字样式由 TextField 提供（LOCAL_TEXT_STYLE：on_surface_variant
-    /// 色 + 淡入 alpha）——闭包内 Text 无需显式样式
+    /// Placeholder text (shown when the value is empty — composable content closure; built only when the show condition holds).
+    /// The default text style is provided by TextField (LOCAL_TEXT_STYLE: on_surface_variant
+    /// color + fade-in alpha) — the Text inside the closure needs no explicit style
     pub fn placeholder(
         mut self,
         placeholder: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -158,7 +168,7 @@ impl TextField {
         self
     }
 
-    /// 单行模式（Enter 吞掉不换行——对标 Compose singleLine）
+    /// Single-line mode (Enter is swallowed instead of inserting a newline — matches Compose singleLine)
     pub fn single_line(mut self, single_line: bool) -> Self {
         self.single_line = single_line;
         if single_line {
@@ -167,20 +177,20 @@ impl TextField {
         self
     }
 
-    /// 最大行数（默认无限——对标 Compose maxLines）
+    /// Maximum line count (unlimited by default — matches Compose maxLines)
     pub fn max_lines(mut self, max_lines: usize) -> Self {
         self.max_lines = max_lines;
         self
     }
 
-    /// 最小行数（默认 1——空内容也占位，对标 Compose minLines）
+    /// Minimum line count (default 1 — reserves space even when empty, matches Compose minLines)
     pub fn min_lines(mut self, min_lines: usize) -> Self {
         self.min_lines = min_lines;
         self
     }
 
-    /// 注入交互源（hoist——TextField 的 focus 状态发射到此源；
-    /// 不传则内部 remember 一个）
+    /// Inject an interaction source (hoisted — TextField emits its focus state to this source;
+    /// if not passed, one is remembered internally)
     pub fn interaction_source(
         mut self,
         source: crate::input::interaction::MutableInteractionSource,
@@ -189,34 +199,34 @@ impl TextField {
         self
     }
 
-    /// 错误状态（对标 Compose isError——错误时文字/边框用 error 色）
+    /// Error state (matches Compose isError — text/border use the error color when set)
     pub fn is_error(mut self, is_error: bool) -> Self {
         self.is_error = is_error;
         self
     }
 
-    /// M3 Filled 容器（填充 + 底部指示线——对齐 material3 TextField 默认）
+    /// M3 Filled container (fill + bottom indicator — aligned with the material3 TextField default)
     pub fn filled(mut self) -> Self {
         self.variant = Some(TextFieldVariant::Filled);
         self
     }
 
-    /// M3 Outlined 容器（边框——对齐 material3 OutlinedTextField）
+    /// M3 Outlined container (border — aligned with material3 OutlinedTextField)
     pub fn outlined(mut self) -> Self {
         self.variant = Some(TextFieldVariant::Outlined);
         self
     }
 
-    /// 无容器视觉（裸输入——无背景/边框/指示线，仅文本 + padding）。
-    /// 默认是 Filled；`.no_container()` 显式选择裸输入（如嵌入卡片/
-    /// 自定义容器内不想画 M3 容器时）。视觉变换（visual_transformation）
-    /// 不受影响（offset_mapping 经 TextFieldOffsetMapping 挂载）
+    /// No container visuals (bare input — no background/border/indicator, just text + padding).
+    /// The default is Filled; `.no_container()` opts into bare input explicitly (e.g. embedded in a card/
+    /// custom container where the M3 chrome is unwanted). The visual transformation (visual_transformation)
+    /// is unaffected (offset_mapping is mounted via TextFieldOffsetMapping)
     pub fn no_container(mut self) -> Self {
         self.variant = None;
         self
     }
 
-    /// 状态色（None = 按 variant 从主题生成 M3 默认色）
+    /// State colors (None = M3 defaults generated from the theme per variant)
     /// Container shape; defaults to M3's `TextFieldDefaults.shape()` (4 dp rounded).
     pub fn shape(mut self, shape: crate::graphics::Shape) -> Self {
         self.shape = Some(shape);
@@ -228,25 +238,25 @@ impl TextField {
         self
     }
 
-    /// 浮动 label（聚焦或非空时悬浮到容器顶部——组合内容闭包，如
+    /// Floating label (floats to the container top when focused or non-empty — composable content closure, e.g.
     /// `|ctx| { Text::new("Name").font_size(16.0).build(ctx); }`；
-    /// 悬浮/展开位置动画由 TextFieldLayout 内部控制）
-    /// 默认文字样式由 TextField 提供（LOCAL_TEXT_STYLE：展开 16sp ↔ 悬浮
-    /// 12sp 动画字号 + 状态色）——闭包内 Text 无需显式字号
+    /// the floating/expanded position animation is controlled internally by TextFieldLayout)
+    /// The default text style is provided by TextField (LOCAL_TEXT_STYLE: expanded 16sp ↔ floating
+    /// 12sp animated font size + state colors) — the Text inside the closure needs no explicit size
     pub fn label(mut self, label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.label = Some(Box::new(label));
         self
     }
 
-    /// 支持文本（容器底部外侧 12sp——对齐 M3 supportingText；错误时 error 色）
+    /// Supporting text (12sp outside the container bottom — aligned with M3 supportingText; error color when set)
     pub fn supporting_text(mut self, text: impl Into<String>) -> Self {
         self.supporting_text = Some(text.into());
         self
     }
 
-    /// 视觉变换（对标 Compose `visualTransformation`）——密码掩码
-    /// `PasswordTransformation`、格式化输入（自定义 OffsetMapping）。
-    /// 显示文本 ≠ 编辑文本；光标/选区/定位自动经 OffsetMapping 转换
+    /// Visual transformation (matches Compose `visualTransformation`) — password masking
+    /// `PasswordTransformation`, formatted input (a custom OffsetMapping).
+    /// Display text ≠ edit text; caret/selection/hit-testing convert through the OffsetMapping automatically
     pub fn visual_transformation(
         mut self,
         t: impl Into<std::sync::Arc<dyn crate::text::transformation::VisualTransformation>>,
@@ -255,9 +265,9 @@ impl TextField {
         self
     }
 
-    /// 前置图标（M3 leadingIcon——组合内容闭包，如
-    /// `|ctx| { Icon::new(...).build(ctx); }`；12dp 边距垂直居中，
-    /// 与文本 16dp 间距）
+    /// Leading icon (M3 leadingIcon — composable content closure, e.g.
+    /// `|ctx| { Icon::new(...).build(ctx); }`; vertically centered with a 12dp inset,
+    /// 16dp gap to the text)
     pub fn leading_icon(
         mut self,
         icon: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -266,7 +276,7 @@ impl TextField {
         self
     }
 
-    /// 后置图标（M3 trailingIcon——右 12dp 垂直居中）
+    /// Trailing icon (M3 trailingIcon — vertically centered, 12dp from the right)
     pub fn trailing_icon(
         mut self,
         icon: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -275,22 +285,22 @@ impl TextField {
         self
     }
 
-    /// 前缀（$、￥ 等——输入文本前，组合内容闭包）
+    /// Prefix ($, ￥, etc. — before the input text, composable content closure)
     pub fn prefix(mut self, text: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.prefix = Some(Box::new(text));
         self
     }
 
-    /// 后缀（%、kg 等——右对齐，组合内容闭包）
+    /// Suffix (%, kg, etc. — right-aligned, composable content closure)
     pub fn suffix(mut self, text: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.suffix = Some(Box::new(text));
         self
     }
 
-    /// 组件方法宏化（新 key 系统）：scope key = 调用链（16 字段实例隔离）——
-    /// 内部 remember/next_key 编译期编号（fnv(调用链, 语句id, 序号)）；
-    /// slot_wrap!（macro_rules——宏扫描不深入）内部 next_key 走运行时
-    /// （build 语句注入提供稳定 base）
+    /// Component methods via macro (new key system): the scope key = the call chain (16 fields, instance isolation) —
+    /// internal remember/next_key numbered at compile time (fnv(call chain, statement id, index));
+    /// slot_wrap! (macro_rules — macro scanning does not descend) numbers its internal next_key at runtime
+    /// (injected build statements provide a stable base)
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
         // Closure/branch-only params (invisible to modifier param_eq, whose
@@ -316,6 +326,7 @@ impl TextField {
         // inside the group sees it) and the text size the label/placeholder styles interpolate from.
         ctx.changed(&self.max_lines);
         ctx.changed(&self.font_size);
+        ctx.changed(&self.text_style);
         // A closure's IDENTITY cannot be declared (`ctx.changed` needs `PartialEq`; docs/
         // component-authoring.md section 3.2 calls out content closures as the one kind that cannot
         // be a parameter). Its PRESENCE can: a single-line Enter fires `on_search` instead of only
@@ -328,6 +339,9 @@ impl TextField {
         let theme = WiniaTheme::colors();
         let typography = WiniaTheme::typography();
         let mut input_style = typography.body_large.clone();
+        if let Some(style) = &self.text_style {
+            input_style = input_style.merge(style);
+        }
         if let Some(font_size) = self.font_size {
             input_style.font_size = Some(font_size);
         }
@@ -344,7 +358,7 @@ impl TextField {
             .unwrap_or_else(crate::layout::direction::current);
         let rtl = direction == crate::layout::LayoutDirection::Rtl;
         ctx.changed(&rtl);
-        // 外观状态（M3 容器）——focused 从交互源组合期读取
+        // Appearance state (M3 container) — focused is read from the interaction source during composition
         let visual = self.variant;
         // Explicit parameter > component styling > theme: the derivation lives in the styling
         // helper so a `TextFieldStyling` in scope can never be silently ignored.
@@ -354,9 +368,9 @@ impl TextField {
                 visual.unwrap_or(TextFieldVariant::Filled),
             )
         });
-        // focused：enabled 且有交互源时读（禁用态无交互源——直接 false）
-        // 交互源提前解析（聚焦状态读取 + focusable 共用——避免 build 开头
-        // 读到 None 而 focused 恒 false：外部注入或内部 remember）
+        // focused: read when enabled and an interaction source exists (the disabled state has none — false directly)
+        // The interaction source is resolved early (shared by the focus read and focusable — avoids the build start
+        // reading None and focused staying false: external injection or internal remember)
         let interaction = if self.enabled {
             Some(self.interaction_source.clone().unwrap_or_else(|| {
                 ctx.remember(crate::input::interaction::MutableInteractionSource::new)
@@ -369,10 +383,10 @@ impl TextField {
             .as_ref()
             .map(|s| s.is_focused())
             .unwrap_or(false);
-        // 悬浮 label：聚焦或文本非空（对齐 M3：Focused / UnfocusedNotEmpty）
+        // Floating label: focused or text non-empty (aligned with M3: Focused / UnfocusedNotEmpty)
         let has_label = self.label.is_some();
         let label_float = has_label && (focused || !content.is_empty());
-        // 状态优先级 disabled > error > focused > unfocused
+        // State priority disabled > error > focused > unfocused
         let disabled = !self.enabled;
         let color = if disabled {
             colors.disabled_text
@@ -381,31 +395,41 @@ impl TextField {
         } else {
             colors.text
         };
+        // Compose takes the input text colour from `textStyle` unless the field's own colours
+        // override it; an explicit `colors` set is the caller overriding that default.
+        let color = if self.colors.is_none() && !disabled {
+            self.text_style
+                .as_ref()
+                .and_then(|style| style.color)
+                .unwrap_or(color)
+        } else {
+            color
+        };
 
-        // 占位/展开 label（对齐 M3 TextFieldImpl placeholderAlpha 语义）：
-        // - 聚焦 + 空：placeholder 显示（label 悬浮）
-        // - 未聚焦 + 空 + 有 label：placeholder 隐藏（展开 label 占据输入位）
-        // - 空 + 无 label：placeholder 显示
-        // - 非空：隐藏
+        // Placeholder / expanded label (aligned with M3 TextFieldImpl placeholderAlpha semantics):
+        // - focused + empty: the placeholder shows (label floating)
+        // - unfocused + empty + label present: the placeholder hides (the expanded label occupies the input slot)
+        // - empty + no label: the placeholder shows
+        // - non-empty: hidden
         let show_placeholder =
             content.is_empty() && self.placeholder.is_some() && (focused || self.label.is_none());
-        // 视觉变换（密码掩码/格式化输入——对标 Compose visualTransformation）：
-        // 显示文本 = transform(原始文本)，偏移映射跨界转换（光标/选区绘制用
-        // original→transformed，点击/拖动定位用 transformed→original）。
-        // ⚠ placeholder 不经过变换（显示原样）
+        // Visual transformation (password masking / formatted input — matches Compose visualTransformation):
+        // display text = transform(raw text); the offset mapping converts across the boundary (caret/selection drawing uses
+        // original→transformed; click/drag positioning uses transformed→original).
+        // ⚠ the placeholder is not transformed (shown as-is)
         let transformation = self.visual_transformation.clone().unwrap_or_else(|| {
             std::sync::Arc::new(crate::text::transformation::IdentityTransformation::new())
         });
         let transformed = transformation.filter(&content);
         let offset_mapping: std::sync::Arc<dyn crate::text::transformation::OffsetMapping> =
             transformed.offset_mapping;
-        // 显示文本恒为变换结果（placeholder 为闭包子节点——text-field-v2
-        // 容器化：由 TextFieldLayout 定位在输入位）
+        // Display text is always the transformed result (the placeholder is a closure child node — text-field-v2
+        // containerization: positioned at the input slot by TextFieldLayout)
         let display_content = transformed.text.clone();
         let display_color = color;
-        // label 悬浮动画进度（0 = 展开 / 1 = 悬浮——M3 FastSpatial 150ms）。
-        // ⚠ 无条件调用（label 有无切换不漂移其后 remember key）；policy 与
-        // 渲染缺口共用
+        // Label floating animation progress (0 = expanded / 1 = floating — M3 FastSpatial 150ms).
+        // ⚠ called unconditionally (toggling the label does not shift the remember keys after it); shared by the policy and
+        // the render gap
         let label_progress = ctx.animate_float_as_state(
             if label_float { 1.0 } else { 0.0 },
             crate::animation::AnimationSpec::Tween(crate::animation::TweenSpec::new(
@@ -414,40 +438,40 @@ impl TextField {
             )),
         );
 
-        // 光标闪烁状态。⚠ `cursor_visible.get()` 必须在 start_leaf **之前**
-        // 读取——此刻依赖注册到父 scope，闪烁翻转 → 父重组 → build 重跑 →
-        // desc 更新 → 节点同步（start_leaf 后读取会注册到 leaf——leaf 不
-        // 触发 build 重跑，光标永远停留在 build 时的值）
+        // Caret blink state. ⚠ `cursor_visible.get()` must happen **before** start_leaf
+        // — at that moment the dependency registers into the parent scope, so a blink flip → parent recomposition → build rerun →
+        // desc update → node sync (reading after start_leaf registers into the leaf — the leaf does not
+        // trigger a build rerun, and the caret would stay at its build-time value forever)
         let cursor_visible = ctx.remember(|| true);
         let cursor_visible_now = cursor_visible.get();
         let cv = cursor_visible.clone();
-        // 最后交互时刻（点击/按键）——光标立即显示并重置闪烁周期
-        // （对齐 Compose `snapToVisibleAndAnimate`：文本/选区变化时光标
-        // 闪到可见并重启周期，打字时不消失）
+        // Last interaction moment (click/key) — the caret shows immediately and the blink cycle resets
+        // (aligned with Compose `snapToVisibleAndAnimate`: on text/selection changes the caret
+        // flashes visible and restarts the cycle; it does not vanish while typing)
         let last_blink = ctx
             .remember(|| std::sync::Arc::new(parking_lot::Mutex::new(std::time::Instant::now())))
             .get();
         let blink_started = ctx.remember(|| false);
-        // 组合生命周期协程作用域（§3.11 修复）：blink 任务纳入 effect 生命周期——
-        // TextField 移除时 ScopeState::drop 自动 abort，不再裸 tokio::spawn 泄漏。
-        // ⚠ 必须在 if 外无条件调用（内部 remember 需要稳定的组合位置 key——
-        // 放进条件分支会让后续 remember 错位）
+        // Composition-lifetime coroutine scope (§3.11 fix): the blink task joins the effect lifetime —
+        // ScopeState::drop aborts it automatically when the TextField is removed, instead of leaking a bare tokio::spawn.
+        // ⚠ must be called unconditionally outside the if (the internal remember needs a stable composition-position key —
+        // putting it in a conditional branch would misalign later remembers)
         let scope = crate::effect::remember_coroutine_scope(ctx);
         if !blink_started.get() {
             blink_started.set(true);
             let cv2 = cv.clone();
             let last2 = last_blink.clone();
-            // ⚠ 聚焦检查：光标只在聚焦时闪烁（对齐 Compose——非聚焦不显示
-            // 光标、不触发重组）。闪烁任务捕获 interaction source——翻转前
-            // 检查 is_focused()，非聚焦直接跳过（不翻转 cursor_visible →
-            // 不 notify → 无重组）。修复：text_field_demo 17 字段每 ~500ms
-            // 全量重组（每字段一个闪烁任务同步翻转）。
+            // ⚠ focus check: the caret blinks only while focused (aligned with Compose — unfocused shows no
+            // caret and triggers no recomposition). The blink task captures the interaction source — before flipping it
+            // checks is_focused() and skips when unfocused (cursor_visible is not flipped →
+            // no notify → no recomposition). Fix: the text_field_demo's 17 fields fully recomposed every ~500ms
+            // (one blink task per field, flipping in sync).
             let interaction2 = interaction.clone();
             scope.spawn(async move {
                 loop {
-                    // 100ms 轮询（500ms 相位粒度——交互重置精度 ±100ms）
+                    // 100ms polling (500ms phase granularity — interaction reset accuracy ±100ms)
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    // 非聚焦：不翻转（光标不可见且不触发重组）
+                    // Unfocused: do not flip (the caret is invisible and no recomposition is triggered)
                     let focused_now = interaction2
                         .as_ref()
                         .map(|s| s.is_focused())
@@ -457,31 +481,31 @@ impl TextField {
                     }
                     let due = last2.lock().elapsed() >= std::time::Duration::from_millis(500);
                     if due {
-                        // ⚠ 翻转后必须重置计时器——否则下一次 tick（100ms 后）
-                        // elapsed 仍 >= 500ms 再次翻转 → 光标每 100ms 狂闪
+                        // ⚠ the timer must reset after flipping — otherwise the next tick (100ms later)
+                        // still sees elapsed >= 500ms and flips again → the caret strobes every 100ms
                         *last2.lock() = std::time::Instant::now();
                         cv2.update(|v| *v = !*v);
                     }
                 }
             });
         }
-        // 光标立即可见 + 计时器重置（点击定位/键盘操作后调用）
+        // Caret immediately visible + timer reset (called after click positioning / keyboard actions)
         let blink_reset = {
             let cv2 = cv.clone();
             let last2 = last_blink.clone();
             move || {
                 *last2.lock() = std::time::Instant::now();
-                cv2.set(true); // 相等时 set 跳过通知（无多余重组）
+                cv2.set(true); // set skips the notify when equal (no redundant recomposition)
             }
         };
 
-        // 键盘事件处理（read_only：编辑键吞掉不生效；enabled=false：不注册）
+        // Keyboard event handling (read_only: editing keys are swallowed; enabled=false: not registered)
         let value = self.value.clone();
         let on_change = std::sync::Arc::new(std::sync::Mutex::new(self.on_value_change));
-        // 内部选区 registrar——拖动选择复用 SelectionContainer 拖动管线
-        // （app.rs handle_pointer_move 的 compute_selection 依赖节点
-        // registrar；TextField 此前不注册 → 拖动被跳过）。选区经
-        // set_on_change 同步回 value（拖动结束 fire_on_change）
+        // Internal selection registrar — drag selection reuses the SelectionContainer drag pipeline
+        // (app.rs handle_pointer_move's compute_selection depends on the node
+        // registrar; TextField did not register before → drags were skipped). The selection is
+        // synced back to value via set_on_change (fire_on_change when the drag ends)
         let registrar = ctx
             .remember(crate::text::selection::SelectionRegistrar::new)
             .get();
@@ -500,8 +524,8 @@ impl TextField {
                 // through the cursor callback.
                 let before = v.get().selection.clone();
                 v.update(|val| {
-                    // reg 空间 = 显示文本（global_offset=0 单段）——转换回
-                    // 编辑偏移写入 value
+                    // reg space = display text (single segment, global_offset=0) — converted back
+                    // to edit offsets when writing value
                     let len = val.text.len();
                     let s = mapping.transformed_to_original(sel.start()).min(len);
                     let e = mapping.transformed_to_original(sel.end()).min(len);
@@ -516,10 +540,10 @@ impl TextField {
                 }
             });
         }
-        // 注册本段移到输入 leaf 构建处（须用 leaf 的 slot_key——见输入子
-        // 节点注释）。此处容器 key 注册会导致拖动定位/渲染高亮查不到段
-        // （节点 slot_key ≠ 容器 key）。
-        // UndoManager（组合点 remember——跨帧持久，键位处理共享）
+        // Segment registration moved to the input leaf's build site (it must use the leaf's slot_key — see the input child
+        // comment). Registering with the container key here would make drag positioning / render highlight unable to find the segment
+        // (the node's slot_key ≠ the container key).
+        // UndoManager (remembered at the composition point — persists across frames, shared by key handling)
         let undo = ctx
             .remember(|| std::sync::Arc::new(parking_lot::Mutex::new(UndoManager::new())))
             .get();
@@ -533,11 +557,11 @@ impl TextField {
             // What the user SEES, for the clipboard: a masked field copies the mask, not the secret.
             let display = display_content.clone();
             let blink_reset = blink_reset.clone();
-            // 编辑提交：value 更新后同步 reg（防 build 的 reg_leads 用旧选区
-            // 拉回——Preedit/键盘删选区后 reg 残留旧选区 → 组合期间误删）
+            // Edit commit: after updating value, sync reg (prevents build's reg_leads from pulling back with a stale
+            // selection — after Preedit/keyboard deletion reg keeps the old selection → spurious deletion during composition)
             macro_rules! commit {
                 ($val:expr) => {{
-                    // value（编辑偏移）→ reg（显示偏移）
+                    // value (edit offsets) → reg (display offsets)
                     registrar.set_selection(
                         mapping.original_to_transformed($val.selection.start),
                         mapping.original_to_transformed($val.selection.end),
@@ -564,18 +588,18 @@ impl TextField {
                 if e.event_type != crate::input::KbEventType::KeyDown {
                     return false;
                 }
-                // 任何按键处理前：光标立即可见 + 闪烁计时器重置
-                // （用户交互时光标不消失——对齐 Compose snapToVisibleAndAnimate）
+                // Before any key handling: caret immediately visible + blink timer reset
+                // (the caret does not vanish during user interaction — aligned with Compose snapToVisibleAndAnimate)
                 blink_reset();
                 let key = &e.key;
-                // 桌面修饰键：Ctrl（macOS 用 Cmd——Compose commonKeyMapping 同款）。
-                // ⚠ Meta（⊞ Win）仅 macOS 并入——Windows 上 Win+Z/V/A/← 是系统
-                // 快捷键（剪贴板历史/窗口贴靠），并入会导致编辑与系统冲突
+                // Desktop modifier: Ctrl (Cmd on macOS — same as Compose commonKeyMapping).
+                // ⚠ Meta (⊞ Win) is folded in on macOS only — on Windows Win+Z/V/A/← are system
+                // shortcuts (clipboard history / window snapping); folding them in would make editing conflict with the system
                 let ctrl = e.is_ctrl_pressed || (cfg!(target_os = "macos") && e.is_meta_pressed);
                 let shift = e.is_shift_pressed;
                 let alt = e.is_alt_pressed;
-                // 导航键（只读时仍允许——对标 Compose readOnly 可选中；
-                // Tab 必须放行——否则键盘焦点无法移出）
+                // Navigation keys (still allowed when read-only — matches Compose readOnly being selectable;
+                // Tab must pass through — otherwise keyboard focus could never leave)
                 let is_nav = matches!(
                     key,
                     winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft)
@@ -586,8 +610,8 @@ impl TextField {
                         | winit::keyboard::Key::Named(winit::keyboard::NamedKey::End)
                         | winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab)
                 );
-                // 剪贴板/全选（editsText=false 命令——read_only 也允许）
-                // Ctrl+A 全选
+                // Clipboard / select-all (editsText=false commands — allowed even when read_only)
+                // Ctrl+A select all
                 if ctrl
                     && matches!(key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("a"))
                 {
@@ -598,7 +622,7 @@ impl TextField {
                     commit_and_notify!(val);
                     return true;
                 }
-                // Ctrl+C 复制（read_only 可复制——Compose COPY editsText=false）
+                // Ctrl+C copy (read_only can copy — Compose COPY has editsText=false)
                 if ctrl
                     && matches!(key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("c"))
                 {
@@ -617,15 +641,15 @@ impl TextField {
                     }
                     return true;
                 }
-                // 只读：编辑类键（含 Ctrl+Z/V/X/词删除）直接消耗；导航保留
+                // Read-only: editing keys (including Ctrl+Z/V/X/word delete) are consumed directly; navigation is kept
                 if read_only && !is_nav {
                     return true;
                 }
-                // 键盘编辑前结束组合（对齐 Compose FinishComposingTextCommand：
-                // 拼音 Commit 走逐字符 KbEvent——组合文本须先移除，否则残留
-                // 在正文；结束组合本身是编辑 → 快照 + 通知）。
-                // ⚠ 放在 read_only 检查之后（只读不得编辑——结束组合会删文本）；
-                // ⚠ Ctrl+A/C（复制/全选，editsText=false）不结束组合
+                // End the composition before keyboard edits (aligned with Compose FinishComposingTextCommand:
+                // pinyin Commit arrives as per-character KbEvents — the composing text must be removed first, or it lingers
+                // in the body; ending the composition is itself an edit → snapshot + notify).
+                // ⚠ placed after the read_only check (read-only must not edit — ending the composition deletes text);
+                // ⚠ Ctrl+A/C (copy/select-all, editsText=false) do not end the composition
                 {
                     let copy_like = ctrl
                         && matches!(key, winit::keyboard::Key::Character(c)
@@ -646,7 +670,7 @@ impl TextField {
                         }
                     }
                 }
-                // Ctrl+Z 撤销 / Ctrl+Shift+Z、Ctrl+Y 重做
+                // Ctrl+Z undo / Ctrl+Shift+Z, Ctrl+Y redo
                 if ctrl
                     && matches!(key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("z"))
                 {
@@ -692,7 +716,7 @@ impl TextField {
                     }
                     return true;
                 }
-                // Ctrl+X 剪切
+                // Ctrl+X cut
                 if ctrl
                     && matches!(key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("x"))
                 {
@@ -720,7 +744,7 @@ impl TextField {
                     }
                     return true;
                 }
-                // Ctrl+V 粘贴（单行：换行符替换为空格——Compose 单行语义）
+                // Ctrl+V paste (single-line: newlines become spaces — Compose single-line semantics)
                 if ctrl
                     && matches!(key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("v"))
                 {
@@ -754,11 +778,11 @@ impl TextField {
                 // so an out-of-range or mid-character selection (a controlled parent can rewrite the
                 // text at any time) degrades to a valid caret instead of panicking in replace_range.
                 val.selection = clamped_range(&val.text, val.selection.start, val.selection.end);
-                // 每次键处理前快照（对齐 Compose forceNextSnapshot：
-                // 编辑与移动都会记录——同文本合并 selection）
+                // Snapshot before every key handling (aligned with Compose forceNextSnapshot:
+                // both edits and moves record — identical text merges the selection)
                 undo.lock()
                     .push(&val.text, &val.selection, val.composing_range.clone());
-                // 词级移动（Ctrl+←/→；Shift 扩展选区）
+                // Word-level moves (Ctrl+←/→; Shift extends the selection)
                 match key {
                     winit::keyboard::Key::Named(named) if ctrl => match named {
                         winit::keyboard::NamedKey::ArrowLeft => {
@@ -824,7 +848,7 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::Home => {
-                            // Ctrl+Home：文首（对齐 PREV_PARAGRAPH 近似）
+                            // Ctrl+Home: text start (aligned with the PREV_PARAGRAPH approximation)
                             val.selection = 0..0;
                             commit_and_notify!(val);
                             return true;
@@ -842,7 +866,7 @@ impl TextField {
                     winit::keyboard::Key::Named(named) => match named {
                         winit::keyboard::NamedKey::Backspace => {
                             if val.selection.start != val.selection.end {
-                                // 有选区：删除选区
+                                // With a selection: delete it
                                 let s = val.selection.start.min(val.selection.end);
                                 let e = val.selection.start.max(val.selection.end);
                                 val.text.replace_range(s..e, "");
@@ -962,7 +986,7 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::Home => {
-                            // 行首（对齐 Compose LINE_START——无修饰 Home）
+                            // Line start (aligned with Compose LINE_START — unmodified Home)
                             let target = line_start(&val.text, val.selection.start);
                             if shift {
                                 val.selection = extend_toward(&val.selection, target, true);
@@ -973,7 +997,7 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::End => {
-                            // 行尾（对齐 Compose LINE_END）
+                            // Line end (aligned with Compose LINE_END)
                             let target = line_end(&val.text, val.selection.start);
                             if shift {
                                 val.selection = extend_toward(&val.selection, target, false);
@@ -984,12 +1008,12 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowUp => {
-                            // 单行：放行给框架的方向键焦点导航（对标 Compose
-                            // 单行输入框 Up/Down 不移动光标，焦点可移出）
+                            // Single line: pass through to the framework's arrow-key focus navigation (matches Compose
+                            // single-line fields: Up/Down do not move the caret and focus can leave)
                             if single_line {
                                 return false;
                             }
-                            // 无布局信息时的近似：移到上一行行首（\n 分隔）
+                            // Approximation without layout info: move to the previous line's start (\n-separated)
                             let target = caret_prev_line(&val.text, val.selection.start);
                             if shift {
                                 val.selection = extend_toward(&val.selection, target, true);
@@ -1003,7 +1027,7 @@ impl TextField {
                             if single_line {
                                 return false;
                             }
-                            // 近似：移到下一行行首；已是最后一行则保持原位
+                            // Approximation: move to the next line's start; on the last line, stay in place
                             let target = caret_next_line(&val.text, val.selection.start);
                             if shift {
                                 val.selection = extend_toward(&val.selection, target, false);
@@ -1014,13 +1038,13 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::Tab => {
-                            // 放行给框架焦点导航（对齐 Compose 单行 TAB 不消费）
+                            // Pass through to framework focus navigation (aligned with Compose: single-line TAB is not consumed)
                             return false;
                         }
                         _ => {}
                     },
                     winit::keyboard::Key::Character(c) => {
-                        // Ctrl/Alt 组合键不插入字符（未映射命令放行——Compose 语义）
+                        // Ctrl/Alt combos do not insert characters (unmapped commands pass through — Compose semantics)
                         if ctrl || alt {
                             return false;
                         }
@@ -1044,21 +1068,21 @@ impl TextField {
             }
         };
 
-        // M3 容器视觉 + 文本内容。padding 按变体（M3 specs）：
-        // - Filled + label：顶 24（悬浮 label 区 8..24）+ 底 8（Filled 上下
-        //   padding 8dp 规格，文本从 label 下开始）
-        // - Outlined + label：四边 16（label 跨边框不占容器内空间——
-        //   Outlined 无上下 padding 规格，文本垂直居中）
-        // - 无 label：四边 16（文本垂直居中近似）
-        // - 无容器视觉：保持 8（向后兼容）
-        // ═══ text-field-v2 容器化：容器 modifier（背景/指示线/边框/padding）
-        // + 输入子节点（文本/光标/选区/IME）+ 闭包子节点（图标/label/
-        // placeholder/前后缀）——TextFieldLayout policy 按角色布局 ═══
+        // M3 container visuals + text content. Padding by variant (M3 specs):
+        // - Filled + label: top 24 (floating label band 8..24) + bottom 8 (Filled's vertical
+        //   padding spec is 8dp; text starts below the label)
+        // - Outlined + label: 16 on all sides (the label straddles the border and takes no in-container space —
+        //   Outlined has no vertical padding spec; text is vertically centered)
+        // - No label: 16 on all sides (vertical centering approximation)
+        // - No container visuals: keep 8 (backward compatible)
+        // ═══ text-field-v2 containerization: the container modifier (background/indicator/border/padding)
+        // + the input child (text/caret/selection/IME) + closure children (icons/label/
+        // placeholder/prefix/suffix) — laid out by role by the TextFieldLayout policy ═══
         // M3 specs（m3.material.io/components/text-fields/specs）：
-        // - 左右 padding：无图标 16 / 有图标 12（图标垂直居中、与文本间距 16）
-        // - Filled + label：文本顶 24（label 悬浮区 8..24，label 顶 8）+ 底 8
-        // - Filled 无 label：顶 16 + 底 8
-        // - Outlined：四边 16（label 跨边框不占容器内空间）
+        // - Horizontal padding: 16 without icons / 12 with (icons vertically centered, 16 gap to the text)
+        // - Filled + label: text top 24 (label floating band 8..24, label top 8) + bottom 8
+        // - Filled without label: top 16 + bottom 8
+        // - Outlined: 16 on all sides (the label straddles the border and takes no in-container space)
         let has_leading_icon = self.leading_icon.is_some();
         let has_trailing_icon = self.trailing_icon.is_some();
         // The supporting strip's height (4 dp gap + one body_small line). It sits BELOW the
@@ -1123,7 +1147,7 @@ impl TextField {
         let container_modifier = Modifier::new()
             .semantics(field_semantics)
             .then(self.modifier);
-        // M3 padding（TextFieldLayout 用 pad_top/bottom 计算图标容器居中锚点）
+        // M3 padding (TextFieldLayout uses pad_top/bottom to derive the icon container's centring anchor)
         let (mut pad_top, mut pad_bottom) = (8.0, 8.0);
         // The identity mapping is rebuilt every frame (a fresh `Arc` per `filter` call), so mounting it
         // would make the container chain unequal to itself on every pass and defeat Skip. The element
@@ -1166,7 +1190,7 @@ impl TextField {
                 }
                 _ => crate::components::TextFieldDefaults::filled_shape(),
             });
-            // 支持文本：容器底部外侧 12sp（M3 supporting 色）
+            // Supporting text: 12sp outside the container bottom (M3 supporting color)
             let supporting_visual =
                 self.supporting_text
                     .as_ref()
@@ -1235,10 +1259,10 @@ impl TextField {
                 )
                 .text_field_content_signature(content_signature)
         } else {
-            // 裸 TextField（无 variant）：无 TextFieldVisual 挂载点——offset_mapping
-            // 挂到容器（TextFieldOffsetMapping 元素；offset_mapping_for_node 沿
-            // parent 链向上查找命中），否则 visual_transformation 的显示/编辑
-            // 偏移转换在点击定位/渲染光标处查不到（显示偏移直写 selection 越界）
+            // Bare TextField (no variant): there is no TextFieldVisual mount point — offset_mapping
+            // mounts on the container (a TextFieldOffsetMapping element; offset_mapping_for_node walks
+            // up the parent chain to find it), otherwise the visual_transformation display/edit
+            // offset conversion cannot be found at click positioning / caret rendering (display offsets written straight into selection overflow)
             let chain = container_modifier
                 .min_height(self.min_lines as f32 * input_line_height + 16.0)
                 .padding(8.0);
@@ -1250,10 +1274,10 @@ impl TextField {
             chain.text_field_content_signature(content_signature)
         };
 
-        // 输入子节点 modifier：文本 + 点击定位 + 角色标记。
-        // ⚠ 焦点/键盘在**容器**（焦点语义：点击容器任意处聚焦——padding/
-        // 图标区也命中，对标 Compose 全容器可交互）；输入子节点 on_press
-        // 定位光标（点击文本区域）
+        // Input child modifier: text + click positioning + role marker.
+        // ⚠ focus/keyboard live on the **container** (focus semantics: clicking anywhere on the container focuses — padding/
+        // icon areas hit too, matching Compose's whole-container interactivity); the input child's on_press
+        // positions the caret (clicking the text area)
         let fr = ctx.remember(crate::modifier::FocusRequester::new).get();
         let input_modifier = Modifier::new()
             .text_field_slot(TextFieldSlotRole::Input)
@@ -1290,7 +1314,24 @@ impl TextField {
                 input_style
                     .line_height
                     .map(|height| height.to_logical_px(crate::runtime::density::current_density())),
-                crate::modifier::TextExtras::default(),
+                // The style's optional payloads the plain signature does not carry: family,
+                // decoration, shadow, brush. Every one defaults to "nothing", so an unset
+                // `text_style` composes exactly what it did before.
+                crate::modifier::TextExtras {
+                    font_family: input_style.font_family.clone(),
+                    underline: input_style
+                        .decoration
+                        .map(|d| d.underline)
+                        .unwrap_or(false),
+                    line_through: input_style
+                        .decoration
+                        .map(|d| d.line_through)
+                        .unwrap_or(false),
+                    shadow: input_style.shadow,
+                    brush: input_style.brush.clone(),
+                    font_feature_settings: input_style.font_feature_settings.clone(),
+                    ..Default::default()
+                },
             );
         let input_modifier = if interaction.is_some() {
             let fr_click = fr.clone();
@@ -1300,8 +1341,8 @@ impl TextField {
         } else {
             input_modifier
         };
-        // 焦点/键盘在容器（点击容器任意处聚焦——全容器可交互，对标
-        // Compose BasicTextField 的 interactionSource + focus 语义）
+        // Focus/keyboard live on the container (clicking anywhere on it focuses — the whole container is interactive, matching
+        // Compose BasicTextField's interactionSource + focus semantics)
         let container_modifier = if let Some(interaction) = interaction.as_ref() {
             let fr_click = fr.clone();
             container_modifier
@@ -1315,7 +1356,7 @@ impl TextField {
             container_modifier
         };
 
-        // ═══ 容器组：闭包子节点 + 输入子节点 ═══
+        // ═══ Container group: closure children + the input child ═══
         let container_status = ctx.start_restartable_group(
             key,
             container_modifier,
@@ -1334,15 +1375,15 @@ impl TextField {
             container_status,
             crate::runtime::composer::GroupStatus::Enter
         ) {
-            // 闭包子节点包装（角色标记 + Box 层叠——内容由闭包构建）。
-            // 每个槽位提供 M3 默认样式（LOCAL_TEXT_STYLE / LOCAL_CONTENT_COLOR
-            // 经 CompositionLocal 传递——闭包内组件默认即 M3 规格；显式参数覆盖）：
-            // - prefix/suffix：16sp + affix 色（disabled 38%）
-            // - leading/trailing icon：内容色 = on_surface_variant（disabled 38%；
-            //   trailing 错误态 error 色）
-            // ⚠ 全部槽位用**显式 ctx.key**（不依赖共享序号流）：show_placeholder
-            // 条件切换（if 分支插入/移除 remember+组）会平移后续 next_key 序号——
-            // 槽位组 key 漂移 → 复用错误缓存（placeholder 测量 0×0 渲染不可见）
+            // Closure child wrapper (role marker + Box stacking — content is built by the closure).
+            // Each slot provides M3 default styles (LOCAL_TEXT_STYLE / LOCAL_CONTENT_COLOR
+            // passed via CompositionLocal — components inside the closure default to M3 spec; explicit parameters override):
+            // - prefix/suffix: 16sp + affix color (38% when disabled)
+            // - leading/trailing icon: content color = on_surface_variant (38% when disabled;
+            //   trailing uses the error color in the error state)
+            // ⚠ every slot uses an **explicit ctx.key** (not the shared sequence stream): toggling show_placeholder
+            // (the if branch inserting/removing remember+group) shifts later next_key indices —
+            // slot group keys drift → wrong cached state is reused (the placeholder measures 0×0 and renders invisible)
             macro_rules! slot_wrap {
                 ($role:expr, $content:expr) => {{
                     ctx.key($role, |ctx| {
@@ -1411,11 +1452,11 @@ impl TextField {
                         crate::layout::BoxLayout::new(),
                     );
                     if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
-                        // M3 默认 label 样式经 LOCAL_TEXT_STYLE 提供（闭包内 Text 默认
-                        // 字号 = 展开 16sp ↔ 悬浮 12sp 动画插值；色 = 状态色）：
-                        // - `label_progress.get()` 在组内注册组合依赖——动画推进 →
-                        //   组重组 → 闭包重跑 → current() 读到新字号（字号动画）
-                        // - 闭包内 Text 显式 .font_size()/.color() 可覆盖
+                        // The M3 default label style is provided via LOCAL_TEXT_STYLE (inside the closure the Text's default
+                        // size = expanded 16sp ↔ floating 12sp animated interpolation; color = state color):
+                        // - `label_progress.get()` registers a composition dependency inside the group — the animation advances →
+                        //   the group recomposes → the closure reruns → current() reads the new size (the size animation)
+                        // - an explicit .font_size()/.color() on the Text inside the closure overrides it
                         let p = label_progress.get();
                         let label_color = if !self.enabled {
                             colors.label_disabled
@@ -1439,14 +1480,14 @@ impl TextField {
             // need it too — e.g. SearchBar input). Previously gated on has_visual (v2
             // containerization oversight); the block is self-contained (own key + alpha).
             if let Some(ph) = self.placeholder {
-                // M3 placeholderAlpha：淡入**淡出**双向（150ms）——alpha 目标
-                // 随显示状态（显示 1 / 隐藏 0）；构建条件 = 显示中或淡出中
-                // （alpha > 0）——淡出动画期间仍构建（透明度渐低），alpha
-                // 归零后移除。
-                // ⚠ remember + push + 组全部包在显式 ctx.key 内——remember
-                // 的 key base 固定为 role 哈希（不随帧内序号流漂移——实测
-                // 无 label 字段（恒显示）alpha State 每帧新建 → 动画每帧
-                // 从 0 重启永不完成 → 持续重组）
+                // M3 placeholderAlpha: fade-in **and fade-out**, both ways (150ms) — the alpha target
+                // follows the shown state (1 shown / 0 hidden); the build condition = showing or fading out
+                // (alpha > 0) — still built during the fade-out (transparency lowering); once alpha
+                // reaches zero the node is removed.
+                // ⚠ remember + push + the group are all wrapped in an explicit ctx.key — the remember
+                // key base is pinned to the role hash (it does not drift with the per-frame sequence stream — measured:
+                // a label-less field (always shown) created a fresh alpha State every frame → the animation
+                // restarted from 0 every frame, never finished → endless recomposition)
                 ctx.key(TextFieldSlotRole::Placeholder, |ctx| {
                     let alpha = ctx.remember(|| 0.0f32);
                     crate::animation::push_animatable(
@@ -1457,8 +1498,8 @@ impl TextField {
                             crate::animation::interpolator::EaseOutCubic::new(),
                         )),
                     );
-                    // 构建条件：alpha.get() 注册依赖——淡出动画推进 → 重组 →
-                    // 条件重评估（alpha=0 时停止构建移除节点）
+                    // Build condition: alpha.get() registers the dependency — the fade-out advances → recompose →
+                    // the condition re-evaluates (at alpha=0 building stops and the node is removed)
                     let alpha_now = alpha.get();
                     if show_placeholder || alpha_now > 0.001 {
                         let sk = ctx.next_key();
@@ -1471,8 +1512,8 @@ impl TextField {
                             crate::layout::BoxLayout::new(),
                         );
                         if matches!(status, crate::runtime::composer::GroupStatus::Enter) {
-                            // M3 默认 placeholder 样式：16sp + on_surface_variant
-                            // （disabled 38%）+ 淡入/淡出 alpha
+                            // M3 default placeholder style: 16sp + on_surface_variant
+                            // (38% when disabled) + fade-in/fade-out alpha
                             let a = alpha.get();
                             let pc = if !self.enabled {
                                 colors.disabled_placeholder
@@ -1499,8 +1540,8 @@ impl TextField {
             if affix_visible && let Some(prefix) = self.prefix {
                 slot_wrap!(TextFieldSlotRole::Prefix, prefix);
             }
-            // 输入子节点（原 leaf 逻辑）——显式 ctx.key 稳定（show_placeholder
-            // 切换不平移 key 流——输入节点/光标状态不因结构变化重建）
+            // Input child (the former leaf logic) — pinned by an explicit ctx.key (toggling show_placeholder
+            // does not shift the key stream — the input node/caret state is not rebuilt on structural changes)
             ctx.key(TextFieldSlotRole::Input, |ctx| {
                 let input_key = ctx.next_key();
                 ctx.start_leaf(input_key, input_modifier);
@@ -1510,15 +1551,15 @@ impl TextField {
                         .background,
                 );
 
-                // 注册本段（显示文本——reg 空间 = 显示；content 变化时 register
-                // 同步更新文本/长度）。
-                // ⚠ 必须用**输入 leaf 的 slot_key**（input_key）而非容器 key：渲染
-                // 高亮（selected_range(node.slot_key)）与拖动定位
-                // （segment_info(node.slot_key)）都按 leaf 的 slot_key 查询——
-                // 注册在容器 key 上则查不到 → 选区永不显示/拖动无法开始
+                // Register this segment (display text — reg space = display; when content changes, register
+                // updates text/length in sync).
+                // ⚠ must use the **input leaf's slot_key** (input_key), not the container key: rendering
+                // highlight (selected_range(node.slot_key)) and drag positioning
+                // (segment_info(node.slot_key)) both query by the leaf's slot_key —
+                // registered on the container key they would find nothing → the selection never shows / drags cannot start
                 registrar.register(input_key, &transformed.text);
 
-                // 设置光标位置和回调（desc 通道——组合期捕获，物化时应用到节点）
+                // Set the caret position and callbacks (desc channel — captured during composition, applied to the node at materialization)
                 ctx.set_current_node_cursor_and_callback(
                     current.selection.start,
                     cursor_visible_now,
@@ -1526,7 +1567,7 @@ impl TextField {
                         let v = value.clone();
                         let blink_reset = blink_reset.clone();
                         move |idx| {
-                            blink_reset(); // 点击定位：光标立即可见 + 计时重置
+                            blink_reset(); // click positioning: caret immediately visible + timer reset
                             v.update(|val| {
                                 val.selection.start = idx;
                                 val.selection.end = idx;
@@ -1534,17 +1575,17 @@ impl TextField {
                         }
                     }),
                 );
-                // 显示聚焦标记：焦点在容器（交互移容器后本节点 focused=false）——
-                // 渲染端用此标记画光标/选区（组合期聚焦状态经 interaction 源可得）
+                // Show the focus marker: focus lives on the container (after interaction moved to the container this node's focused=false) —
+                // the renderer uses this marker to draw the caret/selection (the composition-time focus state is available via the interaction source)
                 ctx.set_current_node_display_focused(focused);
-                // 注册到节点（app.rs 拖动选区定位依赖 node.registrar）
+                // Registered onto the node (app.rs drag-selection positioning depends on node.registrar)
                 ctx.set_current_node_registrar(registrar.clone());
-                // 焦点环颜色：主题 primary（组合期捕获——渲染期 CompositionLocal 已退出）
+                // Focus ring color: theme primary (captured during composition — CompositionLocal is exited by render time)
                 ctx.set_current_node_focus_color(crate::theme::WiniaTheme::colors().primary);
-                // IME 组合下划线颜色：主题 primary（组合期捕获——Phase 4.2：render 阶段
-                // 不能读 CompositionLocal，否则自定义主题下下划线用默认色）
+                // IME composition underline color: theme primary (captured during composition — Phase 4.2: the render phase
+                // cannot read CompositionLocal, or the underline falls back to the default color under custom themes)
                 ctx.set_current_node_composing_color(crate::theme::WiniaTheme::colors().primary);
-                // IME 预输入回调（旧版风格——直接修改 text 内容）。A disabled or read-only field
+                // IME preedit callback (legacy style — modifies the text content directly). A disabled or read-only field
                 // registers none: Compose starts no input session for either, and the framework enables
                 // the IME from the presence of this callback (`windows.rs`), so gating here keeps the
                 // keyboard closed as well as the text immutable.
@@ -1556,13 +1597,13 @@ impl TextField {
                     let notify = on_change.clone();
                     ctx.set_current_node_ime_callback(Box::new(move |text, cursor| {
                         let mut val = v.get();
-                        // 首次 Preedit（进入新组合，此前无 composing）：删用户选区
-                        // （替换语义——选中文本输入拼音时立即移除，Compose 行为）；
-                        // 组合更新（已有 composing）不删（组合文本替换自身）
+                        // First Preedit (entering a new composition, none before): delete the user's selection
+                        // (replacement semantics — removed immediately when typing pinyin over a selection, Compose behavior);
+                        // a composition update (composing already active) does not delete (the composing text replaces itself)
                         let first_preedit = val.composing_range.is_none();
-                        // §5.2：首次 Preedit 进入新组合——**修改前**快照（含当前 composing
-                        // =None 状态），使 Ctrl+Z 能回退到组合输入前。组合更新不 push
-                        // （同文本合并可吸收光标变化——避免组合期间每帧产生 undo 条目）。
+                        // §5.2: a first Preedit entering a new composition — snapshot **before modifying** (including the current composing
+                        // =None state), so Ctrl+Z can revert to before the composition input. Composition updates do not push
+                        // (identical-text merging absorbs caret changes — avoids an undo entry per frame during composition).
                         if first_preedit {
                             undo.lock().push(
                                 &val.text,
@@ -1570,7 +1611,7 @@ impl TextField {
                                 val.composing_range.clone(),
                             );
                         }
-                        // 删除旧的 composing range（组合更新——收拢 selection，防越界）
+                        // Delete the old composing range (composition update — collapse the selection, guard against overflow)
                         end_composition(&mut val);
                         if first_preedit && val.selection.start != val.selection.end {
                             let (s, e) = (
@@ -1583,24 +1624,24 @@ impl TextField {
                             }
                             val.selection = range.start..range.start;
                         }
-                        // 插入新的预输入文本
+                        // Insert the new preedit text
                         if !text.is_empty() {
-                            // P2（review）：pos 来自 selection——undo 恢复/registrar 拉回可能
-                            // 落在非字符边界，insert_str 前对齐（防 panic）
+                            // P2 (review): pos comes from the selection — an undo restore/registrar pull-back can land
+                            // off a character boundary; align before insert_str (guards against panic)
                             let pos = val
                                 .text
                                 .floor_char_boundary(val.selection.start.min(val.text.len()));
                             val.text.insert_str(pos, text);
                             let new_len = text.len();
                             val.composing_range = Some(pos..(pos + new_len));
-                            // 组合内光标：**恒单点**（start == end）——IME 的 cursor
-                            // 可能是组合内选中范围（拼音候选态），若采用则 selection
-                            // 非零宽 → 渲染隐藏光标、且删除/替换语义混乱。Compose 中
-                            // 组合文本的选中态由 composing underline 表达
+                            // Caret within the composition: **always a single point** (start == end) — the IME's cursor
+                            // may be a range selected within the composition (pinyin candidate state); adopting it would make selection
+                            // non-zero-width → the renderer hides the caret and delete/replace semantics get tangled. In Compose
+                            // the composition's selected state is expressed by the composing underline
                             let caret = if let Some((start, end)) = cursor {
-                                // §5.3：IME cursor 是**字节索引**（winit 契约），可能落在
-                                // 多字节字符（CJK/emoji）中间——对齐 char 边界防止 selection
-                                // 落在非字符边界（后续 replace/drain/光标渲染错乱）
+                                // §5.3: the IME cursor is a **byte index** (the winit contract) and can land
+                                // inside a multibyte character (CJK/emoji) — align to char boundaries so selection
+                                // does not sit off a character boundary (later replace/drain/caret rendering would go wrong)
                                 val.text
                                     .floor_char_boundary((pos + start.max(end)).min(val.text.len()))
                             } else {
@@ -1610,9 +1651,9 @@ impl TextField {
                         } else {
                             val.composing_range = None;
                         }
-                        // 同步 reg（防 build 的 reg_leads 用旧选区拉回——Preedit
-                        // 删选区/组合后 reg 残留旧选区会导致组合期间误删；
-                        // value（编辑偏移）→ reg（显示偏移））
+                        // Sync reg (prevents build's reg_leads from pulling back with a stale selection — after Preedit
+                        // deletes the selection / composition, reg keeping the old selection would cause spurious deletion during composition;
+                        // value (edit offsets) → reg (display offsets))
                         registrar.set_selection(
                             mapping.original_to_transformed(val.selection.start),
                             mapping.original_to_transformed(val.selection.end),
@@ -1676,27 +1717,27 @@ impl TextField {
                         (notify.lock().unwrap())(val);
                     }));
                 }
-                // 同步 composing_range 到节点（渲染画下划线用）
+                // Sync composing_range to the node (the renderer draws the underline from it)
                 ctx.sync_composing_range(current.composing_range.clone());
-                // 选区双向同步：
-                // - 拖动中 reg 领先（app.rs compute_selection 直写 reg，value 未更新）——
-                //   重组（闪烁翻转/其他）时若 reg ≠ value 则把 reg 拉回 value，
-                //   否则 build 用旧 value 覆盖 reg → 拖动选区随光标闪烁被重置
-                // - 其余情况（点击/键盘/外部）value → reg（渲染 registrar 高亮）
+                // Two-way selection sync:
+                // - during a drag reg leads (app.rs compute_selection writes reg directly, value not yet updated) —
+                //   on recomposition (blink flips or otherwise), if reg ≠ value, reg is pulled back to value,
+                //   otherwise build overwrites reg with the stale value → the drag selection resets with every caret blink
+                // - otherwise (click/keyboard/external) value → reg (the registrar renders the highlight)
                 let reg_sel = registrar.selected_range(input_key);
                 let val_nonzero = current.selection.start != current.selection.end;
                 let (vs, ve) = (
                     current.selection.start.min(current.selection.end),
                     current.selection.start.max(current.selection.end),
                 );
-                // reg 空间 = 显示偏移——与 value（编辑偏移）比较/转换须经映射
+                // reg space = display offsets — comparing/converting with value (edit offsets) must go through the mapping
                 let (vts, vte) = (
                     offset_mapping.original_to_transformed(vs),
                     offset_mapping.original_to_transformed(ve),
                 );
-                // reg 有真实选区（非零宽）时领先——包括 value 仍是单点（拖动中
-                // 点击定位后 value 未更新）：此时必须拉回 value，否则 `_` 分支
-                // 会用单点覆盖拖动选区（选区随闪烁翻转消失）
+                // reg leads when it holds a real selection (non-zero width) — including when value is still a single point (mid-drag,
+                // value not yet updated after click positioning): value must be pulled back then, or the `_` branch
+                // would overwrite the drag selection with the single point (the selection vanishes with every blink flip)
                 let reg_leads = match &reg_sel {
                     Some(r) if r.start < r.end => match val_nonzero {
                         true => (r.start, r.end) != (vts, vte),
@@ -1717,10 +1758,10 @@ impl TextField {
                 } else {
                     registrar.set_selection(vts, vte);
                 }
-                // 输入节点结束
+                // End of the input node
                 ctx.end_node();
             });
-            // 后缀 / 后置图标（右对齐）
+            // Suffix / trailing icon (right-aligned)
             if affix_visible && let Some(suffix) = self.suffix {
                 slot_wrap!(TextFieldSlotRole::Suffix, suffix);
             }
@@ -1728,13 +1769,13 @@ impl TextField {
                 slot_wrap!(TextFieldSlotRole::Trailing, icon);
             }
         }
-        // 容器组结束
+        // End of the container group
         ctx.end_restartable_group();
     }
 }
 
-/// Up 键光标目标：上一行行首（`\n` 分隔的近似——无布局信息时使用；
-/// 首行返回 0）。按字节定位 `\n`（ASCII）——pos 非字符边界也不会 panic。
+/// Up-key caret target: the previous line's start (a `\n`-separated approximation — used when no layout info exists;
+/// the first line returns 0). `\n` (ASCII) is located by byte — a pos off a character boundary does not panic.
 pub(crate) fn caret_prev_line(text: &str, pos: usize) -> usize {
     let bytes = text.as_bytes();
     let pos = pos.min(bytes.len());
@@ -1745,8 +1786,8 @@ pub(crate) fn caret_prev_line(text: &str, pos: usize) -> usize {
         .unwrap_or(0)
 }
 
-/// Down 键光标目标：下一行行首；已是最后一行则保持原位。
-/// 按字节定位 `\n`（ASCII）——pos 非字符边界也不会 panic。
+/// Down-key caret target: the next line's start; on the last line, stay in place.
+/// `\n` (ASCII) is located by byte — a pos off a character boundary does not panic.
 pub(crate) fn caret_next_line(text: &str, pos: usize) -> usize {
     let bytes = text.as_bytes();
     let pos = pos.min(bytes.len());

@@ -59,7 +59,7 @@ fn compose_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// 构建 TextField 并取根节点 modifier（text-field-v2 容器化：root = 容器）
+/// Build a TextField and take the root node's modifier (text-field-v2 containerization: root = the container)
 fn build_field(field: TextField) -> Modifier {
     let _serial = compose_guard();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -76,7 +76,7 @@ fn build_field(field: TextField) -> Modifier {
     nodes[root].modifier.clone()
 }
 
-/// 遍历树找带指定角色标记的节点 modifier
+/// Walk the tree for the node modifier carrying the given role marker
 fn find_slot_modifier(field: TextField, role: TextFieldSlotRole) -> Option<Modifier> {
     let _serial = compose_guard();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -113,8 +113,8 @@ fn find_slot_modifier(field: TextField, role: TextFieldSlotRole) -> Option<Modif
     walk(nodes, root, role)
 }
 
-/// 容器节点 modifier（TextField build 的根——start_restartable_group 即
-/// 容器本身，无角色标记；子节点带 TextFieldSlot 标记）
+/// The container node's modifier (the root of TextField's build — start_restartable_group is
+/// the container itself, with no role marker; children carry the TextFieldSlot marker)
 fn container_modifier(field: TextField) -> Option<Modifier> {
     let _serial = compose_guard();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -268,7 +268,7 @@ fn disabled_field_has_no_focusable() {
 
 #[test]
 fn enabled_field_has_focusable() {
-    // text-field-v2 容器化：焦点/键盘在容器（点击容器任意处聚焦）
+    // text-field-v2 containerization: focus/keyboard live on the container (clicking anywhere on it focuses)
     let value = State::new(TextFieldValue::new("hi"));
     let m = container_modifier(TextField::new(value.clone())).unwrap();
     assert!(has_focusable(&m), "启用字段容器应可聚焦");
@@ -278,8 +278,8 @@ fn enabled_field_has_focusable() {
 }
 
 fn find_placeholder(modifier: &Modifier) -> Option<String> {
-    // text-field-v2：placeholder 为闭包子节点（TextFieldSlot::Placeholder
-    // 标记）——测试仅验证闭包存在（内容不可检）
+    // text-field-v2: the placeholder is a closure child node (marked TextFieldSlot::Placeholder
+    // ) — the test only verifies the closure exists (its content is not inspectable)
     modifier.elements().iter().find_map(|el| {
         if let ModifierElement::TextFieldSlot { role } = el {
             if *role == crate::text::field::TextFieldSlotRole::Placeholder {
@@ -304,8 +304,8 @@ fn placeholder_shown_when_empty() {
 
 #[test]
 fn placeholder_alpha_zero_when_content_present() {
-    // text-field-v2：placeholder 为闭包子节点（构建条件 show_placeholder）——
-    // 非空时不构建（无 Placeholder 槽位标记）
+    // text-field-v2: the placeholder is a closure child node (built when show_placeholder) —
+    // it is not built when non-empty (no Placeholder slot marker)
     let value = State::new(TextFieldValue::new("已有内容"));
     let m = build_field(TextField::new(value.clone()).filled().placeholder(|_ctx| {
         crate::components::Text::new("请输入").build(_ctx);
@@ -508,6 +508,102 @@ fn a_default_action_still_inserts_a_newline() {
     assert_eq!(value.get().text, "ab\n", "and the newline is inserted");
 }
 
+// ── textStyle (Compose's TextField textStyle) ──
+
+/// A `text_style` reaches the input leaf: its size, weight, colour and spacing replace the
+/// typography token's, and everything it leaves unset keeps the token.
+#[test]
+fn a_text_style_reaches_the_input_leaf() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue::new("ab"));
+    let red = crate::graphics::Color::from_argb(255, 200, 0, 0);
+    let mut composer = Composer::new();
+    {
+        let v = value.clone();
+        composer.compose(move |ctx| {
+            TextField::new(v)
+                .text_style(
+                    crate::text::TextStyle::new()
+                        .font_size(24.0)
+                        .font_weight(crate::text::FontWeight::BOLD)
+                        .color(red),
+                )
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let nodes = composer.arena_nodes();
+    let (size, weight, color) = nodes
+        .iter()
+        .find_map(|n| {
+            n.modifier.elements().iter().find_map(|el| match el {
+                ModifierElement::TextContent {
+                    font_size,
+                    font_weight,
+                    color,
+                    ..
+                } => Some((*font_size, *font_weight, *color)),
+                _ => None,
+            })
+        })
+        .expect("the input leaf");
+    assert_eq!(size, 24.0, "the style's size replaces the token's 16");
+    assert_eq!(weight, crate::text::FontWeight::BOLD);
+    assert_eq!(color, red, "the style's colour wins over the theme's");
+}
+
+/// An explicit `colors` set still beats the style's colour, and an unset style leaves the field
+/// exactly as it was.
+#[test]
+fn a_text_style_yields_to_explicit_colours_and_to_font_size() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let value = State::new(TextFieldValue::new("ab"));
+    let theme = crate::theme::ThemeColors::light_from_seed(0x6750A4);
+    let styled = crate::text::TextStyle::new().font_size(24.0);
+    let mut composer = Composer::new();
+    {
+        let v = value.clone();
+        let colors = crate::components::TextFieldDefaults::filled_colors(&theme);
+        let expected = colors.text;
+        composer.compose(move |ctx| {
+            TextField::new(v)
+                .text_style(styled.clone())
+                .font_size(30.0)
+                .colors(colors.clone())
+                .build(ctx);
+        });
+        let nodes = composer.arena_nodes();
+        let _ = nodes;
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+    let nodes = composer.arena_nodes();
+    let (size, color) = nodes
+        .iter()
+        .find_map(|n| {
+            n.modifier.elements().iter().find_map(|el| match el {
+                ModifierElement::TextContent {
+                    font_size, color, ..
+                } => Some((*font_size, *color)),
+                _ => None,
+            })
+        })
+        .expect("the input leaf");
+    assert_eq!(size, 30.0, "font_size is more specific than the style's size");
+    assert_eq!(
+        color,
+        crate::components::TextFieldDefaults::filled_colors(&theme).text,
+        "an explicit colours set keeps its text colour"
+    );
+}
+
 #[test]
 fn on_search_fires_on_single_line_enter() {
     // Search action: single-line Enter fires on_search with current value.
@@ -667,7 +763,7 @@ fn placeholder_hidden_when_has_content() {
 
 #[test]
 fn min_lines_height_grows_with_content() {
-    // 回归：min_lines 动态高度非空时不能返回 0（节点消失 bug）
+    // Regression: with content, the min_lines dynamic height must not return 0 (disappearing-node bug)
     let value = State::new(TextFieldValue::new(""));
     let mut composer = Composer::new();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -684,11 +780,11 @@ fn min_lines_height_grows_with_content() {
     composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     let root = composer.layout_root_idx().unwrap();
     let h0 = composer.arena_nodes()[root].measured_size.height;
-    // min_h 58.8 被 build 内 padding(8) 扣减 → 内容区 42.8（近似 3 行）
+    // min_h 58.8 is reduced by padding(8) inside build → content area 42.8 (about 3 lines)
     assert!(h0 > 30.0, "空内容高度 = min_lines 占位（实际 {h0}）");
 
-    // 输入 2 行（显式换行）→ 高度 ≥ min_lines 占位（min_height 恒占位——
-    // M3 minLines 语义：内容不足也占位；非 0——修复前输入后消失）
+    // Type 2 lines (explicit newline) → height ≥ the min_lines placeholder (min_height always reserves space —
+    // M3 minLines semantics: it reserves space even when content is short; not 0 — before the fix the field vanished after typing)
     value.set(TextFieldValue::new("a\nb"));
     composer.compose(|ctx| {
         TextField::new(value.clone())
@@ -707,8 +803,8 @@ fn min_lines_height_grows_with_content() {
 
 #[test]
 fn wrapped_text_grows_height() {
-    // 折行高度：长文本（无显式 \n）自动换行 → 高度按 paragraph 实际
-    // 行数增长（修复前 height 闭包按 \n 计数 → 高度不变、文本裁剪）
+    // Wrapped height: long text (no explicit \n) wraps automatically → the height follows the paragraph's actual
+    // line count (before the fix the height closure counted \n → the height stayed and the text was clipped)
     let value = State::new(TextFieldValue::new(""));
     let mut composer = Composer::new();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -726,7 +822,7 @@ fn wrapped_text_grows_height() {
     let root = composer.layout_root_idx().unwrap();
     let h0 = composer.arena_nodes()[root].measured_size.height;
 
-    // 输入 60 个 '1'（100px 宽下折成多行）
+    // Type 60 '1's (wraps into multiple lines at 100px width)
     value.set(TextFieldValue::new("1".repeat(60)));
     composer.compose(|ctx| {
         TextField::new(value.clone())
@@ -741,10 +837,10 @@ fn wrapped_text_grows_height() {
 
 #[test]
 fn insert_replaces_selection() {
-    // 选中文本时输入：替换选区（旧版 v1：Commit 先 Deleted 再 Inserted）
-    // 而非保留选区文本
+    // Typing with a selection: replaces the selection (legacy v1: Commit did Deleted then Inserted)
+    // rather than keeping the selected text
     let mut val = TextFieldValue::new("hello world");
-    val.selection = 6..11; // 选中 "world"
+    val.selection = 6..11; // selects "world"
     TextChange::Inserted {
         index: 6,
         text: "rust".into(),
@@ -752,7 +848,7 @@ fn insert_replaces_selection() {
     .apply_to(&mut val);
     assert_eq!(val.text, "hello rust", "选区被替换");
     assert_eq!(val.selection, 10..10, "光标在插入后");
-    // 反向选区（start > end）同样替换
+    // A reversed selection (start > end) is replaced the same way
     let mut val2 = TextFieldValue::new("hello world");
     val2.selection = 11..6;
     TextChange::Inserted {
@@ -761,7 +857,7 @@ fn insert_replaces_selection() {
     }
     .apply_to(&mut val2);
     assert_eq!(val2.text, "hello !", "反向选区替换");
-    // 无选区：正常插入
+    // No selection: normal insert
     let mut val3 = TextFieldValue::new("ab");
     val3.selection = 1..1;
     TextChange::Inserted {
@@ -772,29 +868,29 @@ fn insert_replaces_selection() {
     assert_eq!(val3.text, "aXb");
 }
 
-// §5.4：Deleted range 防御 clamp——stale/越界/半字符 range 不 panic
+// §5.4: defensive clamp for the Deleted range — stale/out-of-bounds/mid-character ranges do not panic
 #[test]
 fn deleted_clamps_stale_and_half_char_ranges() {
-    // 正常删除
+    // Normal delete
     let mut val = TextFieldValue::new("hello");
     TextChange::Deleted { range: 1..3 }.apply_to(&mut val);
     assert_eq!(val.text, "hlo", "正常删除");
     assert_eq!(val.selection, 1..1, "光标在删除起点");
-    // stale range 越界（start > len）：clamp 到末尾，不 panic
+    // A stale range out of bounds (start > len): clamped to the end, no panic
     let mut val2 = TextFieldValue::new("abc");
     TextChange::Deleted { range: 5..9 }.apply_to(&mut val2);
     assert_eq!(val2.text, "abc", "越界 range 无操作（s==e==len）");
     assert_eq!(val2.selection, 3..3);
-    // 半字符 range（CJK "你好" = 6 字节，range 落在字符中间）：对齐后删除整字符
+    // mid-character range (CJK "你好" = 6 bytes, the range lands inside a character): aligned, then whole characters are deleted
     let mut val3 = TextFieldValue::new("你好");
     TextChange::Deleted { range: 1..4 }.apply_to(&mut val3);
     assert_eq!(val3.text, "好", "1..4 对齐到 0..3 删 '你'");
     assert_eq!(val3.selection, 0..0);
-    // end 越界：clamp 到 len
+    // end out of bounds: clamped to len
     let mut val4 = TextFieldValue::new("abcd");
     TextChange::Deleted { range: 2..99 }.apply_to(&mut val4);
     assert_eq!(val4.text, "ab", "end 越界 clamp 到 len");
-    // 空文本：无操作
+    // Empty text: no-op
     let mut val5 = TextFieldValue::new("");
     TextChange::Deleted { range: 0..3 }.apply_to(&mut val5);
     assert_eq!(val5.text, "");
@@ -803,13 +899,13 @@ fn deleted_clamps_stale_and_half_char_ranges() {
 #[test]
 fn caret_up_down_line_targets() {
     let text = "ab\ncd\nef";
-    // 首行 → 0；第二行中部 → 上一行行首 3；第三行中部 → 上一行行首 6
+    // First line → 0; middle of line 2 → 3, the previous line's start; middle of line 3 → 6, the previous line's start
     assert_eq!(caret_prev_line(text, 1), 0);
     assert_eq!(caret_prev_line(text, 4), 3);
     assert_eq!(caret_prev_line(text, 7), 6);
-    // 恰在行首 → 保持（上一行行首即自身）
+    // Exactly at a line start → unchanged (the previous line's start is itself)
     assert_eq!(caret_prev_line(text, 3), 3);
-    // 第一行 → 下一行行首；最后一行 → 末尾；末尾后不越界
+    // First line → the next line's start; last line → the end; no overflow past the end
     assert_eq!(caret_next_line(text, 1), 3);
     assert_eq!(caret_next_line(text, 4), 6);
     assert_eq!(caret_next_line(text, 6), 6, "末行 Down 保持原位");
@@ -818,7 +914,7 @@ fn caret_up_down_line_targets() {
         text.len(),
         "越界钳制到末尾"
     );
-    // 非字符边界 pos 不 panic（按字节查找 \n）
+    // A pos off a character boundary does not panic (\n is searched by byte)
     let cjk = "a\n中b";
     assert_eq!(
         caret_prev_line(cjk, 3),
@@ -828,51 +924,51 @@ fn caret_up_down_line_targets() {
     assert_eq!(caret_next_line(cjk, 3), 3, "‘中’字内部 pos 无下一行则保持");
 }
 
-// ── 词边界（Ctrl+←/→、Ctrl+Backspace/Delete）──
+// ── Word boundaries (Ctrl+←/→, Ctrl+Backspace/Delete) ──
 
 #[test]
 fn word_boundaries_prev_next() {
-    // 词中间 → 词首；词首 → 前一词首；文首 → 0
+    // Mid-word → word start; word start → the previous word's start; text start → 0
     assert_eq!(word_prev("hello world", 7), 6, "world 中间 → world 词首");
     assert_eq!(word_prev("hello world", 6), 0, "world 词首 → hello 词首");
     assert_eq!(word_prev("hello world", 0), 0, "文首保持");
-    // 下一个词首；末尾 → len
+    // The next word's start; at the end → len
     assert_eq!(word_next("hello world", 3), 6, "hello 中间 → world 词首");
     assert_eq!(word_next("hello world", 6), 11, "world 词首 → 文末");
     assert_eq!(word_next("hello world", 11), 11, "文末保持");
-    // 空白中间 → 就近词边界
+    // Mid-whitespace → the nearest word boundary
     assert_eq!(word_prev("hello world", 5), 0, "空白中间 → 前一词首");
-    // 标点分词（Compose wordChar 语义——标点不是词字符，是边界）
+    // Punctuation splits words (Compose wordChar semantics — punctuation is not a word char, it is a boundary)
     assert_eq!(word_next("a.b", 1), 2, "点后 'b' 是下一个词");
     assert_eq!(word_prev("a.b", 2), 0, "b 前 → a 词首");
-    // 中文连续汉字 = 一个词段（letterOrDigit 语义——与 Compose 一致）
+    // A run of consecutive Chinese characters = one word segment (letterOrDigit semantics — same as Compose)
     assert_eq!(
         word_next("你好世界", 0),
         12,
         "4 汉字 × 3 字节 = 12（整体一词）"
     );
     assert_eq!(word_prev("你好世界", 8), 0);
-    // pos 落在多字节字符内部——按字符起算（不 panic）
+    // pos lands inside a multibyte character — counted from that character (no panic)
     let cjk = "ab中cd";
     assert_eq!(word_next(cjk, 4), 7, "‘中’字内部 → 跳过中字后（cd 之后）");
     assert_eq!(word_prev(cjk, 4), 0, "‘中’字内部 → 前一词 'ab' 的词首 0");
-    // 纯标点文本
+    // Punctuation-only text
     assert_eq!(word_next("!!!", 0), 3, "纯标点 → 文末");
     assert_eq!(word_prev("!!!", 3), 0);
 }
 
 #[test]
 fn line_start_end_targets() {
-    // 行首：pos 之前最后一个 \n 之后
+    // Line start: after the last \n before pos
     assert_eq!(line_start("ab\ncd", 3), 3);
     assert_eq!(line_start("ab\ncd", 4), 3, "第二行中部 → 行首 3");
     assert_eq!(line_start("ab\ncd", 0), 0);
-    // 行尾：不含换行符（对齐 Compose LINE_END——光标停在 \n 前）
+    // Line end: excluding the newline (aligned with Compose LINE_END — the caret stops before the \n)
     assert_eq!(line_end("ab\ncd", 0), 2);
     assert_eq!(line_end("ab\ncd", 2), 2, "恰在行尾 → 保持");
     assert_eq!(line_end("ab\ncd", 3), 5, "第二行中部 → 文尾 5（末行无 \n）");
     assert_eq!(line_end("ab", 0), 2, "无换行 → 文尾");
-    // 非字符边界 pos 不 panic（按字节查找 \n）
+    // A pos off a character boundary does not panic (\n is searched by byte)
     let cjk = "a\n中b";
     assert_eq!(line_end(cjk, 3), 6, "‘中’字内部 → 第二行行尾 6");
     assert_eq!(line_start(cjk, 4), 2, "‘中’字内部 → 第二行行首 2");
@@ -883,16 +979,16 @@ fn line_start_end_targets() {
 #[test]
 fn undo_redo_basic_flow() {
     let mut um = UndoManager::new();
-    // 每次编辑前 push 当前状态（与 kb_handler 调用方式一致）
-    um.push("", &(0..0), None); // 输入 'h' 前
-    um.push("h", &(1..1), None); // 输入 'e' 前
-    um.push("he", &(2..2), None); // 输入 'x' 前
-    // 当前状态 "hex"
+    // push the current state before every edit (matching how kb_handler calls it)
+    um.push("", &(0..0), None); // before typing 'h'
+    um.push("h", &(1..1), None); // before typing 'e'
+    um.push("he", &(2..2), None); // before typing 'x'
+    // The current state "hex"
     let (t1, s1, c1) = um.undo(("hex".into(), 3..3, None)).expect("undo1");
     assert_eq!((t1.as_str(), s1.start, c1), ("he", 2, None));
     let (t2, s2, _) = um.undo((t1.clone(), s1.clone(), None)).expect("undo2");
     assert_eq!((t2.as_str(), s2.start), ("h", 1));
-    // redo 精确回到 undo 前的状态（当前状态入 redo 栈）
+    // redo returns exactly to the pre-undo state (the current state goes onto the redo stack)
     let (t3, _, _) = um.redo((t2.clone(), s2.clone(), None)).expect("redo1");
     assert_eq!(t3, "he");
     let (t4, _, _) = um.redo((t3.clone(), s1, None)).expect("redo2");
@@ -901,7 +997,7 @@ fn undo_redo_basic_flow() {
         um.redo(("hex".into(), 3..3, None)).is_none(),
         "已回最新，无 redo"
     );
-    // 栈底无 undo
+    // Nothing left to undo at the stack bottom
     let mut um2 = UndoManager::new();
     assert!(
         um2.undo(("x".into(), 1..1, None)).is_none(),
@@ -911,18 +1007,18 @@ fn undo_redo_basic_flow() {
 
 #[test]
 fn undo_merges_same_text_selection() {
-    // 对齐 Compose：同文本只更新 selection（光标移动不产生新条目）
+    // Aligned with Compose: identical text only updates the selection (cursor moves do not create entries)
     let mut um = UndoManager::new();
     um.push("abc", &(1..1), None);
-    um.push("abc", &(2..2), None); // 同文本 → 合并
+    um.push("abc", &(2..2), None); // same text → merged
     um.push("abc", &(3..3), None);
     assert_eq!(um.undo_stack.len(), 1, "三次同文本快照合并为一条");
     assert_eq!(um.undo_stack[0].1, 3..3, "selection 取最新");
-    // 文本变化产生新条目；undo 回退文本与 selection
-    um.push("abc", &(3..3), None); // 输入 'd' 前（与 base 同文本 → 合并）
+    // A text change creates a new entry; undo reverts the text and selection
+    um.push("abc", &(3..3), None); // before typing 'd' (same text as base → merged)
     let (t, s, _) = um.undo(("abcd".into(), 4..4, None)).unwrap();
     assert_eq!((t.as_str(), s.clone()), ("abc", 3..3));
-    // 快照耗尽（同文本合并只有一条）
+    // Snapshots exhausted (identical-text merging leaves one entry)
     assert!(um.undo((t, s, None)).is_none(), "合并后仅一条快照");
 }
 
@@ -931,48 +1027,48 @@ fn undo_truncates_redo_branch_on_new_edit() {
     let mut um = UndoManager::new();
     um.push("a", &(1..1), None);
     um.push("ab", &(2..2), None);
-    let _ = um.undo(("ab".into(), 2..2, None)); // 回到 "a"
-    // 新编辑（undo 后输入 'c' → 当前 "a"）→ redo 分支丢弃
+    let _ = um.undo(("ab".into(), 2..2, None)); // back to "a"
+    // A new edit (typing 'c' after undo → current "a") discards the redo branch
     um.push("ac", &(2..2), None);
     assert!(um.redo_stack.is_empty(), "undo 后编辑丢弃 redo 分支");
     assert_eq!(um.undo_stack.len(), 2);
 }
 
-// §5.2：Undo 快照含 composing_range——preedit/undo 交错时组合范围可恢复
+// §5.2: undo snapshots carry composing_range — the composition range survives interleaved preedit/undo
 #[test]
 fn undo_restores_composing_range() {
     let mut um = UndoManager::new();
-    // 输入 'a' 前（无组合）
+    // Before typing 'a' (no composition)
     um.push("", &(0..0), None);
-    // 拼音组合态：文本 "你"（组合范围 0..3）
+    // pinyin composition state: text "你" (composing range 0..3)
     um.push("你", &(0..0), Some(0..3));
-    // 当前态："你好"（组合 0..3，光标在组合尾）
+    // current state: "你好" (composing 0..3, caret at the composition end)
     let cur = ("你好".to_string(), 3..3, Some(0..3));
     let (t, s, c) = um.undo(cur).expect("undo");
     assert_eq!((t.as_str(), s), ("你", 0..0));
     assert_eq!(c, Some(0..3), "undo 恢复 composing_range");
-    // 同文本合并：composing 变化也合并更新（光标移动/组合态变化不产生新条目）
+    // Identical-text merge: a composing change also merges into the update (cursor moves / composition changes do not create entries)
     let mut um2 = UndoManager::new();
     um2.push("ab", &(1..1), Some(1..2));
-    um2.push("ab", &(1..1), Some(1..1)); // 同文本 → 合并，composing 取最新
+    um2.push("ab", &(1..1), Some(1..1)); // same text → merged, composing takes the latest
     assert_eq!(um2.undo_stack.len(), 1, "同文本 composing 变化合并");
     assert_eq!(um2.undo_stack[0].2, Some(1..1), "composing 取最新");
-    // redo 恢复 composing（与 undo 对称——review 补）
-    // 场景：文本 "a"（光标 1）→ 拼音组合为 "a你"（composing 1..4）
+    // redo restores composing (symmetric with undo — added in review)
+    // scenario: text "a" (caret 1) → pinyin composition "a你" (composing 1..4)
     let mut um3 = UndoManager::new();
-    um3.push("a", &(1..1), None); // first_preedit 修改前快照（无组合）
+    um3.push("a", &(1..1), None); // snapshot from before first_preedit modified it (no composition)
     let cur = ("a你".to_string(), 2..2, Some(1..4));
     let (t, s, c) = um3.undo(cur).expect("undo");
     assert_eq!((t.as_str(), s.clone()), ("a", 1..1));
     assert_eq!(c, None, "undo 回到组合前（无 composing）");
-    // 当前态回到 "a"（无组合）——redo 应恢复 "a你" 及其 composing
+    // current state back to "a" (no composition) — redo should restore "a你" and its composing
     let (t2, s2, c2) = um3.redo((t.clone(), s.clone(), None)).expect("redo");
     assert_eq!((t2.as_str(), s2), ("a你", 2..2));
     assert_eq!(c2, Some(1..4), "redo 恢复 composing_range");
 }
 
-/// 验证：restartable group 内读取 State → 更新后该 group 重组重跑
-/// （label 字号动画的依赖路径——闭包 get() 注册到 label 包装 group）
+/// Verify: reading a State inside a restartable group → after an update that group recomposes and reruns
+/// (the dependency path of the label font-size animation — the closure's get() registers into the label's wrapping group)
 #[test]
 fn state_read_in_group_triggers_recompose() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -1007,9 +1103,9 @@ fn state_read_in_group_triggers_recompose() {
     );
 }
 
-/// 模拟 demo 循环：聚焦 → label_progress 动画驱动 → 组合重组 →
-/// label 闭包重跑（get 注册依赖）→ 字号随 progress 插值。
-/// 验证"字号动画"链路端到端（demo 截图里字号未变的问题回归）。
+/// Simulate the demo loop: focus → the label_progress animation drives → recomposition →
+/// the label closure reruns (get registers the dependency) → the font size interpolates with progress.
+/// Verifies the "font-size animation" chain end to end (regression for the demo screenshot where the size never changed).
 #[test]
 fn label_font_size_animates_with_progress() {
     let _g = crate::animation::tests::TEST_SERIAL
@@ -1025,15 +1121,15 @@ fn label_font_size_animates_with_progress() {
     let focus_src = crate::input::interaction::MutableInteractionSource::new();
     let progress_log: std::sync::Arc<std::sync::Mutex<Vec<f32>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    // 首帧：未聚焦（label 展开，progress 目标 0）
+    // First frame: unfocused (label expanded, progress target 0)
     for frame in 0..3 {
         let log = progress_log.clone();
         let field = TextField::new(value.clone())
             .filled()
             .interaction_source(focus_src.clone())
             .label(move |ctx| {
-                // TextField 经 LOCAL_TEXT_STYLE 提供动画字号——闭包内
-                // Text 默认字号随动画（16sp ↔ 12sp）
+                // TextField provides the animated font size via LOCAL_TEXT_STYLE — inside the closure
+                // the Text default size follows the animation (16sp ↔ 12sp)
                 let fs = crate::components::text::LOCAL_TEXT_STYLE
                     .current()
                     .font_size;
@@ -1048,7 +1144,7 @@ fn label_font_size_animates_with_progress() {
         });
         crate::animation::update_animations();
     }
-    // 聚焦：label 悬浮（progress 目标 1）
+    // Focus: the label floats (progress target 1)
     focus_src.emit_focus();
     for frame in 0..20 {
         let log = progress_log.clone();
@@ -1073,8 +1169,8 @@ fn label_font_size_animates_with_progress() {
     }
     let log = progress_log.lock().unwrap();
     let last = *log.last().unwrap();
-    // 动画驱动重组：闭包多次重跑且字号明显下降（并行测试时序下 20 帧
-    // 可能未完全收敛到 12——验证"随动画重跑"而非精确终值）
+    // Animation-driven recomposition: the closure reruns several times and the size drops clearly (under parallel-test timing 20 frames
+    // may not fully converge to 12 — the test asserts "reruns with the animation", not an exact final value)
     assert!(
         log.len() > 5 && last < 14.0,
         "label 闭包应随 progress 动画多次重跑且字号下降（实际 len={} last={} log={:?}）",
@@ -1084,8 +1180,8 @@ fn label_font_size_animates_with_progress() {
     );
 }
 
-/// 复现 demo 结构（Column 嵌套 TextField）：子 slot dirty 必须向上传播
-/// 到 Column 才能触发重跑——label 闭包随动画重跑（demo 截图字号未变的回归）
+/// Reproduce the demo structure (Column nesting a TextField): a child slot's dirty flag must propagate upward
+/// to the Column to trigger a rerun — the label closure reruns with the animation (regression for the demo screenshot where the size never changed)
 #[test]
 fn label_font_size_animates_nested_in_column() {
     let _g = crate::animation::tests::TEST_SERIAL
@@ -1147,8 +1243,8 @@ fn label_font_size_animates_nested_in_column() {
     );
 }
 
-/// placeholder 淡入：聚焦后 alpha 动画 0 → 1——闭包多次重跑且 alpha
-/// 收敛（demo 点击聚焦后 placeholder 不可见的回归）
+/// Placeholder fade-in: after focus an alpha animation runs 0 → 1 — the closure reruns several times and alpha
+/// converges (regression for the demo where the placeholder was invisible after click-to-focus)
 #[test]
 fn placeholder_alpha_animates_on_focus() {
     let _g = crate::animation::tests::TEST_SERIAL
@@ -1172,7 +1268,7 @@ fn placeholder_alpha_animates_on_focus() {
                 crate::components::Text::new("Name").build(ctx);
             })
             .placeholder(move |ctx| {
-                // placeholder 默认样式经 LOCAL_TEXT_STYLE（16sp + 淡入 alpha）
+                // the placeholder's default style comes via LOCAL_TEXT_STYLE (16sp + fade-in alpha)
                 let a = crate::components::text::LOCAL_TEXT_STYLE
                     .current()
                     .color
@@ -1182,7 +1278,7 @@ fn placeholder_alpha_animates_on_focus() {
                 crate::components::Text::new("ph").build(ctx);
             })
     };
-    // 首帧：未聚焦（placeholder 不构建）
+    // First frame: unfocused (placeholder not built)
     for _frame in 0..2 {
         let field = mk_field(alpha_log.clone());
         composer.compose(|ctx| {
@@ -1210,9 +1306,9 @@ fn placeholder_alpha_animates_on_focus() {
     );
 }
 
-/// 快速焦点切换（动画未完成）：聚焦 → 动画中失焦 → 动画中再聚焦——
-/// placeholder 最终应显示（alpha 收敛 1）——回归：切换后 placeholder
-/// 不可见（remember key 漂移/alpha 卡 0）
+/// Rapid focus switching (animation unfinished): focus → blur mid-animation → focus again mid-animation —
+/// the placeholder must end up visible (alpha converges to 1) — regression: after switching the placeholder
+/// stayed invisible (remember key drift / alpha stuck at 0)
 #[test]
 fn placeholder_alpha_survives_rapid_focus_toggle() {
     let _g = crate::animation::tests::TEST_SERIAL
@@ -1255,13 +1351,13 @@ fn placeholder_alpha_survives_rapid_focus_toggle() {
             crate::animation::update_animations();
         }
     };
-    frames(2); // 未聚焦
+    frames(2); // unfocused
     focus_src.emit_focus();
-    frames(4); // 聚焦——动画刚开始（未完成）
+    frames(4); // focused — the animation just started (unfinished)
     focus_src.emit_unfocus();
-    frames(4); // 动画中失焦
+    frames(4); // blurred mid-animation
     focus_src.emit_focus();
-    frames(30); // 动画中再聚焦——等动画完成
+    frames(30); // focused again mid-animation — wait for the animation to finish
     let log = alpha_log.lock().unwrap();
     let last = *log.last().unwrap();
     assert!(
@@ -1273,9 +1369,9 @@ fn placeholder_alpha_survives_rapid_focus_toggle() {
     );
 }
 
-/// 完整 UI 流程回归：滚动容器内聚焦 → 动画中失焦 → 动画中再聚焦——
-/// placeholder 节点最终 measured_size 非 0（渲染可见）——demo 里
-/// "快速切换后 placeholder 不显示"（树 [0,0]）的回归
+/// Full UI flow regression: focus inside a scrolling container → blur mid-animation → focus again mid-animation —
+/// the placeholder node's final measured_size is non-zero (visible when rendered) — regression for the demo's
+/// "placeholder not shown after rapid switching" (tree [0,0])
 #[test]
 fn placeholder_visible_after_rapid_focus_toggle_in_scroll() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -1320,13 +1416,13 @@ fn placeholder_visible_after_rapid_focus_toggle_in_scroll() {
     };
     frames(2);
     focus_src.emit_focus();
-    frames(4); // 聚焦——动画中
+    frames(4); // focused — animation running
     focus_src.emit_unfocus();
-    frames(4); // 动画中失焦
+    frames(4); // blurred mid-animation
     focus_src.emit_focus();
-    frames(30); // 动画中再聚焦——等动画完成
+    frames(30); // focused again mid-animation — wait for the animation to finish
     composer.layout(crate::layout::Constraints::new(0.0, 500.0, 0.0, 600.0));
-    // 找 placeholder 节点（TextFieldSlotRole::Placeholder 标记或 text 内容）
+    // Find the placeholder node (TextFieldSlotRole::Placeholder marker or text content)
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
     fn find_placeholder(

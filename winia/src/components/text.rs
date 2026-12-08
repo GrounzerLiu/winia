@@ -72,38 +72,7 @@ pub fn ProvideContentColorTextStyle(
 
 /// Merge two styles: a `Some` on the right wins over the left, so the right is the override.
 fn merge_text_styles(base: &TextStyle, override_: &TextStyle) -> TextStyle {
-    TextStyle {
-        color: override_.color.or(base.color),
-        font_size: override_.font_size.or(base.font_size),
-        font_weight: override_.font_weight.or(base.font_weight),
-        font_style: override_.font_style.or(base.font_style),
-        text_align: override_.text_align.or(base.text_align),
-        overflow: override_.overflow.or(base.overflow),
-        max_lines: override_.max_lines.or(base.max_lines),
-        soft_wrap: override_.soft_wrap.or(base.soft_wrap),
-        letter_spacing: override_.letter_spacing.or(base.letter_spacing),
-        line_height: override_.line_height.or(base.line_height),
-        min_lines: override_.min_lines.or(base.min_lines),
-        font_family: override_
-            .font_family
-            .clone()
-            .or_else(|| base.font_family.clone()),
-        // Compose's `TextStyle.merge` REPLACES the decoration when the child specifies one, so a
-        // child that says `TextDecoration.NONE` clears an inherited underline (D-1).
-        decoration: override_.decoration.or(base.decoration),
-        background: override_.background.or(base.background),
-        shadow: override_.shadow.or(base.shadow),
-        font_feature_settings: override_
-            .font_feature_settings
-            .clone()
-            .or_else(|| base.font_feature_settings.clone()),
-        draw_style: override_.draw_style.or(base.draw_style),
-        brush: override_.brush.clone().or_else(|| base.brush.clone()),
-        text_geometric_transform: override_
-            .text_geometric_transform
-            .or(base.text_geometric_transform),
-        line_height_style: override_.line_height_style.or(base.line_height_style),
-    }
+    base.merge(override_)
 }
 
 // ═══════════════════════════════════════════════════════════
