@@ -1168,6 +1168,83 @@ fn a_caret_move_skips_the_input_transformation() {
     assert_eq!(calls.load(Ordering::Relaxed), 0, "a move is not an edit");
 }
 
+// ── Deletion by code point / emoji sequence (Compose `findCodePointOrEmojiStartBefore`) ──
+
+fn backspace_clears(text: &str, selection: std::ops::Range<usize>) -> TextFieldValue {
+    let value = State::new(TextFieldValue {
+        text: text.to_owned(),
+        selection,
+        composing_range: None,
+    });
+    let m = build_field(TextField::new(value.clone()));
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace),
+        false,
+        false,
+        false
+    ));
+    value.get()
+}
+
+#[test]
+fn backspace_deletes_one_code_point_of_a_combining_sequence() {
+    let text = "a\u{0301}";
+    let result = backspace_clears(text, text.len()..text.len());
+    assert_eq!(
+        result.text, "a",
+        "the combining mark is a code point of its own"
+    );
+    assert_eq!(result.selection, 1..1);
+}
+
+#[test]
+fn backspace_deletes_a_zwj_emoji_sequence() {
+    let text = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let result = backspace_clears(text, text.len()..text.len());
+    assert_eq!(result.text, "", "the ZWJ chain is one sequence");
+}
+
+#[test]
+fn backspace_deletes_a_skin_tone_emoji_sequence() {
+    let text = "\u{1F44D}\u{1F3FD}";
+    let result = backspace_clears(text, text.len()..text.len());
+    assert_eq!(result.text, "", "the skin tone belongs to the emoji");
+}
+
+#[test]
+fn backspace_deletes_a_regional_indicator_pair() {
+    let text = "\u{1F1E8}\u{1F1F3}";
+    let result = backspace_clears(text, text.len()..text.len());
+    assert_eq!(result.text, "", "two regional indicators make one flag");
+}
+
+#[test]
+fn backspace_deletes_a_keycap_sequence() {
+    let text = "1\u{FE0F}\u{20E3}";
+    let result = backspace_clears(text, text.len()..text.len());
+    assert_eq!(result.text, "", "the keycap sequence is one emoji");
+}
+
+#[test]
+fn ctrl_h_deletes_one_code_point_of_a_combining_sequence() {
+    let text = "a\u{0301}";
+    let value = State::new(TextFieldValue {
+        text: text.to_owned(),
+        selection: text.len()..text.len(),
+        composing_range: None,
+    });
+    let m = build_field(TextField::new(value.clone()));
+    assert!(fire_key(
+        &m,
+        winit::keyboard::Key::Character("h".into()),
+        true,
+        false,
+        false
+    ));
+    assert_eq!(value.get().text, "a", "Ctrl+H shares the code point step");
+}
+
 // ── UndoManager（Ctrl+Z / Ctrl+Shift+Z）──
 
 // Typing runs: Compose merges consecutive edits of one kind into the run's first snapshot

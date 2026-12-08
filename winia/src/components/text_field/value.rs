@@ -390,11 +390,11 @@ pub(crate) fn clamped_range(text: &str, start: usize, end: usize) -> Range<usize
     a..b.max(a)
 }
 
-/// Delete the selection, or one grapheme before the caret.
+/// Delete the selection, or one code point or emoji sequence before the caret.
 ///
-/// Compose's `DELETE_PREV_CHAR` steps by code point or emoji; the grapheme step is winia's
-/// conservative approximation (it never splits a combining sequence), recorded in
-/// `docs/text-field.md` section 4.
+/// Compose's `DELETE_PREV_CHAR` steps to `findCodePointOrEmojiStartBefore`; winia extends one code
+/// point over the emoji sequence parts because it has no emoji table (see
+/// `prev_code_point_or_emoji`).
 pub(crate) fn delete_prev_char(val: &mut TextFieldValue) {
     let selection = clamped_range(&val.text, val.selection.start, val.selection.end);
     if selection.start != selection.end {
@@ -406,11 +406,7 @@ pub(crate) fn delete_prev_char(val: &mut TextFieldValue) {
     if caret == 0 {
         return;
     }
-    let prev = val.text[..caret]
-        .grapheme_indices(true)
-        .map(|(index, _)| index)
-        .next_back()
-        .unwrap_or(0);
+    let prev = prev_code_point_or_emoji(&val.text, caret);
     val.text.replace_range(prev..caret, "");
     val.selection = prev..prev;
 }

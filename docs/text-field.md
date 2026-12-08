@@ -124,13 +124,13 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 | Key | Action | Compose KeyCommand counterpart |
 |---|---|---|
 | Character | insert (delete the selection first if present) | — |
-| Backspace / Delete | delete the previous/next **grapheme** (selection first) | DELETE_PREV/NEXT_CHAR |
+| Backspace / Delete | delete the previous **code point or emoji sequence** / next grapheme (selection first) | DELETE_PREV/NEXT_CHAR |
 | Ctrl+Backspace / Ctrl+Delete | delete the previous/next **word** | DELETE_PREV/NEXT_WORD |
 | ← / → | move to the previous/next grapheme; Shift extends | LEFT/RIGHT_CHAR, SELECT_* |
 | Ctrl+← / Ctrl+→ | jump to the word start/end; Shift extends | LEFT/RIGHT_WORD, SELECT_* |
 | Ctrl+↑ / Ctrl+↓ | previous/next paragraph edge (`\n` approximation); Shift extends | PREV_PARAGRAPH, NEXT_PARAGRAPH, SELECT_* |
 | PageUp / PageDown | move by the field's visible height, keeping the caret column; Shift extends | PAGE_UP/PAGE_DOWN, SELECT_* |
-| Ctrl+H | delete the previous grapheme (the same helper as Backspace) | DELETE_PREV_CHAR |
+| Ctrl+H | delete the previous code point or emoji sequence (the same helper as Backspace) | DELETE_PREV_CHAR |
 | Alt+Delete | delete the selection, or to the end of the `\n` line | DELETE_TO_LINE_END |
 | ↑ / ↓ | the previous/next line start (`\n` approximation); single line hands off to focus navigation | UP/DOWN |
 | Home / End | line start/end; Ctrl = document start/end | LINE_START/END, HOME/END |
@@ -249,7 +249,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | 1 | **double-click word / triple-click paragraph** | 1/2/3 clicks = None/Word/Paragraph (shared with mouse) | none (every click repositions the caret) |
 | 2 | **Shift+click selection extension** | extends from the anchor as soon as pressed | none (Shift extends only via keyboard) |
 | 3 | **↑/↓ caret column alignment** | keeps the horizontal offset via TextLayoutResult | `\n` approximation (jumps to line start), no layout info |
-| 4 | **deletion by code point** | emoji/surrogate-pair boundaries | grapheme (close, but conservative for combining characters) |
+| 4 | **deletion by code point** | emoji/surrogate-pair boundaries | implemented for Backspace/Ctrl+H: one code point, extended over variation selectors, skin tones, keycaps, tags, regional-indicator pairs and ZWJ chains; forward Delete stays the grapheme break (Compose `findFollowingBreak`) |
 | 5 | **undo merging semantics** | staging merge (consecutive inserts/same-direction deletes/newlines do not merge/5s timeout) | staging merge for typing runs (same kind/direction, contiguous, no newline, 5 s window); a selection-replacing edit stays its own entry |
 | 6 | **Ctrl+H** | DELETE_PREV_CHAR | mapped (shared `delete_prev_char` with Backspace) |
 | 7 | **Alt+Delete / Ctrl+Shift+Backspace** | DELETE_TO_LINE_END / delete previous word | Alt+Delete mapped over the `\n` line; Ctrl+Shift+Backspace already deleted the previous word |
@@ -324,6 +324,9 @@ the IME.
 
 - ↑/↓ have no TextLayoutResult (winia has no public layout query API) — line-start approximation.
 - No selection handles (desktop touch scenarios not done).
+- Backspace/Delete prev deletion is one code point or emoji sequence, not a grapheme cluster:
+  ZWJ chains, modifier sequences and flags are deleted as a whole; a combining mark alone is
+  deleted as one code point (the same approximation Home/End use).
 - Undo merging covers typing runs only (character insert, Backspace, Delete): word deletes and menu commands each record a standalone entry, and the 5 s window is not reset by a mouse caret move.
 - With `single_line`, Up/Down are handed to framework focus navigation (same as Compose).
 - A rejected input edit still leaves the undo snapshot taken before the key press, so one Ctrl+Z
@@ -344,6 +347,7 @@ the IME.
 3. **P0-3 ↑/↓ column alignment**: needs a layout query API (an `onTextLayout` equivalent) —
    cross-component design (exposing a cached text layout result); a large change, scheduled later.
 4. **P0-4~8 key mapping completion**: fill in the KeyCommand branches directly against the §3.3 table (low risk).
+   P0-4 deletion: Backspace/Delete previous is code point-or-emoji; next is grapheme break.
 5. **P1-9 imeAction**: kb_handler exposes the Enter/action callback + a `keyboard_actions`
    setter.
 6. **P2-14/15 visuals**: caret 2dp, tokenized selection color.
