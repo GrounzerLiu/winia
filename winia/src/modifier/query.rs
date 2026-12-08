@@ -2,11 +2,11 @@ use super::param_eq::merge_graphics_params;
 use super::*;
 
 impl Modifier {
-    /// 累积的四边 padding（start, top, end, bottom 各自独立）——
-    /// 非对称 padding 的基础查询，其余查询方法由其派生。
-    /// 动态值（State/闭包）在此求值（measure/layout 期间读 State 会
-    /// 注册布局依赖——动画更新 State → 节点重测）
-    /// 布局方向元素：返回自身覆盖的方向（无则 None——继承父作用域）
+    /// Accumulated padding on all four sides (start, top, end, bottom each independent) —
+    /// the base query for asymmetric padding; all other query methods derive from it.
+    /// Dynamic values (State/closures) are evaluated here (reading State during
+    /// measure/layout registers a layout dependency — animation updates State → node re-measure)
+    /// Layout direction element: returns the direction it overrides (None if absent — inherit from parent scope)
     pub fn get_layout_direction(&self) -> Option<crate::layout::LayoutDirection> {
         self.elements.iter().find_map(|el| match el {
             ModifierElement::LayoutDirection(d) => Some(*d),
@@ -43,7 +43,7 @@ impl Modifier {
         (s, t, e, b)
     }
 
-    /// 水平方向 padding——返回 (start, end)（各自独立，非对称时不同）
+    /// Horizontal padding — returns (start, end) (each independent, differs when asymmetric)
     /// The inset element at a chain index — either kind — for the walk's `SizeStep::InsetPadding` /
     /// `SizeStep::ConsumeInsets`. The controller is cloned out because the step list is `Copy`.
     pub(crate) fn inset_at(
@@ -96,19 +96,19 @@ impl Modifier {
         (s, e)
     }
 
-    /// 垂直方向 padding——返回 (top, bottom)（各自独立，非对称时不同）
+    /// Vertical padding — returns (top, bottom) (each independent, differs when asymmetric)
     pub fn get_padding_vertical(&self) -> (f32, f32) {
         let (_, t, _, b) = self.get_padding_sides();
         (t, b)
     }
 
-    /// 累积 padding 总量——返回 (start+end, top+bottom)
+    /// Total accumulated padding — returns (start+end, top+bottom)
     pub fn get_padding_values(&self) -> (f32, f32) {
         let (s, t, e, b) = self.get_padding_sides();
         (s + e, t + b)
     }
 
-    /// 固定尺寸（从 Size modifier 提取）
+    /// Fixed size (extracted from the Size modifier)
     pub fn fixed_size(&self) -> Option<(Dimension, Dimension)> {
         for el in &self.elements {
             if let ModifierElement::Size {
@@ -122,14 +122,14 @@ impl Modifier {
         None
     }
 
-    /// 解析 Size 元素的尺寸（静态/动态单轴独立解析）——返回 (width, height) 解析值，
-    /// None 表示该轴不约束（Auto/Fill）。
+    /// Resolves the size of Size elements (static/dynamic, each axis resolved independently) — returns the resolved (width, height) values,
+    /// None means that axis is unconstrained (Auto/Fill).
     pub fn resolved_size(&self) -> Option<(Option<f32>, Option<f32>)> {
         use crate::runtime::density::current_density;
         use crate::unit::Dp;
-        // 合并所有 Size 元素（链序：后 push 的外层胜出——非 None 覆盖）。
-        // ⚠ 不能只返回第一个：`width(300).height(dyn)` 是两个 Size 元素，
-        // 只取第一个会丢 height（min_lines 动态高度失效的根因）
+        // Merge all Size elements (chain order: the later-pushed outer element wins — a non-None value overrides).
+        // ⚠ Cannot just return the first one: `width(300).height(dyn)` are two Size elements,
+        // taking only the first would lose height (root cause of min_lines dynamic height failing)
         let mut out: Option<(Option<f32>, Option<f32>)> = None;
         for el in &self.elements {
             if let ModifierElement::Size { width, height } = el {
@@ -158,9 +158,9 @@ impl Modifier {
         out
     }
 
-    /// 解析 MinWidth/MinHeight 元素——返回 (min_width, min_height)，None 表示
-    /// 该轴无最小约束。动态值在布局期求值（State::get 注册 layout_dep——
-    /// 动画可驱动 min 尺寸，只重测不重组）。
+    /// Resolves MinWidth/MinHeight elements — returns (min_width, min_height); None means
+    /// that axis has no minimum constraint. Dynamic values are evaluated at layout time (State::get registers layout_dep —
+    /// animation can drive min size, re-measuring only without re-composition).
     pub fn min_size_constraint(&self) -> (Option<f32>, Option<f32>) {
         let resolve = |d: &Dimension| -> f32 { d.to_logical_px() };
         let mut out = (None, None);
@@ -326,7 +326,7 @@ impl Modifier {
         out
     }
 
-    /// 是否填满最大宽度
+    /// Whether to fill the maximum width
     pub fn is_fill_max_width(&self) -> bool {
         self.elements.iter().any(|el| {
             matches!(
@@ -336,7 +336,7 @@ impl Modifier {
         })
     }
 
-    /// 是否填满最大高度
+    /// Whether to fill the maximum height
     pub fn is_fill_max_height(&self) -> bool {
         self.elements.iter().any(|el| {
             matches!(
@@ -346,7 +346,7 @@ impl Modifier {
         })
     }
 
-    /// 垂直滚动状态（如果有 VerticalScroll modifier）
+    /// Vertical scroll state (if a VerticalScroll modifier is present)
     /// The orientation declared by `clipScrollableContainer`, if the chain carries it.
     pub fn clip_scrollable_vertical(&self) -> Option<bool> {
         self.elements.iter().find_map(|el| match el {
@@ -464,7 +464,7 @@ impl Modifier {
         })
     }
 
-    /// 布局权重（供 Column/Row 使用）
+    /// Layout weight (used by Column/Row)
     pub fn get_layout_weight(&self) -> Option<f32> {
         for el in &self.elements {
             if let ModifierElement::LayoutWeight { weight, .. } = el {
@@ -485,7 +485,7 @@ impl Modifier {
         None
     }
 
-    /// 测试标记（供调试树/UI 测试定位）
+    /// Test marker (for locating in the debug tree / UI tests)
     pub fn get_test_tag(&self) -> Option<&str> {
         self.elements.iter().find_map(|el| {
             if let ModifierElement::TestTag { tag } = el {
@@ -511,7 +511,7 @@ impl Modifier {
         })
     }
 
-    /// 强制尺寸（单轴 None = 未约束）
+    /// Forced size (None on an axis = unconstrained)
     ///
     /// Only numeric axes are reported here; an intrinsic request
     /// (`requiredWidth(IntrinsicSize::Max)`) carries no number and is handled by the measure
@@ -647,7 +647,7 @@ impl Modifier {
             .collect()
     }
 
-    /// 交叉轴对齐覆盖（供 Column/Row 使用）
+    /// Cross-axis alignment override (used by Column/Row)
     ///
     /// The LAST element of this kind wins, like every other chain query (a modifier chain reads as
     /// "later overrides earlier"); returning the first made `.align_self(a).align_self(b)` resolve
@@ -731,7 +731,7 @@ impl Modifier {
         })
     }
 
-    /// 焦点请求器 ID
+    /// Focus requester ID
     pub fn focus_requester_id(&self) -> Option<u64> {
         for el in &self.elements {
             if let ModifierElement::FocusRequesterId { id } = el {
@@ -741,8 +741,8 @@ impl Modifier {
         None
     }
 
-    /// 点击回调（如果有 Clickable modifier；无枚举时回退到 ClickNode 首个）。
-    /// 优先级：枚举 Clickable > node Click（旧行为优先，保证双轨迁移期稳定）。
+    /// Click callback (if a Clickable modifier is present; when there is no enum, falls back to the first ClickNode).
+    /// Priority: enum Clickable > node Click (the old behavior takes precedence, keeping the dual-track migration period stable).
     pub fn on_click(&self) -> Option<&Arc<dyn Fn() + Send + Sync>> {
         for el in &self.elements {
             if let ModifierElement::Clickable { on_click, .. } = el {
@@ -752,13 +752,13 @@ impl Modifier {
         None
     }
 
-    /// 开放节点点击回调（含回调体——node 是 trait object，返回 Arc 供分发调用）。
-    /// 单首语义（见 ClickNode 文档）：仅首个 ClickNode 生效。
+    /// Open node click callback (including the callback body — node is a trait object, returns an Arc for dispatch calls).
+    /// Single-head semantics (see the ClickNode docs): only the first ClickNode takes effect.
     pub(crate) fn node_click(&self) -> Option<std::sync::Arc<dyn ClickNode>> {
         self.node_clicks().next()
     }
 
-    /// 全部 ClickNode（单首语义下仅首个生效；保留迭代器供未来多播/诊断）。
+    /// All ClickNodes (under single-head semantics only the first takes effect; the iterator is kept for future multicast/diagnostics).
     pub(crate) fn node_clicks(&self) -> impl Iterator<Item = std::sync::Arc<dyn ClickNode>> + '_ {
         self.nodes.iter().filter_map(|n| match n {
             ModifierNode::Click(cb) => Some(cb.clone()),
@@ -766,12 +766,12 @@ impl Modifier {
         })
     }
 
-    /// 开放节点点击绑定的交互源（press 波纹用）。
+    /// Interaction source bound to the open node click (used by the press ripple).
     pub fn node_click_interaction(&self) -> Option<MutableInteractionSource> {
         self.node_click().and_then(|n| n.interaction())
     }
 
-    /// Clickable 绑定的交互源（无则 None）
+    /// Interaction source bound by Clickable (None if absent)
     pub fn clickable_interaction(&self) -> Option<&MutableInteractionSource> {
         self.elements.iter().find_map(|el| {
             if let ModifierElement::Clickable {
@@ -786,7 +786,7 @@ impl Modifier {
         })
     }
 
-    /// Focusable 绑定的交互源（无则 None）
+    /// Interaction source bound by Focusable (None if absent)
     pub fn focusable_interaction(&self) -> Option<&MutableInteractionSource> {
         self.elements.iter().find_map(|el| {
             if let ModifierElement::Focusable {
@@ -800,7 +800,7 @@ impl Modifier {
         })
     }
 
-    /// Hoverable 绑定的交互源
+    /// Interaction source bound by Hoverable
     pub fn hoverable_interaction(&self) -> Option<&MutableInteractionSource> {
         self.elements.iter().find_map(|el| {
             if let ModifierElement::Hoverable { interaction } = el {
@@ -811,8 +811,8 @@ impl Modifier {
         })
     }
 
-    /// Ripple 绑定的交互源（首个 Ripple 元素——Switch 的 Handle 容器等
-    /// ripple 与 clickable 不同节点时，按压坐标要换算到该节点本地空间）
+    /// Interaction source bound by Ripple (the first Ripple element — in cases like the Switch Handle container,
+    /// where the ripple and clickable are on different nodes, press coordinates must be converted to that node's local space)
     pub fn ripple_interaction(&self) -> Option<&MutableInteractionSource> {
         self.elements.iter().find_map(|el| {
             if let ModifierElement::Ripple { source, .. } = el {
@@ -823,16 +823,16 @@ impl Modifier {
         })
     }
 
-    /// 是否声明了悬停交互（hover 路由判定）
+    /// Whether a hover interaction is declared (used for hover routing decisions)
     pub fn has_hoverable(&self) -> bool {
         self.elements
             .iter()
             .any(|el| matches!(el, ModifierElement::Hoverable { .. }))
     }
 
-    /// 是否声明了任意手势回调（tap/drag 系列）——app.rs 手势路由判定用。
-    /// 只认 TapOn/DragOn 枚举（PointerNode 不参与——见 PointerNode 文档的
-    /// P0-1 教训：装饰性 PointerNode 纳入路由会静默偷走外层 tap）。
+    /// Whether any gesture callback is declared (tap/drag family) — used by app.rs gesture routing decisions.
+    /// Only recognizes the TapOn/DragOn enums (PointerNode does not participate — see the PointerNode docs'
+    /// P0-1 lesson: including a decorative PointerNode in routing silently steals the outer tap).
     pub fn has_gesture(&self) -> bool {
         self.elements.iter().any(|el| {
             matches!(
@@ -849,7 +849,7 @@ impl Modifier {
         })
     }
 
-    /// 是否声明了拖拽回调（决定 slop 后走 drag 还是取消 tap）
+    /// Whether a drag callback is declared (decides whether to enter drag after slop or cancel the tap)
     pub fn has_drag_gesture(&self) -> bool {
         self.elements.iter().any(|el| {
             matches!(
@@ -870,9 +870,9 @@ impl Modifier {
             .any(|el| matches!(el, ModifierElement::DragPreemptsScroll))
     }
 
-    /// 是否声明了双击回调——决定 onTap 是否延迟到双击窗口结束
-    /// （Compose detectTapGestures：onDoubleTap 存在时 onTap 延迟触发，
-    /// 窗口内第二次按下同节点 → 取消；超时 → 补发）
+    /// Whether a double-tap callback is declared — decides whether onTap is delayed until the double-tap window ends
+    /// (Compose detectTapGestures: when onDoubleTap exists, onTap fires with a delay —
+    /// a second press on the same node within the window → cancel; timeout → fire it late)
     pub fn has_double_tap(&self) -> bool {
         self.elements
             .iter()
@@ -895,7 +895,7 @@ impl Modifier {
         merged
     }
 
-    /// 背景模糊半径（渲染期在节点内容绘制前即时处理）
+    /// Background blur radius (processed on the fly during rendering, before the node content is drawn)
     pub fn backdrop_blur_radius(&self) -> Option<f32> {
         self.elements.iter().find_map(|el| {
             if let ModifierElement::BackdropBlur { radius } = el {
@@ -906,7 +906,7 @@ impl Modifier {
         })
     }
 
-    /// 获取文本对齐方式
+    /// Gets the text alignment
     pub fn align(&self) -> Option<crate::text::TextAlign> {
         for el in &self.elements {
             if let ModifierElement::TextContent { align, .. } = el {
@@ -916,7 +916,7 @@ impl Modifier {
         None
     }
 
-    /// 获取文本内容字节长度（Text / RichText）
+    /// Gets the byte length of the text content (Text / RichText)
     pub fn content_len(&self) -> usize {
         for el in &self.elements {
             if let ModifierElement::TextContent { content, .. } = el {
@@ -929,8 +929,8 @@ impl Modifier {
         0
     }
 
-    /// 位置偏移（如果有 Offset modifier）
-    /// 普通偏移（RTL 下 x 镜像）——动态值在此求值（measure 期读 State 注册布局依赖）
+    /// Position offset (if an Offset modifier is present)
+    /// Regular offset (x is mirrored under RTL) — dynamic values are evaluated here (reading State during measure registers a layout dependency)
     pub fn get_offset(&self) -> Option<(f32, f32)> {
         let resolve = |d: &Dimension| -> f32 { d.to_logical_px() };
         for el in &self.elements {
@@ -941,7 +941,7 @@ impl Modifier {
         None
     }
 
-    /// 绝对偏移（RTL 下不镜像）——动态值求值同 `get_offset`
+    /// Absolute offset (not mirrored under RTL) — dynamic values are evaluated the same as `get_offset`
     pub fn get_absolute_offset(&self) -> Option<(f32, f32)> {
         let resolve = |d: &Dimension| -> f32 { d.to_logical_px() };
         for el in &self.elements {
@@ -953,11 +953,11 @@ impl Modifier {
     }
 }
 
-// ── 辅助方法: 分类提取 ──
+// ── Helper methods: category extraction ──
 
 impl Modifier {
-    /// Compose 阶段自动注册所有 ModifierElement 中引用的 State 依赖。
-    /// 新增包含 State<T> 的 ModifierElement 变体时，必须在此方法中加对应分支。
+    /// Automatically registers the State dependencies referenced by all ModifierElements during the Compose phase.
+    /// When adding a new ModifierElement variant that contains State<T>, you must add the corresponding branch in this method.
     pub(crate) fn register_state_deps(&self) {
         for el in &self.elements {
             match el {

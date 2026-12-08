@@ -1,14 +1,14 @@
-//! Icon 组件与矢量图标基础设施。
+//! The Icon component and vector-icon infrastructure.
 //!
-//! 与 Compose `Icon` 的差异（有意设计）：
-//! - 默认不内置任何图标（可变字体图标需启用 `material-symbols-*` feature）；
-//! - 支持四种来源：SVG path 字符串、完整 SVG 文档字符串、图片文件路径、
-//!   可变字体符号（feature 启用时）；
-//! - `auto_mirror` 是显式属性（默认关），开启后跟随布局方向（RTL）镜像；
-//! - 可变字体轴 FILL / GRAD / opsz / wght 支持动画（渲染期求值，只重绘不重组）。
+//! Differences from Compose `Icon` (intentional):
+//! - No icons are bundled by default (variable-font glyphs require the `material-symbols-*` features);
+//! - Four sources are supported: SVG path strings, full SVG document strings, image file paths,
+//!   and variable-font symbols (when the feature is enabled);
+//! - `auto_mirror` is an explicit property (off by default); when enabled, the icon mirrors along the layout direction (RTL);
+//! - Variable-font axes FILL / GRAD / opsz / wght support animation (evaluated at render time; repaints without recomposing).
 //!
-//! 所有 SVG 渲染统一走 Skia 内置 `svg::Dom`（不自研路径解析）：
-//! 裸 path 数据会被包成最小 `<svg viewBox="0 0 24 24">` 文档后交给 Dom。
+//! All SVG rendering goes through Skia's built-in `svg::Dom` (no in-house path parsing):
+//! Bare path data is wrapped into a minimal `<svg viewBox="0 0 24 24">` document before being handed to Dom.
 
 use crate::composable;
 use crate::graphics::Color;
@@ -18,7 +18,7 @@ use crate::runtime::composer::ComposeCtx;
 use crate::theme::WiniaTheme;
 use std::sync::Arc;
 
-// Tint（三态：Auto 单色源染主题色 / 多色源不染；可显式覆盖）
+// Tint (three states: Auto tints single-colour sources with the theme colour / multi-colour sources stay untinted; explicitly overridable)
 // ─────────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -102,7 +102,7 @@ impl Tint {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-/// Icon 组件——多来源、tint、autoMirror、可变轴（feature 启用时）。
+/// The Icon component — multiple sources, tint, autoMirror, and variable axes (when the feature is enabled).
 ///
 /// ```ignore
 /// Icon::svg_path("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
@@ -158,7 +158,7 @@ impl Icon {
         self
     }
 
-    /// 开启后图标跟随布局方向（RTL 时水平镜像）。默认 false。
+/// When enabled, the icon follows the layout direction (mirrors horizontally under RTL). Defaults to false.
     pub fn auto_mirror(mut self, enabled: bool) -> Self {
         self.auto_mirror = enabled;
         self

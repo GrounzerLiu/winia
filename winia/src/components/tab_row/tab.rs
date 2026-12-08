@@ -1,10 +1,10 @@
 use super::*;
 
-// ── Tab 组件 ──
+// ── Tab component ──
 
-/// Material 3 Tab（对齐 Compose Tab.kt 通用版本）。
+/// Material 3 Tab (aligned with the general version of Compose `Tab.kt`).
 ///
-/// 用法：
+/// Usage:
 /// ```ignore
 /// Tab::new(selected, || { on_click() })
 ///     .text("Label")
@@ -12,7 +12,7 @@ use super::*;
 ///     .build(ctx);
 /// ```
 ///
-/// 或自定义 content：
+/// Or custom content:
 /// ```ignore
 /// Tab::new(selected, || { on_click() })
 ///     .content(|ctx| { Text::new("Tab").build(ctx); })
@@ -27,9 +27,9 @@ pub struct Tab {
     pub(crate) enabled: bool,
     pub(crate) selected_content_color: Option<Color>,
     pub(crate) unselected_content_color: Option<Color>,
-    /// LeadingIconTab 模式：icon 左 + text 右（水平排列，SmallTabHeight）
+    /// LeadingIconTab mode: icon left + text right (horizontal layout, `SmallTabHeight`)
     pub(crate) leading: bool,
-    /// 外部交互源注入（缺省内部创建）
+    /// External interaction source injection (created internally by default)
     pub(crate) interaction_source: Option<crate::input::interaction::MutableInteractionSource>,
     pub(crate) modifier: Modifier,
 }
@@ -51,13 +51,13 @@ impl Tab {
         }
     }
 
-    /// 设为 LeadingIconTab 模式（icon 左 + text 右，水平排列 SmallTabHeight）。
+    /// Switch to LeadingIconTab mode (icon left + text right, horizontal layout `SmallTabHeight`).
     pub fn leading_icon(mut self) -> Self {
         self.leading = true;
         self
     }
 
-    /// 注入外部交互源（缺省内部创建），用于外部观察 pressed/hover/focus 状态。
+    /// Inject an external interaction source (created internally by default), used to observe pressed/hover/focus state externally.
     pub fn interaction_source(
         mut self,
         source: crate::input::interaction::MutableInteractionSource,
@@ -74,7 +74,7 @@ impl Tab {
         self.icon = Some(Box::new(content));
         self
     }
-    /// 自定义 content（替代 text/icon 槽）
+    /// Custom content (replaces the `text`/`icon` slots)
     pub fn content(
         mut self,
         content: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -116,7 +116,7 @@ impl Tab {
         let selected = self.selected;
         let enabled = self.enabled;
 
-        // 颜色：默认取 contentColor（LocalContentColor.current）
+        // Colors: default to contentColor (`LocalContentColor.current`)
         let content_color = WiniaTheme::content_color();
         let sel_color = self.selected_content_color.unwrap_or(content_color);
         let unsel_color = self
@@ -138,8 +138,8 @@ impl Tab {
         let has_content = self.content.is_some();
         let leading = self.leading;
 
-        // 点击交互：优先用外部注入的交互源（须由调用方 remember 创建——
-        // 与 Compose interactionSource 参数语义一致），缺省内部创建
+        // Click interaction: prefer an externally injected interaction source (must be created
+        // by the caller via `remember` — same semantics as Compose's `interactionSource`); created internally by default
         let interaction = match self.interaction_source.clone() {
             Some(src) => src,
             None => ctx
@@ -152,7 +152,7 @@ impl Tab {
         if enabled && let Some(cb) = callback {
             item_modifier = item_modifier.clickable_with_source(&interaction, move || cb());
         }
-        // 全节点 ripple（bounded，使用选中色）
+        // Full-node ripple (bounded, using the selected colour)
         let ripple_modifier = if enabled {
             Modifier::new().ripple_with_shape(&interaction, sel_color, true, Shape::Rectangle)
         } else {
@@ -170,7 +170,7 @@ impl Tab {
         );
         let item_modifier = item_modifier.then(self.modifier);
 
-        // 自定义 content 版：直接包装点击+ripple（颜色动画由用户 content 自理）
+        // Custom content variant: wrap click + ripple directly (colour animation handled by the user's content)
         if has_content {
             let content = self.content.unwrap();
             match ctx.start_restartable_group(
@@ -181,8 +181,8 @@ impl Tab {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
                     content(ctx);
-                    // ripple leaf（fill_max_size 确保全尺寸覆盖——BoxLayout
-                    // Center 测子节点用 loosen 约束，无尺寸则塌缩 0×0）
+                    // ripple leaf (`fill_max_size` guarantees full-size coverage — BoxLayout
+                    // Center measures children with loose constraints; without a size it collapses to 0×0)
                     let ripple_key = ctx.next_key();
                     ctx.start_leaf(ripple_key, ripple_modifier.fill_max_size());
                     ctx.end_node();
@@ -192,8 +192,8 @@ impl Tab {
             return;
         }
 
-        // 动态颜色 tint（渲染期 peek 零重组；layout_deps 由 TabLayoutPolicy.measure
-        // 读 color_anim.get() 注册——动画帧重测 Tab 节点 → 重绘 → 新色生效）
+        // Dynamic colour tint (peek at render time with zero recomposition; layout_deps registered
+        // by TabLayoutPolicy.measure reading `color_anim.get()` — animation frames re-measure the Tab node → redraw → the new colour applies)
         let tint_for_icon = color_anim.clone();
         let icon_tint_modifier =
             Modifier::new().graphics_layer(move || crate::graphics::GraphicsLayerParams {
@@ -213,7 +213,7 @@ impl Tab {
                 ..crate::graphics::GraphicsLayerParams::default()
             });
 
-        // 默认 text/icon 版：TabLayoutPolicy
+        // Default text/icon variant: TabLayoutPolicy
         let policy = TabLayoutPolicy {
             has_text,
             has_icon,
@@ -225,7 +225,7 @@ impl Tab {
         match ctx.start_restartable_group(key, item_modifier, policy) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 1) icon (if present)——Tint 染色后无需 with_content_color 再注入
+                // 1) icon (if present) — tinted via Tint, no need to re-inject with `with_content_color`
                 if let Some(icon) = self.icon {
                     let icon_key = ctx.next_key();
                     match ctx.start_restartable_group(
@@ -240,9 +240,9 @@ impl Tab {
                     }
                     ctx.end_restartable_group();
                 }
-                // 2) text (if present) — 非 leading 水平填充 16dp；leading 模式
-                // 不加（间距由 LEADING_ICON_TEXT_SPACING 精确控制——加了会把
-                // icon-text 间隙撑成 8+16）。颜色由 tint 统一驱动
+                // 2) text (if present) — horizontal 16dp padding when not leading; omitted in
+                // leading mode (spacing precisely controlled by `LEADING_ICON_TEXT_SPACING` —
+                // adding it would stretch the icon-text gap to 8+16). Colour driven uniformly by the tint
                 if let Some(text) = self.text {
                     let text_key = ctx.next_key();
                     let style = TabRowDefaults::label_text_style();
@@ -274,23 +274,23 @@ impl Tab {
 
 // ── TabLayoutPolicy ──
 
-/// Tab 内部布局：对标 Compose TabBaselineLayout。
-/// children = [icon?, text?, ripple]。
+/// Tab internal layout: modelled on Compose `TabBaselineLayout`.
+/// children = [icon?, text?, ripple].
 ///
-/// 简化基线：
-/// - text-only / icon-only ⇒ 垂直居中
-/// - text + icon ⇒ 垂直居中排列（icon 上、text 下，居中）
-///   （偏差：Compose 用 FirstBaseline/LastBaseline 精确偏移）
+/// Simplified baseline:
+/// - text-only / icon-only ⇒ vertically centered
+/// - text + icon ⇒ vertically centered arrangement (icon on top, text below, centered)
+///   (deviation: Compose uses FirstBaseline/LastBaseline for precise offsets)
 #[derive(Debug)]
 struct TabLayoutPolicy {
     pub(crate) has_text: bool,
     pub(crate) has_icon: bool,
-    /// LeadingIconTab 模式：icon 左 + text 右
+    /// LeadingIconTab mode: icon left + text right
     pub(crate) leading: bool,
-    /// 布局方向（RTL 时镜像 leading 排列）
+    /// Layout direction (mirrors the leading arrangement in RTL)
     pub(crate) direction: LayoutDirection,
-    /// 颜色动画 State——measure 开头 get() 注册 layout_dep，动画帧重测
-    /// Tab 节点 → 触发重绘 → graphics_layer color_filter peek 新色
+    /// Colour animation State — `get()` at the start of measure registers layout_dep;
+    /// animation frames re-measure the Tab node → triggers redraw → graphics_layer color_filter peeks the new colour
     pub(crate) color_anim: State<crate::graphics::Color>,
 }
 
@@ -302,21 +302,21 @@ impl MeasurePolicy for TabLayoutPolicy {
         children: &[usize],
         constraints: Constraints,
     ) -> (Size, Vec<Placement>) {
-        // ⚠ 必须最先读颜色动画 State——此刻 ACTIVE_SLOT_KEY 仍是本节点（Tab，
-        // measure_node 进入时设置）；递归测量子节点后 key 会被改写。注册
-        // layout_dep → 动画帧只重测本节点（不重组）→ 重绘 → tint peek 新色。
+        // ⚠ Must read the colour animation State first — ACTIVE_SLOT_KEY still points to this node
+        // (the Tab, set on entering measure_node); the key is rewritten after recursively measuring
+        // children. Registering layout_dep → animation frames re-measure only this node (no recomposition) → redraw → tint peeks the new colour.
         self.color_anim.get();
         let n = children.len();
-        // 识别内容子节点：无 ripple（最后一个除外）
+        // Identify content children: everything except the ripple (the last one)
         let content_children = &children[..n - 1];
         let has_icon = self.has_icon;
         let has_text = self.has_text;
         let leading = self.leading;
 
-        // ⚠ 用 loose 约束测量内容：TabRow 传 tight（等分宽 × 行高），若直接
-        // 用 tight 测 slot，icon/text slot 各自被撑到行高（如 72），content_height
-        // 求和翻倍 → tab_height 溢出（72+72+20=164），ripple 覆盖多余区域且
-        // icon/text 间距失真。loose 约束拿到内容自然尺寸，再钳制回 incoming。
+        // ⚠ Measure content with loose constraints: TabRow passes tight (equal-split width × row
+        // height); measuring slots directly with tight constraints stretches each icon/text slot
+        // to the row height (e.g. 72), doubling the content_height sum → tab_height overflow
+        // (72+72+20=164), the ripple covers extra area and icon/text spacing is distorted. Loose constraints get the natural content size, then clamp back to incoming.
         let loose = Constraints::new(0.0, constraints.max_width, 0.0, f32::MAX);
         let mut content_sizes = Vec::with_capacity(content_children.len());
         for &child in content_children {
@@ -324,9 +324,9 @@ impl MeasurePolicy for TabLayoutPolicy {
             content_sizes.push(size);
         }
 
-        // 自然尺寸
+        // Natural size
         let tab_width_natural = if leading && content_sizes.len() >= 2 {
-            // LeadingIconTab：icon + 8dp + text 水平排列——自然宽 = 三者之和
+            // LeadingIconTab: icon + 8dp + text horizontally — natural width = sum of the three
             content_sizes.iter().map(|s| s.width).sum::<f32>() + LEADING_ICON_TEXT_SPACING
         } else {
             content_sizes.iter().map(|s| s.width).fold(0.0f32, f32::max)
@@ -339,7 +339,7 @@ impl MeasurePolicy for TabLayoutPolicy {
             SMALL_TAB_HEIGHT
         };
         let content_height: f32 = if leading {
-            // leading 垂直取 max（水平排列不叠加高度）
+            // leading takes the max vertically (horizontal layout does not stack heights)
             content_sizes
                 .iter()
                 .map(|s| s.height)
@@ -353,19 +353,19 @@ impl MeasurePolicy for TabLayoutPolicy {
             spec_height.max(content_height + ICON_TEXT_SPACING)
         };
 
-        // 钳制到 incoming 约束：TabRow 传 tight（tabWidth × rowHeight）——
-        // tab 必须填满分配的 slot（ripple 覆盖整个 tab 区域，对齐 Compose
-        // selectable + fillMaxWidth）；父约束松时保持自然尺寸。
+        // Clamp to incoming constraints: TabRow passes tight (tabWidth × rowHeight) — the
+        // tab must fill its allocated slot (the ripple covers the whole tab area, aligning with
+        // Compose selectable + fillMaxWidth); keep the natural size when parent constraints are loose.
         let tab_width = tab_width_natural.clamp(constraints.min_width, constraints.max_width);
         let tab_height = tab_height_natural.clamp(constraints.min_height, constraints.max_height);
 
-        // 布局
+        // Layout
         let mut placements = Vec::with_capacity(n);
 
         if leading && has_icon && has_text && content_sizes.len() >= 2 {
-            // LeadingIconTab：icon 左 + 8dp + text 右，整组水平居中、垂直居中
-            // ⚠ RTL 镜像：icon 移右侧、text 移左侧（Compose Row 在 RTL 下
-            // 自动镜像子节点顺序——物理排列反转）
+            // LeadingIconTab: icon left + 8dp + text right, the whole group centered horizontally and vertically
+            // ⚠ RTL mirror: icon moves right, text moves left (a Compose Row automatically
+            // mirrors child order in RTL — the physical arrangement is reversed)
             let icon_size = content_sizes[0];
             let text_size = content_sizes[1];
             let total_w = icon_size.width + LEADING_ICON_TEXT_SPACING + text_size.width;
@@ -392,7 +392,7 @@ impl MeasurePolicy for TabLayoutPolicy {
                 position: Offset::new(text_x, text_y),
             });
         } else if has_icon && has_text && content_sizes.len() >= 2 {
-            // text+icon：icon 上、text 下，垂直居中排列，均水平居中
+            // text+icon: icon on top, text below, vertically centered, both horizontally centered
             let icon_size = content_sizes[0];
             let text_size = content_sizes[1];
             let total_h = icon_size.height + text_size.height;
@@ -409,7 +409,7 @@ impl MeasurePolicy for TabLayoutPolicy {
                 ),
             });
         } else if has_icon || has_text {
-            // 单元素：水平 + 垂直居中
+            // Single element: horizontally + vertically centered
             for &size in content_sizes.iter() {
                 let y = (tab_height - size.height) / 2.0;
                 placements.push(Placement {
@@ -426,7 +426,7 @@ impl MeasurePolicy for TabLayoutPolicy {
             }
         }
 
-        // ripple leaf：全尺寸覆盖（填满整个 tab slot）
+        // ripple leaf: full-size coverage (fills the entire tab slot)
         placements.push(Placement {
             size: Size::new(tab_width, tab_height),
             position: Offset::new(0.0, 0.0),

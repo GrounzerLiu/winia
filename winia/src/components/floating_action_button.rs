@@ -460,7 +460,7 @@ impl FloatingActionButton {
         ) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 内容色与样式一次提供：两者总是一起走，一个站点即一个 slot 位置。
+                // Content color and text style are provided in one call: the two always go together, and one call site is one slot position.
                 crate::components::text::ProvideContentColorTextStyle(
                     content_color,
                     crate::text::TextStyle::new(),
@@ -503,21 +503,21 @@ impl Default for FloatingActionButton {
 #[cfg(test)]
 mod tests;
 
-// ── ExtendedFloatingActionButton（M3 扩展 FAB）──
+// ── ExtendedFloatingActionButton (M3 extended FAB) ──
 //
-// 对齐 androidx-main ExtendedFloatingActionButton：
-// - 高 56dp；收起态 56×56（同 FAB，仅图标居中）；展开态 min 宽 80dp，
-//  内容 [icon 前 16dp | icon | 图标-文本 12dp | text | 后 20dp]
-// - 形状 CornerLarge（16dp 圆角）；容器 PrimaryContainer、内容 OnPrimaryContainer
-// - 展开/收起：宽度与内容位置按进度插值（FastSpatial 近似 stiffness400），
-//  文本透明度随进度淡入淡出（FastEffects）
-// - 高程默认 Level3 / hover Level4（同 FAB）——复用 FloatingActionButtonElevation
+// Aligned with androidx-main ExtendedFloatingActionButton:
+// - height 56dp; collapsed 56×56 (same as FAB, icon-only, centered); expanded min width 80dp,
+//  content [16dp before icon | icon | icon-text gap 12dp | text | 20dp after]
+// - shape CornerLarge (16dp corner radius); container PrimaryContainer, content OnPrimaryContainer
+// - expand/collapse: width and content positions interpolate by progress (FastSpatial approximated as stiffness400),
+//  text alpha fades in/out with progress (FastEffects)
+// - elevation default Level3 / hover Level4 (same as FAB) — reuses FloatingActionButtonElevation
 
-/// 高度 = ExtendedFabPrimaryTokens.ContainerHeight
+/// Height = ExtendedFabPrimaryTokens.ContainerHeight
 pub const EXTENDED_FAB_HEIGHT: f32 = 56.0;
-/// 收起态宽 = FabBaselineTokens.ContainerWidth（同普通 FAB）
+/// Collapsed width = FabBaselineTokens.ContainerWidth (same as the regular FAB)
 pub const EXTENDED_FAB_COLLAPSED_WIDTH: f32 = 56.0;
-/// 展开态最小宽
+/// Minimum expanded width
 pub const EXTENDED_FAB_MIN_EXPANDED_WIDTH: f32 = 80.0;
 const EXT_START_ICON_PADDING: f32 = 16.0;
 const EXT_END_ICON_PADDING: f32 = 12.0;
@@ -714,7 +714,7 @@ enum ExtendedFabContent {
 }
 
 impl ExtendedFloatingActionButton {
-    /// text/icon 为内容槽；expanded 绑定开合状态（State 驱动动画）
+    /// text/icon are the content slots; expanded binds the expand/collapse state (a State drives the animation)
     pub fn new(
         text: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
         icon: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -798,7 +798,7 @@ impl ExtendedFloatingActionButton {
         self
     }
 
-    /// 默认 CornerLarge（16dp 圆角）
+    /// Default CornerLarge (16dp corner radius)
     pub fn shape(mut self, shape: Shape) -> Self {
         self.shape = Some(shape);
         self
@@ -1052,9 +1052,9 @@ impl MeasurePolicy for ExtendedFabContentPolicy {
     }
 }
 
-/// Extended FAB 布局：宽度在收起（56×56 仅图标居中）与展开
-/// （[16 | icon | 12 | text | 20]，min 宽 80）之间按进度插值；
-/// 文本透明度同步淡入淡出。measure 期读进度注册 layout_deps。
+/// Extended FAB layout: the width moves between collapsed (56×56, icon-only, centered) and expanded
+/// ([16 | icon | 12 | text | 20], min width 80) interpolated by progress;
+/// the text alpha fades in/out in sync. Reading the progress during measure registers layout_deps.
 ///
 /// The paddings and the collapsed width come from `metrics`, so a named size tier moves all of
 /// them together: `[start | icon | gap | text | end]`, collapsing to `collapsed_width`

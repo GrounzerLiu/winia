@@ -1,35 +1,35 @@
 //! Material 3 NavigationBar / NavigationBarItem.
 //!
-//! 对齐 androidx-main 源码（compose/material3/NavigationBar.kt + NavigationItem.kt，
-//! NavigationBarTokens v0_11_0 / NavigationBarVerticalItemTokens）：
+//! Aligned with the androidx-main sources (compose/material3/NavigationBar.kt + NavigationItem.kt,
+//! NavigationBarTokens v0_11_0 / NavigationBarVerticalItemTokens):
 //!
-//! - 容器高 80dp（TallContainerHeight）、surfaceContainer 底色、item 水平间距 8dp
-//!   （NavigationBarItemHorizontalPadding）；item 等分宽度（RowScope.weight(1f) 语义）
-//! - 选中指示器胶囊尺寸由图标推导：宽 = iconW + 2x16（IndicatorHorizontalPadding =
-//!   (ActiveIndicatorWidth 56 - IconSize 24)/2），高 = iconH + 2x4（IndicatorVerticalPadding
-//!   = (ActiveIndicatorHeight 32 - IconSize 24)/2）；CornerFull 形状
-//! - 颜色 token：icon 选中 OnSecondaryContainer / 未选中 OnSurfaceVariant；
-//!   label 选中 Secondary（v0_11_0 ItemActiveLabelTextColor——旧版规范为
-//!   OnSurface，按最新源码对齐）/ 未选中 OnSurfaceVariant；指示器 SecondaryContainer；
-//!   禁用 = OnSurfaceVariant @ 38%（DisabledAlpha）
-//! - 双进度动画（对齐 alphaAnimationProgress/sizeAnimationProgress 分离）：
-//!   sizeProgress（FastSpatial 近似——spring stiffness 400）驱动指示器宽度展开与
-//!   图标/label 位置插值；alphaProgress（DefaultEffects 近似——stiffness 200）驱动
-//!   指示器透明度与 label 淡入淡出
-//! - alwaysShowLabel=false：未选中仅图标垂直居中；选中后图标上移至顶部位 +
-//!   label 出现（位置按 sizeProgress 插值，精确复刻 placeLabelAndIcon 数学）
-//! - ripple 只出现在指示器胶囊区域（bounded Pill），整个 item 可点击
-//! - 布局期读进度走两段式依赖（measure 中 State::get 注册 layout_deps）——
-//!   动画每帧只重测不重组；背景/透明度闭包绘制期 peek——零重组纯重绘
+//! - Container height 80dp (TallContainerHeight), surfaceContainer background, item horizontal spacing 8dp
+//!   (NavigationBarItemHorizontalPadding); items split the width equally (RowScope.weight(1f) semantics)
+//! - Selected indicator pill size derived from the icon: width = iconW + 2x16 (IndicatorHorizontalPadding =
+//!   (ActiveIndicatorWidth 56 - IconSize 24)/2), height = iconH + 2x4 (IndicatorVerticalPadding
+//!   = (ActiveIndicatorHeight 32 - IconSize 24)/2); CornerFull shape
+//! - Color tokens: icon selected OnSecondaryContainer / unselected OnSurfaceVariant;
+//!   label selected Secondary (v0_11_0 ItemActiveLabelTextColor — the older spec used
+//!   OnSurface, aligned with the latest sources) / unselected OnSurfaceVariant; indicator SecondaryContainer;
+//!   disabled = OnSurfaceVariant @ 38% (DisabledAlpha)
+//! - Dual-progress animation (aligned with the separated alphaAnimationProgress/sizeAnimationProgress):
+//!   sizeProgress (FastSpatial approximation — spring stiffness 400) drives the indicator width expansion and
+//!   icon/label position interpolation; alphaProgress (DefaultEffects approximation — stiffness 200) drives
+//!   the indicator opacity and the label fade in/out
+//! - alwaysShowLabel=false: unselected shows only the icon vertically centered; when selected the icon moves up to the top position +
+//!   the label appears (positions interpolated by sizeProgress, exactly reproducing the placeLabelAndIcon math)
+//! - Ripple appears only in the indicator pill area (bounded Pill); the whole item is clickable
+//! - Layout-phase progress reads go through two-stage dependencies (State::get in measure registers layout_deps) —
+//!   each animation frame only re-measures without recomposition; background/opacity closures peek at draw time — zero recomposition, pure redraw
 //!
-//! # 水平 item（NavigationItemIconPosition::Start，中等窗口）
+//! # Horizontal item (NavigationItemIconPosition::Start, medium window)
 //!
-//! 对齐 androidx-main ShortNavigationBar.kt + NavigationItem.kt StartIconMeasurePolicy /
-//! placeLabelAndStartIcon（NavigationBarHorizontalItemTokens）：图标在左、label 在右，
-//! 指示器胶囊横向包裹整组——宽 = iconW + gap(4) + labelW + leading+trailing(2x16)，
-//! 高 = max(iconH, labelH) + 2x8 = ActiveIndicatorHeight 40；内容组整体水平居中、
-//! 全部垂直居中；label 恒显示（alwaysShowLabel 淡出/位置插值仅垂直模式）；
-//! 无 label 时退化为垂直模式的圆形指示器（TopIconOrIconOnlyMeasurePolicy）
+//! Aligned with androidx-main ShortNavigationBar.kt + NavigationItem.kt StartIconMeasurePolicy /
+//! placeLabelAndStartIcon (NavigationBarHorizontalItemTokens): icon on the left, label on the right,
+//! the indicator pill wraps the whole group horizontally — width = iconW + gap(4) + labelW + leading+trailing(2x16),
+//! height = max(iconH, labelH) + 2x8 = ActiveIndicatorHeight 40; the content group is horizontally centered as a whole,
+//! everything vertically centered; the label is always shown (alwaysShowLabel fade/position interpolation applies only to vertical mode);
+//! without a label it degrades to the vertical mode's circular indicator (TopIconOrIconOnlyMeasurePolicy)
 
 use crate::composable;
 use crate::graphics::{Color, GraphicsLayerParams, Shape};
@@ -44,59 +44,59 @@ use crate::theme::WiniaTheme;
 use crate::unit::{Offset, Size};
 use std::sync::Arc;
 
-// ── Token 常量（androidx-main NavigationBarTokens / NavigationBarVerticalItemTokens /
-//    NavigationBar.kt 私有常量）──
+// ── Token constants (androidx-main NavigationBarTokens / NavigationBarVerticalItemTokens /
+//    NavigationBar.kt private constants) ──
 
-/// 容器高度 = NavigationBarTokens.TallContainerHeight
+/// Container height = NavigationBarTokens.TallContainerHeight
 pub const NAVIGATION_BAR_HEIGHT: f32 = 80.0;
-/// item 水平间距 = NavigationBarItemHorizontalPadding（Row spacedBy）
+/// Item horizontal spacing = NavigationBarItemHorizontalPadding (Row spacedBy)
 pub const NAVIGATION_BAR_ITEM_SPACING: f32 = 8.0;
-/// 指示器基准宽 = NavigationBarVerticalItemTokens.ActiveIndicatorWidth
+/// Indicator base width = NavigationBarVerticalItemTokens.ActiveIndicatorWidth
 pub const NAVIGATION_BAR_INDICATOR_WIDTH: f32 = 56.0;
-/// 指示器高 = NavigationBarVerticalItemTokens.ActiveIndicatorHeight
+/// Indicator height = NavigationBarVerticalItemTokens.ActiveIndicatorHeight
 pub const NAVIGATION_BAR_INDICATOR_HEIGHT: f32 = 32.0;
-/// 图标尺寸 = NavigationBarVerticalItemTokens.IconSize
+/// Icon size = NavigationBarVerticalItemTokens.IconSize
 pub const NAVIGATION_BAR_ICON_SIZE: f32 = 24.0;
-/// (ActiveIndicatorWidth - IconSize) / 2 —— 指示器宽由图标推导的横向内边距
+/// (ActiveIndicatorWidth - IconSize) / 2 — horizontal padding from which the indicator width derives
 const INDICATOR_HORIZONTAL_PADDING: f32 =
     (NAVIGATION_BAR_INDICATOR_WIDTH - NAVIGATION_BAR_ICON_SIZE) / 2.0;
-/// (ActiveIndicatorHeight - IconSize) / 2 —— 纵向内边距
+/// (ActiveIndicatorHeight - IconSize) / 2 — vertical padding
 const INDICATOR_VERTICAL_PADDING: f32 =
     (NAVIGATION_BAR_INDICATOR_HEIGHT - NAVIGATION_BAR_ICON_SIZE) / 2.0;
-/// NavigationBarIndicatorToLabelPadding——指示器底到 label 顶
+/// NavigationBarIndicatorToLabelPadding — indicator bottom to label top
 const INDICATOR_TO_LABEL_PADDING: f32 = 4.0;
 /// Material DisabledAlpha
 const DISABLED_ALPHA: f32 = 0.38;
-/// 无界约束下的最小 item 宽 = iconW + 2xNavigationBarItemToIconMinimumPadding
+/// Minimum item width under unbounded constraints = iconW + 2xNavigationBarItemToIconMinimumPadding
 const ITEM_TO_ICON_MINIMUM_PADDING: f32 = 44.0;
 
-// ── 水平 item token（androidx-main ShortNavigationBar.kt /
-//    NavigationBarHorizontalItemTokens / StartIconMeasurePolicy）──
+// ── Horizontal item tokens (androidx-main ShortNavigationBar.kt /
+//    NavigationBarHorizontalItemTokens / StartIconMeasurePolicy) ──
 
-/// 水平 item 指示器高 = NavigationBarHorizontalItemTokens.ActiveIndicatorHeight
+/// Horizontal item indicator height = NavigationBarHorizontalItemTokens.ActiveIndicatorHeight
 pub const NAVIGATION_BAR_H_INDICATOR_HEIGHT: f32 = 40.0;
-/// (HorizontalActiveIndicatorHeight - IconSize) / 2 = 8 —— 水平指示器纵向内边距
+/// (HorizontalActiveIndicatorHeight - IconSize) / 2 = 8 — horizontal indicator vertical padding
 const H_INDICATOR_VERTICAL_PADDING: f32 =
     (NAVIGATION_BAR_H_INDICATOR_HEIGHT - NAVIGATION_BAR_ICON_SIZE) / 2.0;
-/// 水平指示器横向内边距 = ActiveIndicatorLeadingSpace（measure 中 x2 = leading+trailing）
+/// Horizontal indicator horizontal padding = ActiveIndicatorLeadingSpace (x2 in measure = leading+trailing)
 const H_INDICATOR_HORIZONTAL_PADDING: f32 = 16.0;
-/// NavigationBarTokens.ItemActiveIndicatorIconLabelSpace —— 水平 item 图标与 label 间距
+/// NavigationBarTokens.ItemActiveIndicatorIconLabelSpace — horizontal item icon-to-label spacing
 const START_ICON_TO_LABEL_PADDING: f32 = 4.0;
 
-/// 导航 item 图标位置（对齐 androidx NavigationItemIconPosition——
-/// ShortNavigationBarItem / WideNavigationRailItem 共享的统一概念）。
+/// Navigation item icon position (aligned with androidx NavigationItemIconPosition —
+/// a unified concept shared by ShortNavigationBarItem / WideNavigationRailItem).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationItemIconPosition {
-    /// 图标在上、label 在下（placeLabelAndIcon / placeIcon 数学；紧凑窗口）
+    /// Icon on top, label below (placeLabelAndIcon / placeIcon math; compact window)
     Top,
-    /// 图标在左、label 在右（placeLabelAndStartIcon 数学；label 恒显示，
-    /// alwaysShowLabel 的位置插值/淡出仅适用于 Top 模式；中等窗口）
+    /// Icon on the left, label on the right (placeLabelAndStartIcon math; the label is always shown,
+    /// alwaysShowLabel position interpolation/fade applies only to Top mode; medium window)
     Start,
 }
 
-// ── 颜色 ──
+// ── Colors ──
 
-/// 容器色（对标 androidx NavigationBarColors——仅 container token）。
+/// Container colors (mirrors androidx NavigationBarColors — container token only).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NavigationBarColors {
     pub container: Color,
@@ -115,7 +115,7 @@ impl NavigationBarColors {
     }
 }
 
-/// 对标 androidx NavigationBarItemColors（NavigationItemColors 子集）。
+/// Mirrors androidx NavigationBarItemColors (a subset of NavigationItemColors).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NavigationBarItemColors {
     pub selected_icon: Color,
@@ -149,7 +149,7 @@ impl NavigationBarItemColors {
         }
     }
 
-    /// defaultNavigationBarItemColors（NavigationBar.kt ColorScheme 扩展）：
+    /// defaultNavigationBarItemColors (NavigationBar.kt ColorScheme extension):
     /// - selectedIcon = ItemActiveIconColor = OnSecondaryContainer
     /// - selectedLabel = ItemActiveLabelTextColor = Secondary（v0_11_0）
     /// - indicator = ItemActiveIndicatorColor = SecondaryContainer
@@ -167,7 +167,7 @@ impl NavigationBarItemColors {
         )
     }
 
-    /// iconColor(selected, enabled)——对齐 NavigationBarItemColors::iconColor
+    /// iconColor(selected, enabled) — aligned with NavigationBarItemColors::iconColor
     pub fn icon_color(&self, selected: bool, enabled: bool) -> Color {
         if !enabled {
             self.disabled_icon
@@ -178,7 +178,7 @@ impl NavigationBarItemColors {
         }
     }
 
-    /// textColor(selected, enabled)——对齐 NavigationBarItemColors::textColor
+    /// textColor(selected, enabled) — aligned with NavigationBarItemColors::textColor
     pub fn text_color(&self, selected: bool, enabled: bool) -> Color {
         if !enabled {
             self.disabled_label
@@ -220,7 +220,7 @@ fn with_alpha_factor(color: Color, factor: f32) -> Color {
     )
 }
 
-// ── 动画规格 ──
+// ── Animation specs ──
 
 /// An item's icon/label fade: M3 runs it on the `DefaultEffects` token
 /// (`material3/NavigationBar.kt:264`: `animationSpec = MotionSchemeKeyTokens.DefaultEffects.value()`),
@@ -239,7 +239,7 @@ fn nav_size_spec() -> crate::animation::AnimationSpec {
     crate::animation::AnimationSpec::Spring(crate::animation::SpringSpec::spatial_fast())
 }
 
-// ── NavigationBar 容器 ──
+// ── NavigationBar container ──
 
 pub struct NavigationBar {
     content: Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>,
@@ -298,7 +298,7 @@ impl NavigationBar {
     }
 }
 
-/// 容器布局：item 等分宽度（weight(1f) 语义——tight 主轴约束）+ 8dp 间距 + RTL 镜像。
+/// Container layout: items split the width equally (weight(1f) semantics — tight main-axis constraints) + 8dp spacing + RTL mirroring.
 #[derive(Debug)]
 struct NavigationBarLayoutPolicy {
     direction: LayoutDirection,
@@ -323,7 +323,7 @@ impl MeasurePolicy for NavigationBarLayoutPolicy {
         let mut placements = Vec::with_capacity(n);
         let mut x = 0.0f32;
         for &child in children {
-            // weight(1f)：主轴 tight；交叉轴松（item 自身 minHeight 80 决定高度）
+            // weight(1f): tight on the main axis; loose on the cross axis (the item's own minHeight 80 determines the height)
             let (size, _) = measure_node(
                 nodes,
                 policies,
@@ -403,7 +403,7 @@ impl NavigationBarItem {
         self
     }
 
-    /// 图标位置：Top（默认，紧凑窗口）或 Start（中等窗口，图标在左）。
+    /// Icon position: Top (default, compact window) or Start (medium window, icon on the left).
     pub fn icon_position(mut self, position: NavigationItemIconPosition) -> Self {
         self.icon_position = position;
         self
@@ -439,10 +439,10 @@ impl NavigationBarItem {
         let selected = self.selected;
         let enabled = self.enabled;
         let has_label = self.label.is_some();
-        // 水平模式 label 恒显示（M3 Expressive 规范）——alwaysShowLabel 淡出仅垂直模式
+        // Horizontal mode always shows the label (M3 Expressive spec) — the alwaysShowLabel fade applies only to vertical mode
         let horizontal = self.icon_position == NavigationItemIconPosition::Start;
 
-        // 双进度动画（alphaProgress / sizeProgress 分离——见模块文档）
+        // Dual-progress animation (alphaProgress / sizeProgress split — see module docs)
         let alpha_progress =
             ctx.animate_float_as_state(if selected { 1.0 } else { 0.0 }, nav_alpha_spec());
         let size_progress =
@@ -450,7 +450,7 @@ impl NavigationBarItem {
 
         let icon_color = colors.icon_color(selected, enabled);
         let label_color = colors.text_color(selected, enabled);
-        // ripple 色跟随图标色（未选中 onSurfaceVariant / 选中 onSecondaryContainer）
+        // Ripple color follows the icon color (unselected onSurfaceVariant / selected onSecondaryContainer)
         let ripple_color = icon_color;
 
         let interaction = self
@@ -458,23 +458,23 @@ impl NavigationBarItem {
             .clone()
             .unwrap_or_else(|| ctx.remember(MutableInteractionSource::new).get());
 
-        // 指示器背景：颜色 x alphaProgress——绘制期每帧求值（peek 不注册依赖）
+        // Indicator background: color x alphaProgress — evaluated every frame at draw time (peek registers no dependency)
         let indicator_color = colors.indicator;
         let indicator_alpha = alpha_progress.clone();
         let indicator_modifier = Modifier::new().background(
             move || with_alpha_factor(indicator_color, indicator_alpha.peek()),
             Shape::Pill,
         );
-        // 指示器 ripple（状态层载体）——**独立节点、恒定全尺寸**：未选中时彩色
-        // 胶囊收拢为 0 宽，但悬浮/按压的状态层仍需以完整胶囊矩形呈现
-        // （对齐 androidx IndicatorRipple 与 Indicator 分离的设计）
+        // Indicator ripple (state layer carrier) — **separate node, constant full size**: when unselected the colored
+        // pill collapses to 0 width, but the hover/press state layer still needs to appear
+        // as the full pill rectangle (aligned with androidx separating IndicatorRipple from Indicator)
         let ripple_modifier = if enabled {
             Modifier::new().ripple_with_shape(&interaction, ripple_color, true, Shape::Pill)
         } else {
             Modifier::new()
         };
 
-        // label 包装层：垂直 alwaysShowLabel=false 时透明度跟 alphaProgress
+        // Label wrapper layer: in vertical mode with alwaysShowLabel=false, opacity follows alphaProgress
         let label_alpha_state = alpha_progress.clone();
         let label_alpha_always = self.always_show_label || horizontal;
         let label_slot_modifier = if has_label && !label_alpha_always {
@@ -502,19 +502,19 @@ impl NavigationBarItem {
         match ctx.start_restartable_group(key, item_modifier, policy) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 子节点顺序 = [indicator, icon, label?, ripple]——ripple 最后放置
-                // （z 序最上层，对齐 androidx placeRelative 顺序：状态层覆盖在
-                // 彩色胶囊与内容之上，选中/未选中悬浮均有状态层）
-                // 1) 彩色指示器胶囊（宽度随 sizeProgress 展开动画）
+                // Child order = [indicator, icon, label?, ripple] — the ripple is placed last
+                // (topmost in z order, aligned with the androidx placeRelative order: the state layer covers
+                // the colored pill and the content; hover has the state layer whether selected or not)
+                // 1) Colored indicator pill (width expands with the sizeProgress animation)
                 let ind_key = ctx.next_key();
                 ctx.start_leaf(ind_key, indicator_modifier);
                 ctx.end_node();
-                // 2) 图标（内容色注入——Icon Tint::Auto 取 content color）
+                // 2) Icon (content color injected — Icon Tint::Auto picks up the content color)
                 let icon = self.icon;
                 wrap_slot(ctx, Modifier::new(), |ctx| {
                     WiniaTheme::with_content_color(icon_color, ctx, icon);
                 });
-                // 3) label（LabelMedium + 文字色）
+                // 3) Label (LabelMedium + text color)
                 if let Some(label) = self.label {
                     wrap_slot(ctx, label_slot_modifier, |ctx| {
                         let mut style = NavigationBarDefaults::label_style();
@@ -522,7 +522,7 @@ impl NavigationBarItem {
                         crate::components::text::ProvideTextStyle(style, ctx, label);
                     });
                 }
-                // 4) 指示器 ripple（恒定全尺寸 leaf——悬浮/按压状态层载体）
+                // 4) Indicator ripple (constant full-size leaf — hover/press state layer carrier)
                 let ripple_key = ctx.next_key();
                 ctx.start_leaf(ripple_key, ripple_modifier);
                 ctx.end_node();
@@ -533,7 +533,7 @@ impl NavigationBarItem {
     }
 }
 
-/// 单子节点包装（保证每个逻辑槽恰好贡献一个 arena 子节点——索引稳定）。
+/// Single-child wrapper (guarantees each logical slot contributes exactly one arena child — stable indices).
 fn wrap_slot(ctx: &mut ComposeCtx, modifier: Modifier, content: impl FnOnce(&mut ComposeCtx)) {
     let key = ctx.next_key();
     match ctx.start_restartable_group(key, modifier, BoxLayout::new().alignment(Alignment::Center))
@@ -544,20 +544,20 @@ fn wrap_slot(ctx: &mut ComposeCtx, modifier: Modifier, content: impl FnOnce(&mut
     ctx.end_restartable_group();
 }
 
-/// item 布局：精确复刻 androidx NavigationItem（Top/Start icon position）的
-/// placeLabelAndIcon / placeIcon 数学（见模块文档）。
+/// Item layout: exactly reproduces the androidx NavigationItem (Top/Start icon position)
+/// placeLabelAndIcon / placeIcon math (see module docs).
 ///
-/// 子节点索引约定：children[0] = 彩色指示器胶囊（宽度随 sizeProgress
-/// 收拢/展开），children[1] = icon，children[2] = label（仅有 label 时存在），
-/// 最后一个子节点 = indicator ripple（恒定全尺寸状态层载体，z 序最上层）。
+/// Child index convention: children[0] = colored indicator pill (width collapses/expands
+/// with sizeProgress), children[1] = icon, children[2] = label (present only when there is a label),
+/// last child = indicator ripple (constant full-size state layer carrier, topmost in z order).
 #[derive(Debug)]
 struct NavigationBarItemLayoutPolicy {
-    /// sizeProgress——measure 入口 get() 注册**布局依赖**（两段式：
-    /// 动画帧只重测本节点，不重组）
+    /// sizeProgress — get() at measure entry registers a **layout dependency** (two-stage:
+    /// animation frames only re-measure this node, no recomposition)
     size_progress: State<f32>,
     always_show_label: bool,
     has_label: bool,
-    /// 水平 item（StartIconMeasurePolicy 路径）
+    /// Horizontal item (StartIconMeasurePolicy path)
     horizontal: bool,
 }
 
@@ -569,22 +569,22 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
         children: &[usize],
         constraints: Constraints,
     ) -> (Size, Vec<Placement>) {
-        // 1) 必须最先读进度——此刻 ACTIVE_SLOT_KEY 仍是本节点（measure_node
-        //    进入时设置）；递归测量子节点后 key 会被改写，届时读取将注册到子节点
+        // 1) The progress must be read first — at this moment ACTIVE_SLOT_KEY still points at this node (set when
+        //    entering measure_node); after children are measured recursively the key is overwritten, and a read then would register on the child
         let size_p = self.size_progress.get().max(0.0);
 
         let min_h = NAVIGATION_BAR_HEIGHT.max(constraints.min_height);
         let loose = constraints.loosen();
 
-        // ripple 是最后一个子节点（z 序最上层）
+        // The ripple is the last child (topmost in z order)
         let ripple_idx = children.len() - 1;
-        // 2) 图标先测（loose）——指示器尺寸由它推导
+        // 2) Measure the icon first (loose) — the indicator size is derived from it
         let (icon_size, _) = measure_node(nodes, policies, children[1], loose);
 
-        // ── 水平 item（StartIconMeasurePolicy + placeLabelAndStartIcon）──
-        // 指示器胶囊横向包裹 [icon + gap + label] 整组，全部垂直居中
+        // ── Horizontal item (StartIconMeasurePolicy + placeLabelAndStartIcon) ──
+        // The indicator pill wraps the whole [icon + gap + label] group horizontally, all vertically centered
         if self.horizontal && self.has_label {
-            // label 测量：宽度预算 = 可用宽 - iconW - gap
+            // Label measurement: width budget = available width - iconW - gap
             // （androidx: looseConstraints.offset(horizontal = -(iconW + pad))）
             // Bounded means BELOW the `f32::MAX` sentinel as well as finite: a scroll container
             // hands its content `f32::MAX`, which `is_finite()` accepts (`layout/flex.rs`).
@@ -607,8 +607,8 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
             // indicatorHeight = max(iconH, labelH) + 2x8 (= ActiveIndicatorHeight 40)
             let indicator_h =
                 icon_size.height.max(label_size.height) + H_INDICATOR_VERTICAL_PADDING * 2.0;
-            // ripple：恒定全尺寸（Constraints.fixed(totalW, h)）——未选中不收拢，
-            // 悬浮/按压状态层始终以完整胶囊矩形呈现（androidx IndicatorRipple）
+            // Ripple: constant full size (Constraints.fixed(totalW, h)) — does not collapse when unselected;
+            // the hover/press state layer always appears as the full pill rectangle (androidx IndicatorRipple)
             let (ripple_size, _) = measure_node(
                 nodes,
                 policies,
@@ -645,13 +645,13 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
             };
             let height = min_h.min(max_h);
 
-            // placeLabelAndStartIcon：内容组(icon+gap+label)整体水平居中、
-            // 全部垂直居中；指示器居中（宽含 leading/trailing 后恰好包住内容组）
+            // placeLabelAndStartIcon: the content group (icon+gap+label) is horizontally centered as a whole,
+            // everything vertically centered; the indicator is centered (with leading/trailing its width exactly wraps the content group)
             let content_w = icon_size.width + START_ICON_TO_LABEL_PADDING + label_size.width;
             let icon_x = (container_w - content_w) / 2.0;
 
             let mut placements = Vec::with_capacity(children.len());
-            // 彩色胶囊：居中（宽随 progress 收拢/展开）
+            // Colored pill: centered (width collapses/expands with progress)
             placements.push(Placement {
                 size: indicator_size,
                 position: Offset::new(
@@ -670,7 +670,7 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
                     (height - label_size.height) / 2.0,
                 ),
             });
-            // ripple：居中、恒定全尺寸——最后放置（z 序最上层，状态层覆盖胶囊）
+            // Ripple: centered, constant full size — placed last (topmost in z order, the state layer covers the pill)
             placements.push(Placement {
                 size: ripple_size,
                 position: Offset::new(
@@ -684,7 +684,7 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
         let total_indicator_w = icon_size.width + INDICATOR_HORIZONTAL_PADDING * 2.0;
         let animated_indicator_w = total_indicator_w * size_p;
         let indicator_h = icon_size.height + INDICATOR_VERTICAL_PADDING * 2.0;
-        // 彩色指示器 tight（animatedW x indicatorH）
+        // Colored indicator tight (animatedW x indicatorH)
         let (indicator_size, _) = measure_node(
             nodes,
             policies,
@@ -703,8 +703,8 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
         } else {
             None
         };
-        // ripple：恒定全尺寸（56x32 基准胶囊）——未选中不收拢，悬浮/按压
-        // 状态层始终以完整胶囊矩形呈现（androidx IndicatorRipple 分离设计）
+        // Ripple: constant full size (56x32 base pill) — does not collapse when unselected; the hover/press
+        // state layer always appears as the full pill rectangle (androidx IndicatorRipple separation design)
         let (ripple_size, _) = measure_node(
             nodes,
             policies,
@@ -717,7 +717,7 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
             ),
         );
 
-        // 容器宽：有界取约束宽；无界回退 iconW + 2x44（NavigationBarItemToIconMinimumPadding）
+        // Container width: bounded takes the constraint width; unbounded falls back to iconW + 2x44 (NavigationBarItemToIconMinimumPadding)
         let container_w = if constraints.max_width < f32::MAX {
             constraints.max_width
         } else {
@@ -751,13 +751,13 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
                 + INDICATOR_TO_LABEL_PADDING;
             (height, selected_icon_y, unselected_icon_y, label_y)
         } else {
-            // placeIcon：全部垂直居中
+            // placeIcon: everything vertically centered
             let height = min_h.min(max_h);
             let center_y = (height - icon_size.height) / 2.0;
             (height, center_y, center_y, 0.0)
         };
 
-        // 位置插值：offset = iconDistance x (1 - progress)
+        // Position interpolation: offset = iconDistance x (1 - progress)
         let offset = (unselected_icon_y - selected_icon_y) * (1.0 - size_p);
         let indicator_y = selected_icon_y - INDICATOR_VERTICAL_PADDING + offset;
 
@@ -773,15 +773,15 @@ impl MeasurePolicy for NavigationBarItemLayoutPolicy {
                 selected_icon_y + offset,
             ),
         });
-        // label：alwaysShowLabel=false 且 progress=0 时 alpha 已为 0——照常放置即可
+        // Label: with alwaysShowLabel=false and progress=0 the alpha is already 0 — just place it as usual
         if let Some(label) = label_size {
             placements.push(Placement {
                 size: label,
                 position: Offset::new((container_w - label.width) / 2.0, label_y + offset),
             });
         }
-        // ripple：恒定全尺寸、跟随指示器的动画位置（始终是"胶囊当前所在
-        // 完整矩形"——未选中悬浮时状态层与可见图标对齐），z 序最上层
+        // Ripple: constant full size, follows the indicator's animated position (always the "full
+        // rectangle where the pill currently is" — when hovering unselected the state layer aligns with the visible icon), topmost in z order
         placements.push(Placement {
             size: ripple_size,
             position: Offset::new((container_w - ripple_size.width) / 2.0, indicator_y),

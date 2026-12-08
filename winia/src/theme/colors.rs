@@ -1,7 +1,7 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// 完整 Material 3 色彩方案（49 色槽，对齐 material-colors Scheme）
+// Complete Material 3 colour scheme (49 colour slots, aligned with material-colors Scheme)
 // ═══════════════════════════════════════════════════════════
 
 #[derive(Debug, Clone, PartialEq, Copy)]
@@ -43,7 +43,7 @@ pub struct ThemeColors {
     pub error_container: Color,
     pub on_error_container: Color,
 
-    // ── Surface（7 层 elevation）──
+    // ── Surface (7 elevation layers) ──
     pub surface_dim: Color,
     pub surface: Color,
     pub surface_tint: Color,
@@ -67,7 +67,7 @@ pub struct ThemeColors {
     pub inverse_surface: Color,
     pub inverse_on_surface: Color,
 
-    // ── Background／Shadow／Scrim ──
+    // ── Background / Shadow / Scrim ──
     pub background: Color,
     pub on_background: Color,
     pub shadow: Color,
@@ -215,7 +215,7 @@ pub(crate) fn rgb(a: Rgb) -> Color {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 系统暗色模式检测（dark-light crate）
+// System dark mode detection (dark-light crate)
 // ═══════════════════════════════════════════════════════════
 
 /// The stored theme mode: `0` = follow the system (the initial state), `1` = forced light, `2` = forced

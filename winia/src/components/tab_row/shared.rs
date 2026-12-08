@@ -1,27 +1,27 @@
-// ── Token 常量 ──
+// ── Token constants ──
 
-/// 容器高度（PrimaryNavigationTabTokens.ContainerHeight = 48dp）
+/// Container height (`PrimaryNavigationTabTokens.ContainerHeight` = 48dp)
 pub const TAB_ROW_HEIGHT: f32 = 48.0;
-/// 指示条高度（PrimaryNavigationTabTokens.ActiveIndicatorHeight = 3dp）
+/// Indicator height (`PrimaryNavigationTabTokens.ActiveIndicatorHeight` = 3dp)
 pub const ACTIVE_INDICATOR_HEIGHT: f32 = 3.0;
-/// 水平文本内边距（HorizontalTextPadding = 16dp）
+/// Horizontal text padding (`HorizontalTextPadding` = 16dp)
 pub const HORIZONTAL_TEXT_PADDING: f32 = 16.0;
-/// 最小指示条宽度（24dp 触控目标）
+/// Minimum indicator width (24dp touch target)
 pub const MIN_INDICATOR_WIDTH: f32 = 24.0;
-/// 大号 Tab 高度（text+icon 时 = 72dp）
+/// Large tab height (72dp with text+icon)
 pub const LARGE_TAB_HEIGHT: f32 = 72.0;
-/// 小号 Tab 高度（text-only 或 icon-only = 48dp）
+/// Small tab height (text-only or icon-only = 48dp)
 pub const SMALL_TAB_HEIGHT: f32 = 48.0;
-/// 图标与文本间距（IconDistanceFromBaseline 近似 = 20dp）
+/// Icon-to-text spacing (approximates `IconDistanceFromBaseline` = 20dp)
 pub const ICON_TEXT_SPACING: f32 = 20.0;
-/// LeadingIconTab 图标与文本间距（TextDistanceFromLeadingIcon = 8dp）
+/// LeadingIconTab icon-to-text spacing (`TextDistanceFromLeadingIcon` = 8dp)
 pub const LEADING_ICON_TEXT_SPACING: f32 = 8.0;
-/// 可滚动 TabRow 最小 tab 宽（ScrollableTabRowMinTabWidth = 90dp）
+/// Minimum tab width of a scrollable TabRow (`ScrollableTabRowMinTabWidth` = 90dp)
 pub const SCROLLABLE_TAB_ROW_MIN_TAB_WIDTH: f32 = 90.0;
-/// 可滚动 TabRow 起始边缘 padding（ScrollableTabRowEdgeStartPadding = 52dp）
+/// Start-edge padding of a scrollable TabRow (`ScrollableTabRowEdgeStartPadding` = 52dp)
 pub const SCROLLABLE_TAB_ROW_EDGE_START_PADDING: f32 = 52.0;
 
-// ── 动画规格 ──
+// ── Animation specs ──
 
 /// The indicator's slide, which M3 runs on the `DefaultSpatial` token
 /// (`material3/TabRow.kt:406`: `MotionSchemeKeyTokens.DefaultSpatial.value<Dp>()`) — damping 0.9,
@@ -33,18 +33,18 @@ pub(crate) fn indicator_spring() -> crate::animation::AnimationSpec {
 
 // ── TabPosition ──
 
-/// 单个 tab 的位置信息，供指示条计算 offset/width。
+/// Position of a single tab, used by the indicator to compute offset/width.
 ///
-/// 对标 Compose `TabPosition` 的 left/width/contentWidth/right。
+/// Mirrors the left/width/contentWidth/right of Compose `TabPosition`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabPosition {
-    /// 左边缘 x 坐标（绝对坐标，LTR 下从左算起，RTL 下从右算起但存物理 x）
+    /// X coordinate of the left edge (absolute; measured from the left in LTR and from the right in RTL, but stored as the physical x)
     pub left: f32,
-    /// 宽度（等分宽）
+    /// Width (equal share)
     pub width: f32,
-    /// 内容宽度——用于 Primary 指示条（followContentSize=true）；min 24dp
+    /// Content width — used for the Primary indicator (followContentSize=true); min 24dp
     pub content_width: f32,
-    /// 右边缘 x 坐标（left + width）
+    /// X coordinate of the right edge (left + width)
     pub right: f32,
 }
 

@@ -246,7 +246,7 @@ pub(crate) fn draw_focus(
     gap: f32,
 ) {
     const FOCUS_WIDTH: f32 = 3.0;
-    const FOCUS_SCALE_AMOUNT: f32 = 0.15; // 淡入起点放大倍数（大环收缩到贴合）
+    const FOCUS_SCALE_AMOUNT: f32 = 0.15; // Scale-up amount at fade-in start (the enlarged ring shrinks into place)
     // The ring's centre line sits a half-width outside the gap, so a centred stroke lands entirely
     // outside the component.
     let inset = gap + FOCUS_WIDTH / 2.0;

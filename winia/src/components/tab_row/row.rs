@@ -2,9 +2,9 @@ use super::*;
 
 // ── TabRow ──
 
-/// 固定（等分）TabRow，对标 Material 3 PrimaryTabRow / SecondaryTabRow。
+/// Fixed (evenly divided) TabRow, modeled on Material 3 PrimaryTabRow / SecondaryTabRow.
 ///
-/// 用法：
+/// Usage:
 /// ```ignore
 /// TabRow::new(selected_index, |ctx| {
 ///     Tab::new(true, || {}).text("Tab 1").build(ctx);
@@ -12,8 +12,8 @@ use super::*;
 /// }).build(ctx);
 /// ```
 ///
-/// `follow_content_size` = true 时指示条宽度跟随内容（Primary 风格），
-/// false 时指示条宽度 = tab 全宽（Secondary 风格）。
+/// When `follow_content_size` = true, the indicator width follows the content (Primary style);
+/// when false, the indicator width = the full tab width (Secondary style).
 pub struct TabRow {
     pub(crate) selected_tab_index: usize,
     pub(crate) content: Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>,
@@ -62,10 +62,10 @@ impl TabIndicatorScope {
 }
 
 impl TabRow {
-    /// 创建固定 TabRow。
+    /// Creates a fixed TabRow.
     ///
-    /// `content` 闭包内应逐个调用 `Tab::build`（每个 Tab 产生一个子节点）。
-    /// TabRow 内部会追加 divider 与 indicator 两个子节点。
+    /// The `content` closure should call `Tab::build` for each tab (each Tab produces one child node).
+    /// TabRow internally appends two child nodes: divider and indicator.
     pub fn new(
         selected_tab_index: usize,
         content: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -76,7 +76,7 @@ impl TabRow {
             modifier: Modifier::new(),
             container_color: None,
             content_color: None,
-            follow_content_size: true, // 默认 Primary
+            follow_content_size: true, // Primary by default
             divider_color: None,
             indicator_color: None,
             indicator_shape: None,
@@ -101,34 +101,34 @@ impl TabRow {
         self
     }
 
-    /// 设为 Secondary 风格（指示条全宽直角，内容色 OnSurface）。
+    /// Switch to Secondary style (full-width rectangular indicator, content color OnSurface).
     pub fn secondary(mut self) -> Self {
         self.follow_content_size = false;
         self.indicator_shape = Some(Shape::Rectangle);
         self
     }
 
-    /// 容器背景色（默认 Surface）
+    /// Container background color (default Surface)
     pub fn container_color(mut self, color: Color) -> Self {
         self.container_color = Some(color);
         self
     }
-    /// 内容色（默认 Primary 或 OnSurface）
+    /// Content color (default Primary or OnSurface)
     pub fn content_color(mut self, color: Color) -> Self {
         self.content_color = Some(color);
         self
     }
-    /// 分隔线色（默认 OutlineVariant）
+    /// Divider color (default OutlineVariant)
     pub fn divider_color(mut self, color: Color) -> Self {
         self.divider_color = Some(color);
         self
     }
-    /// 指示条色（默认 Primary）
+    /// Indicator color (default Primary)
     pub fn indicator_color(mut self, color: Color) -> Self {
         self.indicator_color = Some(color);
         self
     }
-    /// 指示条形状（默认 RoundedRect(3) 或 Rectangle）
+    /// Indicator shape (default RoundedRect(3) or Rectangle)
     pub fn indicator_shape(mut self, shape: Shape) -> Self {
         self.indicator_shape = Some(shape);
         self
@@ -184,14 +184,14 @@ impl TabRow {
             }
         });
 
-        // 动画状态
+        // Animation state
         let offset_state = ctx.remember(|| 0.0f32);
         let width_state = ctx.remember(|| 0.0f32);
-        // AtomicBool 非 Clone——用 Arc 包装在 State 中共享
+        // AtomicBool is not Clone — wrap it in Arc to share it through State
         let initialized = ctx
             .remember(|| std::sync::Arc::new(AtomicBool::new(false)))
             .get();
-        // Arc<AtomicBool> 可 Clone，共享于 policy 与 build 之间
+        // Arc<AtomicBool> is Clone, shared between policy and build
 
         let content = self.content;
         let policy = TabRowLayoutPolicy {
@@ -204,7 +204,7 @@ impl TabRow {
             indicator_slot: self.indicator_slot,
         };
 
-        // 根 modifier：背景色 + 用户 modifier
+        // Root modifier: background color + user modifier
         let root_modifier = Modifier::new()
             .fill_max_width()
             .background(container_color, Shape::Rectangle)
@@ -213,11 +213,11 @@ impl TabRow {
         match ctx.start_restartable_group(key, root_modifier, policy) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 内容色注入
+                // Content color injection
                 WiniaTheme::with_content_color(content_color, ctx, |ctx| {
                     content(ctx);
                 });
-                // 分隔线 leaf
+                // Divider leaf
                 let div_key = ctx.next_key();
                 ctx.start_leaf(
                     div_key,
@@ -227,7 +227,7 @@ impl TabRow {
                         .background(divider_color, Shape::Rectangle),
                 );
                 ctx.end_node();
-                // 指示条 leaf
+                // Indicator leaf
                 let ind_key = ctx.next_key();
                 ctx.start_leaf(
                     ind_key,
@@ -242,8 +242,8 @@ impl TabRow {
 
 // ── TabRowLayoutPolicy ──
 
-/// TabRow 布局：children = [tab0, tab1, ..., tabN-1, divider, indicator]。
-/// 固定最后两个子节点为 divider 和 indicator。
+/// TabRow layout: children = [tab0, tab1, ..., tabN-1, divider, indicator].
+/// The last two child nodes are fixed as divider and indicator.
 pub(crate) struct TabRowLayoutPolicy {
     pub(crate) selected_tab_index: usize,
     pub(crate) follow_content_size: bool,

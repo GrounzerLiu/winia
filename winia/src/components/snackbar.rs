@@ -1,21 +1,21 @@
-//! Snackbar——底部瞬时提示条（对标 Compose Material3 `Snackbar`/`SnackbarHost`）。
+//! Snackbar——bottom transient message bar (counterpart of Compose Material3 `Snackbar`/`SnackbarHost`).
 //!
-//! 机制（对齐 Compose material3）：
-//! - `SnackbarHostState`：持有当前显示的 `SnackbarData`（`State<Option<...>>`），
-//!   `show()` 命令式弹出（Compose 的 `suspend showSnackbar` 降级为命令式——
-//!   winia 无协程语义；action 回调仍可用）
-//! - `SnackbarHost`：观察 hostState，`AnimatedVisibility` 控制进出场
-//!   （fade + 底部滑入——Compose 默认 `slideInVertically + fadeIn`）
-//! - `Snackbar`：视觉组件（inverse_surface 圆角条 + message + action +
-//!   dismiss 按钮——M3 配色：`inverseSurface` 底、`inverseOnSurface` 文字、
-//!   `inversePrimary` action）
+//! Mechanism (aligned with Compose material3):
+//! - `SnackbarHostState`: holds the currently shown `SnackbarData` (`State<Option<...>>`),
+//!   `show()` pops up imperatively (Compose's `suspend showSnackbar` degrades to imperative——
+//!   winia has no coroutine semantics; the action callback still works)
+//! - `SnackbarHost`: observes hostState, `AnimatedVisibility` controls enter/exit
+//!   (fade + slide in from the bottom——Compose default `slideInVertically + fadeIn`)
+//! - `Snackbar`: visual component (inverse_surface rounded bar + message + action +
+//!   dismiss button——M3 colors: `inverseSurface` background, `inverseOnSurface` text,
+//!   `inversePrimary` action)
 //!
-//! 与 Compose 的差异（设计取舍）：
-//! - `showSnackbar` 的 suspend 语义（等待 action 点击/超时返回结果）降级为
-//!   命令式 `show(data)`——调用方直接传 action 回调；无 await 结果
-//! - 自动消失用 hostState 内部定时（`remember_coroutine_scope` spawn）——
-//!   `SnackbarDuration` 控制（Short 4s / Long 10s / Indefinite 手动 dismiss）
-//! - 单条显示（Compose 有队列——winia 新 show 覆盖当前）
+//! Differences from Compose (design trade-offs):
+//! - `showSnackbar`'s suspend semantics (waits for the action click/timeout result) degrade to
+//!   imperative `show(data)`——the caller passes the action callback directly; no awaited result
+//! - Auto-dismiss uses hostState internal timing (`remember_coroutine_scope` spawn)——
+//!   controlled by `SnackbarDuration` (Short 4s / Long 10s / Indefinite manual dismiss)
+//! - Single-item display (Compose has a queue——a new winia show replaces the current one)
 
 use crate::composable;
 use crate::graphics::{Color, Shape};
@@ -30,16 +30,16 @@ pub const SNACKBAR_CORNER_RADIUS: f32 = 4.0;
 /// `SnackbarTokens.ContainerElevation` = `ElevationTokens.Level3` = 6 dp (`Snackbar.kt:117`).
 pub const SNACKBAR_SHADOW_ELEVATION: f32 = 6.0;
 
-/// Snackbar 显示时长（对标 Compose `SnackbarDuration`）
+/// Snackbar display duration (counterpart of Compose `SnackbarDuration`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnackbarDuration {
-    /// 短暂（4s 自动消失——Compose Short=4000ms）
+    /// Short (auto-dismisses after 4s——Compose Short=4000ms)
     Short,
-    /// 较长（10s 自动消失——Compose Long=10000ms）
+    /// Long (auto-dismisses after 10s——Compose Long=10000ms)
     Long,
-    /// 无限期（手动 dismiss——Compose Indefinite）
+    /// Indefinite (manual dismiss——Compose Indefinite)
     Indefinite,
-    /// 自定义时长（毫秒）——测试/特殊场景
+    /// Custom duration (milliseconds)——for tests/special scenarios
     Custom(u64),
 }
 
@@ -54,25 +54,25 @@ impl SnackbarDuration {
     }
 }
 
-/// Snackbar 数据（对标 Compose `SnackbarData`——message/actionLabel/duration/
-/// dismissAction）
+/// Snackbar data (counterpart of Compose `SnackbarData`——message/actionLabel/duration/
+/// dismissAction)
 #[derive(Clone)]
 pub struct SnackbarData {
-    /// 提示文本
+    /// Message text
     pub message: String,
-    /// action 按钮文本（None = 无 action 按钮）
+    /// Action button text (None = no action button)
     pub action_label: Option<String>,
-    /// 显示时长
+    /// Display duration
     pub duration: SnackbarDuration,
-    /// 是否显示 dismiss（×）按钮（对标 Compose `withDismissAction`）
+    /// Whether to show the dismiss (×) button (counterpart of Compose `withDismissAction`)
     pub with_dismiss_action: bool,
-    /// action 点击回调（对标 Compose `performAction`——Compose 在 showSnackbar
-    /// 挂起返回后由调用方处理；winia 降级为直接回调）
+    /// Action click callback (counterpart of Compose `performAction`——Compose handles it
+    /// in the caller after showSnackbar resumes; winia degrades to a direct callback)
     pub on_action: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-/// PartialEq 手动实现：on_action 回调不参与相等（State::set 需要 PartialEq——
-/// 同 message/action/duration 视为同数据，回调变化不触发重组）
+/// Manual PartialEq impl: the on_action callback is excluded from equality (State::set needs PartialEq——
+/// the same message/action/duration counts as the same data, so callback changes do not trigger recomposition)
 impl PartialEq for SnackbarData {
     fn eq(&self, other: &Self) -> bool {
         self.message == other.message
@@ -82,7 +82,7 @@ impl PartialEq for SnackbarData {
     }
 }
 
-/// Debug 手动实现：on_action 回调不参与（Arc<dyn Fn> 无 Debug）
+/// Manual Debug impl: the on_action callback is excluded (Arc<dyn Fn> has no Debug)
 impl std::fmt::Debug for SnackbarData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SnackbarData")
@@ -95,7 +95,7 @@ impl std::fmt::Debug for SnackbarData {
 }
 
 impl SnackbarData {
-    /// 创建（默认 Short + 无 action + 无 dismiss）
+    /// Creates one (default Short + no action + no dismiss)
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -106,7 +106,7 @@ impl SnackbarData {
         }
     }
 
-    /// 设置 action 按钮（文本 + 点击回调）
+    /// Sets the action button (text + click callback)
     pub fn action(
         mut self,
         label: impl Into<String>,
@@ -117,34 +117,34 @@ impl SnackbarData {
         self
     }
 
-    /// 设置时长
+    /// Sets the duration
     pub fn duration(mut self, d: SnackbarDuration) -> Self {
         self.duration = d;
         self
     }
 
-    /// 显示 dismiss 按钮
+    /// Shows the dismiss button
     pub fn with_dismiss_action(mut self) -> Self {
         self.with_dismiss_action = true;
         self
     }
 }
 
-/// Snackbar 宿主状态（对标 Compose `SnackbarHostState`）——
-/// 持有当前 Snackbar 数据 + 显示/隐藏控制 + 自动消失定时。
+/// Snackbar host state (counterpart of Compose `SnackbarHostState`)——
+/// holds the current snackbar data + show/hide control + auto-dismiss timing.
 ///
 /// ```rust
 /// let snackbar_host = ctx.remember(|| SnackbarHostState::new()).get();
-/// // 弹出（任意位置——按钮回调等）：
+/// // Pop up (from anywhere——button callbacks, etc.):
 /// snackbar_host.show(SnackbarData::new("已保存").action("撤销", || undo()));
 /// ```
 #[derive(Clone)]
 pub struct SnackbarHostState {
-    /// 当前显示的 snackbar（None = 隐藏）
+    /// Currently shown snackbar (None = hidden)
     data: State<Option<SnackbarData>>,
-    /// 显示进度（0→1 动画——时长 = duration；完成回调 dismiss）
-    /// ⚠ 用 State 而非纯命令式：动画每帧 set 通知 → SnackbarHost 重组 →
-    /// 视觉跟随（AnimatedVisibility 已处理进出场；此 State 仅驱动自动消失）
+    /// Display progress (0→1 animation——duration = duration; completion callback dismisses)
+    /// ⚠ Uses State instead of a purely imperative flag: the animation notifies via set each frame → SnackbarHost recomposes →
+    /// the visuals follow (AnimatedVisibility already handles enter/exit; this State only drives auto-dismiss)
     progress: State<f32>,
 }
 
@@ -156,40 +156,40 @@ impl SnackbarHostState {
         }
     }
 
-    /// 当前 Snackbar 数据（组合期读——注册依赖，变化触发重组）
+    /// Current snackbar data (read during composition——registers a dependency; changes trigger recomposition)
     pub fn current_snackbar_data(&self) -> Option<SnackbarData> {
         self.data.get().clone()
     }
 
-    /// 当前 Snackbar 数据（**非组合上下文**读——快照，不注册依赖）。
-    /// 用于动画完成回调 / 事件回调等组合外场景（`get()` 在无 active scope
-    /// 时虽安全，但语义上读快照更正确，避免未来挪入组合上下文误注册依赖）。
+    /// Current snackbar data (read **outside composition context**——a snapshot, registers no dependency).
+    /// For animation completion callbacks / event callbacks and other non-composition scenarios (`get()` is
+    /// safe without an active scope, but reading a snapshot is semantically more correct, avoiding mis-registered dependencies if this moves into a composition context later).
     pub(crate) fn peek_snackbar_data(&self) -> Option<SnackbarData> {
         self.data.peek().clone()
     }
 
-    /// 命令式弹出 Snackbar（新 show 覆盖当前）。
-    /// 对标 Compose `suspend showSnackbar`——winia 降级为命令式（无 await）。
-    /// action 回调在 [`SnackbarData::action`] 中给出。
+    /// Imperatively shows a snackbar (a new show replaces the current one).
+    /// Counterpart of Compose `suspend showSnackbar`——winia degrades to imperative (no await).
+    /// The action callback is given in [`SnackbarData::action`].
     ///
-    /// 自动消失：`push_animatable_with_done(progress, 1.0, duration)`——
-    /// 动画完成（时长到）回调 dismiss。⚠ 完成回调在动画 tick 执行
-    /// （非组合期）——只改 State（安全）。Indefinite 不启动动画（手动关闭）。
+    /// Auto-dismiss: `push_animatable_with_done(progress, 1.0, duration)`——
+    /// the animation completion (duration elapsed) callback dismisses. ⚠ The completion callback runs on the animation tick
+    /// (not during composition)——it only sets State (safe). Indefinite starts no animation (manual close).
     pub fn show(&self, data: SnackbarData) {
-        // 先取 duration（data 随后 move 进 State）
+        // Take the duration first (data is moved into State right after)
         let duration_ms = data.duration.millis();
         let msg = data.message.clone();
         self.data.set(Some(data));
-        // 取消旧的自动消失动画（新 show 覆盖——旧定时器不误关）
+        // Cancel the old auto-dismiss animation (a new show replaces it——the old timer must not mis-close)
         crate::animation::cancel_animation(&self.progress);
-        // ⚠ 重置计时起点：上次动画完成时 progress 已写 1.0——若不清零，
-        // push_animatable_with_done 的 `peek == target` 去重会直接 return
-        // （不注册 done 回调）→ 覆盖场景自动消失失效（间歇性卡住）。
-        // set(0.0) 值变化 → notify → 触发重组（无碍：data 已更新）。
+        // ⚠ Reset the timing origin: the previous animation completion already wrote progress to 1.0——if not zeroed,
+        // push_animatable_with_done's `peek == target` dedup returns directly
+        // (without registering the done callback) → auto-dismiss breaks in the replace scenario (intermittently stuck).
+        // set(0.0) value change → notify → triggers recomposition (harmless: data is already updated).
         self.progress.set(0.0);
         match duration_ms {
             Some(0) => {
-                // Custom(0)：立即消失（0ms 语义 = 瞬显瞬隐）
+                // Custom(0): dismiss immediately (0ms semantics = instant show, instant hide)
                 self.dismiss();
             }
             Some(ms) if ms > 0 => {
@@ -202,26 +202,26 @@ impl SnackbarHostState {
                         crate::animation::interpolator::Linear::new(),
                     )),
                     move || {
-                        // 防误关：仍显示同一 snackbar 才 dismiss（新 show 覆盖后
-                        // data.message 已变）。⚠ peek 快照（动画 tick 非组合上下文）
+                        // Guard against mis-close: dismiss only while the same snackbar is still shown (after a
+                        // new show replaced it, data.message has changed). ⚠ peek snapshot (animation tick, not composition context)
                         if host.peek_snackbar_data().map(|d| d.message) == Some(msg) {
                             host.dismiss();
                         }
                     },
                 );
             }
-            _ => {} // Indefinite / Custom(0) 之外（None）——不自动消失
+            _ => {} // Other than Indefinite / Custom(0) (None)——no auto-dismiss
         }
     }
 
-    /// 手动隐藏（dismiss 按钮 / 调用方主动关闭）——同时取消自动消失动画
+    /// Manually hide (dismiss button / caller-initiated close)——also cancels the auto-dismiss animation
     pub fn dismiss(&self) {
         crate::animation::cancel_animation(&self.progress);
-        self.progress.set(0.0); // 复位计时起点（下次 show 从 0 开始）
+        self.progress.set(0.0); // Reset the timing origin (the next show starts from 0)
         self.data.set(None);
     }
 
-    /// 当前是否显示中
+    /// Whether currently showing
     pub fn is_showing(&self) -> bool {
         self.data.peek().is_some()
     }
@@ -233,11 +233,11 @@ impl Default for SnackbarHostState {
     }
 }
 
-/// Snackbar 宿主——观察 hostState 渲染 Snackbar，进出场动画
-/// （fade + 底部滑入——Compose 默认 `slideInVertically + fadeIn`）。
+/// Snackbar host——observes hostState and renders the snackbar with enter/exit animations
+/// (fade + slide in from the bottom——Compose default `slideInVertically + fadeIn`).
 ///
-/// 通常放在页面底部（Scaffold 内容区底部或 overlay 底部）。非模态——
-/// 不拦截底层交互（点击穿透）。
+/// Usually placed at the bottom of the page (bottom of the Scaffold content area or the bottom of an overlay). Non-modal——
+/// it does not intercept interactions underneath (click-through).
 ///
 /// ```rust
 /// SnackbarHost::new(host.clone()).build(ctx);
@@ -251,37 +251,37 @@ impl SnackbarHost {
         Self { host_state }
     }
 
-    /// #[composable]：观察 hostState——data 变化触发重组；渲染 Snackbar。
-    /// 自动消失在 [`SnackbarHostState::show`] 内处理（push_animatable_with_done
-    /// 完成回调 dismiss——无需每帧检查）。
+    /// #[composable]: observes hostState——data changes trigger recomposition; renders the snackbar.
+    /// Auto-dismiss is handled inside [`SnackbarHostState::show`] (push_animatable_with_done
+    /// completion callback dismisses——no per-frame check needed).
     ///
-    /// 布局：**不 fill_max_size**（避免全屏覆盖层在 hit_test 中拦截下方所有
-    /// 点击）。底部定位由父容器完成——典型用法放 [`crate::components::Scaffold::bottom_bar`]
-    /// （winia 原生底部槽，只占条自身高度、不遮挡内容区点击），或放入
-    /// 底部对齐的覆盖容器。Snackbar 条本身 `fill_max_width` → 底部全宽横条。
+    /// Layout: **no fill_max_size** (avoids a full-screen overlay intercepting every click
+    /// below it in hit_test). Bottom positioning is done by the parent container——typically placed in [`crate::components::Scaffold::bottom_bar`]
+    /// (winia's native bottom slot: occupies only the bar's own height and does not block content-area clicks), or into a
+    /// bottom-aligned overlay container. The snackbar bar itself is `fill_max_width` → a full-width bar at the bottom.
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
-        // 观察当前数据（注册依赖——show/dismiss 触发重组）
+        // Observe the current data (registers a dependency——show/dismiss triggers recomposition)
         let data = self.host_state.current_snackbar_data();
-        // AnimatedVisibility 进出场——需要 State<bool>：
-        // 内部 remember 的 visible 与 data 同步（show/dismiss → data 变 → 同步）
+        // AnimatedVisibility enter/exit——needs State<bool>:
+        // the internally remembered visible stays in sync with data (show/dismiss → data changes → sync)
         let visible: State<bool> = ctx.remember(|| data.is_some());
         if visible.peek() != data.is_some() {
             visible.set(data.is_some());
         }
-        // ⚠ display State：记住"当前要渲染的 snackbar"（跨重组稳定）。
-        // 关键——dismiss 后 data 变 None，但 AnimatedVisibility 的 content 闭包
-        // 仍会重跑（winia restartable group 每帧 Enter），若直接条件渲染组合期
-        // `data`，退出动画期间内容立即消失。这里用 display 保留旧条，让 exit
-        // 动画（fade + slide）期间条仍可见；下次 show 用新 data 覆盖。
+        // ⚠ display State: remembers "the snackbar to render now" (stable across recompositions).
+        // Key——after dismiss, data becomes None, but AnimatedVisibility's content closure
+        // still re-runs (winia restartable group Enters every frame); if we conditionally render the
+        // composition-time `data` directly, the content vanishes immediately during exit. Here display keeps the old bar so it
+        // stays visible during the exit animation (fade + slide); the next show overwrites it with new data.
         let display: State<Option<SnackbarData>> = ctx.remember(|| data.clone());
         if let Some(d) = &data {
-            // show：更新显示内容
+            // show: update the displayed content
             display.set(Some(d.clone()));
         }
         let host = self.host_state.clone();
         crate::components::animated_visibility::AnimatedVisibility::new(visible)
-            // M3 Snackbar：从底部滑入（Down = translation_y +off → 0，即自下而上）
+            // M3 Snackbar: slides in from the bottom (Down = translation_y +off → 0, i.e. bottom-up)
             .enter(
                 crate::components::animated_visibility::VisibilityTransition::fade_in(
                     crate::animation::TweenSpec::new(
@@ -291,8 +291,8 @@ impl SnackbarHost {
                 )
                 .with_slide(crate::components::animated_visibility::SlideDirection::Down),
             )
-            // 退出：向下滑出 + 淡出（exit 动画期间 content 保留——用 display
-            // 渲染旧条，直到 AnimatedVisibility removed 回收）
+            // Exit: slides out downward + fades out (content is kept during the exit animation——
+            // the old bar is rendered via display until AnimatedVisibility's removed reclaims it)
             .exit(
                 crate::components::animated_visibility::VisibilityTransition::fade_out(
                     crate::animation::TweenSpec::new(
@@ -303,7 +303,7 @@ impl SnackbarHost {
                 .with_slide(crate::components::animated_visibility::SlideDirection::Down),
             )
             .build(ctx, |ctx| {
-                // 渲染 display（保留旧条给退出动画），而非组合期 data
+                // Render display (keeps the old bar for the exit animation), not the composition-time data
                 if let Some(data) = display.get() {
                     let host = host.clone();
                     Snackbar::new(data)
@@ -314,11 +314,11 @@ impl SnackbarHost {
     }
 }
 
-/// Snackbar 视觉组件（对标 Compose Material3 `Snackbar`）——
-/// inverse_surface 圆角条 + message + action/dismiss 按钮。
+/// Snackbar visual component (counterpart of Compose Material3 `Snackbar`)——
+/// inverse_surface rounded bar + message + action/dismiss buttons.
 pub struct Snackbar {
     data: SnackbarData,
-    /// dismiss 回调（Host 注入——dismiss 按钮触发）
+    /// Dismiss callback (injected by the Host——triggered by the dismiss button)
     on_dismiss: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -330,13 +330,13 @@ impl Snackbar {
         }
     }
 
-    /// 注入 dismiss 回调（SnackbarHost 内部用——dismiss 按钮触发隐藏）
+    /// Injects the dismiss callback (used inside SnackbarHost——the dismiss button triggers hiding)
     pub(crate) fn on_dismiss(mut self, cb: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_dismiss = Some(Arc::new(cb));
         self
     }
 
-    /// #[composable]：渲染 Snackbar 外观
+    /// #[composable]: renders the snackbar appearance
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
         let theme = WiniaTheme::colors();
@@ -373,7 +373,7 @@ impl Snackbar {
             )
             .spacing(8.0)
             .build(ctx, |ctx| {
-                // message（weight 弹性占位——action/dismiss 靠右）
+                // message (flexible weight placeholder——action/dismiss right-aligned)
                 //
                 // Accessibility: the MESSAGE is the live region, not the whole bar. A snackbar is the
                 // textbook live region — it appears without the user doing anything, and being noticed is
@@ -383,7 +383,7 @@ impl Snackbar {
                 //
                 // Measured, and it is why the mode is here rather than on the Row: claiming the Row's
                 // subtree absorbed the ACTION BUTTON, so a screen reader could hear the message but had
-                // no element left to invoke "Undo" on — the announced name even read "文件已保存 撤销".
+                // no element left to invoke "Undo" on — the announced name even read "文件已保存 撤销" ("file saved, undo").
                 // On the message alone, the announcement is exactly the message and the action stays its
                 // own reachable element.
                 crate::components::Text::new(data.message.as_str())
@@ -396,7 +396,7 @@ impl Snackbar {
                         ),
                     )
                     .build(ctx);
-                // action 按钮（M3：inversePrimary 色文本）
+                // Action button (M3: inversePrimary-colored text)
                 if let Some(action_label) = &data.action_label {
                     let cb = data.on_action.clone();
                     let label = action_label.clone();
@@ -413,7 +413,7 @@ impl Snackbar {
                                 .build(ctx);
                         });
                 }
-                // dismiss 按钮（×）——需要 host 引用（由 Host 注入）
+                // Dismiss button (×)——needs the host reference (injected by the Host)
                 if data.with_dismiss_action
                     && let Some(on_dismiss) = &on_dismiss
                 {
@@ -435,7 +435,7 @@ impl Snackbar {
 mod tests {
     use super::*;
 
-    /// HostState：show/current/dismiss 状态机 + 覆盖语义
+    /// HostState: show/current/dismiss state machine + override semantics
     #[test]
     fn host_state_show_dismiss_and_override() {
         let host = SnackbarHostState::new();
@@ -446,7 +446,7 @@ mod tests {
         assert!(host.is_showing());
         assert_eq!(host.current_snackbar_data().unwrap().message, "msg1");
 
-        // 覆盖：新 show 替换当前
+        // Override: a new show replaces the current one
         host.show(SnackbarData::new("msg2").duration(SnackbarDuration::Long));
         assert_eq!(host.current_snackbar_data().unwrap().message, "msg2");
         assert_eq!(
@@ -459,7 +459,7 @@ mod tests {
         assert!(host.current_snackbar_data().is_none());
     }
 
-    /// SnackbarData：构建器 + PartialEq（on_action 不参与相等）
+    /// SnackbarData: builder + PartialEq (on_action excluded from equality)
     #[test]
     fn snackbar_data_builder_and_eq() {
         let d1 = SnackbarData::new("hello")
@@ -471,19 +471,19 @@ mod tests {
         assert_eq!(d1.duration, SnackbarDuration::Long);
         assert!(d1.with_dismiss_action);
 
-        // 同 message/action/duration/dismiss → 相等（on_action 回调不参与）
+        // Same message/action/duration/dismiss → equal (the on_action callback is excluded)
         let d2 = SnackbarData::new("hello")
             .action("undo", || {})
             .duration(SnackbarDuration::Long)
             .with_dismiss_action();
         assert_eq!(d1, d2);
 
-        // message 不同 → 不等
+        // Different message → not equal
         let d3 = SnackbarData::new("world");
         assert_ne!(d1, d3);
     }
 
-    /// duration → 毫秒映射
+    /// duration → milliseconds mapping
     #[test]
     fn snackbar_duration_millis() {
         assert_eq!(SnackbarDuration::Short.millis(), Some(4000));
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(SnackbarDuration::Indefinite.millis(), None);
     }
 
-    /// SnackbarHost 组合期渲染：show 后树中出现 message + action；dismiss 后消失
+    /// SnackbarHost composition-time rendering: after show the tree contains message + action; gone after dismiss
     #[test]
     fn snackbar_host_renders_and_hides() {
         use crate::runtime::composer::Composer;
@@ -512,7 +512,7 @@ mod tests {
             };
             let nodes = composer.arena_nodes();
             let mut out = Vec::new();
-            // 复用 nav 的 collect 思路——直接遍历节点 modifier
+            // Reuses nav's collect approach——walk the node modifiers directly
             fn collect(
                 nodes: &[crate::layout::node::LayoutNode],
                 idx: usize,
@@ -532,11 +532,11 @@ mod tests {
             out
         };
 
-        // 初始：无 snackbar
+        // Initially: no snackbar
         build(&mut composer);
         assert!(texts(&mut composer).is_empty(), "初始不应渲染 snackbar");
 
-        // show：渲染 message + action
+        // show: renders message + action
         host.show(SnackbarData::new("hello").action("undo", || {}));
         build(&mut composer);
         let t = texts(&mut composer);
@@ -564,8 +564,8 @@ mod tests {
         );
     }
 
-    /// 自动消失：show 启动 duration 动画 → update_animations 推进 →
-    /// 完成后 dismiss（真实时钟 + 短时长）
+    /// Auto-dismiss: show starts the duration animation → update_animations advances it →
+    /// dismiss on completion (real clock + short duration)
     #[test]
     fn host_state_auto_dismiss_after_duration() {
         use std::time::Duration;
@@ -574,18 +574,18 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let host = SnackbarHostState::new();
 
-        // 短时长（100ms）——动画完成后自动 dismiss
+        // Short duration (100ms)——auto-dismisses after the animation completes
         host.show(SnackbarData::new("auto").duration(SnackbarDuration::Custom(100)));
         assert!(host.is_showing(), "show 后应立即显示");
 
-        // 推进动画（真实时钟：sleep 超过动画时长 + update）
+        // Advance the animation (real clock: sleep past the animation duration + update)
         std::thread::sleep(Duration::from_millis(250));
         crate::animation::update_animations();
         assert!(!host.is_showing(), "时长到应自动 dismiss");
         assert!(host.current_snackbar_data().is_none());
     }
 
-    /// Indefinite 不自动消失（需手动 dismiss）
+    /// Indefinite does not auto-dismiss (manual dismiss required)
     #[test]
     fn host_state_indefinite_does_not_auto_dismiss() {
         use std::time::Duration;
@@ -602,7 +602,7 @@ mod tests {
         assert!(!host.is_showing());
     }
 
-    /// 连续 show 覆盖：新 show 取消旧动画 → 只有最后一条的定时器有效
+    /// Consecutive show override: a new show cancels the old animation → only the last item's timer stays effective
     #[test]
     fn host_state_override_rearms_timer() {
         use std::time::Duration;
@@ -610,14 +610,14 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let host = SnackbarHostState::new();
-        // 3 条连续 show（模拟 demo 覆盖按钮）
+        // 3 consecutive shows (simulating the demo's override button)
         for i in 0..3 {
             host.show(
                 SnackbarData::new(format!("消息 #{i}")).duration(SnackbarDuration::Custom(200)),
             );
         }
         assert_eq!(host.current_snackbar_data().unwrap().message, "消息 #2");
-        // 推进超过 200ms——最后一条应 dismiss
+        // Advance past 200ms——the last item should dismiss
         std::thread::sleep(Duration::from_millis(400));
         crate::animation::update_animations();
         assert!(
@@ -627,13 +627,13 @@ mod tests {
         );
     }
 
-    /// ⚠ 退出动画期间内容保留（display 方案的核心——第 3 轮修复）。
-    /// 流程：show → 推进 enter 动画（progress 0→1）→ dismiss →
-    /// 断言退出动画中内容仍在（display 保留旧条）→ 推进 exit → 断言移除。
+    /// ⚠ Content is kept during the exit animation (the core of the display approach——fixed in round 3).
+    /// Flow: show → advance the enter animation (progress 0→1) → dismiss →
+    /// assert the content is still present during the exit animation (display keeps the old bar) → advance exit → assert removal.
     ///
-    /// 注意：必须先把 enter 动画推进到 progress≈1，否则 dismiss 时 progress≈0
-    /// 触发 removed 立即回收，走不到"退出动画中保留"的路径（这正是
-    /// `snackbar_host_renders_and_hides` 没测到的缺口）。
+    /// Note: the enter animation must first be advanced to progress≈1, otherwise at dismiss time progress≈0
+    /// triggers removed reclaiming immediately, never reaching the "kept during exit animation" path (exactly the
+    /// gap `snackbar_host_renders_and_hides` did not cover).
     #[test]
     fn snackbar_host_keeps_content_during_exit_animation() {
         use crate::runtime::composer::Composer;
@@ -673,7 +673,7 @@ mod tests {
             collect(nodes, root, &mut out);
             out.iter().any(|x| x.contains("exit-test"))
         };
-        // 推进动画（真实时钟）：每帧 update + sleep，模拟事件循环驱动
+        // Advance the animation (real clock): update + sleep per frame, simulating event-loop driving
         let mut advance = |composer: &mut Composer, ms: u64| {
             let steps = 8;
             for _ in 0..steps {
@@ -683,24 +683,24 @@ mod tests {
             }
         };
 
-        // show（Indefinite——避免自动消失干扰）+ 渲染
+        // show (Indefinite——avoids auto-dismiss interference) + render
         host.show(SnackbarData::new("exit-test").duration(SnackbarDuration::Indefinite));
         build(&mut composer);
         assert!(has_msg(&mut composer), "show 后应渲染");
 
-        // 推进 enter 动画到 progress≈1（200ms enter）
+        // Advance the enter animation to progress≈1 (200ms enter)
         advance(&mut composer, 250);
         assert!(has_msg(&mut composer), "enter 完成后仍显示");
 
-        // dismiss：退出动画中——display 保留旧条，内容应仍在
+        // dismiss: during the exit animation——display keeps the old bar, the content should still be present
         host.dismiss();
-        advance(&mut composer, 50); // 退出动画刚起步（150ms exit）
+        advance(&mut composer, 50); // exit animation just started (150ms exit)
         assert!(
             has_msg(&mut composer),
             "dismiss 后退出动画初期内容应保留（display 方案）"
         );
 
-        // 推进 exit 动画完成（>150ms）→ removed → 内容移除
+        // Advance the exit animation to completion (>150ms) → removed → content removed
         advance(&mut composer, 200);
         build(&mut composer);
         assert!(!has_msg(&mut composer), "退出动画完成后内容应移除");

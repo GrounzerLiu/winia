@@ -1,18 +1,18 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// TextField 容器视觉（对齐 material3 TextField/OutlinedTextField 外观）
+// TextField container visuals (aligned with material3 TextField/OutlinedTextField appearance)
 // ═══════════════════════════════════════════════════════════
 
-/// M3 默认禁用降级：基色 × alpha（disabled 色 = onSurface @ alpha）
+/// M3 default disabled degradation: base color × alpha (disabled color = onSurface @ alpha)
 pub(crate) fn alpha(c: crate::graphics::Color, a: f32) -> crate::graphics::Color {
     crate::graphics::Color::from_argb((c.a as f32 * a) as u8, c.r, c.g, c.b)
 }
 
 impl TextFieldColors {
-    /// M3 FilledTextField 默认色（defaultTextFieldColors——1.4.0 tokens）：
-    /// text onSurface、container surfaceContainerHighest、indicator/label 按状态、
-    /// disabled 全系 onSurface@38%、cursor primary（error → error）
+    /// M3 FilledTextField default colors (defaultTextFieldColors — 1.4.0 tokens):
+    /// text onSurface, container surfaceContainerHighest, indicator/label by state,
+    /// disabled all onSurface@38%, cursor primary (error → error)
     pub fn filled_from_theme(theme: &crate::theme::ThemeColors) -> Self {
         Self {
             text: theme.on_surface,
@@ -43,8 +43,8 @@ impl TextFieldColors {
         }
     }
 
-    /// M3 OutlinedTextField 默认色（defaultOutlinedTextFieldColors）：
-    /// 容器透明、边框 unfocused outline / disabled onSurface@12%、其余同 Filled
+    /// M3 OutlinedTextField default colors (defaultOutlinedTextFieldColors):
+    /// transparent container, border unfocused outline / disabled onSurface@12%, the rest same as Filled
     pub fn outlined_from_theme(theme: &crate::theme::ThemeColors) -> Self {
         let mut c = Self::filled_from_theme(theme);
         c.container = crate::graphics::Color::TRANSPARENT;
@@ -53,7 +53,7 @@ impl TextFieldColors {
         c
     }
 
-    /// 状态解析（优先级 disabled > error > focused > unfocused——M3 同款）
+    /// State resolution (priority disabled > error > focused > unfocused — same as M3)
     pub fn indicator_color(
         &self,
         enabled: bool,

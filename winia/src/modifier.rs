@@ -1,9 +1,9 @@
-//! Modifier 系统 — 不可变链式修饰符 + 自定义扩展
+//! Modifier system — immutable chained modifiers + custom extensions
 //!
-//! 类似 Jetpack Compose 的 Modifier，用于解耦外观/行为/布局。
-//! - 链式 API: `Modifier::new().size(100, 100).padding(10).background(Color::RED)`
-//! - 左到右 = 外到内
-//! - 分为三类: LayoutModifier / DrawModifier / PointerInputModifier
+//! Similar to Jetpack Compose's Modifier, used to decouple appearance/behavior/layout.
+//! - Chained API: `Modifier::new().size(100, 100).padding(10).background(Color::RED)`
+//! - Left to right = outside to inside
+//! - Three categories: LayoutModifier / DrawModifier / PointerInputModifier
 
 #[cfg(test)]
 use crate::fling::SnapInfo;
@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 // ── Shape ──
 
-// ── Color (占位) ──
+// ── Color (placeholder) ──
 
 // ── Modifier ──
 
@@ -32,14 +32,14 @@ use std::sync::Arc;
 
 // ── PointerEvent ──
 
-// ── 图片绘制类型（ColorFilter / FilterQuality / BlendMode——对齐 Compose ui.graphics）──
+// ── Image drawing types (ColorFilter / FilterQuality / BlendMode — aligned with Compose ui.graphics) ──
 
 // ── Modifier ──
 
-/// 不可变的 Modifier 链。
+/// The immutable Modifier chain.
 ///
-/// 每次调用修饰方法返回一个新的 Modifier（内部 elements 是 clone-on-write 式的追加）。
-/// Clone 是廉价操作。
+/// Each modifier method call returns a new Modifier (internally `elements` appends in a clone-on-write fashion).
+/// Clone is a cheap operation.
 #[derive(Debug, Clone)]
 pub struct Modifier {
     elements: Vec<ModifierElement>,
@@ -49,7 +49,7 @@ pub struct Modifier {
 }
 
 impl Modifier {
-    /// 创建空的 Modifier 链
+    /// Creates an empty Modifier chain
     pub fn new() -> Self {
         Modifier {
             elements: Vec::new(),
@@ -58,7 +58,7 @@ impl Modifier {
         }
     }
 
-    /// 内部方法：追加一个元素并返回新 Modifier
+    /// Internal method: appends one element and returns a new Modifier
     pub(crate) fn push(mut self, element: ModifierElement) -> Self {
         let index = self.elements.len() as u32;
         self.elements.push(element);
@@ -76,11 +76,11 @@ impl Modifier {
         self.push(ModifierElement::ItemAnimationHost(host))
     }
 
-    /// 合并另一个 Modifier 链的所有元素（追加到末尾）。
+    /// Merges all elements of another Modifier chain (appended to the end).
     ///
-    /// 等价于 Compose 的 `Modifier.then(other)`，用于叠加两个独立的 Modifier 链。
+    /// Equivalent to Compose's `Modifier.then(other)`, used to overlay two independent Modifier chains.
     ///
-    /// # 示例
+    /// # Example
     /// ```ignore
     /// let base = Modifier::new().size(100, 50).background(RED);
     /// let extra = Modifier::new().padding(8).clickable(|| {});
@@ -161,7 +161,7 @@ impl Modifier {
         })
     }
 
-    /// 返回所有元素的只读引用
+    /// Returns a read-only reference to all elements
     pub(crate) fn elements(&self) -> &[ModifierElement] {
         &self.elements
     }
@@ -234,7 +234,7 @@ impl Modifier {
         )
     }
 
-    // ── Node 轨道（实验性开放扩展点） ──
+    // ── Node track (experimental open extension point) ──
 
     /// Append a draw node (renders at the background layer, after the enum chain).
     pub fn draw_node(self, node: impl DrawNode + 'static) -> Self {
@@ -262,22 +262,22 @@ impl Modifier {
         self.push_node(ModifierNode::DrawWrap(std::sync::Arc::new(node)))
     }
 
-    /// 追加一个点击节点（与 Clickable 枚举同优先级参与点击分发）。
+    /// Appends a click node (participates in click dispatch at the same priority as the Clickable enum).
     pub fn click_node(self, node: impl ClickNode + 'static) -> Self {
         self.push_node(ModifierNode::Click(std::sync::Arc::new(node)))
     }
 
-    /// 追加一个指针节点（与 PointerEvent 枚举同语义参与隧道/冒泡分发）。
+    /// Appends a pointer node (participates in tunnel/bubble dispatch with the same semantics as the PointerEvent enum).
     pub fn pointer_node(self, node: impl PointerNode + 'static) -> Self {
         self.push_node(ModifierNode::Pointer(std::sync::Arc::new(node)))
     }
 
-    /// 追加一个键盘节点（与 KbEvent 枚举同语义参与隧道/冒泡分发）。
+    /// Appends a keyboard node (participates in tunnel/bubble dispatch with the same semantics as the KbEvent enum).
     pub fn key_node(self, node: impl KeyNode + 'static) -> Self {
         self.push_node(ModifierNode::Key(std::sync::Arc::new(node)))
     }
 
-    /// 追加一个布局节点 A 型（约束变换——resolved_size 之后、padding 之前串行）。
+    /// Appends a layout node of type A (constraint transform — applied serially after resolved_size, before padding).
     pub fn layout_node(self, node: impl LayoutModifierNode + 'static) -> Self {
         self.push_node(ModifierNode::Layout(std::sync::Arc::new(node)))
     }
@@ -290,7 +290,7 @@ impl Modifier {
         self
     }
 
-    /// 返回所有开放节点的只读引用
+    /// Returns a read-only reference to all open nodes
     #[allow(dead_code)] // the tests in this file call it
     pub(crate) fn modifier_nodes(&self) -> &[ModifierNode] {
         &self.nodes
@@ -315,7 +315,7 @@ impl Modifier {
         })
     }
 
-    /// 开放指针节点迭代（输入管线用——与枚举 PointerEvent 同序交织分发）。
+    /// Open pointer-node iteration (for the input pipeline — interleaved dispatch in the same order as the PointerEvent enum).
     pub(crate) fn pointer_nodes(&self) -> impl Iterator<Item = &std::sync::Arc<dyn PointerNode>> {
         self.nodes.iter().filter_map(|n| match n {
             ModifierNode::Pointer(p) => Some(p),
@@ -323,7 +323,7 @@ impl Modifier {
         })
     }
 
-    /// 开放键盘节点迭代（输入管线用——与枚举 KbEvent 同序交织分发）。
+    /// Open keyboard-node iteration (for the input pipeline — interleaved dispatch in the same order as the KbEvent enum).
     pub(crate) fn key_nodes(&self) -> impl Iterator<Item = &std::sync::Arc<dyn KeyNode>> {
         self.nodes.iter().filter_map(|n| match n {
             ModifierNode::Key(k) => Some(k),
@@ -331,7 +331,7 @@ impl Modifier {
         })
     }
 
-    /// 开放布局节点迭代（测量管线用——resolved_size 之后串行变换约束）。
+    /// Open layout-node iteration (for the measure pipeline — transforms constraints serially after resolved_size).
     pub(crate) fn layout_nodes(
         &self,
     ) -> impl Iterator<Item = &std::sync::Arc<dyn LayoutModifierNode>> {
@@ -341,16 +341,16 @@ impl Modifier {
         })
     }
 
-    /// 是否含布局节点（measure 早退用——P2-2）。
+    /// Whether layout nodes exist (for measure early exit — P2-2).
     pub(crate) fn has_layout_nodes(&self) -> bool {
         self.nodes
             .iter()
             .any(|n| matches!(n, ModifierNode::Layout(_)))
     }
 
-    // ── 试点节点（exp/modifier-node）：Background/Clickable 的 node 等价物 ──
-    // 用法示例见本文件末尾测试 `node_track_*`。第三方自定义行为照此形状实现
-    // DrawNode/ClickNode trait 即可，无需改核心枚举与管线 match。
+    // ── Pilot nodes (exp/modifier-node): node equivalents of Background/Clickable ──
+    // See the `node_track_*` tests at the end of this file for usage examples. Third-party custom behaviors
+    // implement the DrawNode/ClickNode traits in this shape, without changing the core enums or pipeline matches.
 }
 
 impl Default for Modifier {
@@ -359,11 +359,11 @@ impl Default for Modifier {
     }
 }
 
-// ── 查询方法: 布局参数提取 ──
+// ── Query methods: layout parameter extraction ──
 
 // ── ScrollState ──
 
-/// TextField 支持文本绘制参数（画在容器底部外侧 4dp）
+/// Text drawing parameters supported by TextField (drawn 4dp below the container bottom)
 #[derive(Clone, Debug, PartialEq)]
 pub struct SupportingVisual {
     pub content: String,
@@ -382,7 +382,7 @@ impl SupportingVisual {
 }
 
 pub use crate::scroll::state::ScrollState;
-/// 滚动状态，对齐 Compose ScrollState
+/// Scroll state, aligned with Compose ScrollState
 
 #[cfg(test)]
 pub(crate) use crate::scroll::state::snap_target;
@@ -390,7 +390,7 @@ pub(crate) use crate::scroll::state::snap_target;
 pub use crate::focus::FocusRequester;
 pub(crate) use crate::focus::{FocusWindowGuard, focus_window, take_focus_commands};
 
-// ── 测试 ──
+// ── Tests ──
 
 #[cfg(test)]
 mod tests;

@@ -1,13 +1,13 @@
 use super::super::*;
 
-// ── Layout Modifier 方法 ──
+// ── Layout Modifier Methods ──
 
 impl Modifier {
-    /// 设置固定宽高
+    /// Sets a fixed width and height
     ///
-    /// 对标 Compose `Modifier.size`：请求值会被**夹进** incoming 范围（`enforceIncoming = true`
-    /// ——`SizeNode.measure` 对 `Constraints.fixed(w, h)` 做 `constraints.constrain`）。所以
-    /// 请求超出父给的 max 时结果取 max，而不是溢出；想真的溢出用 [`Modifier::required_size`]。
+    /// Mirrors Compose `Modifier.size`: the requested value is **clamped into** the incoming range (`enforceIncoming = true`
+    /// —`SizeNode.measure` applies `constraints.constrain` to `Constraints.fixed(w, h)`). So
+    /// a request beyond the parent-given max clamps to max instead of overflowing; to truly overflow use [`Modifier::required_size`].
     pub fn size(self, width: impl Into<SizeValue>, height: impl Into<SizeValue>) -> Self {
         self.push(ModifierElement::Size {
             width: width.into(),
@@ -15,16 +15,16 @@ impl Modifier {
         })
     }
 
-    /// 仅设置宽度（支持动态：`State<f32>`/`DerivedValue`/闭包——measure 时读）
+    /// Sets width only (supports dynamic: `State<f32>`/`DerivedValue`/closures — read at measure time)
     pub fn width(self, w: impl Into<SizeValue>) -> Self {
-        // 使用 Auto 占位高度，表示不约束
+        // Use Auto as the placeholder height, meaning unconstrained
         self.push(ModifierElement::Size {
             width: w.into(),
             height: SizeValue::Auto,
         })
     }
 
-    /// 仅设置高度（支持动态：`State<f32>`/`DerivedValue`/闭包——measure 时读）
+    /// Sets height only (supports dynamic: `State<f32>`/`DerivedValue`/closures — read at measure time)
     pub fn height(self, h: impl Into<SizeValue>) -> Self {
         self.push(ModifierElement::Size {
             width: SizeValue::Auto,
@@ -32,8 +32,8 @@ impl Modifier {
         })
     }
 
-    /// 四边等距 padding（支持动态：`State<f32>`/`DerivedValue`/闭包——
-    /// 动画可作用于 padding，对标 Compose `animateDpAsState` + `padding`）
+    /// Uniform padding on all four sides (supports dynamic: `State<f32>`/`DerivedValue`/closures —
+    /// animations can drive padding, mirroring Compose `animateDpAsState` + `padding`)
     pub fn padding(self, all: impl Into<Dimension>) -> Self {
         let v = all.into();
         self.push(ModifierElement::PaddingSides {
@@ -44,7 +44,7 @@ impl Modifier {
         })
     }
 
-    /// 水平方向 padding（start + end）
+    /// Horizontal padding (start + end)
     pub fn padding_horizontal(self, value: impl Into<Dimension>) -> Self {
         let v = value.into();
         self.push(ModifierElement::PaddingSides {
@@ -55,7 +55,7 @@ impl Modifier {
         })
     }
 
-    /// 垂直方向 padding（top + bottom）
+    /// Vertical padding (top + bottom)
     pub fn padding_vertical(self, value: impl Into<Dimension>) -> Self {
         let v = value.into();
         self.push(ModifierElement::PaddingSides {
@@ -66,7 +66,7 @@ impl Modifier {
         })
     }
 
-    /// 起始边（左）padding——单边，支持动态
+    /// Start edge (left) padding — single side, supports dynamic values
     pub fn padding_start(self, value: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::PaddingSides {
             start: value.into(),
@@ -76,7 +76,7 @@ impl Modifier {
         })
     }
 
-    /// 末尾边（右）padding——单边，支持动态
+    /// End edge (right) padding — single side, supports dynamic values
     pub fn padding_end(self, value: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::PaddingSides {
             start: Dimension::Fixed(0.0),
@@ -86,7 +86,7 @@ impl Modifier {
         })
     }
 
-    /// 顶部 padding——单边，支持动态
+    /// Top padding — single side, supports dynamic values
     pub fn padding_top(self, value: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::PaddingSides {
             start: Dimension::Fixed(0.0),
@@ -96,7 +96,7 @@ impl Modifier {
         })
     }
 
-    /// 底部 padding——单边，支持动态
+    /// Bottom padding — single side, supports dynamic values
     pub fn padding_bottom(self, value: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::PaddingSides {
             start: Dimension::Fixed(0.0),
@@ -106,10 +106,10 @@ impl Modifier {
         })
     }
 
-    /// 四边各自独立 padding（对标 Compose
-    /// `Modifier.padding(start = .., top = .., end = .., bottom = ..)`）。
-    /// 参数顺序：(start, top, end, bottom)——全部支持动态。
-    /// 与其它 padding 方法可叠加（累积）。
+    /// Independent padding on each of the four sides (mirrors Compose
+    /// `Modifier.padding(start = .., top = .., end = .., bottom = ..)`).
+    /// Parameter order: (start, top, end, bottom) — all support dynamic values.
+    /// Stackable with other padding methods (accumulative).
     pub fn padding_sides(
         self,
         start: impl Into<Dimension>,
@@ -125,7 +125,7 @@ impl Modifier {
         })
     }
 
-    /// 宽度填满可用空间
+    /// Fills the available width
     pub fn fill_max_width(self) -> Self {
         self.push(ModifierElement::FillMaxWidth { fraction: 1.0 })
     }
@@ -267,15 +267,15 @@ impl Modifier {
         })
     }
 
-    /// 最小宽度（对标 Compose `Modifier.widthIn(min = ...)`）——提升布局
-    /// 最小约束，内容不足时撑到该宽度；受父 max 约束夹住。支持动态值。
+    /// Minimum width (mirrors Compose `Modifier.widthIn(min = ...)`) — raises the layout
+    /// minimum constraint; content smaller than it stretches to that width, clamped by the parent max constraint. Supports dynamic values.
     pub fn min_width(self, value: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::MinWidth {
             value: value.into(),
         })
     }
 
-    /// 最小高度（对标 Compose `Modifier.heightIn(min = ...)`）
+    /// Minimum height (mirrors Compose `Modifier.heightIn(min = ...)`)
     pub fn min_height(self, value: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::MinHeight {
             value: value.into(),
@@ -299,7 +299,7 @@ impl Modifier {
         })
     }
 
-    /// 高度填满可用空间
+    /// Fills the available height
     pub fn fill_max_height(self) -> Self {
         self.push(ModifierElement::FillMaxHeight { fraction: 1.0 })
     }
@@ -309,7 +309,7 @@ impl Modifier {
         self.push(ModifierElement::FillMaxHeight { fraction })
     }
 
-    /// 宽高填满可用空间
+    /// Fills the available width and height
     pub fn fill_max_size(self) -> Self {
         self.push(ModifierElement::FillMaxSize { fraction: 1.0 })
     }
@@ -319,10 +319,10 @@ impl Modifier {
         self.push(ModifierElement::FillMaxSize { fraction })
     }
 
-    /// 位置偏移（不影响布局尺寸，仅移动绘制位置；RTL 下 x 镜像——
-    /// 合并式 offset：若链上已有 Offset 元素则更新其 x/y 分量，否则 push 新的。
-    /// 这样 `.offset_x(a).offset_y(b)` 得到一个 `Offset{a,b}`（而非两个 Offset——
-    /// get_offset 只取第一个，连用会静默丢分量）。对齐 `merge_graphics_layer` 模式。
+    /// Positional offset (does not affect layout size, only moves the drawing position; x mirrors under RTL —
+    /// merging offset: if the chain already has an Offset element, its x/y components are updated, otherwise a new one is pushed.
+    /// This way `.offset_x(a).offset_y(b)` yields a single `Offset{a,b}` (not two Offsets —
+    /// get_offset only takes the first, so chained use silently drops components). Follows the `merge_graphics_layer` pattern.
     fn merge_offset(mut self, x: Option<Dimension>, y: Option<Dimension>) -> Self {
         let mut elements = std::mem::take(&mut self.elements);
         if let Some(el) = elements
@@ -350,25 +350,25 @@ impl Modifier {
         self
     }
 
-    /// 对标 Compose `Modifier.offset`）。
-    /// 值支持动态（`State`/`DerivedValue`/闭包——动画可作用于 offset）。
+    /// Mirrors Compose `Modifier.offset`).
+    /// Values support dynamic (`State`/`DerivedValue`/closures — animations can drive the offset).
     pub fn offset(self, x: impl Into<Dimension>, y: impl Into<Dimension>) -> Self {
-        // 已有 Offset（如前面 offset_x）时合并分量，而非再 push 一个
+        // Merge components when an Offset already exists (e.g. from a preceding offset_x) instead of pushing another
         self.merge_offset(Some(x.into()), Some(y.into()))
     }
 
-    /// 仅 x 方向偏移（RTL 下镜像）。与 `offset_y` 连用合并为单个 Offset 元素。
+    /// x-axis offset only (mirrored under RTL). Combined with `offset_y` into a single Offset element.
     pub fn offset_x(self, x: impl Into<Dimension>) -> Self {
         self.merge_offset(Some(x.into()), None)
     }
 
-    /// 仅 y 方向偏移（不受 RTL 影响——垂直方向）。与 `offset_x` 连用合并为单个 Offset 元素。
+    /// y-axis offset only (unaffected by RTL — vertical direction). Combined with `offset_x` into a single Offset element.
     pub fn offset_y(self, y: impl Into<Dimension>) -> Self {
         self.merge_offset(None, Some(y.into()))
     }
 
-    /// 绝对偏移（RTL 下**不**镜像——对标 Compose `Modifier.absoluteOffset`）。
-    /// 值支持动态。
+    /// Absolute offset (does **not** mirror under RTL — mirrors Compose `Modifier.absoluteOffset`).
+    /// Values support dynamic.
     pub fn absolute_offset(self, x: impl Into<Dimension>, y: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::AbsoluteOffset {
             x: x.into(),
@@ -376,7 +376,7 @@ impl Modifier {
         })
     }
 
-    /// 仅 x 方向绝对偏移（RTL 下不镜像）
+    /// Absolute x-axis offset only (not mirrored under RTL)
     pub fn absolute_offset_x(self, x: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::AbsoluteOffset {
             x: x.into(),
@@ -384,7 +384,7 @@ impl Modifier {
         })
     }
 
-    /// 仅 y 方向绝对偏移
+    /// Absolute y-axis offset only
     pub fn absolute_offset_y(self, y: impl Into<Dimension>) -> Self {
         self.push(ModifierElement::AbsoluteOffset {
             x: Dimension::Fixed(0.0),
@@ -392,7 +392,7 @@ impl Modifier {
         })
     }
 
-    /// 子节点在父容器中的交叉轴对齐（覆盖父容器的默认对齐）
+    /// Cross-axis alignment of the child within the parent container (overrides the parent container's default alignment)
     ///
     /// In a `Row`/`Column` this is the cross axis. A `Box` applies it to BOTH axes (the one-axis
     /// value is axis-symmetric: `Start` is top-start, `End` is bottom-end); use
@@ -726,7 +726,7 @@ impl Modifier {
         }
     }
 
-    /// 布局权重（Row 中按比例分配宽度，Column 中按比例分配高度）
+    /// Layout weight (distributes width proportionally in a Row, height proportionally in a Column)
     ///
     /// The child occupies its whole share, which is Compose's `weight(weight, fill = true)`.
     /// A non-positive weight means "no weight": the child is measured like any other unweighted
@@ -735,7 +735,7 @@ impl Modifier {
         self.push(ModifierElement::LayoutWeight { weight, fill: true })
     }
 
-    /// 布局权重，是否填满自己的份额（对标 Compose `Modifier.weight(weight, fill)`）。
+    /// Layout weight with an explicit fill of one's own share (mirrors Compose `Modifier.weight(weight, fill)`).
     ///
     /// With `fill = false` the share becomes the child's MAXIMUM main-axis size instead of an exact
     /// one, and the parent uses the size the child measured, so a child shorter than its share lets
@@ -745,11 +745,11 @@ impl Modifier {
         self.push(ModifierElement::LayoutWeight { weight, fill })
     }
 
-    /// `aspect_ratio(ratio)`（对标 Compose `Modifier.aspectRatio`）——
-    /// 约束本节点宽高比（ratio = 宽/高，必须 > 0）。
+    /// `aspect_ratio(ratio)` (mirrors Compose `Modifier.aspectRatio`) —
+    /// constrains this node's aspect ratio (ratio = width/height, must be > 0).
     ///
-    /// `match_height_first = true` 时优先按高度约束推导宽度
-    /// （对标 `matchHeightConstraintsFirst`）。
+    /// With `match_height_first = true`, the width is derived from the height constraints first
+    /// (mirrors `matchHeightConstraintsFirst`).
     pub fn aspect_ratio(self, ratio: f32, match_height_first: bool) -> Self {
         assert!(
             ratio > 0.0,
@@ -761,10 +761,10 @@ impl Modifier {
         })
     }
 
-    /// `required_size(w, h)`（对标 Compose `Modifier.requiredSize`）——
-    /// 强制本节点为该尺寸，**忽略 incoming constraints 的收缩**（允许
-    /// 溢出父约束——enforceIncoming=false 语义）。单轴用
-    /// `required_width` / `required_height`。
+    /// `required_size(w, h)` (mirrors Compose `Modifier.requiredSize`) —
+    /// forces this node to that size, **ignoring the clamping of the incoming constraints** (allows
+    /// overflowing the parent constraints — enforceIncoming=false semantics). For a single axis use
+    /// `required_width` / `required_height`.
     pub fn required_size(self, width: impl Into<SizeValue>, height: impl Into<SizeValue>) -> Self {
         self.push(ModifierElement::RequiredSize {
             width: Some(width.into()),
@@ -772,7 +772,7 @@ impl Modifier {
         })
     }
 
-    /// 仅强制宽度
+    /// Forces width only
     pub fn required_width(self, width: impl Into<SizeValue>) -> Self {
         self.push(ModifierElement::RequiredSize {
             width: Some(width.into()),
@@ -780,7 +780,7 @@ impl Modifier {
         })
     }
 
-    /// 仅强制高度
+    /// Forces height only
     pub fn required_height(self, height: impl Into<SizeValue>) -> Self {
         self.push(ModifierElement::RequiredSize {
             width: None,
@@ -788,8 +788,8 @@ impl Modifier {
         })
     }
 
-    /// `test_tag(tag)`（对标 Compose `Modifier.testTag`）——给节点打测试
-    /// 标记，UI 测试/调试树用其定位节点（树 JSON 的 `tag` 字段）。
+    /// `test_tag(tag)` (mirrors Compose `Modifier.testTag`) — tags the node for
+    /// testing; UI tests / the debug tree locate the node by it (the `tag` field of the tree JSON).
     pub fn test_tag(self, tag: impl Into<String>) -> Self {
         self.push(ModifierElement::TestTag { tag: tag.into() })
     }
@@ -926,9 +926,9 @@ impl Modifier {
         })
     }
 
-    /// 布局方向——本节点 padding start/end 解析 + Row/Column 容器布局方向。
-    /// 节点级便捷覆盖；子树级方向切换用
-    /// `WiniaTheme::with_theme_and_direction`（CompositionLocal 作用域）。
+    /// Layout direction — this node's padding start/end resolution plus the Row/Column container
+    /// layout direction. A node-level convenience override; for subtree-wide direction switching
+    /// use `WiniaTheme::with_theme_and_direction` (CompositionLocal scope).
     pub fn layout_direction(self, d: crate::layout::LayoutDirection) -> Self {
         self.push(ModifierElement::LayoutDirection(d))
     }
@@ -941,8 +941,8 @@ impl Modifier {
         self.push(ModifierElement::ZIndex(z))
     }
 
-    /// TextField 容器子节点角色标记（text-field-v2 容器化内部使用——
-    /// TextFieldLayout policy 按角色布局）
+    /// Role tag for TextField container child nodes (used internally by the text-field-v2
+    /// containerization — the TextFieldLayout policy lays out by role)
     pub(crate) fn text_field_slot(self, role: crate::text::field::TextFieldSlotRole) -> Self {
         self.push(ModifierElement::TextFieldSlot { role })
     }
@@ -990,7 +990,7 @@ impl Modifier {
         }
     }
 
-    /// `shadow(elevation)`——便捷版（默认形状/黑色/自动 clip）
+    /// `shadow(elevation)` — convenience version (default shape/black/auto clip)
     pub fn shadow_default(self, elevation: f32) -> Self {
         self.shadow(
             elevation,
@@ -1000,9 +1000,9 @@ impl Modifier {
         )
     }
 
-    /// `drop_shadow(shape, params)`（对标 Compose `Modifier.dropShadow`）——
-    /// 完全自定义单层阴影（radius/spread/offset/color/alpha）。多个
-    /// drop_shadow 可叠加（多阴影，Compose vararg 语义）。
+    /// `drop_shadow(shape, params)` (mirrors Compose's `Modifier.dropShadow`) — a fully custom
+    /// single-layer shadow (radius/spread/offset/color/alpha). Multiple drop_shadow calls can
+    /// stack (multiple shadows, Compose vararg semantics).
     pub fn drop_shadow(
         self,
         shape: impl Into<crate::graphics::Dyn<Shape>>,
@@ -1016,4 +1016,4 @@ impl Modifier {
     }
 }
 
-// ── Draw Modifier 方法 ──
+// ── Draw Modifier methods ──

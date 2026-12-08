@@ -65,7 +65,7 @@ fn navigation_bar_tokens_match_androidx_main() {
         "NavigationBarIndicatorToLabelPadding"
     );
     assert_eq!(DISABLED_ALPHA, 0.38);
-    // 水平 item（NavigationBarHorizontalItemTokens / ShortNavigationBar.kt）
+    // Horizontal item (NavigationBarHorizontalItemTokens / ShortNavigationBar.kt)
     assert_eq!(
         NAVIGATION_BAR_H_INDICATOR_HEIGHT, 40.0,
         "Horizontal ActiveIndicatorHeight"
@@ -113,7 +113,7 @@ fn item_colors_follow_v0_11_0_tokens() {
         c.disabled_label,
         with_alpha_factor(theme.on_surface_variant, 0.38)
     );
-    // 颜色解析分支对齐 iconColor/textColor
+    // Color resolution branches aligned with iconColor/textColor
     assert_eq!(c.icon_color(true, true), c.selected_icon);
     assert_eq!(c.icon_color(false, true), c.unselected_icon);
     assert_eq!(c.icon_color(true, false), c.disabled_icon);
@@ -179,7 +179,7 @@ fn bar_splits_width_equally_with_spacing_and_rtl_mirrors() {
 
 #[test]
 fn selected_item_geometry_matches_androidx_place_label_and_icon() {
-    // 无界宽度单测：containerW = iconW + 2x44 = 112
+    // Unbounded-width unit test: containerW = iconW + 2x44 = 112
     let composer = compose_layout(make_item(true, true));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
@@ -188,10 +188,10 @@ fn selected_item_geometry_matches_androidx_place_label_and_icon() {
     let label = child(nodes, root, 2);
     let ripple_node = child(nodes, root, 3);
 
-    // contentH = 24 + 4 + 4 + 16(labelMedium 行高) = 48；vPad = (80-48)/2 = 16
+    // contentH = 24 + 4 + 4 + 16(labelMedium line height) = 48; vPad = (80-48)/2 = 16
     let v_pad = (NAVIGATION_BAR_HEIGHT - 48.0) / 2.0;
     assert_eq!(nodes[root].measured_size.height, NAVIGATION_BAR_HEIGHT);
-    // 指示器：宽 = 24+32 = 56（progress=1 全宽），y = iconY - 4，水平居中
+    // Indicator: width = 24+32 = 56 (progress=1 full width), y = iconY - 4, horizontally centered
     assert_eq!(
         indicator.measured_size.width,
         NAVIGATION_BAR_INDICATOR_WIDTH
@@ -206,10 +206,10 @@ fn selected_item_geometry_matches_androidx_place_label_and_icon() {
         indicator.position.x,
         "指示器水平居中"
     );
-    // ripple：恒定全尺寸——选中态与胶囊重合
+    // Ripple: constant full size — overlaps the pill in the selected state
     assert_eq!(ripple_node.measured_size, indicator.measured_size);
     assert_eq!(ripple_node.position, indicator.position);
-    // 图标：y = vPad（选中顶部位）
+    // Icon: y = vPad (selected top position)
     assert_eq!(icon.position.y, v_pad);
     assert_eq!(icon.measured_size, Size::new(24.0, 24.0));
     // label：y = iconY + iconH + 4 + 4
@@ -239,7 +239,7 @@ fn unselected_item_without_always_label_centers_icon() {
     let icon = child(nodes, root, 1);
     let ripple = child(nodes, root, 3);
 
-    // progress=0：offset = (28-16)x1 = 12 → 图标垂直居中 (80-24)/2 = 28
+    // progress=0: offset = (28-16)x1 = 12 → icon vertically centered (80-24)/2 = 28
     assert_eq!(
         icon.position.y,
         (NAVIGATION_BAR_HEIGHT - NAVIGATION_BAR_ICON_SIZE) / 2.0
@@ -248,10 +248,10 @@ fn unselected_item_without_always_label_centers_icon() {
         indicator.position.y,
         icon.position.y - INDICATOR_VERTICAL_PADDING
     );
-    // 彩色指示器宽度收拢为 0（progress=0）
+    // Colored indicator width collapses to 0 (progress=0)
     assert_eq!(indicator.measured_size.width, 0.0);
-    // 状态层载体（ripple 节点）恒定全尺寸——未选中悬浮仍有完整胶囊热区，
-    // 且跟随指示器的动画位置（与可见图标对齐）
+    // State layer carrier (ripple node) constant full size — hovering unselected still has the full pill hit area,
+    // and follows the indicator's animated position (aligned with the visible icon)
     assert_eq!(ripple.measured_size.width, NAVIGATION_BAR_INDICATOR_WIDTH);
     assert_eq!(ripple.measured_size.height, NAVIGATION_BAR_INDICATOR_HEIGHT);
     // Both are centred on the item, and the capsule is ZERO width at progress 0, so the two
@@ -291,7 +291,7 @@ fn make_horizontal_item(selected: bool) -> NavigationBarItem {
 
 #[test]
 fn horizontal_item_geometry_matches_androidx_place_label_and_start_icon() {
-    // 有界宽 120：验证内容组居中 + 指示器包裹整组（StartIconMeasurePolicy 数学）
+    // Bounded width 120: verifies content group centering + the indicator wrapping the whole group (StartIconMeasurePolicy math)
     let mut composer = Composer::new();
     composer.compose(|ctx| make_horizontal_item(true).build(ctx));
     composer.layout(Constraints::new(0.0, 120.0, 0.0, NAVIGATION_BAR_HEIGHT));
@@ -307,10 +307,10 @@ fn horizontal_item_geometry_matches_androidx_place_label_and_start_icon() {
         Size::new(120.0, NAVIGATION_BAR_HEIGHT)
     );
     let label_w = label.measured_size.width;
-    // 内容组宽 = iconW + gap(4) + labelW；iconX = (containerW - contentW)/2
+    // Content group width = iconW + gap(4) + labelW; iconX = (containerW - contentW)/2
     let content_w = NAVIGATION_BAR_ICON_SIZE + START_ICON_TO_LABEL_PADDING + label_w;
     let icon_x = (120.0 - content_w) / 2.0;
-    // 全部垂直居中
+    // Everything vertically centered
     assert_eq!(
         icon.position,
         Offset::new(icon_x, (NAVIGATION_BAR_HEIGHT - 24.0) / 2.0)
@@ -322,7 +322,7 @@ fn horizontal_item_geometry_matches_androidx_place_label_and_start_icon() {
             (NAVIGATION_BAR_HEIGHT - label.measured_size.height) / 2.0
         )
     );
-    // 指示器：宽 = contentW + leading+trailing(2x16)，高 = max(24,labelH)+2x8 = 40，居中
+    // Indicator: width = contentW + leading+trailing(2x16), height = max(24,labelH)+2x8 = 40, centered
     assert_eq!(
         indicator.measured_size.width,
         content_w + H_INDICATOR_HORIZONTAL_PADDING * 2.0
@@ -338,7 +338,7 @@ fn horizontal_item_geometry_matches_androidx_place_label_and_start_icon() {
             (NAVIGATION_BAR_HEIGHT - NAVIGATION_BAR_H_INDICATOR_HEIGHT) / 2.0
         )
     );
-    // ripple：恒定全尺寸、与选中态胶囊重合（Constraints.fixed(totalW, h)）
+    // Ripple: constant full size, overlapping the selected-state pill (Constraints.fixed(totalW, h))
     assert_eq!(ripple_node.measured_size, indicator.measured_size);
     assert_eq!(ripple_node.position, indicator.position);
 }
@@ -356,7 +356,7 @@ fn horizontal_item_without_label_falls_back_to_circular_indicator() {
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
     let indicator = child(nodes, root, 0);
-    // 无 label → TopIconOrIconOnlyMeasurePolicy：56x32 圆形胶囊（同垂直）
+    // No label → TopIconOrIconOnlyMeasurePolicy: 56x32 circular pill (same as vertical)
     assert_eq!(
         indicator.measured_size.width,
         NAVIGATION_BAR_INDICATOR_WIDTH
@@ -386,10 +386,10 @@ fn enabled_item_indicator_carries_pill_ripple_and_dynamic_background() {
     let composer = compose_layout(make_item(true, true));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
-    // 节点拆分：children[0] = 彩色胶囊、最后一个子节点 = ripple（状态层载体）
+    // Node split: children[0] = colored pill, last child = ripple (state layer carrier)
     let indicator = child(nodes, root, 0);
     let ripple_node = child(nodes, root, 3);
-    // ripple 挂在独立节点上且为 Pill 形状
+    // The ripple sits on a separate node with the Pill shape
     let ripple = ripple_node
         .modifier
         .elements()
@@ -412,7 +412,7 @@ fn enabled_item_indicator_carries_pill_ripple_and_dynamic_background() {
         })
         .expect("the coloured indicator has a dynamic background");
     assert_eq!(background.eval(), theme.secondary_container);
-    // 职责分离：ripple 节点无背景、胶囊节点无 ripple
+    // Separation of duties: the ripple node has no background, the pill node has no ripple
     assert!(
         ripple_node
             .modifier
@@ -450,7 +450,7 @@ fn unselected_item_hover_shows_state_layer_on_full_pill_rect() {
     let container = theme.surface_container;
     let to_rgba = |c: Color| (c.r, c.g, c.b, c.a);
 
-    // item1（未选中）用自备交互源——测试手动发射 Hover Enter
+    // item1 (unselected) uses its own interaction source — the test emits Hover Enter manually
     let source = MutableInteractionSource::new();
     let src_for_item = source.clone();
     let mut composer = Composer::new();
@@ -474,8 +474,8 @@ fn unselected_item_hover_shows_state_layer_on_full_pill_rect() {
     });
     composer.layout(Constraints::new(0.0, 360.0, 0.0, 80.0));
 
-    // 悬浮未选中项 → 状态层透明度动画（500ms tween，真实时钟）——
-    // 轮询推进至收敛（STATE_LAYER_HOVER 0.08）
+    // Hovering the unselected item → state layer opacity animation (500ms tween, real clock) —
+    // poll until it converges (STATE_LAYER_HOVER 0.08)
     source.emit_hover_enter();
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
     while std::time::Instant::now() < deadline {
@@ -491,9 +491,9 @@ fn unselected_item_hover_shows_state_layer_on_full_pill_rect() {
     surface.canvas().clear(skia_safe::Color::WHITE);
     crate::render::render(composer.arena_nodes(), root, surface.canvas());
 
-    // 未选中项胶囊矩形内（避开图标 168..192）取色：item1 x 起点 = 114.67+8，
-    // ripple_x = (item_w - 56)/2 → 胶囊左缘全局 ≈152；取 (158, 28)
-    // 像素 = 容器色上叠加 onSurfaceVariant @8% —— 必然偏离纯容器色
+    // Sample a pixel inside the unselected item's pill rectangle (avoiding the icon at 168..192): item1 x start = 114.67+8,
+    // ripple_x = (item_w - 56)/2 → the pill's left edge is globally ≈152; sample (158, 28)
+    // pixel = container color with onSurfaceVariant @8% on top — necessarily off the pure container color
     let mut s = surface;
     let px = pixel_at(&mut s, 158, 28);
     assert_ne!(
@@ -501,7 +501,7 @@ fn unselected_item_hover_shows_state_layer_on_full_pill_rect() {
         to_rgba(container),
         "悬浮未选中项应显示状态层（完整胶囊热区）"
     );
-    // 无悬浮的 item2 同位置保持纯容器色（对照）
+    // item2, not hovered, keeps the pure container color at the same position (control)
     assert_eq!(
         pixel_at(&mut s, 320, 28),
         to_rgba(container),
@@ -515,7 +515,7 @@ fn disabled_item_has_no_interaction_elements() {
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
     assert!(nodes[root].modifier.clickable_interaction().is_none());
-    // 禁用项：ripple 节点 Modifier 为空（无状态层载体）、彩色胶囊无 ripple
+    // Disabled item: the ripple node's Modifier is empty (no state layer carrier), the colored pill has no ripple
     let ripple_node = child(nodes, root, 3);
     let indicator = child(nodes, root, 0);
     assert!(
@@ -560,7 +560,7 @@ fn scaffold_bottom_bar_integrates_navigation_bar() {
     composer.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
-    // Scaffold 子节点顺序：[top, bottom, content, fab]
+    // Scaffold child order: [top, bottom, content, fab]
     let bottom_slot = child(nodes, root, 1);
     let content = child(nodes, root, 2);
     assert_eq!(
@@ -571,7 +571,7 @@ fn scaffold_bottom_bar_integrates_navigation_bar() {
     // bar heights through ScaffoldContentPadding; it applies that padding itself.
     assert_eq!(content.position.y, 0.0);
     assert_eq!(content.measured_size.height, 640.0);
-    // NavigationBar 内 item 等分（bottom slot -> bar -> items）
+    // Items split equally inside the NavigationBar (bottom slot -> bar -> items)
     let bar_idx = nodes[bottom_slot_idx(nodes, root)].children[0];
     let item_w = (360.0 - 2.0 * NAVIGATION_BAR_ITEM_SPACING) / 3.0;
     assert_eq!(child(nodes, bar_idx, 0).measured_size.width, item_w);

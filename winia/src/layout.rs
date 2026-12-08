@@ -1,12 +1,12 @@
-//! 布局系统 — MeasurePolicy 驱动的声明式布局
+//! Layout system — declarative layout driven by `MeasurePolicy`
 //!
-//! 三阶段: Constraints → Measure → Place
+//! Three phases: Constraints → Measure → Place
 //!
-//! 布局原语:
-//! - Column: 垂直排列
-//! - Row: 水平排列
-//! - Box: 层叠排列
-//! - FlowRow / FlowColumn: 流式换行/换列（对标 Compose foundation）
+//! Layout primitives:
+//! - Column: vertical arrangement
+//! - Row: horizontal arrangement
+//! - Box: stacked arrangement
+//! - FlowRow / FlowColumn: flow wrapping onto new rows/columns (modeled after Compose foundation)
 
 pub mod axis;
 pub mod constraints;
@@ -70,5 +70,5 @@ pub use relocation::BringIntoViewRequester;
 pub use row::RowLayout;
 pub use staggered::{LaneSlot, assign_lanes, lane_anchors};
 
-// re-export measure_node 供外部使用
+// re-export `measure_node` for external use
 pub(crate) use node::measure_node;

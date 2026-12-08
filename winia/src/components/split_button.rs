@@ -779,7 +779,7 @@ impl SplitButtonPart {
         };
         // A DYNAMIC value, not a number. `Modifier::offset` is a layout input, and winia's contract for an
         // animated layout value is a closure the LAYOUT phase evaluates (`Dimension::Dynamic`,
-        // `modifier.rs:3548-3557`: "动态尺寸（动画 State/闭包）视为相同——布局期 layout_dep 已覆盖"): the read
+        // `modifier.rs:3548-3557`: "dynamic sizes (animated State/closures) are treated as the same — the LAYOUT phase's layout_dep already covers it"): the read
         // inside it registers a layout dependency, so the node is re-measured on every animation tick
         // without being recomposed. Handing over a static number reads the animation during COMPOSITION,
         // which only a recomposition refreshes — and the animation's own ticks bring none here, so the

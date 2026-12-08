@@ -1,20 +1,20 @@
-//! Divider 组件 — 对标 material3 `HorizontalDivider` / `VerticalDivider`
-//!（Compose material3 Divider.kt + M3 token v0_117）
+//! Divider component — mirrors material3 `HorizontalDivider` / `VerticalDivider`
+//! (Compose material3 Divider.kt + M3 token v0_117)
 //!
-//! M3 实现要点（对齐项）：
-//! - **两种形态**：水平（fillMaxWidth × thickness）与垂直（thickness × fillMaxHeight）；
-//!   旧 `Divider` 名在 Compose 已废弃改名 HorizontalDivider——winia 提供
-//!   `Divider::horizontal()` / `Divider::vertical()` 双构造（无 deprecated 历史包袱）；
+//! M3 implementation notes (alignment items):
+//! - **Two forms**: horizontal (fillMaxWidth × thickness) and vertical (thickness × fillMaxHeight);
+//!   the old `Divider` name was deprecated in Compose and renamed to HorizontalDivider — winia provides
+//!   both `Divider::horizontal()` / `Divider::vertical()` constructors (no deprecated legacy baggage);
 //! - **Thickness**: 1dp by default (`DividerTokens.Thickness`); the `DIVIDER_HAIRLINE` sentinel
 //!   renders as one DEVICE pixel at any density (Compose's `Dp.Hairline` — see
 //!   `draw_divider_line` for the mechanism and the one deviation);
-//! - **颜色**：默认 OutlineVariant（`DividerTokens.Color = ColorSchemeKeyTokens.OutlineVariant`）；
-//! - **绘制**：Canvas 中 drawLine 居中于厚度（start/end y = thickness/2——stroke 中心
-//!   对齐容器中线，避免亚像素偏移）；
-//! - **M3 尺寸变体**（full-width / inset 16dp / middle-inset 16dp）由用户 modifier
-//!   padding 实现——组件本身只画满宽/满高线，Compose 同（无内置 inset 参数）。
+//! - **Color**: default OutlineVariant (`DividerTokens.Color = ColorSchemeKeyTokens.OutlineVariant`);
+//! - **Drawing**: drawLine in the Canvas is centred on the thickness (start/end y = thickness/2 — the stroke centre
+//!   aligns with the container centre line, avoiding sub-pixel offset);
+//! - **M3 size variants** (full-width / inset 16dp / middle-inset 16dp) are done via the user modifier
+//!   padding — the component itself only draws a full-width/full-height line, same as Compose (no built-in inset parameter).
 //!
-//! 架构：同 Slider/ProgressIndicator —— `Modifier::draw()` 自定义 Canvas 绘制，无交互。
+//! Architecture: same as Slider/ProgressIndicators — custom Canvas drawing via `Modifier::draw()`, no interaction.
 
 use crate::composable;
 use crate::graphics::Color;
@@ -23,32 +23,32 @@ use crate::modifier::Modifier;
 use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::theme::{ThemeColors, WiniaTheme};
 
-/// 默认厚度（`DividerTokens.Thickness = 1dp`）
+/// Default thickness (`DividerTokens.Thickness = 1dp`)
 pub const DIVIDER_THICKNESS: f32 = 1.0;
-/// 哨兵值：渲染为 1 物理像素（对标 Compose `Dp.Hairline`）——任何 DPI 下都是单像素线
+/// Sentinel value: renders as one DEVICE pixel (mirrors Compose `Dp.Hairline`) — a single-pixel line at any DPI
 /// Sentinel thickness: one DEVICE pixel at any density (Compose's `Dp.Hairline`, which is
 /// `Dp(0f)`). The layout still reserves one logical px — see `build` for why it cannot be
 /// zero here. An explicit `thickness(0.0)` means the same thing.
 pub const DIVIDER_HAIRLINE: f32 = f32::NAN;
 
-/// 默认值（对标 Compose `DividerDefaults`）
+/// Default values (mirrors Compose `DividerDefaults`)
 pub struct DividerDefaults;
 
 impl DividerDefaults {
-    /// 默认厚度（`DividerTokens.Thickness = 1dp`）
+    /// Default thickness (`DividerTokens.Thickness = 1dp`)
     pub fn thickness() -> f32 {
         DIVIDER_THICKNESS
     }
-    /// 默认颜色（`DividerTokens.Color = OutlineVariant`）
+    /// Default color (`DividerTokens.Color = OutlineVariant`)
     pub fn color(theme: &ThemeColors) -> Color {
         theme.outline_variant
     }
 }
 
-/// 分隔线（对标 Compose `HorizontalDivider` / `VerticalDivider`）
+/// Divider (mirrors Compose `HorizontalDivider` / `VerticalDivider`)
 ///
-/// `Divider::horizontal()`：fillMaxWidth × thickness；`Divider::vertical()`：thickness × fillMaxHeight。
-/// 用户 modifier 可覆盖尺寸/加 padding 实现 M3 inset/middle-inset 变体。
+/// `Divider::horizontal()`: fillMaxWidth × thickness; `Divider::vertical()`: thickness × fillMaxHeight.
+/// User modifiers can override the size / add padding to implement the M3 inset/middle-inset variants.
 #[derive(Clone)]
 pub struct Divider {
     vertical: bool,
@@ -58,7 +58,7 @@ pub struct Divider {
 }
 
 impl Divider {
-    /// 水平分隔线（对标 `HorizontalDivider`）
+    /// Horizontal divider (mirrors `HorizontalDivider`)
     pub fn horizontal() -> Self {
         Self {
             vertical: false,
@@ -68,7 +68,7 @@ impl Divider {
         }
     }
 
-    /// 垂直分隔线（对标 `VerticalDivider`）
+    /// Vertical divider (mirrors `VerticalDivider`)
     pub fn vertical() -> Self {
         Self {
             vertical: true,
@@ -89,7 +89,7 @@ impl Divider {
         self
     }
 
-    /// 颜色（默认 OutlineVariant）
+    /// Color (default OutlineVariant)
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
@@ -123,10 +123,10 @@ impl Divider {
 
         // Framework CustomDraw receives the NODE rect (padding not applied);
         // user modifier padding (M3 inset/middle-inset variants) shrinks the content
-        // area. Snapshot padding here into plain f32 (build 期求值——Divider 的
-        // inset padding 为静态值；动态 padding（Dimension::Dynamic）快照一次，
-        // 后续变化不更新绘制。静态值变化经 param_eq 精确比 → Enter 重建重算。
-        // 存 Modifier 进 node 涉 Debug/key，故解耦为四个 f32）。
+        // area. Snapshot padding here into plain f32 (evaluated at build time — Divider's
+        // inset padding is a static value; dynamic padding (Dimension::Dynamic) is snapshotted once,
+        // later changes do not update the drawing. Static value changes are compared exactly via param_eq → Enter rebuilds and recomputes.
+        // storing the Modifier in the node would involve Debug/key, so it is decoupled into four f32s).
         let (pad_s, pad_t, pad_e, pad_b) = self.modifier.get_padding_sides();
         let m = if vertical {
             Modifier::new()
@@ -165,15 +165,15 @@ impl Divider {
     }
 }
 
-/// 分隔线绘制节点（exp/divider-node 迁移：原 `.draw` 匿名闭包 ×2）。
+/// Divider draw node (migrated from exp/divider-node: the original `.draw` anonymous closures ×2).
 ///
-/// 照抄 `SliderTrackNode` 形状：具名 struct + `DrawNode`，`draw` 内复用
-/// `draw_divider_line`。padding 内缩解耦为四个静态 f32（build 期
-/// `get_padding_sides()` 快照——M3 inset 变体为静态值；动态 padding 快照一次，
-/// 存 Modifier 进 node 涉 Debug/key，故不存）。
-/// `thickness` 可为 `DIVIDER_HAIRLINE`（NaN）——`to_bits` 下 NaN==NaN 恒成立
-/// （`to_bits` 按位比，NaN payload 相同即相等；`changed` 的 `PartialEq` 下
-/// NaN != NaN 恒 dirty——两者语义不同，见注释）。
+/// Copies the `SliderTrackNode` shape: a named struct + `DrawNode`, reusing
+/// `draw_divider_line` inside `draw`. The padding inset is decoupled into four static f32s (snapshotted via
+/// `get_padding_sides()` at build time — the M3 inset variant is a static value; dynamic padding is snapshotted once,
+/// and not stored — storing the Modifier in the node would involve Debug/key).
+/// `thickness` may be `DIVIDER_HAIRLINE` (NaN) — under `to_bits`, NaN==NaN always holds
+/// (`to_bits` compares bitwise, so equal NaN payloads are equal; under `changed`'s `PartialEq`,
+/// NaN != NaN is always dirty — the two have different semantics, see the comments).
 #[derive(Debug)]
 pub(crate) struct DividerNode {
     pub(crate) vertical: bool,
@@ -303,7 +303,7 @@ mod tests {
     use crate::layout::Constraints;
     use crate::runtime::composer::Composer;
 
-    // ── 默认值 ──
+    // ── Default values ──
     #[test]
     fn defaults_match_compose() {
         let theme = ThemeColors::light_from_seed(0x6750A4);
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(DividerDefaults::color(&theme), theme.outline_variant);
     }
 
-    // ── 像素测试：水平/垂直渲染 ──
+    // ── Pixel tests: horizontal/vertical rendering ──
     fn render_divider(build: impl FnOnce(&mut ComposeCtx)) -> (Vec<[u8; 4]>, usize) {
         use skia_safe::{Color as SkColor, surfaces};
         let theme = ThemeColors::light_from_seed(0x6750A4);
@@ -392,8 +392,8 @@ mod tests {
         let (buf, w) = render_divider(|ctx| {
             Divider::horizontal().build(ctx);
         });
-        // fillMaxWidth → 线横跨整个宽度；高度 1dp → 在 y≈0（BoxLayout 默认对齐）
-        // 扫第一行（y=0）应整行都是 divider 色
+        // fillMaxWidth → the line spans the entire width; height 1dp → at y≈0 (BoxLayout default alignment)
+        // scanning the first row (y=0), the entire row should be the divider color
         let mut found = 0;
         for x in 0..w {
             if color_eq(color, px_at(&buf, w, x, 0), 6) {
@@ -412,7 +412,7 @@ mod tests {
         let (buf, w) = render_divider(|ctx| {
             Divider::vertical().build(ctx);
         });
-        // fillMaxHeight → 线纵贯整个高度；宽度 1dp → x≈0
+        // fillMaxHeight → the line spans the entire height; width 1dp → at x≈0
         let mut found = 0;
         for y in 0..300 {
             if color_eq(color, px_at(&buf, w, 0, y), 6) {
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn custom_color_and_thickness() {
-        // 自定义颜色 + 3dp 厚度：线应出现在 y=0..3 行
+        // Custom color + 3dp thickness: the line should appear on rows y=0..3
         let custom = Color::from_argb(255, 255, 0, 0);
         let (buf, w) = render_divider(|ctx| {
             Divider::horizontal()
@@ -439,7 +439,7 @@ mod tests {
             }
         }
         assert!(rows >= 2, "3dp 厚度线应占 2-3 行，rows={rows}");
-        // 下方应无颜色
+        // there should be no color below
         assert!(
             !color_eq(custom, px_at(&buf, w, 10, 10), 6),
             "3dp 线不应延伸到 y=10"
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn padding_insets_divider_line() {
-        // M3 inset 变体：modifier padding 应内缩绘制（CustomDraw 用节点 rect 的 workaround）
+        // M3 inset variant: modifier padding should inset the drawing (a workaround: CustomDraw gets the node rect)
         let theme = ThemeColors::light_from_seed(0x6750A4);
         let color = DividerDefaults::color(&theme);
         let (buf, w) = render_divider(|ctx| {
@@ -476,7 +476,7 @@ mod tests {
                 .modifier(Modifier::new().padding_start(20.0))
                 .build(ctx);
         });
-        // 线应从 x=20 开始（不在 x<20 出现）
+        // the line should start at x=20 (not appear at x<20)
         let mut early = 0;
         for x in 0..15 {
             if color_eq(color, px_at(&buf, w, x, 0), 6) {
@@ -487,7 +487,7 @@ mod tests {
             early, 0,
             "padding_start(20) 后 x<15 不应有线，early={early}"
         );
-        // 线应在 x>=20 出现
+        // the line should appear at x>=20
         let mut later = 0;
         for x in 22..40 {
             if color_eq(color, px_at(&buf, w, x, 0), 6) {
@@ -497,7 +497,7 @@ mod tests {
         assert!(later > 0, "padding_start(20) 后线应从 x=20 开始");
     }
 
-    // ── DividerNode 迁移（exp/divider-node）──
+    // ── DividerNode migration (exp/divider-node) ──
     #[test]
     fn divider_node_key_covers_all_static_params() {
         use crate::modifier::DrawNode;
@@ -535,7 +535,7 @@ mod tests {
             mk(false, 1.0, color, 20.0).node_key(),
             "pad_s 应进 key"
         );
-        // Hairline（NaN）：同 payload NaN → to_bits 相等 → key 相等。
+        // Hairline (NaN): same-payload NaN → to_bits equal → key equal.
         // This IS the skip decision's input for this node: `Modifier::param_eq` compares the node track by
         // `node_key_of` (`modifier.rs:3397-3412`), so a hairline divider's key is stable and the group can
         // skip. The NaN only defeats `ctx.changed`'s own `PartialEq` — and `build` discards that return value,
@@ -605,9 +605,9 @@ mod tests {
 
     #[test]
     fn divider_node_renders_identical_to_enum_draw() {
-        // 真双路对照：同参一路 draw_node(DividerNode)，一路旧 `.draw` 匿名闭包
-        // （迁移前 build 侧体逐行复刻，含 padding 内缩），同 300×300 surface
-        // 逐字节 assert_eq。
+        // True dual-path comparison: same params, one path via draw_node(DividerNode), one via the old `.draw` anonymous closure
+        // (the pre-migration build side replicated line by line, including the padding inset), same 300×300 surface
+        // byte-for-byte assert_eq.
         let theme = ThemeColors::light_from_seed(0x6750A4);
         let color = DividerDefaults::color(&theme);
         let render_with = |modifier: Modifier| {
@@ -630,7 +630,7 @@ mod tests {
             let pm = surface.peek_pixels().expect("pixmap");
             pm.pixels::<[u8; 4]>().expect("pixels").to_vec()
         };
-        // 横线 + padding_start(20) 内缩场景
+        // horizontal line + padding_start(20) inset scenario
         let node_mod = Modifier::new()
             .fill_max_width()
             .height(1.0)
@@ -658,7 +658,7 @@ mod tests {
             px_node, px_enum,
             "node 路与旧 draw 路必须逐字节一致（含 padding 内缩）"
         );
-        // 垂直线对照
+        // vertical line comparison
         let node_v = Modifier::new()
             .fill_max_height()
             .width(2.0)

@@ -11,7 +11,7 @@ use super::*;
 /// Popup::new()
 ///     .position(PopupPosition::BottomLeft)
 ///     .on_dismiss_request(|| show.set(false))
-///     .build(ctx, |ctx| { /* 弹出内容 */ });
+///     .build(ctx, |ctx| { /* popup content */ });
 /// ```
 pub struct Popup {
     pub(crate) visible: bool,

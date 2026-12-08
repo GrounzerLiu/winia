@@ -21,10 +21,10 @@ fn default_amplitude_matches_compose() {
 
 #[test]
 fn linear_wave_duration_matches_compose() {
-    // wavelength == waveSpeed → 1000ms（每秒一个波长）
+    // wavelength == waveSpeed → 1000ms (one wavelength per second)
     let spec = wave_animation_spec(40.0, 40.0);
     assert_eq!(spec.duration, Duration::from_millis(1000));
-    // 最小值保护 50ms
+    // Clamped to a minimum of 50ms
     let spec2 = wave_animation_spec(0.1, 1000.0);
     assert_eq!(spec2.duration, Duration::from_millis(50));
 }
@@ -59,7 +59,7 @@ fn circular_shapes_cache_builds_paths() {
 fn circular_progress_path_starts_at_top() {
     let mut cache = CircularShapesCache::default();
     cache.update(48.0, 48.0, 15.0, 4.0);
-    // 圆、Morph 中间帧、星形都必须从正上方开始，避免振幅过渡时起点/方向跳变。
+    // Circle, Morph mid-frame, and star paths must all start from due top to avoid start-point/direction jumps during amplitude transitions.
     for amp in [0.0f32, 0.5, 1.0] {
         let mut path = cache.get_progress_path(amp, false);
         process_circular_path(&mut path, 48.0, 48.0, 4.0);
@@ -82,8 +82,8 @@ fn circular_progress_path_starts_at_top() {
 
 #[test]
 fn circular_peak_phase_stable_across_amplitudes() {
-    // 回归：Morph 中间帧与 amplitude=1 的星形必须保持同一组波峰角度，
-    // 否则 0.94→0.95 振幅过渡时波峰/波谷会整体旋转（相位抖动）。
+    // Regression: the Morph mid-frame and the amplitude=1 star must keep the same set of peak angles,
+    // otherwise peaks/troughs would rotate as a whole during the 0.94→0.95 amplitude transition (phase jitter).
     let mut cache = CircularShapesCache::default();
     cache.update(48.0, 48.0, 15.0, 4.0);
     let mut top_peak_angles = Vec::new();
@@ -110,7 +110,7 @@ fn circular_peak_phase_stable_across_amplitudes() {
             let (a1, r1) = pts[i];
             let (a2, r2) = pts[i + 1];
             if r1 > r0 && r1 >= r2 {
-                // 找最靠近正上方（-90°）的外顶点。
+                // Find the outer vertex closest to due top (-90°).
                 let diff = (a1 + 90.0).abs();
                 if diff < best {
                     best = diff;
@@ -132,10 +132,10 @@ fn circular_peak_phase_stable_across_amplitudes() {
     );
 }
 
-// ── 像素测试 ──
+// ── Pixel tests ──
 fn render_wavy(build: impl FnOnce(&mut ComposeCtx)) -> (Vec<[u8; 4]>, usize) {
-    // 像素测试也可能注册无限动画，必须与动画断言测试串行并清理，
-    // 避免并行测试污染全局动画表。
+    // Pixel tests may also register infinite animations; they must run serially with the animation assertion tests and clean up,
+    // to prevent parallel tests from polluting the global animation table.
     let _g = crate::animation::tests::TEST_SERIAL
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -275,8 +275,8 @@ fn linear_determinate_build_registers_amplitude_animation() {
     };
     composer.compose(scene);
     composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
-    // 初始 target=1，amplitude_state 初始为 1 → push_animatable 不会注册动画。
-    // 这里仅确保不 panic；振幅动画行为由上面的像素测试覆盖。
+    // Initially target=1 and amplitude_state starts at 1 → push_animatable registers no animation.
+    // Here we only assert no panic; amplitude animation behavior is covered by the pixel tests above.
     crate::animation::clear_all_animations();
 }
 
@@ -378,7 +378,7 @@ fn circular_draw_respects_rect_offset() {
     );
 }
 
-// ── WavyNode 迁移（exp/wavy-node）──
+// ── WavyNode migration (exp/wavy-node) ──
 #[test]
 fn wavy_nodes_key_covers_static_params() {
     use crate::modifier::DrawNode;
@@ -386,7 +386,7 @@ fn wavy_nodes_key_covers_static_params() {
     let color = WavyProgressIndicatorDefaults::indicator_color(&theme);
     let track = WavyProgressIndicatorDefaults::track_color(&theme);
     let st = || crate::runtime::state::Visual::new(0.5f32);
-    // linear-indet：静态变 → 不等；动画值变 → 相等
+    // linear-indet: static param changes → unequal; animated value changes → equal
     let base = LinearWavyIndeterminateNode {
         color,
         track_color: track,
@@ -422,7 +422,7 @@ fn wavy_nodes_key_covers_static_params() {
         cache: Arc::new(Mutex::new(LinearShapesCache::default())),
     };
     assert_eq!(base.node_key(), same.node_key());
-    // cache 不同实例 → key 仍相等（性能设施不进 key）
+    // different cache instances → key still equal (performance facilities do not go into the key)
     let moved_anim = LinearWavyIndeterminateNode {
         color,
         track_color: track,
@@ -463,7 +463,7 @@ fn wavy_nodes_key_covers_static_params() {
         cache: Arc::new(Mutex::new(LinearShapesCache::default())),
     };
     assert_ne!(base.node_key(), other_wl.node_key(), "wavelength 应进 key");
-    // linear-det：progress/token 进 key，amplitude_state 不进
+    // linear-det: progress/token go into the key, amplitude_state does not
     let dbase = LinearWavyDeterminateNode {
         color,
         track_color: track,
@@ -539,8 +539,8 @@ fn wavy_nodes_key_covers_static_params() {
 
 #[test]
 fn wavy_linear_determinate_node_renders_identical_to_enum_draw() {
-    // 双路对照（determinate 首帧确定值：amplitude=1/wave=0）：node 路 vs
-    // 旧闭包复刻，裸 leaf 同 240×32 surface 逐字节。
+    // Dual-path comparison (determinate first-frame fixed values: amplitude=1/wave=0): node path vs
+    // replicated old closure, bare leaf, same 240×32 surface, byte-for-byte.
     use crate::modifier::DrawNode;
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let color = WavyProgressIndicatorDefaults::indicator_color(&theme);
@@ -611,7 +611,7 @@ fn wavy_linear_determinate_node_renders_identical_to_enum_draw() {
     let px_enum = render_leaf(enum_mod);
     assert_eq!(px_node.len(), 300 * 32);
     assert_eq!(px_node, px_enum, "wavy node 路��旧 draw 路必须逐字���一致");
-    // node_key 具名前缀可观测
+    // node_key named prefix is observable
     let probe = LinearWavyIndeterminateNode {
         color,
         track_color: track,

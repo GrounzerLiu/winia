@@ -169,7 +169,7 @@ pub enum TopAppBarScrollMode {
 pub struct TopAppBarNestedConnection {
     state: TopAppBarState,
     mode: TopAppBarScrollMode,
-    /// 子滚动状态：存在时 content_offset 直接镜像真实 offset，避免 delta 累加漂移。
+    /// Child scroll state: when present, content_offset directly mirrors the real offset to avoid drift from accumulated deltas.
     scroll: Option<ScrollState>,
 }
 impl TopAppBarNestedConnection {
@@ -221,12 +221,12 @@ impl NestedScrollConnection for TopAppBarNestedConnection {
         }
         let limit = self.state.height_offset_limit.get();
         let current = self.state.height_offset.get();
-        // 非折叠（limit>=0）时 height 不变、consumed=0，但仍要累计 content_offset
-        // 供 Standard/CenterAligned 的滚动变色使用。
+        // When not collapsed (limit>=0), height stays unchanged and consumed=0, but content_offset
+        // still accumulates for the scroll color change of Standard/CenterAligned.
         let target = (current + available.y).clamp(limit.min(0.0), 0.0);
         let consumed = target - current;
         self.state.height_offset.set(target);
-        // content_offset 改在 on_post_scroll 按子滚动实际消费量累计（保证回滚到顶归零）
+        // content_offset is instead accumulated in on_post_scroll by the child's actual consumption (resets to zero when scrolled back to top)
         ScrollDelta::new(0.0, consumed)
     }
     fn on_post_scroll(
@@ -244,10 +244,10 @@ impl NestedScrollConnection for TopAppBarNestedConnection {
             return ScrollDelta::ZERO;
         }
         if let Some(scroll) = &self.scroll {
-            // 直接镜像子滚动真实 offset，避免累加漂移（滚回顶部 offset=0 → 颜色复原）
+            // Directly mirror the child scroll's real offset to avoid accumulation drift (offset=0 at top → color restored)
             self.state.content_offset.set(scroll.offset.get());
         } else {
-            // 无子滚动引用时退化为按 consumed 累计（兼容旧用法）
+            // Without a child scroll reference, fall back to accumulating by consumed (legacy usage)
             self.state
                 .content_offset
                 .update(|value| *value += consumed.y);
@@ -646,8 +646,8 @@ impl TopAppBar {
                         }
                     },
                 );
-                // actions 横向排列（Compose 契约：多个 action 并排而非叠放——
-                // 槽位本身是 BoxLayout/Stack 语义，直接放多个子组件会重叠）
+                // actions are laid out horizontally (Compose contract: multiple actions sit side by
+                // side, not stacked — the slot itself has BoxLayout/Stack semantics, so placing multiple children directly would overlap)
                 slot(
                     ctx,
                     Modifier::new()
@@ -1354,7 +1354,7 @@ mod tests {
             Color::WHITE,
         )
         .scrolled_container(Color::BLUE);
-        // nested scroll 的 content_offset 向下滚为负，也必须触发 scrolled 色
+        // In nested scroll, content_offset goes negative when scrolling down and must also trigger the scrolled color
         assert_eq!(
             colors.container_color(TopAppBarVariant::Standard, -1.0, 0.0),
             Color::BLUE
@@ -1370,7 +1370,7 @@ mod tests {
     }
     #[test]
     fn standard_nested_connection_tracks_content_offset_without_consuming() {
-        let state = TopAppBarState::new(TOP_APP_BAR_HEIGHT); // limit = 0，非折叠
+        let state = TopAppBarState::new(TOP_APP_BAR_HEIGHT); // limit = 0, not collapsed
         let connection = TopAppBarScrollBehavior::enter_always(state.clone(), TOP_APP_BAR_HEIGHT)
             .nested_scroll_connection()
             .unwrap();
@@ -1378,7 +1378,7 @@ mod tests {
             connection.on_pre_scroll(ScrollDelta::new(0.0, -40.0), NestedScrollSource::Wheel);
         assert_eq!(consumed.y, 0.0, "Standard 不折叠高度，不应消费滚动");
         assert_eq!(state.height_offset.get(), 0.0);
-        // content_offset 由 on_post_scroll 按子滚动实际消费量累计
+        // content_offset is accumulated in on_post_scroll by the child scroll's actual consumption
         connection.on_post_scroll(
             ScrollDelta::new(0.0, -40.0),
             ScrollDelta::ZERO,

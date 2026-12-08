@@ -1356,13 +1356,13 @@ mod compute_selection_tests {
     #[test]
     fn test_cross_container_uses_anchor_reg() {
         let (a, b) = regs();
-        a.register(1, &"x".repeat(100)); // anchor 容器 total=100
+        a.register(1, &"x".repeat(100)); // anchor container total=100
         // Across containers: the anchor is in A while the pointer is over B, so the snap stays in
         // A's offset space.
         let r = compute_selection(Some(&a), Some(10), &b, Some(0), 5, 0.0, 200.0, 0.0, 50.0);
         let (reg, s, e) = r.unwrap();
         assert!(reg.is_same(&a), "应设 anchor 容器 a 的选择");
-        assert_eq!((s, e), (10, 100)); // 向下拖出 a → clamp 到 a 末尾
+        assert_eq!((s, e), (10, 100)); // dragging down out of a → clamps to the end of a
     }
 
     /// A purely horizontal drag (a Row of containers): dy is 0, so the y-only rule used to answer

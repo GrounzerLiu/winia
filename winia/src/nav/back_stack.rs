@@ -1,47 +1,47 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// NavBackStack — 导航状态（对标 Nav3 的 NavBackStack）
+// NavBackStack — Navigation state (models Nav3's NavBackStack)
 // ═══════════════════════════════════════════════════════════
 
-/// 导航 back stack——`State<Vec<K>>` 包装，导航 = 改列表。
+/// Navigation back stack — a `State<Vec<K>>` wrapper; navigation = mutating the list.
 ///
-/// 对标 Nav3 `NavBackStack<T> : MutableList<T> by SnapshotStateList`：
-/// - Compose 包装 `SnapshotStateList`（细粒度通知）
-/// - winia 包装 `State<Vec<K>>`（整体替换，PartialEq 去重）
+/// Models Nav3 `NavBackStack<T> : MutableList<T> by SnapshotStateList`:
+/// - Compose wraps a `SnapshotStateList` (fine-grained notifications)
+/// - winia wraps `State<Vec<K>>` (whole-list replacement, deduplicated via PartialEq)
 ///
-/// 导航操作（push/pop）后，观察者（NavDisplay）因 State 变化自动重组。
+/// After navigation operations (push/pop), observers (NavDisplay) recompose automatically due to the State change.
 #[derive(Clone)]
 pub struct NavBackStack<K: NavKey> {
     state: State<Vec<K>>,
 }
 
 impl<K: NavKey> NavBackStack<K> {
-    /// 创建空 back stack
+    /// Creates an empty back stack
     pub fn new() -> Self {
         Self {
             state: State::new(Vec::new()),
         }
     }
 
-    /// 创建带初始路由的 back stack
+    /// Creates a back stack with an initial route
     pub fn with_initial(initial: K) -> Self {
         Self {
             state: State::new(vec![initial]),
         }
     }
 
-    /// 当前栈（读——注册依赖；观察者用）
+    /// Current stack (read — registers a dependency; for observers)
     pub fn stack(&self) -> Vec<K> {
         self.state.get()
     }
 
-    /// 栈顶（当前路由）——空栈返回 None
+    /// Stack top (current route) — returns None for an empty stack
     pub fn top(&self) -> Option<K> {
         self.state.get().last().cloned()
     }
 
-    /// 栈长度
+    /// Stack length
     pub fn len(&self) -> usize {
         self.state.get().len()
     }
@@ -50,12 +50,12 @@ impl<K: NavKey> NavBackStack<K> {
         self.state.get().is_empty()
     }
 
-    /// 导航到新路由（push）——对标 Nav3 `backStack.add(key)`
+    /// Navigates to a new route (push) — models Nav3 `backStack.add(key)`
     pub fn push(&self, key: K) {
         self.state.update(|v| v.push(key));
     }
 
-    /// 返回（pop 栈顶）——对标 Nav3 `backStack.removeLastOrNull()`
+    /// Goes back (pops the stack top) — models Nav3 `backStack.removeLastOrNull()`
     pub fn pop(&self) -> Option<K> {
         let mut popped = None;
         self.state.update(|v| {
@@ -64,19 +64,19 @@ impl<K: NavKey> NavBackStack<K> {
         popped
     }
 
-    /// 移除栈顶（无返回值版本——与 pop 相同语义）
+    /// Removes the stack top (no-return variant — same semantics as pop)
     pub fn remove_last(&self) {
         self.state.update(|v| {
             v.pop();
         });
     }
 
-    /// 清空（回到空栈）
+    /// Clears the stack (back to empty)
     pub fn clear(&self) {
         self.state.set(Vec::new());
     }
 
-    /// 替换整个栈（程序化导航，如 deep link 恢复）
+    /// Replaces the entire stack (programmatic navigation, e.g. deep link restoration)
     pub fn set_stack(&self, stack: Vec<K>) {
         self.state.set(stack);
     }
@@ -89,34 +89,34 @@ impl<K: NavKey> Default for NavBackStack<K> {
 }
 
 // ═══════════════════════════════════════════════════════════
-// NavEntry — 路由 → 内容（对标 Nav3 的 NavEntry）
+// NavEntry — route → content (models Nav3's NavEntry)
 // ═══════════════════════════════════════════════════════════
 
-/// 一个导航条目：key + contentKey + 内容构建闭包。
+/// A navigation entry: key + contentKey + a content-building closure.
 ///
-/// 对标 Nav3 `NavEntry(key, contentKey, metadata, content)`——winia 简化：
-/// metadata 后续按需加（见 docs/navigation3.md §五 P0-3）。
-/// content 为 `'static`（闭包捕获 owned 数据，不借用外部——对标 Nav3 的
-/// @Composable content 无生命周期依赖）。
+/// Models Nav3 `NavEntry(key, contentKey, metadata, content)` — winia simplification:
+/// metadata is added later on demand (see `docs/navigation3.md` §5 P0-3).
+/// content is `'static` (the closure captures owned data and does not borrow externally — mirroring Nav3's
+/// @Composable content, which has no lifetime dependencies).
 ///
-/// **contentKey**（对标 Nav3 `NavEntry.contentKey`）：稳定内容 id——状态池槽、
-/// 组合 key、on_pop 清理全部按它关联。默认 = key 的确定性 hash（key_hash）；
-/// 用 `NavEntry::with_content_key` 覆盖可表达"不同路由、同一内容"（Nav3 语义：
-/// 同内容 = 同状态，如 `Detail(id)` 各 id 共享一个编辑态）或"同 key、不同内容"
-/// （各自独立状态）。
+/// **contentKey** (models Nav3 `NavEntry.contentKey`): a stable content id — state-pool slots,
+/// composition keys, and `on_pop` cleanup are all keyed by it. Default = a deterministic hash of the key (`key_hash`);
+/// overriding with `NavEntry::with_content_key` can express "different routes, same content" (Nav3 semantics:
+/// same content = same state, e.g. `Detail(id)` ids sharing one edit state) or "same key, different content"
+/// (with independent states each).
 pub struct NavEntry<K: NavKey> {
     pub(super) key: K,
     content_key: u64,
-    /// push 方向过渡覆盖（对标 Nav3 `NavDisplay.TransitionKey` metadata——
-    /// 本 entry 作为 push 前景时优先于 NavDisplay 默认）
+    /// Push-direction transition override (models Nav3 `NavDisplay.TransitionKey` metadata —
+    /// takes precedence over the NavDisplay default when this entry is the push foreground)
     transition_spec: Option<NavTransitionSpec>,
-    /// pop 方向过渡覆盖（对标 Nav3 `NavDisplay.PopTransitionKey` metadata——
-    /// 本 entry 被弹出作为 pop 前景时优先于 NavDisplay 默认）
+    /// Pop-direction transition override (models Nav3 `NavDisplay.PopTransitionKey` metadata —
+    /// takes precedence over the NavDisplay default when this entry is popped as the pop foreground)
     pop_transition_spec: Option<NavTransitionSpec>,
-    /// 对话框属性（对标 Nav3 `dialog()` metadata 的 DialogProperties）——
-    /// Some = 本 entry 是对话框（栈顶时渲染为模态覆盖层）；None = 普通 entry
+    /// Dialog properties (models the DialogProperties of Nav3 `dialog()` metadata) —
+    /// Some = this entry is a dialog (rendered as a modal overlay when on top of the stack); None = a plain entry
     dialog: Option<NavDialogProperties>,
-    /// 通用类型化元数据（对标 Nav3 `metadata {}`——TypeId 键，类型安全）
+    /// Generic typed metadata (models Nav3 `metadata {}` — TypeId keys, type-safe)
     metadata: NavMetadata,
     content: std::sync::Arc<dyn Fn(&mut ComposeCtx, &K) + 'static>,
 }
@@ -135,8 +135,8 @@ impl<K: NavKey> Clone for NavEntry<K> {
     }
 }
 
-/// 相等性 = **内容身份**相等（key + contentKey；spec/内容闭包不参与）——
-/// 同 contentKey 即同内容（与状态池/组合 key 的关联语义一致）
+/// Equality = **content identity** equality (key + contentKey; spec/content closure excluded) —
+/// the same contentKey means the same content (consistent with the state-pool/composition-key association semantics)
 impl<K: NavKey> PartialEq for NavEntry<K> {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key && self.content_key == other.content_key
@@ -157,9 +157,9 @@ impl<K: NavKey> NavEntry<K> {
         }
     }
 
-    /// 指定 contentKey 的构造（对标 Nav3 `NavEntry(key, contentKey, content)`）。
+    /// Constructor with an explicit contentKey (models Nav3 `NavEntry(key, contentKey, content)`).
     ///
-    /// ⚠ 应为 key 的**确定性纯函数**（同 key → 同 contentKey）——状态恢复依赖它。
+    /// ⚠ Must be a **deterministic pure function** of the key (same key → same contentKey) — state restoration depends on it.
     pub fn with_content_key(
         key: K,
         content_key: u64,
@@ -180,66 +180,66 @@ impl<K: NavKey> NavEntry<K> {
         &self.key
     }
 
-    /// 稳定内容 id（对标 Nav3 contentKey）
+    /// Stable content id (models Nav3 contentKey)
     pub fn content_key(&self) -> u64 {
         self.content_key
     }
 
-    /// 附加通用类型化元数据（对标 Nav3 `metadata { put(...) }`——TypeId 键
-    /// 类型安全；同类型覆盖）。过渡覆盖已有专用 typed 字段
-    /// （[`Self::transition_spec`]/[`Self::pop_transition_spec`]），通用 metadata
-    /// 用于自定义扩展（如 DialogProperties、deep link 参数）。
+    /// Attaches generic typed metadata (models Nav3 `metadata { put(...) }` — TypeId keys,
+    /// type-safe; a same-type value overwrites). Transition overrides already have dedicated typed fields
+    /// ([`Self::transition_spec`]/[`Self::pop_transition_spec`]); generic metadata
+    /// is for custom extensions (e.g. DialogProperties, deep link parameters).
     pub fn metadata(mut self, metadata: NavMetadata) -> Self {
         self.metadata = metadata;
         self
     }
 
-    /// 读取元数据（场景级 metadata 默认 = 栈顶 entry 的 metadata——Nav3 语义）
+    /// Reads the metadata (scene-level metadata defaults to the top entry's metadata — Nav3 semantics)
     pub fn metadata_ref(&self) -> &NavMetadata {
         &self.metadata
     }
 
-    /// 标记为**对话框 entry**（对标 Nav3 `dialog()` metadata / DialogSceneStrategy）：
-    /// 本 entry 位于栈顶时渲染为模态覆盖层（主树不渲染其内容），dismiss（点击
-    /// 外部/用户关闭）= 弹栈。
+    /// Marks this as a **dialog entry** (models Nav3 `dialog()` metadata / DialogSceneStrategy):
+    /// when this entry is on top of the stack, it renders as a modal overlay (the main tree does not render its content); dismiss (clicking
+    /// outside / user close) = pop the stack.
     ///
-    /// ⚠ **仅栈顶连续 dialog 生效**（v1 overlay 单层限制）：从栈顶向下收集连续
-    /// dialog 标记——若 dialog 之上 push 了普通 entry（如 [Home, About(dialog),
-    /// Detail]），About 会作为普通 base 页面渲染（非模态覆盖层）。与 Nav3
-    /// DialogSceneStrategy（所有 dialog metadata entry 均弹窗）不同，为设计取舍。
+    /// ⚠ **Only consecutive dialogs at the stack top take effect** (v1 single-layer overlay limit): consecutive
+    /// dialog markers are collected downward from the stack top — if a plain entry is pushed above a dialog (e.g. [Home, About(dialog),
+    /// Detail]), About renders as a plain base page (not a modal overlay). Unlike Nav3
+    /// DialogSceneStrategy (where all dialog-metadata entries become dialogs); this is a design tradeoff.
     pub fn as_dialog(mut self) -> Self {
         self.dialog = Some(NavDialogProperties::default());
         self
     }
 
-    /// 带属性标记为对话框（对标 Nav3 `dialog(dialogProperties)` metadata——
-    /// 可配置 dismiss_on_click_outside 等）
+    /// Marks as a dialog with properties (models Nav3 `dialog(dialogProperties)` metadata —
+    /// configurable via `dismiss_on_click_outside` etc.)
     pub fn as_dialog_with(mut self, props: NavDialogProperties) -> Self {
         self.dialog = Some(props);
         self
     }
 
-    /// 是否为对话框 entry
+    /// Whether this is a dialog entry
     pub fn is_dialog(&self) -> bool {
         self.dialog.is_some()
     }
 
-    /// 对话框属性（None = 非对话框）
+    /// Dialog properties (None = not a dialog)
     pub fn dialog_properties(&self) -> Option<NavDialogProperties> {
         self.dialog
     }
 
-    /// 覆盖本 entry 作为 push 前景（新栈顶）时的过渡——对标 Nav3
-    /// `NavDisplay.transitionSpec(...)` entry metadata；优先级高于
-    /// `NavDisplay::transition_spec` 默认。
+    /// Overrides the transition when this entry becomes the push foreground (new stack top) — models Nav3
+    /// `NavDisplay.transitionSpec(...)` entry metadata; takes precedence over
+    /// the `NavDisplay::transition_spec` default.
     pub fn transition_spec(mut self, spec: NavTransitionSpec) -> Self {
         self.transition_spec = Some(spec);
         self
     }
 
-    /// 覆盖本 entry 被弹出（pop 前景）时的过渡——对标 Nav3
-    /// `NavDisplay.popTransitionSpec(...)` entry metadata；优先级高于
-    /// `NavDisplay::pop_transition_spec` 默认。
+    /// Overrides the transition when this entry is popped (pop foreground) — models Nav3
+    /// `NavDisplay.popTransitionSpec(...)` entry metadata; takes precedence over
+    /// the `NavDisplay::pop_transition_spec` default.
     pub fn pop_transition_spec(mut self, spec: NavTransitionSpec) -> Self {
         self.pop_transition_spec = Some(spec);
         self
@@ -253,7 +253,7 @@ impl<K: NavKey> NavEntry<K> {
         self.pop_transition_spec.clone()
     }
 
-    /// 渲染内容（传入 key）
+    /// Renders the content (passing in the key)
     pub fn build(&self, ctx: &mut ComposeCtx) {
         (self.content)(ctx, &self.key);
     }

@@ -211,9 +211,9 @@ const DROPDOWN_ITEM_HORIZONTAL_PADDING: f32 = 12.0;
 /// let expanded = ctx.remember(|| false);
 /// DropdownMenu::new(expanded.clone())
 ///     .build(ctx,
-///         |ctx| { Button::new().on_click(|| expanded.set(true)).build(...) },  // 锚点
-///         |ctx| {  // 菜单项
-///             DropdownMenuItem::new("选项 A").on_click(|| ...).build(ctx);
+///         |ctx| { Button::new().on_click(|| expanded.set(true)).build(...) },  // anchor
+///         |ctx| {  // menu items
+///             DropdownMenuItem::new("Option A").on_click(|| ...).build(ctx);
 ///         });
 /// ```
 pub struct DropdownMenu {
@@ -410,7 +410,7 @@ impl DropdownMenu {
                 // (`androidMain/AndroidMenu.android.kt`): a menu's popup owns the keyboard while it is up,
                 // so Tab moves within the menu instead of walking the page behind it — and a focused item
                 // activates on Enter/Space through the key dispatcher's focused-node path
-                // (`app.rs`: "聚焦组件的键盘激活（对标 Compose clickable）"). Esc dismissal does not
+                // (`app.rs`: "keyboard activation of the focused component (parity with Compose clickable)"). Esc dismissal does not
                 // depend on this: it was already working, and is pinned by a test either way.
                 //
                 // `ExposedDropdownMenuBox` overrides it per anchor type, which is material3's
@@ -615,7 +615,7 @@ impl ExposedDropdownMenuDefaults {
 ///     .on_expanded_change(move |open| expanded.set(open))
 ///     .build(ctx,
 ///         |ctx| { TextField::outlined(value).build(ctx); },
-///         |ctx| { DropdownMenuItem::new("选项 A").build(ctx); });
+///         |ctx| { DropdownMenuItem::new("Option A").build(ctx); });
 /// ```
 pub struct ExposedDropdownMenuBox {
     expanded: crate::runtime::state::State<bool>,
@@ -754,7 +754,7 @@ impl ExposedDropdownMenuBox {
         // including the spacebar.
         //
         // material3's `isClick` is the key UP event, while winia's activation path fires on key DOWN
-        // (`app.rs`, "聚焦组件的键盘激活"), so the toggle happens on the way down and the same guard is
+        // (`app.rs`, "keyboard activation of the focused component"), so the toggle happens on the way down and the same guard is
         // written in terms of `KeyDown` + `!repeat`.
         let keys = {
             let toggler = toggler.clone();
@@ -895,12 +895,12 @@ pub struct DropdownMenuItem {
     text: String,
     on_click: Option<Arc<dyn Fn() + Send + Sync>>,
     enabled: bool,
-    /// 调用方 modifier，追加在内部样式**外层**（同 `Button` 约定：可覆盖默认样式；也是测试挂
-    /// `test_tag` 的入口）——对齐 M3 `DropdownMenuItem(text, onClick, modifier, …)` 的 modifier。
+    /// Caller modifier, appended on the **outer** layer of the internal styling (same convention as `Button`: can override default styling; also the hook for attaching
+    /// `test_tag` in tests) — aligns with the modifier of M3 `DropdownMenuItem(text, onClick, modifier, …)`.
     modifier: crate::modifier::Modifier,
-    /// M3 `colors: MenuItemColors`（未设 = `MenuDefaults.itemColors()`）。
+    /// M3 `colors: MenuItemColors` (unset = `MenuDefaults.itemColors()`).
     colors: Option<MenuItemColors>,
-    /// M3 `contentPadding`（未设 = 水平 12、垂直 0）。
+    /// M3 `contentPadding` (unset = 12 horizontal, 0 vertical).
     content_padding: Option<(f32, f32)>,
     /// M3 `interactionSource: MutableInteractionSource? = null` — the ripple/hover source. `None` means
     /// the item makes and remembers its own.
@@ -1039,7 +1039,7 @@ impl DropdownMenuItem {
                 // No focus RING: material3's menu items mark focus with a state layer, not an outline, and
                 // winia draws the ring around any focused node by default (`render.rs`). The highlight is
                 // still there — it comes from the same element as the ripple above, whose state layer
-                // paints `hover + focus` (`render.rs`: "状态层…hover_opacity + focus_opacity").
+                // paints `hover + focus` (`render.rs`: "state layer … hover_opacity + focus_opacity").
                 .no_focus_ring()
         } else {
             modifier

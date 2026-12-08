@@ -1,4 +1,4 @@
-//! 文本处理基础设施 — 索引映射、Paragraph 封装、TextLayout、内联元素
+//! Text processing infrastructure — index mapping, Paragraph wrapper, TextLayout, inline elements
 
 pub mod font;
 pub mod style;

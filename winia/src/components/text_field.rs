@@ -1,7 +1,7 @@
-//! TextField — 文本输入组件（对齐 Jetpack Compose BasicTextField）
+//! TextField — text input component (aligned with Jetpack Compose BasicTextField)
 //!
-//! 参考：旧版 winia v1 的 text_field 实现 + Compose Foundation 1.11.4 源码
-//! （KeyCommand/KeyMapping/UndoManager 语义）
+//! Reference: the legacy winia v1 text_field implementation + Compose Foundation 1.11.4 source
+//! (KeyCommand/KeyMapping/UndoManager semantics)
 
 use crate::components::text::ProvideTextStyle;
 use crate::composable;

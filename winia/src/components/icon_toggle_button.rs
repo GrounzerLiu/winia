@@ -1,4 +1,4 @@
-//! IconToggleButton 组件 — 对标 material3 `IconToggleButton` /
+//! IconToggleButton component — mirrors material3 `IconToggleButton` /
 //! `FilledIconToggleButton` / `FilledTonalIconToggleButton` /
 //! `OutlinedIconToggleButton`
 
@@ -15,7 +15,7 @@ use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::theme::{ThemeColors, WiniaTheme};
 use std::sync::Arc;
 
-/// 图标切换按钮颜色集——enabled/disabled × checked/unchecked
+/// Icon toggle button colour set — enabled/disabled × checked/unchecked
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconToggleButtonColors {
     pub container: Color,
@@ -66,12 +66,12 @@ impl IconToggleButtonColors {
         }
     }
 
-    /// 从主题按变体生成默认色（对标 IconButtonDefaults.*IconToggleButtonColors；
-    /// token 版本 14_1_0）
+    /// Builds the default colours per variant from the theme (mirrors IconButtonDefaults.*IconToggleButtonColors;
+    /// token version 14_1_0)
     pub fn from_theme(theme: &ThemeColors, style: IconButtonStyle) -> Self {
         let transparent = Color::from_argb(0, 0, 0, 0);
         let alpha = |c: Color, a: f32| Color::from_argb((c.a as f32 * a) as u8, c.r, c.g, c.b);
-        // DisabledContainerColor = OnSurface @ 0.10、DisabledColor = OnSurface @ 0.38
+        // DisabledContainerColor = OnSurface @ 0.10, DisabledColor = OnSurface @ 0.38
         let disabled_container = alpha(theme.on_surface, 0.10);
         let disabled_content = alpha(theme.on_surface, 0.38);
         match style {
@@ -92,8 +92,8 @@ impl IconToggleButtonColors {
                 theme.primary,
                 theme.on_primary,
             ),
-            // Unselected = SecondaryContainer/OnSecondaryContainer；
-            // Selected = Secondary/OnSecondary（14_1_0 token）
+            // Unselected = SecondaryContainer/OnSecondaryContainer;
+            // Selected = Secondary/OnSecondary (14_1_0 token)
             IconButtonStyle::FilledTonal => Self::new(
                 theme.secondary_container,
                 theme.on_secondary_container,
@@ -102,7 +102,7 @@ impl IconToggleButtonColors {
                 theme.secondary,
                 theme.on_secondary,
             ),
-            // Selected = InverseSurface/InverseOnSurface（14_1_0 token）
+            // Selected = InverseSurface/InverseOnSurface (14_1_0 token)
             IconButtonStyle::Outlined => Self::new(
                 transparent,
                 theme.on_surface_variant,
@@ -115,7 +115,7 @@ impl IconToggleButtonColors {
     }
 }
 
-/// IconToggleButton 默认值（对标 material3 `IconButtonDefaults.*IconToggleButton*`）
+/// IconToggleButton defaults (mirrors material3 `IconButtonDefaults.*IconToggleButton*`)
 pub struct IconToggleButtonDefaults;
 
 impl IconToggleButtonDefaults {
@@ -144,9 +144,9 @@ impl IconToggleButtonDefaults {
         }
     }
 
-    /// Outlined 边框：仅未选中时绘制（对标
-    /// `outlinedIconToggleButtonBorder`——checked 返回 null）；
-    /// 1dp + OutlineVariant，disabled 38% alpha
+    /// Outlined border: drawn only when unchecked (mirrors
+    /// `outlinedIconToggleButtonBorder` — returns null when checked);
+    /// 1dp + OutlineVariant, disabled at 38% alpha
     pub fn outlined_border(
         theme: &ThemeColors,
         enabled: bool,
@@ -156,7 +156,7 @@ impl IconToggleButtonDefaults {
         if checked {
             return None;
         }
-        // UnselectedOutlineColor = OutlineVariant（非 outline）
+        // UnselectedOutlineColor = OutlineVariant (not outline)
         let c = theme.outline_variant;
         let color = if enabled {
             c
@@ -177,7 +177,7 @@ fn icon_toggle_button_colour_spec() -> crate::animation::SpringSpec {
     crate::animation::SpringSpec::effects_default()
 }
 
-/// IconToggleButton 组件 Builder
+/// IconToggleButton component Builder
 pub struct IconToggleButton {
     style: IconButtonStyle,
     checked: bool,
@@ -261,7 +261,7 @@ impl IconToggleButton {
         self
     }
 
-    /// 尺寸变体（XSmall/Small/Medium/Large/XLarge，默认 Small）
+    /// Size variant (XSmall/Small/Medium/Large/XLarge, default Small)
     pub fn size(mut self, size: IconButtonSize) -> Self {
         self.size_variant = size;
         self
@@ -400,8 +400,8 @@ impl IconToggleButton {
         ) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 内容色下传（含 checked 态内容色）——Icon tint Auto 自动跟随。
-                // 色和样式一次提供，一个站点即一个 slot 位置。
+                // Provides the content colour down the tree (including the checked-state content colour) — Icon tint Auto follows automatically.
+                // Colour and style are provided together — one site is exactly one slot position.
                 crate::components::text::ProvideContentColorTextStyle(
                     content_color,
                     crate::text::TextStyle::new(),

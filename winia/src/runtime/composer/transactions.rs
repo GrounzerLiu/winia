@@ -333,22 +333,22 @@ impl Drop for ComposeDependencyTransaction {
 /// reaches its final cleanup. A panic restores only the consumed batch; other
 /// Composer mutations remain governed by the existing self-healing path.
 ///
-/// # 不变量（形式化，2026-08-26）
+/// # Invariants (formalized, 2026-08-26)
 ///
-/// 1. **帧内新通知只进入下一批**：`drain_matching`（state.rs:159）在队列锁内
-///    原子消费匹配的 IDs，未匹配的 IDs 留在队列。帧内 `State::set` → `enqueue`
-///    （state.rs:126）在锁内追加新 ID → 新通知一定在队列中等待下帧，不会在当前帧
-///    被消费。请勿在 `drain_matching` 锁外修改 pending 队列。
+/// 1. **New notifications within a frame only enter the next batch**: `drain_matching` (state.rs:159) atomically consumes the matching IDs
+///    under the queue lock; unmatched IDs stay in the queue. `State::set` → `enqueue` within a frame
+///    (state.rs:126) appends the new ID under the lock → a new notification always waits in the queue for the next frame and is never
+///    consumed in the current frame. Do not modify the pending queue outside the `drain_matching` lock.
 ///
-/// 2. **panic 恢复不重复**：`Drop` 未 commit 时调用 `restore_pending`
-///    （state.rs:147），在锁内**去重**追加——帧内已到来的新通知不会被重复添加。
+/// 2. **Panic recovery does not duplicate**: when `Drop` runs without a commit it calls `restore_pending`
+///    (state.rs:147), appending **deduplicated** under the lock — new notifications that already arrived within the frame are not added twice.
 ///
-/// 3. **commit 后不再回滚**：commit 后 `ids` 清空、`committed=true`，`Drop` 不
-///    做任何操作——已消费的批被视为已提交。
+/// 3. **No rollback after commit**: after commit `ids` is emptied and `committed=true`, so `Drop` does
+///    nothing — a consumed batch is treated as committed.
 ///
-/// 4. **布局 pending 不被 compose 误消费**：`drain_matching` 只取出 `slot_deps`
-///    中存在的 IDs（composeIds），layout-only 的 IDs 留在队列，由 `layout()`
-///    通过 `drain_non_compose_collect_layout`（state.rs:175）原子消费。
+/// 4. **Layout pending is not consumed by compose by mistake**: `drain_matching` takes only the IDs present in `slot_deps`
+///    (composeIds); layout-only IDs stay in the queue and are consumed atomically by `layout()`
+///    via `drain_non_compose_collect_layout` (state.rs:175).
 pub(super) struct PendingBatchGuard {
     pub(super) queue: Arc<ComposerSubscription>,
     pub(super) ids: Vec<StateId>,

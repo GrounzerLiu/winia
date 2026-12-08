@@ -290,7 +290,7 @@ impl<'a> RichTextScope<'a> {
 
     pub fn subscript(&mut self, f: impl FnOnce(&mut Self)) {
         let saved = self.style.clone();
-        self.style.baseline_shift = 0.259; // 0.15 / 0.58，补偿字号缩小后保持旧版偏移量
+        self.style.baseline_shift = 0.259; // 0.15 / 0.58, compensates so the legacy offset is kept after the font-size reduction
         self.style.fs = Some(saved.fs.unwrap_or(14.0) * 0.58);
         f(self);
         self.style = saved;

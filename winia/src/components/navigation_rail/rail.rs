@@ -1,6 +1,6 @@
 use super::*;
 
-// ── NavigationRail 容器 ──
+// ── NavigationRail container ──
 
 pub struct NavigationRail {
     pub(crate) content: Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>,
@@ -21,19 +21,19 @@ impl NavigationRail {
         }
     }
 
-    /// 容器底色（默认 theme.surface——CollapsedTokens.ContainerColor）
+    /// Container background color (defaults to `theme.surface` — `CollapsedTokens.ContainerColor`)
     pub fn container_color(mut self, c: Color) -> Self {
         self.container_color = Some(c);
         self
     }
 
-    /// header 槽（通常放 FAB 或 logo）——之后自动插入 8dp Spacer
+    /// `header` slot (usually a FAB or a logo) — an 8dp `Spacer` is inserted automatically after it
     pub fn header(mut self, h: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.header = Some(Box::new(h));
         self
     }
 
-    /// 窗口避让（桌面默认零值——见 [WindowInsets] 文档）
+    /// Window insets (defaults to zero on desktop — see the [`WindowInsets`] docs)
     pub fn window_insets(mut self, insets: WindowInsets) -> Self {
         self.window_insets = insets;
         self

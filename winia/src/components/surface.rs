@@ -1,19 +1,19 @@
-//! Surface 组件 — 对齐 Compose material3 `Surface`
+//! Surface component — aligned with Compose material3 `Surface`
 //!
-//! 对标 Compose `Surface` 的职责（源码注释原文）：
-//! 1. **Clipping**——按 `shape` 裁剪子节点
-//! 2. **Borders**——`shape` 有边框则绘制
-//! 3. **Background**——按 `shape` 填充 `color`（`surface` 色叠加 tonal overlay：
-//!    仅当底色恰好等于 `theme.surface` 且 `tonal_elevation > 0`、且 tonal 开关打开时，
-//!    才按 Compose `ColorScheme.applyTonalElevation` 把 `surface_tint` 叠上去）
-//! 4. **Content color**——`content_color` 作为子内容（Text/Icon）默认色；未设时
-//!    按主题匹配（`color == theme.surface` → `on_surface`，否则保持上层值）
+//! Responsibilities modeled on Compose `Surface` (from the source comments):
+//! 1. **Clipping** — clips children to `shape`
+//! 2. **Borders** — draws a border if `shape` has one
+//! 3. **Background** — fills `color` under `shape` (for the `surface` color with a tonal overlay:
+//!    only when the base color is exactly `theme.surface` and `tonal_elevation > 0` and the tonal switch is on,
+//!    the `surface_tint` is layered on per Compose `ColorScheme.applyTonalElevation`)
+//! 4. **Content color** — `content_color` is the default color for child content (Text/Icon); when unset,
+//!    it matches by theme (`color == theme.surface` → `on_surface`, otherwise the upper-level value is kept)
 //! 5. Blocking touch propagation behind the surface
 //!
-//! 与 Card 的区别：`Surface` 是**通用容器原语**（无 M3 Card 的状态化取色），
-//! 只负责「外观底板」——shadow → border → background → clip，外加三个可选交互重载：
+//! Difference from Card: `Surface` is a **general container primitive** (without M3 Card's stateful color resolution),
+//! responsible only for the "visual base plate" — shadow → border → background → clip, plus three optional interaction overloads:
 //! `on_click`（clickable）、`selectable(selected, on_click)`、`toggleable(checked, on_checked_change)`。
-//! 面板（BottomSheet）用 `Surface` 承载 anchoredDraggable + nestedScroll（对齐
+//! The panel (BottomSheet) uses `Surface` to host anchoredDraggable + nestedScroll (aligned
 //! Compose：`Surface { .nestedScroll(...).anchoredDraggable(...) }`）。
 
 use crate::composable;
@@ -24,10 +24,10 @@ use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::selection::ToggleableState;
 use std::sync::Arc;
 
-/// `ColorScheme.surfaceColorAtElevation`（Compose `ColorScheme.kt:1125-1129`）——按 elevation 把
-/// `surfaceTint` 叠在 `surface` 上。公式与 Compose 逐字一致：`alpha = ((4.5·ln(elev+1)) + 2) / 100`，
-/// 再 `surfaceTint(alpha).compositeOver(surface)`；winia 用 `Color::overlay` 做同一个 alpha 合成。
-/// elevation 为 0 时原样返回 `surface`。
+/// `ColorScheme.surfaceColorAtElevation` (Compose `ColorScheme.kt:1125-1129`) — layers, by elevation,
+/// `surfaceTint` over `surface`. The formula matches Compose verbatim: `alpha = ((4.5·ln(elev+1)) + 2) / 100`,
+/// then `surfaceTint(alpha).compositeOver(surface)`; winia uses `Color::overlay` for the same alpha compositing.
+/// With elevation 0, returns `surface` as-is.
 fn surface_color_at_elevation(theme: crate::theme::ThemeColors, elevation: f32) -> Color {
     if elevation <= 0.0 {
         return theme.surface;
@@ -58,8 +58,8 @@ pub(crate) fn tonal_background(
     }
 }
 
-/// 边框描边（对齐 Compose `BorderStroke(width, color)`——winia 用 (f32, Color) 表达；
-/// shape 在绘制时传入）。为与 Compose Surface 参数名一致，此处用 `border: Option<Border>`。
+/// Border stroke (aligns with Compose `BorderStroke(width, color)` — winia expresses it as (f32, Color);
+/// shape is passed at draw time). To match the Compose Surface parameter name, this uses `border: Option<Border>`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceBorder {
     pub width: f32,
@@ -72,27 +72,27 @@ impl SurfaceBorder {
     }
 }
 
-/// 交互模式（对齐 Compose `Surface` 三个交互重载，但 winia 无 selectable/toggleable
-/// modifier 原语——统一用 clickable_with_source + ripple 表达，语义差异走回调分发）。
+/// Interaction mode (aligns with Compose `Surface`'s three interaction overloads, but winia has no selectable/toggleable
+/// modifier primitives — they are expressed uniformly with clickable_with_source + ripple, with semantic differences dispatched via callbacks).
 #[derive(Clone)]
 enum SurfaceInteraction {
-    /// 纯展示（不可交互、无波纹）——对标 Compose `Surface()`
+    /// Display only (no interaction, no ripple) — models Compose `Surface()`
     None,
-    /// 可点击——对标 Compose `Surface(onClick=...)`
+    /// Clickable — models Compose `Surface(onClick=...)`
     Click(Arc<dyn Fn() + Send + Sync>),
-    /// 可选中（`selected` + onClick）——对标 Compose `Surface(selected, onClick=...)`
+    /// Selectable (`selected` + onClick) — models Compose `Surface(selected, onClick=...)`
     Select {
         selected: bool,
         on_click: Arc<dyn Fn() + Send + Sync>,
     },
-    /// 可切换（`checked` + onCheckedChange）——对标 Compose `Surface(checked, onCheckedChange=...)`
+    /// Toggleable (`checked` + onCheckedChange) — models Compose `Surface(checked, onCheckedChange=...)`
     Toggle {
         checked: ToggleableState,
         on_checked_change: Arc<dyn Fn(ToggleableState) + Send + Sync>,
     },
 }
 
-/// 通用外观底板（对标 Compose material3 `Surface`）。
+/// General visual base plate (models Compose material3 `Surface`).
 pub struct Surface {
     shape: Shape,
     color: Option<Color>,
@@ -101,17 +101,17 @@ pub struct Surface {
     shadow_elevation: f32,
     border: Option<SurfaceBorder>,
     modifier: Modifier,
-    /// 交互模式（None = 纯展示；Click/Select/Toggle = 三个交互重载）
+    /// Interaction mode (None = display only; Click/Select/Toggle = the three interaction overloads)
     interaction: SurfaceInteraction,
-    /// 是否启用（对齐 Compose `enabled`——禁用时不响应交互；Surface 本身无
-    /// disabled 容器色变体，视觉由调用方处理）
+    /// Whether enabled (aligns with Compose `enabled` — no interaction response when disabled; Surface itself has no
+    /// disabled container color variant; visuals are handled by the caller)
     enabled: bool,
-    /// 交互源（None = build 时内部 remember——对标 Compose 可选注入）
+    /// Interaction source (None = remembered internally at build time — models Compose's optional injection)
     interaction_source: Option<MutableInteractionSource>,
 }
 
 impl Surface {
-    /// 创建 Surface，默认 `shape=Rectangle`、`color=theme.surface`。
+    /// Creates a Surface with defaults `shape=Rectangle`, `color=theme.surface`.
     pub fn new() -> Self {
         Self {
             shape: Shape::Rectangle,
@@ -127,63 +127,63 @@ impl Surface {
         }
     }
 
-    /// 表面形状（也是阴影/裁剪形状）。
+    /// Surface shape (also the shadow/clip shape).
     pub fn shape(mut self, shape: impl Into<Shape>) -> Self {
         self.shape = shape.into();
         self
     }
 
-    /// 背景色。不传默认 `theme.surface`（Compose 默认 `MaterialTheme.colorScheme.surface`）。
+    /// Background color. Defaults to `theme.surface` when unset (Compose defaults to `MaterialTheme.colorScheme.surface`).
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// 内容色（下传给 Text/Icon 作为默认色）。不传时按主题匹配：
-    /// `color == theme.surface` → `on_surface`，否则保持上层值（Compose 语义）。
+    /// Content color (passed down to Text/Icon as the default color). When unset it matches by theme:
+    /// `color == theme.surface` → `on_surface`, otherwise the upper-level value is kept (Compose semantics).
     pub fn content_color(mut self, color: Color) -> Self {
         self.content_color = Some(color);
         self
     }
 
-    /// 色调抬升（仅影响表面色叠加；winia 简化版先保留字段，后续可接 tonal 色）。
+    /// Tonal elevation (only affects the surface color overlay; winia's simplified version keeps the field for now, with tonal color support to come).
     pub fn tonal_elevation(mut self, elevation: f32) -> Self {
         self.tonal_elevation = elevation;
         self
     }
 
-    /// 阴影高度（对齐 Compose `shadowElevation`——lift 到图形层阴影）。
+    /// Shadow elevation (aligns with Compose `shadowElevation` — lifted to a graphics-layer shadow).
     pub fn shadow_elevation(mut self, elevation: f32) -> Self {
         self.shadow_elevation = elevation;
         self
     }
 
-    /// 描边（对齐 Compose `border: BorderStroke?`）。
+    /// Border (aligns with Compose `border: BorderStroke?`).
     pub fn border(mut self, border: SurfaceBorder) -> Self {
         self.border = Some(border);
         self
     }
 
-    /// 追加用户 modifier（外层，可覆盖默认样式）。
+    /// Appends a user modifier (outer layer; can override default styling).
     pub fn modifier(mut self, modifier: Modifier) -> Self {
         self.modifier = self.modifier.then(modifier);
         self
     }
 
-    /// 是否启用（默认 true）。对齐 Compose `enabled`——禁用时不响应交互；
-    /// Surface 本身无 disabled 容器色变体（视觉由调用方处理）。
+    /// Whether enabled (default true). Aligns with Compose `enabled` — no interaction response when disabled;
+    /// Surface itself has no disabled container color variant (visuals are handled by the caller).
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// 可点击 Surface（对标 Compose `Surface(onClick=...)`——clickable 重载）。
+    /// Clickable Surface (models Compose `Surface(onClick=...)` — the clickable overload).
     pub fn on_click(mut self, cb: impl Fn() + Send + Sync + 'static) -> Self {
         self.interaction = SurfaceInteraction::Click(Arc::new(cb));
         self
     }
 
-    /// 可选中 Surface（对标 Compose `Surface(selected, onClick=...)`——selectable 重载）。
+    /// Selectable Surface (models Compose `Surface(selected, onClick=...)` — the selectable overload).
     pub fn selectable(
         mut self,
         selected: bool,
@@ -196,7 +196,7 @@ impl Surface {
         self
     }
 
-    /// 可切换 Surface（对标 Compose `Surface(checked, onCheckedChange=...)`——toggleable 重载）。
+    /// Toggleable Surface (models Compose `Surface(checked, onCheckedChange=...)` — the toggleable overload).
     pub fn toggleable(
         mut self,
         checked: bool,
@@ -217,13 +217,13 @@ impl Surface {
         self
     }
 
-    /// 注入交互源（None = build 时内部 remember——对齐 Compose 可选注入）。
+    /// Injects an interaction source (None = remembered internally at build time — aligns with Compose's optional injection).
     pub fn interaction_source(mut self, source: MutableInteractionSource) -> Self {
         self.interaction_source = Some(source);
         self
     }
 
-    /// 构建 Surface。
+    /// Builds the Surface.
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx, content: impl FnOnce(&mut ComposeCtx)) {
         // `enabled` only switches the interaction branch (no numeric modifier
@@ -257,10 +257,10 @@ impl Surface {
         // here therefore left a `Surface(0)` nested in a `Surface(3)` flat while Compose tints it, which
         // is precisely what `Surface.kt:146-150` says the local exists to prevent.
         let color = tonal_background(theme, base_color, self.tonal_elevation);
-        // 内容色：显式传入优先；否则按主题匹配——color==theme.surface→on_surface，
-        // 否则保持上层 content_color()（Compose 语义：非标准色时沿用父 Surface 内容色）。
-        // NOTE：判据用 base_color（未经 tint 的原始底色），与 Compose 的
-        // `applyTonalElevation` 一致——它比较的也是传入的 backgroundColor。
+        // Content color: an explicit value wins; otherwise match by theme — color==theme.surface→on_surface,
+        // otherwise keep the upper-level content_color() (Compose semantics: non-standard colors inherit the parent Surface's content color).
+        // NOTE: the test uses base_color (the original color before tint), consistent with Compose's
+        // `applyTonalElevation` — it also compares the passed-in backgroundColor.
         let content_color = self.content_color.unwrap_or_else(|| {
             if base_color == theme.surface {
                 theme.on_surface
@@ -269,14 +269,14 @@ impl Surface {
             }
         });
         let shadow_elevation = self.shadow_elevation;
-        // 交互源：外部注入或内部 remember（对齐 Compose Surface 可选注入——同 Card 惯例，
-        // 纯展示 Surface 也 remember 一个空源，开销极小）。
+        // Interaction source: externally injected or remembered internally (aligns with Compose Surface's optional injection — same convention as Card,
+        // a display-only Surface also remembers an empty source, at negligible cost).
         let interaction = self
             .interaction_source
             .unwrap_or_else(|| ctx.remember(MutableInteractionSource::new).get());
 
-        // Compose `Modifier.surface`（核心可复用链）：shadow → border → background → clip。
-        // - shadow：仅 shadow_elevation > 0 时用 graphics_layer 阴影（对齐 Compose `graphicsLayer{shadowElevation, clip=false}`）
+        // Compose `Modifier.surface` (the core reusable chain): shadow → border → background → clip.
+        // - shadow: only when shadow_elevation > 0, a graphics_layer shadow (aligns with Compose `graphicsLayer{shadowElevation, clip=false}`)
         // - border：`border(width, color, shape)`
         // - background：`background(color, shape)`
         // - clip：`clip(shape)`
@@ -294,9 +294,9 @@ impl Surface {
         modifier = modifier.background(color, shape);
         modifier = modifier.clip(shape);
 
-        // 交互重载：enabled 且非纯展示 → clickable_with_source + ripple（用容器 shape 裁剪）。
-        // 回调分发：Click→on_click；Select→selected 翻转后 on_click；Toggle→checked 翻转后 on_checked_change。
-        // 对齐 Compose：selectable/toggleable 在点击时切换 selected/checked 并回调。
+        // Interaction overloads: enabled and not display-only → clickable_with_source + ripple (clipped by the container shape).
+        // Callback dispatch: Click→on_click; Select→flip selected then on_click; Toggle→flip checked then on_checked_change.
+        // Aligned with Compose: selectable/toggleable flip selected/checked on click and call back.
         let may_interact = self.enabled && !matches!(self.interaction, SurfaceInteraction::None);
         if may_interact {
             match &self.interaction {
@@ -308,7 +308,7 @@ impl Surface {
                     let selected = *selected;
                     let on_click = on_click.clone();
                     modifier = modifier.clickable_with_source(&interaction, move || {
-                        // Compose selectable：点击后状态由外部持有；此处仅回调 onClick
+                        // Compose selectable: the state is held externally after the click; here only onClick is called back
                         let _ = selected;
                         on_click();
                     });
@@ -333,11 +333,11 @@ impl Surface {
             modifier = modifier.ripple_with_shape(&interaction, content_color, true, shape);
         }
 
-        // 追加用户 modifier（外层）
+        // Append the user modifier (outer layer)
         modifier = modifier.then(self.modifier);
 
-        // content 闭包为组合 scope；布局策略 = BoxLayout（对标 Compose Box）。
-        // Box 无方向参数（层叠堆叠——子节点共享空间），Direction 走 modifier 层。
+        // The content closure is a composition scope; layout strategy = BoxLayout (models Compose Box).
+        // Box has no direction parameter (stacked layering — children share the space); Direction is handled at the modifier layer.
         // Compose's Surface is a Box with `propagateMinConstraints = true` (`Surface.kt:132`,
         // `:266`, `:401`, `:537`), which is why a forced size on a Surface reaches its content
         // (that is what makes a Compose button widen with its box).
@@ -348,7 +348,7 @@ impl Surface {
         ) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 内容色下传（LocalContentColor 等价物——future Text/Icon 默认色）
+                // Content color passed down (the LocalContentColor equivalent — the future default color for Text/Icon)
                 crate::theme::WiniaTheme::with_content_color(content_color, ctx, |ctx| {
                     // And the absolute elevation down with it, so a nested Surface tints from the sum
                     // rather than from its own number alone (`Surface.kt:109`).

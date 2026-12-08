@@ -6,7 +6,7 @@
 //! meant `semantics.rs` and `accessibility.rs` had to name a Material 3 checkbox to describe a state
 //! that is older and more general than one. It belongs below the components.
 
-/// 三态（对标 foundation `ToggleableState`）
+/// Three states (mirrors foundation's `ToggleableState`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToggleableState {
     Off,
@@ -15,14 +15,14 @@ pub enum ToggleableState {
 }
 
 impl ToggleableState {
-    /// `ToggleableState(checked: Boolean)` 等价物
+    /// Equivalent of `ToggleableState(checked: Boolean)`
     pub fn from_bool(checked: bool) -> Self {
         if checked { Self::On } else { Self::Off }
     }
 
-    /// 视觉“着色选中”态：On 与 Indeterminate 都算（颜色解析用）。
-    /// 注意与 M3 `ToggleableState.isSelected`（仅 On）语义不同——外部如需
-    /// “真选中”判断请用 `self == ToggleableState::On`。
+    /// Visually "tinted as checked" state: both On and Indeterminate count (for color resolution).
+    /// Note this differs from M3 `ToggleableState.isSelected` (On only) — callers that need a
+    /// "truly selected" check should use `self == ToggleableState::On`.
     pub fn is_checked(self) -> bool {
         matches!(self, Self::On | Self::Indeterminate)
     }

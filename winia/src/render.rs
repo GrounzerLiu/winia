@@ -1,8 +1,8 @@
-//! 渲染管线 — 遍历 LayoutNode 树绘制到 Skia Canvas
+//! Render pipeline — walks the LayoutNode tree and draws onto the Skia Canvas
 //!
-//! 单阶段深度遍历：节点级修饰符（阴影/背景/边框/文本/子节点）按序绘制；
-//! BackdropBlur 在节点自身内容绘制前即时 snapshot→blur→画回（见
-//! `draw_backdrop_blur`）——语义对齐 Compose：只模糊"位于其下"的内容。
+//! Single-pass depth traversal: node-level modifiers (shadow/background/border/text/children) are drawn in order;
+//! BackdropBlur snapshots→blurs→paints back in place right before the node's own content is drawn (see
+//! `draw_backdrop_blur`) — semantics align with Compose: only the content "beneath" it is blurred.
 
 use crate::animation::visibility::{ExpandFrom, ExpandFromH, SlideDirection, SlideOffset};
 use crate::graphics::skia_color;
@@ -17,7 +17,7 @@ use skia_safe::svg;
 use skia_safe::{BlendMode, Canvas, Color4f, IRect, Paint, RRect, Rect, SamplingOptions};
 use std::cell::RefCell;
 
-// ── 入口 ──
+// ── Entry ──
 
 pub fn render(nodes: &[LayoutNode], root_idx: usize, canvas: &Canvas) {
     render_with_menu(nodes, root_idx, canvas, None, (0.0, 0.0));

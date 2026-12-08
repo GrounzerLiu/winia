@@ -1,22 +1,22 @@
-//! Wavy Progress Indicator 组件 — 对标 M3 Expressive `LinearWavyProgressIndicator` /
-//! `CircularWavyProgressIndicator`（Compose material3 WavyProgressIndicator.kt +
-//! internal Linear/CircularWavyProgressModifiers.kt）
+//! Wavy Progress Indicator component — modeled after M3 Expressive `LinearWavyProgressIndicator` /
+//! `CircularWavyProgressIndicator` (Compose material3 WavyProgressIndicator.kt +
+//! internal Linear/CircularWavyProgressModifiers.kt)
 //!
-//! M3 实现要点（对齐项）：
-//! - **两种形态**：Linear（240×10dp，wave 高度 10dp）与 Circular（48dp 圆）；
-//! - **颜色**：active = Primary、track = SecondaryContainer（同 flat）；
-//! - **描边**：`ActiveThickness/TrackThickness = 4dp`，`StrokeCap = Round`；
-//! - **Linear gap/stop**：`TrackActiveSpace = 4dp`、`StopSize = 4dp`；
-//! - **振幅**：默认 `progress<=0.1 || progress>=0.95 → 0，否则 1`；
-//! - **动画**：waveOffset 无限循环（Linear duration=(wavelength/waveSpeed)*1000；
-//!   Circular 再乘顶点数）；振幅过渡 Increasing=Standard、Decreasing=EmphasizedAccelerate；
-//!   determinate 进度动画默认 `tween(DurationLong2, LinearEasing)`；
-//! - **Linear 波路径**：满幅二次贝塞尔波（半波长交替上下，控制点高 height-stroke.width，
-//!   多画两波长供滚动），`PathMeasure` 按 progress 截段；
-//! - **Circular 形状**：`RoundedPolygon.circle(numVertices)` 与
+//! Key points of the M3 implementation (alignment items):
+//! - **Two shapes**: Linear (240×10dp, wave height 10dp) and Circular (48dp circle);
+//! - **Colors**: active = Primary, track = SecondaryContainer (same as flat);
+//! - **Stroke**: `ActiveThickness/TrackThickness = 4dp`, `StrokeCap = Round`;
+//! - **Linear gap/stop**: `TrackActiveSpace = 4dp`, `StopSize = 4dp`;
+//! - **Amplitude**: defaults to `progress<=0.1 || progress>=0.95 → 0, otherwise 1`;
+//! - **Animation**: waveOffset loops infinitely (Linear duration=(wavelength/waveSpeed)*1000;
+//!   Circular multiplies by the vertex count again); amplitude transition: Increasing=Standard, Decreasing=EmphasizedAccelerate;
+//!   determinate progress animation defaults to `tween(DurationLong2, LinearEasing)`;
+//! - **Linear wave path**: full-width quadratic Bézier wave (half-wavelengths alternate up/down, control point at height-stroke.width,
+//!   two extra wavelengths drawn for scrolling), `PathMeasure` truncates segments by progress;
+//! - **Circular shapes**: `RoundedPolygon.circle(numVertices)` and
 //!   `star(numVerticesPerRadius, innerRadius=0.75, rounding=(0.35,0.4),
-//!   innerRounding=(0.5))` 归一化后 Morph；amplitude∈(0..1) 用 `Morph.to_path`；
-//!   路径重复两圈 + waveOffset 偏移取段 + 绕中心旋转补偿。
+//!   innerRounding=(0.5))` are normalized then Morphed; for amplitude∈(0..1) use `Morph.to_path`;
+//!   The path repeats two loops + segment taken with a waveOffset shift + rotation compensation around the center.
 
 use crate::animation::interpolator;
 use crate::animation::{AnimationSpec, InfiniteRepeatableSpec, TweenSpec};

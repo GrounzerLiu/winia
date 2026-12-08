@@ -4,10 +4,10 @@ use super::*;
 // CircularWavyProgressIndicator
 // ═══════════════════════════════════════════════════════
 
-/// 圆形 wavy 进度指示器（对标 Compose `CircularWavyProgressIndicator`）。
+/// Circular wavy progress indicator (modeled after Compose `CircularWavyProgressIndicator`).
 ///
-/// determinate：`CircularWavyProgressIndicator::new(progress)`；
-/// indeterminate：`CircularWavyProgressIndicator::indeterminate()`。
+/// determinate: `CircularWavyProgressIndicator::new(progress)`;
+/// indeterminate: `CircularWavyProgressIndicator::indeterminate()`.
 #[derive(Clone)]
 pub struct CircularWavyProgressIndicator {
     pub(crate) progress: f32,
@@ -24,7 +24,7 @@ pub struct CircularWavyProgressIndicator {
 }
 
 impl CircularWavyProgressIndicator {
-    /// determinate 构造（progress 0..1）
+/// Determinate constructor (progress 0..1)
     pub fn new(progress: f32) -> Self {
         Self {
             progress,
@@ -41,7 +41,7 @@ impl CircularWavyProgressIndicator {
         }
     }
 
-    /// indeterminate 构造：无限旋转 + 进度呼吸 + wave 滚动
+/// Indeterminate constructor: infinite rotation + progress breathing + wave scrolling
     pub fn indeterminate() -> Self {
         Self::new(0.0).indeterminate_mode()
     }
@@ -57,55 +57,55 @@ impl CircularWavyProgressIndicator {
         self
     }
 
-    /// 指示器颜色（默认 Primary）
+/// Indicator color (default Primary)
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// 轨道颜色（默认 SecondaryContainer；indeterminate 也会绘制 track，与 Compose 一致）
+/// Track color (default SecondaryContainer; indeterminate also draws the track, consistent with Compose)
     pub fn track_color(mut self, color: Color) -> Self {
         self.track_color = Some(color);
         self
     }
 
-    /// active 描边宽度（dp，默认 4）
+/// Active stroke width (dp, default 4)
     pub fn stroke_width(mut self, width: f32) -> Self {
         self.stroke_width = width.max(0.0);
         self
     }
 
-    /// track 描边宽度（dp，默认 4）
+/// Track stroke width (dp, default 4)
     pub fn track_stroke_width(mut self, width: f32) -> Self {
         self.track_stroke_width = width.max(0.0);
         self
     }
 
-    /// 指示器与轨道间隙（dp，默认 4）
+/// Gap between the indicator and the track (dp, default 4)
     pub fn gap_size(mut self, gap: f32) -> Self {
         self.gap_size = gap.max(0.0);
         self
     }
 
-    /// 自定义振幅函数（determinate）
+/// Custom amplitude function (determinate)
     pub fn amplitude_fn(mut self, f: impl Fn(f32) -> f32 + Send + Sync + 'static) -> Self {
         self.amplitude = WavyAmplitude::Custom(Arc::new(f));
         self
     }
 
-    /// 固定振幅（indeterminate）
+/// Fixed amplitude (indeterminate)
     pub fn amplitude(mut self, value: f32) -> Self {
         self.amplitude = WavyAmplitude::Fixed(value);
         self
     }
 
-    /// 波长（dp，默认 15）
+/// Wavelength (dp, default 15)
     pub fn wavelength(mut self, value: f32) -> Self {
         self.wavelength = value.max(0.0);
         self
     }
 
-    /// 波速（dp/s，默认 = wavelength）
+/// Wave speed (dp/s, default = wavelength)
     pub fn wave_speed(mut self, value: f32) -> Self {
         self.wave_speed = value.max(0.0);
         self
@@ -209,7 +209,7 @@ impl CircularWavyProgressIndicator {
                 1.0,
                 wave_animation_spec_duration(duration_ms),
             );
-            // Compose 仅在真正画波时运行 wave offset 动画（同 Linear）。
+// Compose only runs the wave offset animation when the wave is actually being drawn (same as Linear).
             let wave_active = enable_motion && (target > 0.0 || current > 0.0);
             if !wave_active {
                 crate::animation::remove_animation_by_state(wave_offset.state_id());
@@ -217,7 +217,7 @@ impl CircularWavyProgressIndicator {
 
             let wave_for_draw = wave_offset.clone();
             if target == 0.0 && current != 0.0 {
-                // 同 Linear：done 回调仅作兜底，重组分支也会移除 wave 动画。
+// Same as Linear: the done callback is just a fallback; the recomposition branch also removes the wave animation.
                 let wave_for_stop = wave_offset.clone();
                 crate::animation::push_animatable_with_done(
                     amplitude_state.clone(),
@@ -269,7 +269,7 @@ impl CircularWavyProgressIndicator {
     }
 }
 
-/// Circular wave offset 动画时长（Compose：`(wavelength/waveSpeed)*1000*vertexCount`）。
+/// Circular wave offset animation duration (Compose: `(wavelength/waveSpeed)*1000*vertexCount`).
 pub(crate) fn circular_wave_duration_ms(
     wavelength: f32,
     wave_speed: f32,
@@ -297,7 +297,7 @@ pub(crate) fn wave_animation_spec_duration(duration_ms: u64) -> InfiniteRepeatab
     )
 }
 
-/// Circular determinate wavy 绘制。
+/// Circular determinate wavy drawing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_circular_wavy_determinate(
     canvas: &skia_safe::Canvas,
@@ -347,9 +347,9 @@ pub(crate) fn draw_circular_wavy_determinate(
     canvas.restore();
 }
 
-/// Circular indeterminate wavy 绘制。
+/// Circular indeterminate wavy drawing.
 #[allow(clippy::too_many_arguments)]
-/// Circular indeterminate/determinate wavy 节点。
+/// Circular indeterminate/determinate wavy node.
 pub(crate) struct CircularWavyIndeterminateNode {
     pub(crate) color: Color,
     pub(crate) track_color: Color,
@@ -526,8 +526,8 @@ pub(crate) fn draw_circular_wavy_indeterminate(
     let cy = rect.height() / 2.0;
     canvas.save();
     canvas.translate((rect.left, rect.top));
-    // 保持与 Compose 参考一致：indeterminate 在 start_angle=270°（12 点）基础上
-    // 再叠加 +90°，因此初始基准方向为右侧（3 点）；determinate 不叠加，起点在 12 点。
+    // Stay consistent with the Compose reference: for indeterminate, +90° is stacked on
+    // top of start_angle=270° (12 o'clock), so the initial baseline points right (3 o'clock); determinate does not stack it and starts at 12 o'clock.
     canvas.rotate(
         global_rotation + additional_rotation + 90.0,
         Some(skia_safe::Point::new(cx, cy)),
@@ -546,7 +546,7 @@ pub(crate) fn draw_circular_wavy_indeterminate(
     canvas.restore();
 }
 
-/// 构造 Circular wavy 的 track 与 progress 路径。
+/// Builds the track and progress paths for Circular wavy.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_circular_wavy_paths(
     shapes: &mut CircularShapesCache,
@@ -570,7 +570,7 @@ pub(crate) fn build_circular_wavy_paths(
 
     let cap_width = stroke_cap_width(cap, stroke_width, track_stroke_width, width, height);
 
-    // 形状缓存（RoundedPolygon）
+    // Shape cache (RoundedPolygon)
     shapes.update(width, height, wavelength, stroke_width);
 
     let mut full_progress_path = shapes.get_progress_path(amplitude, enable_motion);
@@ -640,8 +640,8 @@ pub(crate) fn process_circular_path(
     let dx = width / 2.0 - bounds.center_x();
     let dy = height / 2.0 - bounds.center_y();
     *path = path.make_offset((dx, dy));
-    // `to_path(start_angle=270)` 已由 material-shapes 修正为真正旋转到 270°
-    // （12 点方向），这里不再做额外旋转，避免 Morph 中间帧因动态旋转导致相位跳变。
+    // `to_path(start_angle=270)` has already been corrected by material-shapes to rotate truly
+    // to 270° (12 o'clock); no extra rotation is applied here, avoiding phase jumps in Morph intermediate frames caused by dynamic rotation.
 }
 
 pub(crate) fn draw_circular_wavy_paths(
@@ -665,10 +665,10 @@ pub(crate) fn draw_circular_wavy_paths(
     }
 }
 
-/// 缓存 Circular 使用的 RoundedPolygon（按 size/wavelength 重建）。
+/// Caches the RoundedPolygon used by Circular (rebuilt per size/wavelength).
 ///
-/// 额外缓存 `Morph::morph_match`：`Morph::new` 的 feature-mapping 是昂贵步骤，
-/// 这里只做一次，之后每帧用 `Morph::from_morph_match` 廉价插值。
+/// Additionally caches `Morph::morph_match`: the feature-mapping in `Morph::new` is an expensive step,
+/// done only once here; every frame afterwards interpolates cheaply with `Morph::from_morph_match`.
 #[derive(Default)]
 pub(crate) struct CircularShapesCache {
     pub(crate) size: (f32, f32),
@@ -707,7 +707,7 @@ impl CircularShapesCache {
             None,
         )
         .normalized();
-        // 只做一次昂贵的 feature-mapping，缓存 morph_match 供每帧插值复用。
+        // Run the expensive feature-mapping only once, caching morph_match for per-frame interpolation reuse.
         let morph_match = Morph::new(&track, &active).morph_match().clone();
 
         self.size = (width, height);
@@ -732,9 +732,9 @@ impl CircularShapesCache {
                 if amplitude == 0.0 {
                     track.to_path(Some(270), Some(repeat_path), None)
                 } else {
-                    // 统一走 Morph（含 amplitude==1.0）：Compose 在创建 Morph 后也是
-                    // 全部用 Morph.toPath，避免纯 star path 与 Morph 极限相位不一致
-                    // 导致振幅接近 1 时波峰/波谷角度跳变。
+                    // Always go through Morph (including amplitude==1.0): after creating a Morph, Compose also
+                    // uses Morph.toPath throughout, avoiding phase inconsistency between the pure star path and the
+                    // Morph limit that would cause wave peak/trough angle jumps as the amplitude approaches 1.
                     let morph = Morph::from_morph_match(track, active, morph_match.clone());
                     morph.to_path(
                         amplitude,

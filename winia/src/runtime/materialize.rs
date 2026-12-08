@@ -1,18 +1,18 @@
-//! 物化器：组合树（Slot desc）→ 布局树（arena LayoutNode）。
+//! Materializer: composition tree (Slot desc) → layout tree (arena LayoutNode).
 //!
-//! 从 composer.rs 拆分（SRP）——物化是"组合产物 → 布局树"的独立关注点：
-//! - `collect_desc_tree`（SlotTable）产出 `DescNode` 树（保留在 composer.rs——需访问 slot 私有字段）
-//! - 本模块消费 DescNode → arena 树（Skip 恢复 / 节点复用 / 降级重建）
-//! - `collect_layout_index` / `collect_node_keys`：物化后的 arena 收集（slot_key → 节点索引）
+//! Split out of composer.rs (SRP) — materialization is the standalone concern of "composition output → layout tree":
+//! - `collect_desc_tree` (SlotTable) produces the `DescNode` tree (kept in composer.rs — it must access the slot private fields)
+//! - This module consumes DescNode → the arena tree (Skip restore / node reuse / degraded rebuild)
+//! - `collect_layout_index` / `collect_node_keys`: collection over the materialized arena (slot_key → node index)
 
 use crate::layout::node::NodeArena;
 use crate::runtime::composer::Composer;
 
-/// 组合产物描述树节点（物化输入）。
+/// Composition-output descriptor tree node (the materialization input).
 pub(crate) struct DescNode {
     pub(crate) key: u64,
-    /// Skip 节点（组合期 content 未执行——desc 空但非 scope）：
-    /// 物化时从 prev_node_by_key 按 key 恢复缓存节点（不新建）
+    /// Skip node (its content was not executed at compose time — desc is empty but not a scope):
+    /// at materialization the cached node is restored from prev_node_by_key by key (not rebuilt).
     pub(crate) skip: bool,
     /// Set when this skipped subtree was claimed IN PLACE while the slot tree was walked
     /// (`SlotTable::collect_desc_tree`): the arena already holds this subtree, verified node for node
@@ -22,43 +22,43 @@ pub(crate) struct DescNode {
     /// `None` means the descriptor (and its children) describe the subtree as usual.
     pub(crate) claimed: Option<usize>,
     pub(crate) modifier: crate::modifier::Modifier,
-    /// Skip 子树内：本帧 build 是否被调用（容器自身调了 set_skip_modifier——
-    /// modifier 是父层重跑传入的新值，应应用；后代未执行——modifier 为 default，
-    /// 应保留缓存节点的 modifier，避免视觉被清空）
+    /// Within a Skip subtree: whether this frame's build was invoked (the container itself called set_skip_modifier —
+    /// modifier is the new value passed in by the parent's re-run and should be applied; descendants did not run — their modifier is default,
+    /// so the cached node's modifier is kept to avoid wiping the visuals)
     pub(crate) preserve_modifier: bool,
     pub(crate) policy: Option<Box<dyn crate::layout::MeasurePolicy>>,
     pub(crate) on_remove: Option<Box<dyn FnOnce() + Send>>,
     pub(crate) dirty: bool,
-    /// 文本选择 registrar（物化时写入节点——组合期与物化期分离的传递通道）
+    /// Text-selection registrar (written to the node at materialization — the handoff channel that keeps compose time and materialize time apart)
     pub(crate) registrar: Option<crate::text::selection::SelectionRegistrar>,
     /// Explicitly clear a reused node's old registrar (e.g. when DisableSelection is toggled on).
     pub(crate) clear_registrar: bool,
-    /// 焦点环颜色（物化时写入节点——组合期捕获，渲染期读取）
+    /// Focus ring color (written to the node at materialization — captured at compose time, read at render time)
     pub(crate) focus_color: Option<crate::graphics::Color>,
     /// Selection highlight captured at compose time (see `LayoutNode::selection_color`).
     pub(crate) selection_color: Option<crate::graphics::Color>,
-    /// IME 组合下划线颜色（物化时写入节点——组合期捕获主题 primary，渲染期
-    /// 不能读 CompositionLocal，Phase 4.2）
+    /// IME composing underline color (written to the node at materialization — theme primary captured at compose time; render time
+    /// cannot read CompositionLocal, Phase 4.2)
     pub(crate) composing_color: Option<crate::graphics::Color>,
-    /// 光标（TextField）——组合期写入 desc，物化时应用到节点
+    /// Cursor (TextField) — written to desc at compose time, applied to the node at materialization
     pub(crate) cursor_index: Option<usize>,
     pub(crate) cursor_visible: Option<bool>,
     pub(crate) cursor_callback: Option<Box<dyn Fn(usize) + Send>>,
-    /// 显示聚焦标记（text-field-v2 容器化——渲染光标/选区用，回退 node.focused）
+    /// Displayed focused flag (text-field-v2 containerization — used to render the cursor/selection; falls back to node.focused)
     pub(crate) display_focused: Option<bool>,
     pub(crate) ime_callback: Option<Box<dyn Fn(&str, Option<(usize, usize)>) + Send>>,
     pub(crate) ime_edit_callback: Option<Box<dyn Fn(crate::layout::node::ImeEdit) + Send>>,
-    /// 外层 Option：None = 非 TextField 未设置；Some(r) = 渲染值（r 可为 None 清空）
+    /// Outer Option: None = not a TextField, unset; Some(r) = the rendered value (r may be None to clear)
     pub(crate) composing_range: Option<Option<std::ops::Range<usize>>>,
-    /// 布局方向（组合期捕获——物化直接用，不读 CompositionLocal）
+    /// Layout direction (captured at compose time — materialization uses it directly, without reading CompositionLocal)
     pub(crate) direction: crate::layout::LayoutDirection,
     pub(crate) children: Vec<DescNode>,
 }
 
-/// 物化：组合树（Slot desc）→ 布局树（arena LayoutNode）——完整分离的核心。
-/// 由 compose 末尾调用（layout 只测量）。
-/// descs 为空时：同帧二次 compose（prev 已被首次物化 drain）保留现有树；
-/// 内容确实消失（prev 非空——正常 compose 无产物）清空树（旧行为——避免旧树持续渲染）。
+/// Materialization: composition tree (Slot desc) → layout tree (arena LayoutNode) — the fully separated core.
+/// Called at the end of compose (layout only measures).
+/// When descs is empty: a second compose in the same frame (prev was drained by the first materialization) keeps the existing tree;
+/// when content truly disappears (prev non-empty — a normal compose with no output) the tree is cleared (the old behavior — keeps a stale tree from rendering on).
 pub(crate) fn materialize(composer: &mut Composer) {
     let mut descs = Vec::new();
     let claims = composer.slot_table.collect_desc_tree(
@@ -76,17 +76,17 @@ pub(crate) fn materialize(composer: &mut Composer) {
         if !(composer.prev_node_by_key.is_empty() && composer.arena.root.is_some()) {
             composer.arena.root = None;
         }
-        return; // 无组合产物（layout 防御调用——树保留；compose 末尾已物化）
+        return; // no composition output (a defensive call from layout — keep the tree; materialized already at the end of compose)
     }
-    // 同帧多次 compose：第一次已物化并 drain 了 prev_node_by_key——第二次
-    // materialize 若直接重建，Skip 恢复全部失败（prev 空）→ 走防御降级（按
-    // Enter 重建）——但**降级重建的 Skip 容器会丢失子内容**（desc=None →
-    // 空节点 → collect 缓存空 → 按钮等永久消失）。8548718 的守卫（prev 空
-    // 直接保留旧树）则错误阻断二次 compose 的真实 Enter 内容（AnimatedContent
-    // 切换帧 B 内容被丢弃 → 树永远停留旧内容）。
-    // 正解：用**现有树**重建 prev 索引（collect_node_keys）——Skip 节点复用
-    // 现有节点（子内容保留），Enter 节点走正常复用+更新路径——内容正确且
-    // 不丢失子树（一帧全树重挂的代价仅发生在同帧二次 compose——频率低）。
+    // Multiple composes in one frame: the first one materialized and drained prev_node_by_key — a second
+    // materialize that rebuilds directly would fail every Skip restore (prev empty) → take the defensive degradation (rebuild
+    // as Enter) — but **the degraded rebuild of a Skip container loses its child content** (desc=None →
+    // empty node → collect caches nothing → buttons etc. vanish permanently). The 8548718 guard (prev empty
+    // keeps the old tree) would wrongly block the real Enter content of a second compose (on the AnimatedContent
+    // switch frame B's content is dropped → the tree stays on the old content forever).
+    // The right fix: rebuild the prev index from the **existing tree** (collect_node_keys) — Skip nodes reuse
+    // existing nodes (child content kept) and Enter nodes go through the normal reuse+update path — content is correct and
+    // no subtree is lost (the cost of re-hanging the whole tree in one frame only happens on a same-frame second compose — rare).
     //
     // The empty index means two different things, and only one of them wants the repair. It is empty
     // before the first layout of a Composer's life, and on any frame composed without a layout in
@@ -225,11 +225,11 @@ pub(crate) fn prune_stale_child_links(composer: &mut Composer) {
     }
 }
 
-/// 清除 LayoutNode 上残留的 TextField 专用字段（内容类型切换时调用）。
-/// 内容类型切换时的**全量**清理：节点从 TextField 输入叶子切为普通
-/// Text/Image/RichText 时，旧 cursor/IME/selection/registrar/focus 值都会污染
-/// 新节点的渲染路径。此函数在 desc 字段应用**之前**调用（reuse 块内），
-/// desc 若有新值会随后覆盖，因此清空 registrar/focus_color 是安全的。
+/// Clear leftover TextField-specific fields on a LayoutNode (called on a content-type switch).
+/// The **full** cleanup on a content-type switch: when a node switches from a TextField input leaf to a plain
+/// Text/Image/RichText, the old cursor/IME/selection/registrar/focus values would pollute
+/// the new node's render path. This runs **before** the desc fields are applied (inside the reuse block),
+/// and any new values in desc overwrite afterwards, so clearing registrar/focus_color is safe.
 fn clear_textfield_state(n: &mut crate::layout::node::LayoutNode) {
     *n.cursor_callback.borrow_mut() = None;
     *n.ime_callback.borrow_mut() = None;
@@ -246,10 +246,10 @@ fn clear_textfield_state(n: &mut crate::layout::node::LayoutNode) {
     n.focused = false;
 }
 
-/// Enter 兜底（语义角色切换）的**轻量**清理：只清 TextField 专用 IME/cursor/
-/// selection 字段，**保留** `registrar`/`focus_color`——此清理在 desc 字段
-/// 应用之后执行（review 2026-08：误清 registrar 会丢失 SelectionContainer
-/// 内普通 Text 的选择功能；focus_color 同理由 desc 维护）。
+/// The **light** cleanup for the Enter fallback (semantic role switch): clears only the TextField-specific IME/cursor/
+/// selection fields, **keeping** `registrar`/`focus_color` — this cleanup runs after the desc fields
+/// are applied (review 2026-08: wrongly clearing registrar would lose the selection capability of plain Text inside a SelectionContainer;
+/// focus_color is likewise maintained by desc).
 fn clear_textfield_input_state(n: &mut crate::layout::node::LayoutNode) {
     *n.cursor_callback.borrow_mut() = None;
     *n.ime_callback.borrow_mut() = None;
@@ -263,7 +263,7 @@ fn clear_textfield_input_state(n: &mut crate::layout::node::LayoutNode) {
     n.focused = false;
 }
 
-/// 物化单个 desc 节点（递归子节点）——Skip 恢复 / 节点复用 / 降级重建。
+/// Materialize a single desc node (children recursively) — Skip restore / node reuse / degraded rebuild.
 pub(crate) fn materialize_node(
     composer: &mut Composer,
     desc: DescNode,
@@ -309,15 +309,15 @@ pub(crate) fn materialize_node(
         }
         Some(idx)
     } else if skip {
-        // Skip：恢复上帧节点（key 匹配——保留测量/内容；children 清空后
-        // 按 slot 树结构重新挂接（子节点逐个从 prev_node_by_key 恢复——
-        // 不残留不 free）。无缓存为异常——防御跳过。
-        // 结构签名（P3-1）：本帧 desc 直接子数 vs 缓存节点直接子数——子树结构
-        // 增删（if 分支/列表项）后同位置 slot_key 仍相同，签名不等则放弃恢复
-        // （走 None 降级 → Enter 重建），防旧内容缓存张冠李戴（塌缩类 bug 根因）。
-        // 注意：签名不等时**不 remove**——key 留待 compose 末尾回收（free），
-        // 否则旧节点成为 arena 孤儿（泄漏）。所以这里的 `remove` 成功与否要先看签名，
-        // 不匹配时把 key 放回去（罕见路径，代价是一次 insert）。
+        // Skip: restore last frame's node (key match — measurements/content kept; children are cleared then
+        // re-attached following the slot-tree structure (each child restored from prev_node_by_key —
+        // nothing left behind, nothing freed). A missing cache is abnormal — skip defensively.
+        // Structure signature (P3-1): this frame's desc direct-child count vs the cached node's direct-child count — after
+        // subtree additions/removals (if branches/list items) the slot_key at the same position is still the same; when the signatures differ, abandon the restore
+        // (take the None degradation → Enter rebuild), preventing old cached content being misattributed (the root cause of collapse-class bugs).
+        // Note: on a signature mismatch **do not remove** — the key is left for the compose tail to recycle (free),
+        // otherwise the old node becomes an arena orphan (a leak). So whether the `remove` here sticks is decided by the signature first;
+        // on a mismatch the key goes back (rare path, the cost is one insert).
         match composer.prev_node_by_key.remove(&key) {
             Some(idx)
                 if children.len()
@@ -330,13 +330,13 @@ pub(crate) fn materialize_node(
                 adopted_child = composer.arena.nodes[idx].subcomposed_child.take();
                 let n = &mut composer.arena.nodes[idx];
                 n.children.clear();
-                // 应用本帧组合产物 modifier（容器自身 Skip——外层构造的 modifier
-                // 参数可能变化（offset/background 等视觉属性）——不更新则视觉卡旧值；
-                // 后代（preserve_modifier）保留缓存节点 modifier——不清空视觉）
+                // Apply this frame's composed modifier (the container itself is Skipped — the modifier
+                // passed in from the outer layer may have changed (offset/background and other visual props) — without updating, the visuals stick to old values;
+                // descendants (preserve_modifier) keep the cached node's modifier — visuals not cleared)
                 if !preserve_modifier {
                     n.modifier = modifier;
                     crate::layout::node::sync_modifier_nodes(n);
-                    // 刷新方向快照（组合期捕获值——复用节点必须与新建路径一致）
+                    // Refresh the direction snapshot (the compose-time captured value — a reused node must match the fresh-build path)
                     n.layout_direction = desc.direction;
                 }
                 #[cfg(debug_assertions)]
@@ -355,20 +355,20 @@ pub(crate) fn materialize_node(
                         })
                     );
                 }
-                // 恢复缓存——测量折叠（保留测量）。⚠ 不能无条件清 dirty：
-                // 同帧二次 compose 时（动画/交互状态 pending 触发），父容器
-                // Skip 恢复会覆盖第一次物化刚设置的 dirty=true（文本内容已变需
-                // 重测）→ cached_paragraph 保留旧内容 → 渲染画旧文本，直到外部
-                // 事件触发重组。正常 Skip 的节点来自上帧 layout（dirty 恒 false），
-                // 保留现状即可；同帧二次物化则保留第一次设置的 dirty。
+                // Restore cache — measurement folding (keep the measurements). ⚠ Do not clear dirty unconditionally:
+                // on a same-frame second compose (triggered while animation/interaction state is pending), the parent's
+                // Skip restore would overwrite the dirty=true the first materialization just set (the text content changed and needs
+                // re-measuring) → cached_paragraph keeps the old content → the render draws the old text until an external
+                // event triggers recomposition. A normally Skipped node comes from last frame's layout (dirty always false),
+                // so keeping the status quo is fine; a same-frame second materialization keeps the dirty set by the first.
                 Some(idx)
             }
             removed_idx => {
-                // 防御降级：Skip 恢复失败（无缓存/结构签名不等）→ 按 Enter 重建
-                // （dirty=true 重测）。否则节点缺失 → 子树塌缩（间歇性坐标错乱）。
-                // 子树完整优先于测量折叠——下一帧 key 稳定后恢复 Skip。
-                // 注意：不能 return（会跳过尾部 add_child/children 挂接）——
-                // 返回 Some(idx) 走统一挂接路径。
+                // Defensive degradation: the Skip restore failed (no cache / structure signature mismatch) → rebuild as Enter
+                // (dirty=true, re-measure). Otherwise the node is missing → subtree collapse (intermittent coordinate corruption).
+                // Subtree completeness takes priority over measurement folding — Skip restores once the key is stable next frame.
+                // Note: cannot return (it would skip the trailing add_child/children attach) —
+                // return Some(idx) to take the unified attach path.
                 //
                 // Signature mismatch means the key was removed above but must stay for the
                 // compose tail to recycle its node; a missing node means there was nothing to
@@ -378,12 +378,12 @@ pub(crate) fn materialize_node(
                 }
                 let pidx = policy.map(|p| composer.arena.alloc_policy(p));
                 let mut node = crate::layout::node::LayoutNode::new(modifier, pidx);
-                // 方向用组合期捕获值（desc.direction）——物化期读不到 CompositionLocal
+                // Direction uses the compose-time captured value (desc.direction) — CompositionLocal is unreadable at materialize time
                 node.layout_direction = desc.direction;
                 node.on_remove = on_remove;
                 node.slot_key = key;
-                // 降级节点：Skip 的 desc 通常已带 policy（skip_policy 保存外层传入值），
-                // 此处为最终兜底——恢复旧测量折叠（policy 仍缺失时避免测量出 0 尺寸）。
+                // Degraded node: a Skip's desc usually already carries the policy (skip_policy stores the outer-passed value),
+                // so this is the final fallback — restore the old measurement folding (avoid measuring a 0 size when policy is still missing).
                 //
                 // The measurements come from the node this key named — the one just taken out of the
                 // reuse index, which no path has written since layout. They must travel with the
@@ -398,8 +398,8 @@ pub(crate) fn materialize_node(
                 if let Some(idx) = removed_idx {
                     let prev = &composer.arena.nodes[idx];
                     node.restore_layout(prev);
-                    // 文本内容差异检测（与 Enter 路径一致）：dirty=false 折叠测量时
-                    // 若 TextContent 变化（输入/选择）→ 强制重测，避免缓存 paragraph 旧内容
+                    // Text content difference detection (consistent with the Enter path): when measurements are folded with dirty=false,
+                    // a changed TextContent (input/selection) → force a re-measure, so the cached paragraph never holds stale content
                     if let Some(snap) = &prev.last_text
                         && !crate::layout::node::text_content_matches(&node.modifier, snap)
                     {
@@ -431,7 +431,7 @@ pub(crate) fn materialize_node(
             }
         }
     } else {
-        // 复用节点：policy 替换旧槽（本帧参数生效 + 池不增长——否则每帧 alloc 泄漏）
+        // Reused node: replace the old policy slot (this frame's parameters take effect + the pool does not grow — otherwise every frame's alloc leaks)
         let reused_idx = composer.prev_node_by_key.remove(&key);
         let pidx = if let Some(ridx) = reused_idx {
             if let Some(p) = policy {
@@ -458,17 +458,17 @@ pub(crate) fn materialize_node(
             let children_changed =
                 n.children.len() != children.len() + usize::from(adopted_child.is_some());
             n.children.clear();
-            // 按新 modifier 重新判定内容类型（复用路径不重建节点——必须同步
-            // content-kind 标记，否则 measure_node 按旧标记走错路径：
-            // 文本→普通叶子（宽度塌缩）或普通→文本（误走文本排版））
+            // Re-judge the content type from the new modifier (the reuse path does not rebuild the node — the
+            // content-kind flags must be kept in sync, otherwise measure_node takes the wrong path from the stale flags:
+            // text→plain leaf (width collapse) or plain→text (wrongly taking the text layout path))
             let old_has_text = n.has_text_content;
             let old_has_richtext = n.has_richtext_content;
             let old_has_image = n.has_image_content;
             n.has_text_content = crate::layout::node::modifier_has_text(&modifier);
             n.has_richtext_content = crate::layout::node::modifier_has_richtext(&modifier);
             n.has_image_content = crate::layout::node::modifier_has_image(&modifier);
-            // 仅当内容类型变化时清空缓存段落（静态文本跨帧复用保留缓存——
-            // 每帧清空会导致渲染时每帧重建 Skia Paragraph，影响性能）
+            // Clear the cached paragraph only when the content type changed (static text reused across frames keeps its cache —
+            // clearing it every frame would rebuild the Skia Paragraph on every render, hurting performance)
             if n.has_text_content != old_has_text
                 || n.has_richtext_content != old_has_richtext
                 || n.has_image_content != old_has_image
@@ -478,15 +478,15 @@ pub(crate) fn materialize_node(
                 // below is skipped for a node with no text, so a stale snapshot would survive a
                 // text→box→text round trip and let a node whose paragraph was cleared fold over it.
                 n.last_text = None;
-                // 内容类型切换时重置 TextField 专用字段（旧语义残留不适用新类型；
-                // 新类型若需要这些字段，由 desc 条件覆盖写回正确值）
+                // Reset the TextField-specific fields on a content-type switch (stale old semantics do not apply to the new type;
+                // if the new type needs these fields, desc conditionally writes back the correct values)
                 clear_textfield_state(n);
             }
             n.modifier = modifier;
             crate::layout::node::sync_modifier_nodes(n);
-            // 刷新方向快照（复用节点与新建路径一致——组合期捕获值）
+            // Refresh the direction snapshot (a reused node must match the fresh-build path — the compose-time captured value)
             n.layout_direction = desc.direction;
-            n.measure_policy = pidx; // 显式赋值（None 清空——防类型切换残留旧 policy）
+            n.measure_policy = pidx; // explicit assignment (None clears it — prevents a stale policy surviving a type switch)
             n.on_remove = on_remove;
             n.slot_key = key;
             // Removing the last child has no dirty descendant to bubble. A changed child count must
@@ -506,9 +506,9 @@ pub(crate) fn materialize_node(
             // the bench's `subcompose` scene as 63233 µs for an idle 800-row frame against 621 µs for the
             // same tree with plain containers, ≈78 µs per node (docs/benchmarks.md, "What a
             // measure-time subcomposition costs a frame").
-            // 重置 scroll metadata：按轴分别判断（垂直/水平轴 viewport 独立）——
-            // vertical↔horizontal 单轴切换时，被移除轴的值也须清零
-            // （场景：节点从垂直 scroll 切为水平 scroll，旧垂直 viewport 残留）
+            // Reset scroll metadata: judge per axis (the vertical/horizontal axis viewports are independent) —
+            // on a vertical↔horizontal single-axis switch the removed axis's values must also be zeroed
+            // (scenario: a node switches from vertical scroll to horizontal scroll, the old vertical viewport lingers)
             let has_vscroll = n.modifier.vertical_scroll_state().is_some();
             let has_hscroll = n.modifier.horizontal_scroll_state().is_some();
             if !has_vscroll {
@@ -522,10 +522,10 @@ pub(crate) fn materialize_node(
             if !has_vscroll && !has_hscroll {
                 n.scroll_reverse = false;
             }
-            // 防御性重置 parent_id（add_child 在末尾重新设置正确的值）
+            // Defensively reset parent_id (add_child sets the correct value again at the end)
             n.parent_id = None;
-            // 文本内容变化检测：依赖注册在父容器 → leaf Slot Clean 但 TextContent 变了
-            // （输入/选择）——不重测则 cached_paragraph 旧内容（输入不显示）。
+            // Text content change detection: the dependency is registered on the parent container → the leaf Slot is Clean but TextContent changed
+            // (input/selection) — without a re-measure cached_paragraph holds old content (the input never shows).
             // The comparison reads the snapshot of the node's LAST materialization, which is exactly
             // what the node now carries: this needs no map lookup (that lookup was one hash per reused
             // node per frame), and it is gated on the text flags so a node with no text — the vast
@@ -539,7 +539,7 @@ pub(crate) fn materialize_node(
             // have been in the reuse index, and it is not (the branch above would have taken it). There
             // is therefore nothing to fold, and the node starts dirty — it measures once and settles.
             let mut node = crate::layout::node::LayoutNode::new(modifier, pidx);
-            // 方向用组合期捕获值（desc.direction）——物化期读不到 CompositionLocal
+            // Direction uses the compose-time captured value (desc.direction) — CompositionLocal is unreadable at materialize time
             node.layout_direction = desc.direction;
             node.on_remove = on_remove;
             node.slot_key = key;
@@ -548,8 +548,8 @@ pub(crate) fn materialize_node(
         Some(idx)
     };
     let Some(index) = index else {
-        // Skip 恢复失败已在上方降级为 Enter（重建节点）——此处仅 Enter 恒 Some
-        // 兜底（children 已由降级/Enter 路径递归处理）
+        // A failed Skip restore was already degraded to Enter (node rebuilt) above — Enter is always Some here,
+        // and that is just the fallback (children were already handled recursively by the degrade/Enter paths)
         return None;
     };
     // Keep the produced node's `last_text` in step with the modifier it now carries — including the
@@ -559,26 +559,26 @@ pub(crate) fn materialize_node(
     // compare would then see a difference and re-measure a node nothing changed). It allocates only
     // when the text actually moved.
     composer.arena.nodes[index].refresh_text_snapshot();
-    // 应用文本选择 registrar（组合期写入 desc——物化时落到节点；
-    // Skip 恢复路径的节点保留缓存 registrar，不走此处）
+    // Apply the text selection registrar (written to desc at compose time — lands on the node at materialization;
+    // nodes on the Skip restore path keep their cached registrar and do not go through here)
     if let Some(reg) = registrar {
         *composer.arena.nodes[index].registrar.borrow_mut() = Some(reg);
     } else if clear_registrar {
         *composer.arena.nodes[index].registrar.borrow_mut() = None;
     }
-    // 应用焦点环颜色（组合期捕获——Enter 路径写入；Skip 恢复保留缓存值）
+    // Apply the focus ring color (captured at compose time — written by the Enter path; Skip restore keeps the cached value)
     if let Some(color) = focus_color {
         composer.arena.nodes[index].focus_color.set(color);
     }
     if let Some(color) = selection_color {
         composer.arena.nodes[index].selection_color.set(color);
     }
-    // 应用 IME 组合下划线颜色（组合期捕获——Enter 路径写入；Skip 恢复保留缓存值）
+    // Apply the IME composing underline color (captured at compose time — written by the Enter path; Skip restore keeps the cached value)
     if let Some(color) = composing_color {
         composer.arena.nodes[index].composing_color.set(color);
     }
-    // 应用光标/IME/选区（组合期写入 desc——Enter 路径；Skip 恢复保留缓存值）
-    // 先记录 desc 是否提供这些字段（条件式会 move 值，需提前缓存）
+    // Apply cursor/IME/selection (written to desc at compose time — Enter path; Skip restore keeps the cached values)
+    // First record whether desc provides these fields (the conditionals move the values, so cache the flags early)
     let desc_has_ime = ime_callback.is_some() || ime_edit_callback.is_some();
     let desc_has_cursor = cursor_callback.is_some();
     if let Some(ci) = cursor_index {
@@ -599,14 +599,14 @@ pub(crate) fn materialize_node(
     if let Some(icb) = ime_edit_callback {
         *composer.arena.nodes[index].ime_edit_callback.borrow_mut() = Some(icb);
     }
-    // 组合范围：Some(r) 即应用（r=None 清空；None = 非 TextField 不碰）
+    // Composing range: apply whenever Some(r) (r=None clears; None = not a TextField, untouched)
     if let Some(r) = composing_range {
         *composer.arena.nodes[index].composing_range.borrow_mut() = r;
     }
-    // Enter 路径且 desc 不提供 IME/cursor 回调时，若旧节点有残留 TextField 状态，
-    // 清理之（语义角色切换：TextField 输入叶子→普通 Text）。Skip 路径保留旧值。
-    // ⚠ 用轻量版（不清 registrar/focus_color）——此处在 desc 字段应用之后，
-    // 误清 registrar 会丢失 SelectionContainer 内普通 Text 的选择功能（review 2026-08）。
+    // On the Enter path, when desc provides no IME/cursor callbacks but the old node has leftover TextField state,
+    // clear it (semantic role switch: TextField input leaf → plain Text). The Skip path keeps the old values.
+    // ⚠ Use the light variant (do not clear registrar/focus_color) — this runs after the desc fields are applied;
+    // wrongly clearing registrar would lose the selection capability of plain Text inside a SelectionContainer (review 2026-08).
     if !skip && !desc_has_ime && !desc_has_cursor {
         let n = &mut composer.arena.nodes[index];
         if n.ime_callback.borrow().is_some()
@@ -704,7 +704,7 @@ fn collect_layout_index_rec(
     depth: usize,
     keys: &mut crate::layout::node::SlotKeyMap<usize>,
 ) {
-    // 先递归子节点（后序），以便 dirty 从子向父冒泡
+    // Recurse into children first (post-order), so dirty bubbles from child to parent
     let child_count = arena.nodes[idx].children.len();
     for i in 0..child_count {
         let c = arena.nodes[idx].children[i];
@@ -716,10 +716,10 @@ fn collect_layout_index_rec(
     insert_reuse_key(arena, idx, parent, depth, keys);
 }
 
-/// 收集 arena 树中所有节点的 slot_key → 索引映射（阶段D 节点复用用）。
-/// 同 slot_key 两节点 = key 冲突（fail-fast panic——不静默覆盖：
-/// 覆盖意味着前一节点状态丢失 + 节点身份错位——dup-key 是组合 bug
-/// 的最终防线，调试信息含 key/节点索引/被覆盖位置）。
+/// Collect the slot_key → index map for every node in the arena tree (used by Phase D node reuse).
+/// Two nodes with the same slot_key = key collision (fail-fast panic — never silently overwrite:
+/// an overwrite means the previous node's state is lost + node identity is misplaced — dup-key is the
+/// last line of defense against composition bugs; the debug info includes key/node index/overwritten position).
 ///
 /// Standalone because `materialize`'s repair path (`compose` without a `layout` in between) rebuilds
 /// ONLY the index from the tree it already has; the cache it does not touch.

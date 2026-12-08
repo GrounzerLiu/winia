@@ -10,28 +10,28 @@ pub(crate) static LOCAL_COLORS: LazyLock<CompositionLocal<ThemeColors>> =
 pub(crate) static LOCAL_TYPOGRAPHY: LazyLock<CompositionLocal<Typography>> =
     LazyLock::new(|| CompositionLocal::new(Typography::default));
 
-/// 内容色（对标 Compose `LocalContentColor`）——Icon 等内容组件默认取
-/// 当前子树内容色；`with_theme*` 子树内默认 on_surface，容器组件
-/// （如 IconButton）可覆盖。未包裹主题时回退纯黑（与 Compose 默认一致）。
+/// Content color (mirrors Compose's `LocalContentColor`) — content components such as
+/// `Icon` take the current subtree's content color; inside a `with_theme*` subtree it defaults
+/// to on_surface, and container components (such as `IconButton`) may override it. Falls back to pure black when not wrapped in a theme (matching Compose's default).
 pub(crate) static LOCAL_CONTENT_COLOR: LazyLock<CompositionLocal<Color>> =
     LazyLock::new(|| CompositionLocal::new(|| Color::BLACK));
 
-/// tonal overlay 总开关（对标 Compose `LocalTonalElevationEnabled`，`ColorScheme.kt:1556`）——
-/// 默认开；`Surface` 据此决定 `tonal_elevation` 是否真的上色。
+/// Master switch for tonal overlays (mirrors Compose's `LocalTonalElevationEnabled`, `ColorScheme.kt:1556`) —
+/// on by default; `Surface` uses this to decide whether `tonal_elevation` actually tints.
 pub(crate) static LOCAL_TONAL_ELEVATION_ENABLED: LazyLock<CompositionLocal<bool>> =
     LazyLock::new(|| CompositionLocal::new(|| true));
 
-/// 绝对 tonal elevation（对标 Compose `LocalAbsoluteTonalElevation`，`material3/Surface.kt:487`）——每层
-/// `Surface` 把自己的 `tonal_elevation` 加到父层提供的值上再下传，tint 按这个**和**取值。Compose 四个
-/// 重载都是 `LocalAbsoluteTonalElevation.current + tonalElevation`（`Surface.kt:106`、`:211`、`:317`、
-/// `:424`），理由见 `Surface.kt:146-150`：a Surface never appears to have a lower elevation overlay than
-/// its ancestors。默认 0。
+/// Absolute tonal elevation (mirrors Compose's `LocalAbsoluteTonalElevation`, `material3/Surface.kt:487`) — each
+/// `Surface` adds its own `tonal_elevation` to the value provided by its parent before passing it down, and the tint uses this **sum**. Compose's four
+/// overloads all do `LocalAbsoluteTonalElevation.current + tonalElevation` (`Surface.kt:106`, `:211`, `:317`,
+/// `:424`); the reason is at `Surface.kt:146-150`: a Surface never appears to have a lower elevation overlay than
+/// its ancestors. Defaults to 0.
 ///
-/// ⚠ 与 Compose 的差别不在算术而在**失效语义**：Compose 的 `LocalAbsoluteTonalElevation` 是
-/// `compositionLocalOf`（动态，读者会被失效重算）；winia 的 `CompositionLocal` 是线程局部槽栈，
-/// `provides` 不通知读者（`core/composition_local.rs:150-163`），和既有的 `LOCAL_CONTENT_COLOR` 一样。
-/// 所以一个被跳过（`GroupStatus::Skip`）的内层 `Surface` 会保留它上次组合时的绝对 elevation，而 Compose
-/// 会重算。抬升祖先的 elevation 时才会碰到。
+/// ⚠ The difference from Compose is not the arithmetic but the **invalidation semantics**: Compose's `LocalAbsoluteTonalElevation` is
+/// a `compositionLocalOf` (dynamic; readers are invalidated and recomputed); winia's `CompositionLocal` is a thread-local slot stack,
+/// and `provides` does not notify readers (`core/composition_local.rs:150-163`), just like the existing `LOCAL_CONTENT_COLOR`.
+/// So an inner `Surface` that is skipped (`GroupStatus::Skip`) keeps the absolute elevation from its last composition, while Compose
+/// recomputes it. This only matters when an ancestor's elevation is raised.
 pub(crate) static LOCAL_ABSOLUTE_TONAL_ELEVATION: LazyLock<CompositionLocal<f32>> =
     LazyLock::new(|| CompositionLocal::new(|| 0.0));
 

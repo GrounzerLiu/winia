@@ -30,14 +30,14 @@ impl MeasurePolicy for TabRowLayoutPolicy {
         let row_width = constraints.max_width;
         let is_rtl = self.direction == LayoutDirection::Rtl;
 
-        // ⚠ 两段式依赖必须在 measure **最开头** get()（任何 measure_node 子调用
-        // 之前）——此刻 ACTIVE_SLOT_KEY 仍是本节点（TabRow），依赖注册到 TabRow
-        // 而非尾部的 divider/indicator 叶（对齐 navigation_bar.rs 注释：递归测量
-        // 子节点后 key 会被改写）。动画帧 → TabRow 重测 → 指示条位置更新。
+        // ⚠ Two-stage dependencies must be get()-ed at the **very start** of measure (before any
+        // measure_node sub-call): ACTIVE_SLOT_KEY is still this node (TabRow) then, so the dependency
+        // registers on TabRow, not the trailing divider/indicator leaves (cf. navigation_bar.rs:
+        // the key is rewritten after recursive child measurement). Animation frame → TabRow remeasure → indicator position update.
         self.offset_state.get();
         self.width_state.get();
 
-        // 指示条高
+        // Indicator height
         let indicator_h = ACTIVE_INDICATOR_HEIGHT;
 
         if tab_count == 0 {
@@ -75,7 +75,7 @@ impl MeasurePolicy for TabRowLayoutPolicy {
             ));
         }
 
-        // 2nd pass: tight 约束
+        // 2nd pass: tight constraints
         let mut placements = Vec::with_capacity(n);
         let mut positions = Vec::with_capacity(tab_count);
         for i in 0..tab_count {
@@ -95,7 +95,7 @@ impl MeasurePolicy for TabRowLayoutPolicy {
             });
         }
 
-        // 分隔线
+        // Divider
         let (div_size, _) = measure_node(
             nodes,
             policies,
@@ -107,7 +107,7 @@ impl MeasurePolicy for TabRowLayoutPolicy {
             position: Offset::new(0.0, tab_row_height - div_size.height),
         });
 
-        // 指示条
+        // Indicator
         let (target_offset, target_width) = if self.selected_tab_index < tab_count {
             let pos = &positions[self.selected_tab_index];
             let w = if self.follow_content_size {
@@ -115,7 +115,7 @@ impl MeasurePolicy for TabRowLayoutPolicy {
             } else {
                 pos.width
             };
-            // 指示器居中于 tab slot（对齐 M3 规范——scrollable 版本也显式居中）
+            // The indicator is centered in the tab slot (aligned with the M3 spec — the scrollable variant also centers explicitly)
             (pos.left + (pos.width - w) / 2.0, w)
         } else {
             (0.0, 0.0)
@@ -170,8 +170,8 @@ impl MeasurePolicy for TabRowLayoutPolicy {
             crate::animation::push_animatable(self.width_state.clone(), target_width, spec);
         }
 
-        // 读动画当前值用于 placement（peek 不注册依赖——依赖已在 measure 开头
-        // 通过 get() 注册到 TabRow 节点；peek 只读当前值，零注册开销）
+        // Read the animation's current value for the placement (peek registers no dependency: the
+        // dependency was already registered on TabRow via get() at the start of measure; peek only reads the current value, zero overhead)
         let current_off = self.offset_state.peek();
         let current_w = self.width_state.peek();
 

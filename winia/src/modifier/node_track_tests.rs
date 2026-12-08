@@ -4,7 +4,7 @@
     use crate::input::PointerKind;
     use crate::runtime::composer::Composer;
 
-    /// 试点绘制节点：Background(color, shape) 的 node 等价物（第三方可照抄）。
+    /// Pilot draw node: node equivalent of Background(color, shape) (third parties can copy this).
     #[derive(Debug)]
     struct TestBgNode {
         color: Color,
@@ -73,7 +73,7 @@
         px[y * w + x]
     }
 
-    /// 试点点击节点：Clickable 的 node 等价物。
+    /// Pilot click node: node equivalent of Clickable.
     #[derive(Debug)]
     struct TestClickNode {
         count: std::sync::Arc<std::sync::atomic::AtomicU32>,
@@ -112,11 +112,11 @@
         let root = composer.layout_root_idx().expect("root");
         let nodes = composer.arena_nodes();
         crate::render::render(nodes, root, canvas);
-        // 中心像素应为节点背景色（node 链绘制生效）
+        // The center pixel should be the node background color (node chain drawing takes effect)
         let pm = surface.peek_pixels().expect("pixmap");
         let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
         let w = pm.width() as usize;
-        let p = px[20 * w + 30]; // BGRA 内存序
+        let p = px[20 * w + 30]; // BGRA memory order
         assert!(
             (p[2] as i16 - 200).abs() <= 6
                 && (p[1] as i16 - 30).abs() <= 6
@@ -126,8 +126,8 @@
         );
     }
 
-    /// P1-1 回归：混用枚举 background + draw_node 时，node 在枚举之后绘制
-    /// （与文档“枚举链走完后走 node 链”一致）。此前顺序反了会被枚举盖住。
+    /// P1-1 regression: when enum background + draw_node are mixed, the node draws after the enum
+    /// (consistent with the doc's "the node chain runs after the enum chain finishes"). Previously the order was reversed and the node was covered by the enum.
     #[test]
     fn node_track_draw_after_enum_background() {
         use skia_safe::surfaces;
@@ -181,7 +181,7 @@
         composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 300.0));
         let root = composer.layout_root_idx().expect("root");
         let nodes = composer.arena_nodes();
-        // 枚举 on_click 应为 None（试点未 push 枚举），node_click 应命中
+        // enum on_click should be None (the pilot did not push an enum), node_click should hit
         assert!(nodes[root].modifier.on_click().is_none());
         let cb = nodes[root]
             .modifier
@@ -208,7 +208,7 @@
         });
         assert!(a.param_eq(&b), "同参 node 应相等（Skip）");
         assert!(!a.param_eq(&c), "颜色变化 node_key 应不等（Enter）");
-        // 枚举 vs node 数量不等 → 不等
+        // enum vs node count mismatch → not equal
         let d = Modifier::new().background(Color::RED, Shape::Rectangle);
         assert!(!a.param_eq(&d), "node 轨道与枚举轨道不等长应不等");
     }
@@ -505,7 +505,7 @@
         assert_eq!(m.elements().len(), 1, "枚举轨道不受影响");
     }
 
-    /// 试点指针节点：记录隧道/冒泡调用（第三方手势识别照此形状实现 PointerNode）。
+    /// Pilot pointer node: records tunnel/bubble calls (third-party gesture recognition implements PointerNode following this shape).
     #[derive(Debug)]
     struct TestPointerNode {
         pre_log: std::sync::Arc<std::sync::Mutex<Vec<(f32, f32)>>>,
@@ -553,10 +553,10 @@
             is_shift_pressed: false,
             is_meta_pressed: false,
         };
-        // 直接走 app.rs 的分发（同模块外不可见——此处测 Modifier 侧装配；
-        // 分发语义由 app.rs pointer_dispatch_coord_tests 风格覆盖，见下）。
+        // Go through app.rs dispatch directly (not visible outside the same module — this tests the Modifier-side assembly;
+        // dispatch semantics are covered in the style of app.rs pointer_dispatch_coord_tests, see below).
         assert_eq!(nodes[0].modifier.pointer_nodes().count(), 1);
-        // P0-1 回归：PointerNode 不参与 has_gesture（装饰性 node 不偷外层 tap）
+        // P0-1 regression: PointerNode does not participate in has_gesture (a decorative node must not steal the outer tap)
         assert!(
             !nodes[0].modifier.has_gesture(),
             "纯 PointerNode 不应进手势路由（P0-1：偷 tap）"
@@ -565,7 +565,7 @@
             !nodes[0].modifier.has_drag_gesture(),
             "纯 PointerNode 不应被当拖拽手势"
         );
-        // node_key 指纹：consume 变化 → Enter
+        // node_key fingerprint: consume changes → Enter
         let a = Modifier::new().pointer_node(TestPointerNode {
             pre_log: pre_log.clone(),
             event_log: event_log.clone(),
@@ -580,7 +580,7 @@
         let _ = (path, ev);
     }
 
-    /// 试点键盘节点：记录隧道/冒泡调用（第三方快捷键/输入拦截照此形状实现 KeyNode）。
+    /// Pilot keyboard node: records tunnel/bubble calls (third-party hotkey/input interception implements KeyNode following this shape).
     #[derive(Debug)]
     struct TestKeyNode {
         pre_log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -613,7 +613,7 @@
         });
         assert_eq!(m.key_nodes().count(), 1);
         assert_eq!(m.modifier_nodes().len(), 1);
-        // node_key 指纹：consume 变化 → Enter
+        // node_key fingerprint: consume changes → Enter
         let a = Modifier::new().key_node(TestKeyNode {
             pre_log: pre_log.clone(),
             event_log: event_log.clone(),
@@ -628,8 +628,8 @@
         assert!(a.param_eq(&a.clone()), "同参 key node 应相等");
     }
 
-    /// 试点布局节点 A 型：min-width 提升（MinWidth 枚举的 node 等价物）。
-    /// 第三方自定义约束（宽高比钳制/内容相关约束等）照此形状实现 LayoutNode。
+    /// Pilot layout node type A: raises min-width (node equivalent of the MinWidth enum).
+    /// Third parties implement LayoutNode for custom constraints (aspect-ratio clamping, content-dependent constraints, etc.) following this shape.
     #[derive(Debug)]
     struct TestMinWidthNode {
         min_w: f32,
@@ -648,7 +648,7 @@
     #[test]
     fn node_track_layout_transform_applies_and_folds() {
         use crate::runtime::composer::Composer;
-        // 约束 max 400：node 提 min_w=200 → 叶子宽应为 200（tighten 生效）
+        // constraint max 400: node raises min_w=200 → leaf width should be 200 (tighten takes effect)
         let mut composer = Composer::new();
         composer.compose(|ctx| {
             let key = ctx.next_key();
@@ -663,7 +663,7 @@
         let w = composer.arena_nodes()[root].measured_size.width;
         assert_eq!(w, 200.0, "LayoutNode transform 应提升 min_width 生效");
 
-        // 常量折叠：同约束 re-layout 不应重测（node 不破坏折叠语义）
+        // constant folding: re-layout with the same constraint should not re-measure (node does not break folding semantics)
         #[cfg(test)]
         let before = {
             crate::layout::node::MEASURE_COUNT.with(|c| c.get())
@@ -675,7 +675,7 @@
             assert_eq!(after, before, "同约束同 node 应命中常量折叠");
         }
 
-        // 指纹：min_w 变化 → param_eq 不等 → Enter
+        // fingerprint: min_w changes → param_eq unequal → Enter
         let a = Modifier::new().layout_node(TestMinWidthNode { min_w: 200.0 });
         let b = Modifier::new().layout_node(TestMinWidthNode { min_w: 300.0 });
         assert!(!a.param_eq(&b), "layout node_key 变化应 Enter");
@@ -686,7 +686,7 @@
     fn node_track_layout_node_state_driven_remeasures() {
         use crate::runtime::composer::Composer;
         use crate::runtime::state::State;
-        // 动态值在 transform 内 get → 注册布局依赖 → set 后重测（与 Dimension::Dynamic 同）
+        // dynamic value read inside transform → registers a layout dependency → re-measured after set (same as Dimension::Dynamic)
         #[derive(Debug)]
         struct DynMinNode {
             s: State<f32>,
@@ -698,7 +698,7 @@
                 inner
             }
             fn node_key(&self) -> String {
-                "dynmin".to_string() // 值走 State，不进 key（同 Dynamic 语义）
+                "dynmin".to_string() // value goes through State, not into the key (same semantics as Dynamic)
             }
         }
         let s = State::new(100.0f32);
@@ -712,7 +712,7 @@
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
         let root = composer.layout_root_idx().expect("root");
         assert_eq!(composer.arena_nodes()[root].measured_size.width, 100.0);
-        // set 后：pending 走 layout 通道 → layout() 直接重测（无需 compose）
+        // after set: pending goes through the layout channel → layout() re-measures directly (no compose needed)
         s.set(250.0);
         assert!(composer.has_pending_states(), "set 后应有 pending");
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
@@ -772,13 +772,13 @@
             let w = pm.width() as usize;
             px[20 * w + 30]
         };
-        // 首帧：State::new 即 ownerless，clone 进 node——与
-        // ctx.remember(...).get() 同 Arc 语义（remember 只是跨帧持久化包装）。
+        // first frame: State::new is already ownerless, cloned into the node — same as
+        // ctx.remember(...).get() sharing the same Arc semantics (remember is just a cross-frame persistence wrapper).
         let cs = color_state.clone();
         composer.compose(|ctx| {
             let key = ctx.next_key();
-            // build 期 get 注册 compose 依赖（同 Background 动画闭包在 build 期
-            // 捕获 State 的用法——值变化 → 重组 → 新闭包/node → 重绘）。
+            // a get during build registers a compose dependency (same as how the Background animation closure captures
+            // State during build — value changes → recompose → new closure/node → repaint).
             let _dep = cs.get();
             ctx.start_leaf(
                 key,
@@ -794,7 +794,7 @@
             "首帧应为红色，实际 BGRA={:?}",
             p1
         );
-        // set 后重组（build 期 get 已注册 compose 依赖）→ 新值渲染
+        // recompose after set (the get during build already registered the compose dependency) → new value renders
         color_state.set(blue);
         assert!(composer.has_pending_states(), "build 期 get 应注册 compose 依赖");
         let cs2 = color_state.clone();
@@ -815,7 +815,7 @@
             "set 后重组应为蓝色，实际 BGRA={:?}",
             p2
         );
-        // Skip 语义：node_key 与 State 值无关 → 同 key 跨帧 Skip 不误触发 Enter
+        // Skip semantics: node_key is independent of the State value → the same key across frames skips without falsely triggering Enter
         let a = Modifier::new().draw_node(TestStatefulBgNode { color_state: color_state.clone() });
         let b = Modifier::new().draw_node(TestStatefulBgNode { color_state: color_state.clone() });
         assert!(a.param_eq(&b), "有状态 node 的 key 与值无关（值走依赖通道）");

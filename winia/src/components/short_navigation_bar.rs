@@ -1,17 +1,17 @@
-//! Material 3 Expressive ShortNavigationBar / ShortNavigationBarItem。
+//! Material 3 Expressive ShortNavigationBar / ShortNavigationBarItem.
 //!
-//! 对齐 androidx-main ShortNavigationBar.kt（material3 1.5.0-alpha，替代经典
-//! NavigationBar 的新底栏）：
+//! Aligns with androidx-main ShortNavigationBar.kt (material3 1.5.0-alpha, the new
+//! bottom bar replacing the classic NavigationBar):
 //!
-//! - **arrangement**（`ShortNavigationBarArrangement`）：
-//!   - `EqualWeight`：小屏（3-5 项）等分均布——同经典 NavigationBar 的 weight 语义
-//!   - `Centered`：中屏（3-6 项）居中分组——item 拥抱内容、整组居中，且组占宽
-//!     受百分比约束（androidx CenteredContentMeasurePolicy：3 项占 60%、4 项 70%、
-//!     5 项 80%、6 项 90%，超限按比例收缩）
-//! - **item 复用 `NavigationBarItem`**：androidx ShortNavigationBarItem 内部即
-//!   NavigationItem 同一套 token/数学——Top（图标上）/Start（图标左）两个
-//!   图标位、同一 `NavigationBarItemColors` 7 色槽
-//! - 容器高 80（TallContainerHeight）、surfaceContainer 底色、item 间距 8、RTL 镜像
+//! - **arrangement** (`ShortNavigationBarArrangement`):
+//!   - `EqualWeight`: small screens (3-5 items), even distribution — same weight semantics as the classic NavigationBar
+//!   - `Centered`: medium screens (3-6 items), centered grouping — items hug their content and
+//!     the whole group is centered, with the group width share capped by a percentage (androidx
+//!     CenteredContentMeasurePolicy: 3 items 60%, 4 items 70%, 5 items 80%, 6 items 90%, proportionally shrunk when over the cap)
+//! - **items reuse `NavigationBarItem`**: androidx ShortNavigationBarItem internally is
+//!   the same NavigationItem token/math — the Top (icon above) / Start (icon left)
+//!   icon slots, and the same `NavigationBarItemColors` 7 color slots
+//! - Container height 80 (TallContainerHeight), surfaceContainer background, item spacing 8, RTL mirroring
 
 use crate::components::navigation_bar::{
     NAVIGATION_BAR_HEIGHT, NAVIGATION_BAR_ITEM_SPACING, NavigationBarItem, NavigationBarItemColors,
@@ -28,17 +28,17 @@ use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::theme::WiniaTheme;
 use crate::unit::{Offset, Size};
 
-/// ShortNavigationBar 的 item 排布（对齐 androidx ShortNavigationBarArrangement）。
+/// Item arrangement of ShortNavigationBar (aligns with androidx ShortNavigationBarArrangement).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortNavigationBarArrangement {
-    /// 小屏：item 等分均布（3-5 项）
+    /// Small screens: items evenly distributed (3-5 items)
     EqualWeight,
-    /// 中屏：item 拥抱内容、整组居中，组占宽受百分比约束（3:60%/4:70%/5:80%/6:90%）
+    /// Medium screens: items hug content, whole group centered, width share percentage-capped (3:60%/4:70%/5:80%/6:90%)
     Centered,
 }
 
-/// Centered 模式组占宽比例（androidx CenteredContentMeasurePolicy 注释：
-/// "3 items: the items should occupy 60% of the bar's width" …… >6 项不约束）
+/// Group width share in Centered mode (androidx CenteredContentMeasurePolicy comment:
+/// "3 items: the items should occupy 60% of the bar's width" ...; >6 items unconstrained)
 fn centered_occupancy(n: usize) -> f32 {
     match n {
         3 => 0.6,
@@ -49,11 +49,11 @@ fn centered_occupancy(n: usize) -> f32 {
     }
 }
 
-// ── ShortNavigationBarItem（NavigationBarItem 的 Expressive 门面）──
+// ── ShortNavigationBarItem (Expressive facade over NavigationBarItem) ──
 
-/// 底栏 item——androidx ShortNavigationBarItem 内部即 NavigationItem 同一套
-/// token/布局数学，这里直接委托 [`NavigationBarItem`]（Top/Start 图标位、
-/// 7 色槽 colors、interaction source 语义完全一致）。
+/// Bottom bar item — androidx ShortNavigationBarItem internally is the same
+/// NavigationItem token/layout math; this delegates directly to [`NavigationBarItem`]
+/// (Top/Start icon slots, 7-color-slot colors, and interaction source semantics all identical).
 pub struct ShortNavigationBarItem {
     item: NavigationBarItem,
 }
@@ -80,7 +80,7 @@ impl ShortNavigationBarItem {
         self
     }
 
-    /// 图标位置：Top（默认，小屏竖排）/ Start（中屏横排，图标在左）
+    /// Icon position: Top (default, small-screen vertical) / Start (medium-screen horizontal, icon on the left)
     pub fn icon_position(mut self, position: NavigationItemIconPosition) -> Self {
         self.item = self.item.icon_position(position);
         self
@@ -107,7 +107,7 @@ impl ShortNavigationBarItem {
     }
 }
 
-// ── ShortNavigationBar 容器 ──
+// ── ShortNavigationBar container ──
 
 pub struct ShortNavigationBar {
     arrangement: ShortNavigationBarArrangement,
@@ -126,7 +126,7 @@ impl ShortNavigationBar {
         }
     }
 
-    /// item 排布：EqualWeight（默认，小屏）/ Centered（中屏）
+    /// Item arrangement: EqualWeight (default, small screens) / Centered (medium screens)
     pub fn arrangement(mut self, arrangement: ShortNavigationBarArrangement) -> Self {
         self.arrangement = arrangement;
         self
@@ -174,7 +174,7 @@ impl ShortNavigationBar {
     }
 }
 
-/// 容器布局：EqualWeight 等分 / Centered 拥抱内容 + 占宽约束 + 居中；RTL 镜像。
+/// Container layout: EqualWeight even split / Centered content hug + width cap + centering; RTL mirroring.
 #[derive(Debug)]
 struct ShortNavigationBarLayoutPolicy {
     arrangement: ShortNavigationBarArrangement,
@@ -197,14 +197,14 @@ impl MeasurePolicy for ShortNavigationBarLayoutPolicy {
         }
         let spacing_total = NAVIGATION_BAR_ITEM_SPACING * (n as f32 - 1.0);
 
-        // 各 item 宽度
+        // Per-item widths
         let widths: Vec<f32> = match self.arrangement {
-            // EqualWeight：等分（同经典 bar 的 weight(1f)——tight 主轴）
+            // EqualWeight: even split (same as the classic bar's weight(1f) — tight main axis)
             ShortNavigationBarArrangement::EqualWeight => {
                 let item_w = ((width - spacing_total) / n as f32).max(0.0);
                 vec![item_w; n]
             }
-            // Centered：拥抱内容（松约束），组占宽超限时按比例收缩
+            // Centered: hug content (loose constraints); shrink proportionally when the group width exceeds its cap
             ShortNavigationBarArrangement::Centered => {
                 let mut ws = Vec::with_capacity(n);
                 for &child in children {
@@ -228,7 +228,7 @@ impl MeasurePolicy for ShortNavigationBarLayoutPolicy {
         };
 
         let total: f32 = widths.iter().sum::<f32>() + spacing_total;
-        // Centered：整组居中；EqualWeight：从 leading 起（等分已占满）
+        // Centered: center the whole group; EqualWeight: start from leading (the even split already fills the bar)
         let mut x = match self.arrangement {
             ShortNavigationBarArrangement::Centered => ((width - total) / 2.0).max(0.0),
             ShortNavigationBarArrangement::EqualWeight => 0.0,
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn equal_weight_distributes_items_evenly() {
-        // 3 项 360 宽：(360 - 2x8) / 3 = 114.67
+        // 3 items in 360 width: (360 - 2x8) / 3 = 114.67
         let composer = compose_bar(ShortNavigationBarArrangement::EqualWeight, 3, false, 24.0);
         let root = composer.layout_root_idx().unwrap();
         let nodes = composer.arena_nodes();
@@ -329,13 +329,13 @@ mod tests {
                 "item{i} 等分"
             );
         }
-        // 首项贴 leading
+        // First item flush to leading
         assert_eq!(child(nodes, root, 0).position.x, 0.0);
     }
 
     #[test]
     fn centered_hugs_and_caps_region_by_occupancy() {
-        // 3 项 Start（横排内容较宽）：组占宽 ≤ 60% x 360 = 216，整组居中
+        // 3 items with Start (horizontal content is wider): group width ≤ 60% x 360 = 216, centered
         let composer = compose_bar(ShortNavigationBarArrangement::Centered, 3, true, 24.0);
         let root = composer.layout_root_idx().unwrap();
         let nodes = composer.arena_nodes();
@@ -343,7 +343,7 @@ mod tests {
         let last = child(nodes, root, 2);
         let total = last.position.x + last.measured_size.width - first.position.x;
         assert!(total <= 360.0 * 0.6 + 0.5, "组占宽 {total} 应 ≤ 216（60%）");
-        // 居中：左右边距对称
+        // Centered: symmetric left/right margins
         let left = first.position.x;
         let right = 360.0 - (last.position.x + last.measured_size.width);
         assert!(
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn centered_small_content_stays_centered_without_shrink() {
-        // Top 图标位内容窄（24 图标）：不触百分比上限——仅居中
+        // Top icon slot content is narrow (24-wide icons): never hits the percentage cap — centering only
         let composer = compose_bar(ShortNavigationBarArrangement::Centered, 3, false, 24.0);
         let root = composer.layout_root_idx().unwrap();
         let nodes = composer.arena_nodes();

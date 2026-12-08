@@ -1,26 +1,26 @@
-//! Chips — 输入/筛选/操作标签组件（对齐 Jetpack Compose material3 Chip 系列）
+//! Chips — input / filter / action chip components (aligned with the Jetpack Compose material3 Chip family)
 //!
-//! 统一入口 `Chip` + 变体构造（`Chip::filter()` 等——对标 material3 的
-//! AssistChip/FilterChip/InputChip/SuggestionChip 家族）：
-//! - `Chip::assist(label, on_click)`：智能/自动化操作（可选 leading/trailing icon）
-//! - `Chip::filter(selected, label, on_click)`：筛选（selected 切换）
-//! - `Chip::input(selected, label, on_click)`：输入信息（leading/avatar/trailing）
-//! - `Chip::suggestion(label, on_click)`：建议性操作（可选 icon）
+//! One entry point `Chip` plus variant constructors (`Chip::filter()` etc. — mirroring material3's
+//! AssistChip/FilterChip/InputChip/SuggestionChip family):
+//! - `Chip::assist(label, on_click)`: smart/automated actions (optional leading/trailing icon)
+//! - `Chip::filter(selected, label, on_click)`: filtering (toggles with `selected`)
+//! - `Chip::input(selected, label, on_click)`: entering information (leading/avatar/trailing)
+//! - `Chip::suggestion(label, on_click)`: suggested actions (optional icon)
 //!
-//! 视觉（M3 specs）：容器高 32dp、8dp 圆角、icon 18dp；左右 padding 无 icon 16 /
-//! 有 icon 8；元素间距 8。Assist/Suggestion：transparent + 1dp outline 边框 +
-//! onSurfaceVariant 文字 + primary icon；Filter/Input：selected = secondaryContainer
-//! + onSecondaryContainer + 0 边框，unselected = transparent + outline 边框。
+//! Visuals (M3 specs): container height 32dp, 8dp corner radius, 18dp icon; horizontal padding 16 without icon /
+//! 8 with icon; 8 between elements. Assist/Suggestion: transparent + 1dp outline border +
+//! onSurfaceVariant label + primary icon; Filter/Input: selected = secondaryContainer
+//! + onSecondaryContainer + 0 border, unselected = transparent + outline border.
 
 use crate::graphics::Shape;
 use crate::modifier::Modifier;
 use crate::runtime::composer::{ComposeCtx, GroupStatus};
 
 // ═══════════════════════════════════════════════════════════
-// ChipColors — 非选择型配色（Assist/Suggestion）
+// ChipColors — non-selectable colour set (Assist/Suggestion)
 // ═══════════════════════════════════════════════════════════
 
-/// Chip 配色（Assist/Suggestion——非选择型；对标 material3 ChipColors）。
+/// Chip colour set (Assist/Suggestion — non-selectable; mirrors material3's ChipColors).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChipColors {
     pub container: crate::graphics::Color,
@@ -92,11 +92,11 @@ impl ChipColors {
 }
 
 // ═══════════════════════════════════════════════════════════
-// SelectableChipColors — 选择型配色（Filter/Input）
+// SelectableChipColors — selectable colour set (Filter/Input)
 // ═══════════════════════════════════════════════════════════
 
-/// 选择型 chip 配色（Filter/Input——selected/unselected 双态；
-/// 对标 material3 SelectableChipColors）。
+/// Selectable chip colour set (Filter/Input — selected/unselected two-state;
+/// mirrors material3's SelectableChipColors).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SelectableChipColors {
     pub container: crate::graphics::Color,
@@ -420,21 +420,21 @@ pub fn selectable_chip_visual_with_styles(
 }
 
 // ═══════════════════════════════════════════════════════════
-// ChipDefaults — 默认值（对齐 M3 specs token）
+// ChipDefaults — default values (aligned with the M3 specs tokens)
 // ═══════════════════════════════════════════════════════════
 
 pub struct ChipDefaults;
 
 impl ChipDefaults {
-    pub const HEIGHT: f32 = 32.0; // 容器高 32dp
-    pub const CORNER_RADIUS: f32 = 8.0; // 形状 8dp 圆角
-    pub const PADDING_NO_ICON: f32 = 16.0; // 无 icon 左右 padding 16dp
-    pub const PADDING_WITH_ICON: f32 = 8.0; // 有 icon 左右 padding 8dp
+    pub const HEIGHT: f32 = 32.0; // Container height 32dp
+    pub const CORNER_RADIUS: f32 = 8.0; // Shape 8dp corner radius
+    pub const PADDING_NO_ICON: f32 = 16.0; // Horizontal padding 16dp without icon
+    pub const PADDING_WITH_ICON: f32 = 8.0; // Horizontal padding 8dp with icon
     /// The specs page's input chip diagram: "left padding for avatar 4dp, right padding for avatar 8dp"
     /// (the avatar sits closer to the leading edge than an icon does).
     pub const INPUT_AVATAR_LEFT_PADDING: f32 = 4.0;
-    pub const ELEMENT_GAP: f32 = 8.0; // 元素间距 8dp
-    pub const BORDER_WIDTH: f32 = 1.0; // 边框 1dp
+    pub const ELEMENT_GAP: f32 = 8.0; // 8dp gap between elements
+    pub const BORDER_WIDTH: f32 = 1.0; // 1dp border
     pub const AVATAR_SIZE: f32 = 24.0; // InputChip avatar 24dp
     /// The specs page: "avatar shape 12dp corner radius" — a rounded square, NOT a circle.
     pub const AVATAR_CORNER_RADIUS: f32 = 12.0;
@@ -501,9 +501,9 @@ impl ChipDefaults {
         }
     }
 
-    /// 选择型（Filter/Input）默认配色：unselected **transparent + outline variant 边框**
-    /// + onSurfaceVariant；selected secondaryContainer（填充）+ onSecondaryContainer
-    /// + 0 边框（有填充即无边框）
+    /// Selectable (Filter/Input) default colours: unselected **transparent + outline variant border**
+    /// + onSurfaceVariant; selected secondaryContainer (fill) + onSecondaryContainer
+    /// + 0 border (a fill means no border)
     pub fn selectable_chip_colors(theme: &crate::theme::ThemeColors) -> SelectableChipColors {
         let disabled_on_surface = crate::graphics::Color::from_argb(
             97,
@@ -594,7 +594,7 @@ impl ChipDefaults {
 }
 
 // ═══════════════════════════════════════════════════════════
-// ChipElevation — 阴影高度（六个交互状态）
+// ChipElevation — shadow elevations (six interaction states)
 // ═══════════════════════════════════════════════════════════
 
 /// A chip's shadow elevation per interaction state, in dp — material3's `ChipElevation` /
@@ -709,24 +709,24 @@ impl ChipElevation {
 }
 
 // ═══════════════════════════════════════════════════════════
-// ChipVariant — 变体
+// ChipVariant — variants
 // ═══════════════════════════════════════════════════════════
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipVariant {
-    /// 辅助操作（AssistChip）
+    /// Assist action (AssistChip)
     Assist,
-    /// 填充 + 抬升的辅助 chip（ElevatedAssistChip）
+    /// Filled + elevated assist chip (ElevatedAssistChip)
     ElevatedAssist,
-    /// 筛选（FilterChip）
+    /// Filter (FilterChip)
     Filter,
-    /// 填充 + 抬升的筛选 chip（ElevatedFilterChip）
+    /// Filled + elevated filter chip (ElevatedFilterChip)
     ElevatedFilter,
-    /// 输入信息（InputChip）
+    /// Input information (InputChip)
     Input,
-    /// 建议（SuggestionChip）
+    /// Suggestion (SuggestionChip)
     Suggestion,
-    /// 填充 + 抬升的建议 chip（ElevatedSuggestionChip）
+    /// Filled + elevated suggestion chip (ElevatedSuggestionChip)
     ElevatedSuggestion,
 }
 
@@ -751,14 +751,14 @@ impl ChipVariant {
 }
 
 // ═══════════════════════════════════════════════════════════
-// Chip — 统一入口（变体由构造方法决定）
+// Chip — unified entry point (variant decided by the constructor)
 // ═══════════════════════════════════════════════════════════
 
-/// Chip 组件（对标 material3 AssistChip/FilterChip/InputChip/SuggestionChip）。
+/// The Chip component (mirrors material3's AssistChip/FilterChip/InputChip/SuggestionChip).
 ///
-/// 用 `Chip::assist/filter/input/suggestion` 构造；视觉与默认值按变体：
-/// - Assist/Suggestion：非选择型（ChipColors）——`colors(ChipColors)`
-/// - Filter/Input：选择型（SelectableChipColors）——`selectable_colors(...)`
+/// Construct with `Chip::assist/filter/input/suggestion`; visuals and defaults per variant:
+/// - Assist/Suggestion: non-selectable (ChipColors) — `colors(ChipColors)`
+/// - Filter/Input: selectable (SelectableChipColors) — `selectable_colors(...)`
 pub struct Chip {
     variant: ChipVariant,
     selected: bool,
@@ -770,9 +770,9 @@ pub struct Chip {
     trailing_icon: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
     avatar: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
     shape: Shape,
-    /// 非选择型配色（assist/suggestion 用）
+    /// Non-selectable colour set (used by assist/suggestion)
     flat_colors: Option<ChipColors>,
-    /// 选择型配色（filter/input 用）
+    /// Selectable colour set (used by filter/input)
     selectable_colors: Option<SelectableChipColors>,
     /// Shadow elevation (`None` = the variant's token default; `ChipElevation?` upstream).
     elevation: Option<ChipElevation>,
@@ -815,7 +815,7 @@ impl ChipBorder {
 }
 
 impl Chip {
-    /// 辅助操作 chip（对标 AssistChip）
+    /// Assist action chip (mirrors AssistChip)
     pub fn assist(
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
         on_click: impl Fn() + Send + Sync + 'static,
@@ -823,7 +823,7 @@ impl Chip {
         Self::new(ChipVariant::Assist, false, label, on_click)
     }
 
-    /// 填充 + 抬升的辅助 chip（对标 ElevatedAssistChip）
+    /// Filled + elevated assist chip (mirrors ElevatedAssistChip)
     pub fn elevated_assist(
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
         on_click: impl Fn() + Send + Sync + 'static,
@@ -831,7 +831,7 @@ impl Chip {
         Self::new(ChipVariant::ElevatedAssist, false, label, on_click)
     }
 
-    /// 筛选 chip（对标 FilterChip）——selected 切换
+    /// Filter chip (mirrors FilterChip) — toggles with `selected`
     pub fn filter(
         selected: bool,
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -840,7 +840,7 @@ impl Chip {
         Self::new(ChipVariant::Filter, selected, label, on_click)
     }
 
-    /// 填充 + 抬升的筛选 chip（对标 ElevatedFilterChip）
+    /// Filled + elevated filter chip (mirrors ElevatedFilterChip)
     pub fn elevated_filter(
         selected: bool,
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -849,7 +849,7 @@ impl Chip {
         Self::new(ChipVariant::ElevatedFilter, selected, label, on_click)
     }
 
-    /// 输入 chip（对标 InputChip）——selected 切换 + avatar/trailing 关闭按钮
+    /// Input chip (mirrors InputChip) — toggles with `selected` + avatar/trailing close button
     pub fn input(
         selected: bool,
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
@@ -858,7 +858,7 @@ impl Chip {
         Self::new(ChipVariant::Input, selected, label, on_click)
     }
 
-    /// 建议 chip（对标 SuggestionChip）
+    /// Suggestion chip (mirrors SuggestionChip)
     pub fn suggestion(
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
         on_click: impl Fn() + Send + Sync + 'static,
@@ -866,7 +866,7 @@ impl Chip {
         Self::new(ChipVariant::Suggestion, false, label, on_click)
     }
 
-    /// 填充 + 抬升的建议 chip（对标 ElevatedSuggestionChip）
+    /// Filled + elevated suggestion chip (mirrors ElevatedSuggestionChip)
     pub fn elevated_suggestion(
         label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
         on_click: impl Fn() + Send + Sync + 'static,
@@ -916,12 +916,12 @@ impl Chip {
         self.shape = s;
         self
     }
-    /// 非选择型配色（Assist/Suggestion）
+    /// Non-selectable colour set (Assist/Suggestion)
     pub fn colors(mut self, c: ChipColors) -> Self {
         self.flat_colors = Some(c);
         self
     }
-    /// 选择型配色（Filter/Input）
+    /// Selectable colour set (Filter/Input)
     pub fn selectable_colors(mut self, c: SelectableChipColors) -> Self {
         self.selectable_colors = Some(c);
         self
@@ -952,12 +952,12 @@ impl Chip {
         self.trailing_icon = Some(Box::new(f));
         self
     }
-    /// 头像（InputChip——24dp、12dp 圆角）
+    /// Avatar (InputChip — 24dp, 12dp corner radius)
     pub fn avatar(mut self, f: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.avatar = Some(Box::new(f));
         self
     }
-    /// 建议图标（SuggestionChip 的 icon——等效 leading）
+    /// Suggestion icon (SuggestionChip's icon — equivalent to leading)
     pub fn icon(mut self, f: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.leading_icon = Some(Box::new(f));
         self
@@ -1102,7 +1102,7 @@ impl Chip {
             Some(b) => (b.width.max(0.0), b.color),
             None => (border_w, border_color),
         };
-        // 左右 padding 按 specs：无 icon 16dp、有 icon 8dp；InputChip 带头像时左 4dp / 右 8dp。
+        // Horizontal padding per the specs: 16dp without icon, 8dp with icon; 4dp left / 8dp right when an InputChip carries an avatar.
         let pad = match self.variant {
             ChipVariant::Input => {
                 let left = if self.avatar.is_some() {
@@ -1148,10 +1148,10 @@ impl Chip {
             ChipDefaults::DISABLED_AVATAR_OPACITY
         };
 
-        // 阴影：`ChipElevation` 按交互状态取值（token 层级换算成 dp），用与 Button/Card 相同的
-        // `elevation_spec_for_pair` 配对规则升降；**但只在容器不透明时才画**——透明背景后面的阴影看起来
-        // 是一块脏印，而不是抬升（用户明确要求）。容器色是渐变的，所以"是否透明"问的是动画色本身，
-        // 这同时给出了过渡期的行为：变透明时阴影立即消失，变不透明时等颜色到位才出现。
+        // Shadow: `ChipElevation` resolves per interaction state (token level converted to dp), rising and
+        // falling with the same `elevation_spec_for_pair` pairing rule as Button/Card; **but only drawn while the container is opaque** — behind a
+        // transparent background a shadow reads as a dirty smudge, not elevation (explicit user request). The container colour animates, so "is it transparent" asks about the animated colour itself,
+        // which also gives the transition behaviour: the shadow disappears immediately when the colour turns transparent, and reappears only after the colour has settled.
         let elevation = self.elevation.unwrap_or_else(|| match self.variant {
             ChipVariant::ElevatedAssist
             | ChipVariant::ElevatedFilter
@@ -1312,8 +1312,8 @@ impl Chip {
                         // colours do, because their providers live inside THIS closure.
                         ctx.changed(&leading_icon_color);
                         ctx.changed(&trailing_icon_color);
-                        // ⚠ Row 必须显式交叉轴居中（默认 Alignment::Start 顶部对齐）——
-                        // 有图标（18dp）时文字会顶对齐而非垂直居中
+                        // ⚠ The Row must be explicitly centred on the cross axis (the default Alignment::Start is top-aligned) —
+                        // with an icon (18dp) the text would be top-aligned instead of vertically centred
                         crate::layout::components::Row::new()
                             .spacing(gap)
                             .alignment(crate::layout::Alignment::Center)
@@ -1325,7 +1325,7 @@ impl Chip {
                                 // slots where the reference has one. Measured before this: `icons painted = 2`.
                                 match (avatar, leading) {
                                     (Some(av), _) => {
-                                        // avatar 24dp、12dp 圆角（specs："avatar shape 12dp corner radius"——圆角方块，不是圆）
+                                        // avatar 24dp, 12dp corner radius (specs: "avatar shape 12dp corner radius" — a rounded square, not a circle)
                                         crate::layout::components::Stack::new()
                                             .modifier(
                                                 Modifier::new()
@@ -1373,11 +1373,11 @@ impl Chip {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 内部通用 chip 容器（4 变体共用）
+// Internal shared chip container (shared by the 4 variants)
 // ═══════════════════════════════════════════════════════════
 
-/// 通用 chip 容器：32dp 高 + shape 背景 + 边框 + clickable/ripple +
-/// 水平内容排列（垂直居中）。
+/// Shared chip container: 32dp tall + shape background + border + clickable/ripple +
+/// horizontal content layout (vertically centred).
 #[allow(clippy::too_many_arguments)]
 fn build_chip(
     ctx: &mut ComposeCtx,
@@ -1426,12 +1426,12 @@ fn build_chip(
     let mut m = Modifier::new()
         .min_height(ChipDefaults::HEIGHT)
         .background(move || bg.peek(), shape);
-    // ⚠ 有填充色（selected/secondaryContainer 等）时边框必须消失（M3 语义）——
-    // border_width=0 时**不挂** border modifier（挂 0 宽线仍会绘制、可见）
+    // ⚠ With a fill colour (selected/secondaryContainer etc.) the border must disappear (M3 semantics) —
+    // at border_width=0 the border modifier is **not attached** (a 0-width line still gets drawn and is visible)
     if border_width > 0.0 {
         m = m.border(border_width, border_color, shape);
     }
-    // 阴影走 graphics_layer 动态闭包：渲染期每帧读动画值，形状跟随 chip shape。
+    // The shadow goes through a graphics_layer dynamic closure: the animated value is read every frame at render time, and the shape follows the chip shape.
     if let Some(anim) = elevation_anim {
         m = m.graphics_layer(move || crate::graphics::GraphicsLayerParams {
             shadow_elevation: anim.peek(),

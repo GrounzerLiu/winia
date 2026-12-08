@@ -81,7 +81,7 @@ enum TestRoute {
     Settings,
 }
 
-/// 遍历 arena 树收集所有 TextContent 文本（测试辅助）
+/// Walk the arena tree to collect all TextContent text (test helper)
 fn collect_texts(nodes: &[crate::layout::node::LayoutNode], root: usize, out: &mut Vec<String>) {
     let node = &nodes[root];
     for el in node.modifier.elements() {
@@ -94,9 +94,9 @@ fn collect_texts(nodes: &[crate::layout::node::LayoutNode], root: usize, out: &m
     }
 }
 
-/// NavTransitionSpec 曲线采样指纹：五点（0/0.25/0.5/0.75/1）必须区分
-/// 内置 EaseInOut 系曲线（回归测试——三点采样无法区分它们，见 PartialEq
-/// 注释）
+/// NavTransitionSpec curve sampling fingerprint: the five points (0/0.25/0.5/0.75/1) must be distinguishable
+/// Built-in EaseInOut-family curves (regression test — three-point sampling cannot distinguish them, see the
+/// PartialEq comment)
 #[test]
 fn transition_spec_interpolator_fingerprint_distinguishes_ease_in_out() {
     use crate::animation::interpolator::Interpolator;
@@ -114,7 +114,7 @@ fn transition_spec_interpolator_fingerprint_distinguishes_ease_in_out() {
         .iter()
         .map(|c| pts.iter().map(|&p| c.interpolate(p)).collect())
         .collect();
-    // 任意两条曲线的五点指纹不得完全相同（同类型同参才相等）
+    // No two curves' five-point fingerprints may be identical (only same type and same params compare equal)
     for i in 0..fps.len() {
         for j in (i + 1)..fps.len() {
             assert_ne!(fps[i], fps[j], "曲线 {i} 与 {j} 五点指纹碰撞——采样点不足");
@@ -122,7 +122,7 @@ fn transition_spec_interpolator_fingerprint_distinguishes_ease_in_out() {
     }
 }
 
-/// NavMetadata：TypeId 类型安全存取——with/get/contains/覆盖
+/// NavMetadata: TypeId-keyed type-safe storage — with/get/contains/overwrite
 #[test]
 fn nav_metadata_typed_get_set() {
     #[derive(Clone, Debug, PartialEq)]
@@ -143,13 +143,13 @@ fn nav_metadata_typed_get_set() {
     assert!(!m.contains::<String>());
     assert_eq!(m.len(), 2);
 
-    // 同类型覆盖
+    // Same-type overwrite
     let m2 = m.clone().with(MetaA { v: 99 });
     assert_eq!(m2.get::<MetaA>().map(|a| a.v), Some(99));
     assert_eq!(m2.len(), 2, "覆盖不增项");
 }
 
-/// NavEntry::metadata 携带 + Scene::metadata 默认 = 栈顶 entry 的 metadata
+/// NavEntry::metadata carried along + Scene::metadata default = metadata of the top-of-stack entry
 #[test]
 fn nav_entry_metadata_and_scene_default() {
     #[derive(Clone, Debug, PartialEq)]
@@ -181,10 +181,10 @@ fn nav_entry_metadata_and_scene_default() {
         .build(ctx);
     });
     composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
-    // SinglePane 场景的 metadata 默认 = 栈顶 entry（Home）的 metadata
-    // （经 Scene::metadata 默认实现——entries.last().metadata）
-    // 直接验证 NavEntry::metadata_ref 存取
-    // （场景级 metadata 读取在 NavDisplay 内部使用——此处验证 entry 层）
+    // SinglePane scene's metadata default = top-of-stack entry's (Home) metadata
+    // (via the Scene::metadata default impl — entries.last().metadata)
+    // Directly verify NavEntry::metadata_ref accessors
+    // (scene-level metadata reads are used inside NavDisplay — here we verify the entry layer)
     let entry = NavEntry::new(TestRoute::Home, |_, _| {})
         .metadata(NavMetadata::new().with(MyMeta { id: 7 }));
     assert_eq!(entry.metadata_ref().get::<MyMeta>().map(|m| m.id), Some(7));
@@ -286,7 +286,7 @@ fn predictive_back_cancel_keeps_the_stack() {
     );
 }
 
-/// ResultEventBus：send/take 一次性消费 + 覆盖 + peek
+/// ResultEventBus: send/take one-shot consumption + overwrite + peek
 #[test]
 fn result_event_bus_send_take() {
     #[derive(Clone, Debug, PartialEq)]
@@ -298,17 +298,17 @@ fn result_event_bus_send_take() {
     assert!(bus.is_empty());
 
     bus.send("edit", EditResult { saved_id: 1 });
-    bus.send("edit", EditResult { saved_id: 2 }); // 覆盖
+    bus.send("edit", EditResult { saved_id: 2 }); // Overwrite
     assert_eq!(bus.len(), 1);
     assert_eq!(bus.peek::<EditResult>("edit").map(|r| r.saved_id), Some(2));
 
-    // 一次性消费
+    // One-shot consumption
     let r = bus.take::<EditResult>("edit");
     assert_eq!(r.map(|r| r.saved_id), Some(2));
     assert!(bus.take::<EditResult>("edit").is_none(), "take 后应清空");
     assert!(bus.is_empty());
 
-    // 多 key 独立
+    // Multiple keys are independent
     bus.send("a", 1u32);
     bus.send("b", "x".to_string());
     assert_eq!(bus.take::<u32>("a"), Some(1));
@@ -316,42 +316,42 @@ fn result_event_bus_send_take() {
     assert!(bus.is_empty());
 }
 
-/// isPop 列表差分（对标 NavDisplay.isPop）：前缀子集=pop、整栈替换/发散/更长
-/// =navigate；空栈侧 winia 扩展（空→非空=push、清空=pop）
+/// isPop list diffing (mirrors NavDisplay.isPop): prefix subset = pop, whole-stack replace/diverge/longer
+/// = navigate; empty-stack side is a winia extension (empty→non-empty = push, emptied = pop)
 #[test]
 fn is_pop_direction_diffing() {
-    // push：更长 → 非 pop
+    // push: longer → not pop
     assert!(!is_pop(
         &[TestRoute::Home],
         &[TestRoute::Home, TestRoute::Detail(1)]
     ));
-    // pop：前缀子集且更短
+    // pop: prefix subset and shorter
     assert!(is_pop(
         &[TestRoute::Home, TestRoute::Detail(1)],
         &[TestRoute::Home]
     ));
-    // 整栈替换（首元素不同）→ 非 pop
+    // whole-stack replacement (first element differs) → not pop
     assert!(!is_pop(
         &[TestRoute::Home, TestRoute::Detail(1)],
         &[TestRoute::Settings]
     ));
-    // 等长但中途发散 → 非 pop（替换）
+    // equal length but diverging midway → not pop (replacement)
     assert!(!is_pop(
         &[TestRoute::Home, TestRoute::Detail(1)],
         &[TestRoute::Home, TestRoute::Detail(2)]
     ));
-    // 前缀相同但发散且不长于旧栈 → 非 pop（[A,B,C]→[A,X]）
+    // same prefix but diverging and not longer than the old stack → not pop ([A,B,C]→[A,X])
     assert!(!is_pop(
         &[TestRoute::Home, TestRoute::Detail(1), TestRoute::Settings],
         &[TestRoute::Home, TestRoute::Detail(2)]
     ));
-    // 空栈侧（winia 扩展）
+    // empty-stack side (winia extension)
     assert!(
         !is_pop::<TestRoute>(&[], &[TestRoute::Home]),
         "空栈 push → 非 pop"
     );
     assert!(is_pop(&[TestRoute::Home], &[]), "清空 → pop");
-    // 同栈无变化 → 非 pop
+    // same stack, no change → not pop
     assert!(!is_pop(&[TestRoute::Home], &[TestRoute::Home]));
 }
 
@@ -403,7 +403,7 @@ fn nav_display_renders_top_entry() {
                     crate::components::Text::new("SettingsScreen").build(ctx);
                 }),
                 TestRoute::Detail(id) => {
-                    let id = *id; // 复制（&u64 → u64）——move 闭包需 owned
+                    let id = *id; // Copy (&u64 → u64) — the move closure needs an owned value
                     NavEntry::new(key.clone(), move |ctx, _| {
                         crate::components::Text::new(format!("Detail{id}")).build(ctx);
                     })
@@ -413,7 +413,7 @@ fn nav_display_renders_top_entry() {
         });
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     };
-    // 推进动画帧（过渡动画需时间——push/pop 后等滑动完成）
+    // Advance animation frames (transition animations take time — after push/pop wait for the slide to finish)
     let mut advance = |composer: &mut Composer| {
         for _ in 0..12 {
             crate::animation::update_animations();
@@ -422,7 +422,7 @@ fn nav_display_renders_top_entry() {
         }
     };
 
-    // 栈顶是 Home——树里应有 HomeScreen 文本
+    // Top of stack is Home — the tree should contain HomeScreen text
     build(&mut composer);
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
@@ -433,7 +433,7 @@ fn nav_display_renders_top_entry() {
         "SinglePane 应渲染栈顶 HomeScreen"
     );
 
-    // push Detail(7) → 推进动画 → 渲染 Detail7
+    // push Detail(7) → advance animation → render Detail7
     bs.push(TestRoute::Detail(7));
     build(&mut composer);
     advance(&mut composer);
@@ -445,7 +445,7 @@ fn nav_display_renders_top_entry() {
         texts.iter().any(|t| t.contains("Detail7")),
         "push 后应渲染 Detail7"
     );
-    // pop → 回到 Home
+    // pop → back to Home
     bs.pop();
     build(&mut composer);
     advance(&mut composer);
@@ -463,7 +463,7 @@ fn nav_display_renders_top_entry() {
     );
 }
 
-/// ListDetail 双栏 Scene：栈 ≥2 时同时渲染 list（倒数第二）与 detail（栈顶）
+/// ListDetail two-pane Scene: when the stack has ≥2 entries, render both list (second from top) and detail (top)
 #[test]
 fn list_detail_scene_renders_both_entries() {
     use crate::runtime::composer::Composer;
@@ -493,7 +493,7 @@ fn list_detail_scene_renders_both_entries() {
         });
         composer.layout(crate::layout::Constraints::new(0.0, 800.0, 0.0, 400.0));
     };
-    // 栈 1 项：SinglePane（只有 Home）
+    // Stack of 1: SinglePane (Home only)
     build(&mut composer, &bs);
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
@@ -501,7 +501,7 @@ fn list_detail_scene_renders_both_entries() {
     collect_texts(nodes, root, &mut texts);
     assert!(texts.iter().any(|t| t.contains("HomeScreen")));
     assert!(!texts.iter().any(|t| t.contains("Detail")), "栈 1 项无双栏");
-    // 推进动画帧（场景化后所有场景变化都走过渡——含 ListDetail↔Single）
+    // Advance animation frames (after scenification every scene change goes through a transition — including ListDetail↔Single)
     let mut advance = |composer: &mut Composer| {
         for _ in 0..12 {
             crate::animation::update_animations();
@@ -509,7 +509,7 @@ fn list_detail_scene_renders_both_entries() {
             build(composer, &bs);
         }
     };
-    // push Detail(5)：栈 2 项 → ListDetail 场景（Home 在左栏 + Detail5 在右栏）
+    // push Detail(5): stack of 2 → ListDetail scene (Home in the left pane + Detail5 in the right pane)
     bs.push(TestRoute::Detail(5));
     build(&mut composer, &bs);
     advance(&mut composer);
@@ -525,9 +525,9 @@ fn list_detail_scene_renders_both_entries() {
         texts.iter().any(|t| t.contains("Detail5")),
         "双栏右栏渲染 detail（Detail5）"
     );
-    // push Settings：栈 3 项 → 场景过渡（detail 变化即场景变化——按
-    // transition_spec 整屏过渡；场景只渲染末两位：list=Detail5、detail=Settings，
-    // Home 不在新场景内。回归覆盖 first()/get(1) 错位 bug）
+    // push Settings: stack of 3 → scene transition (a detail change is a scene change — the
+    // whole screen transitions per transition_spec; the scene renders only the last two entries:
+    // list=Detail5, detail=Settings, Home is not in the new scene. Regression covers the first()/get(1) misalignment bug)
     bs.push(TestRoute::Settings);
     build(&mut composer, &bs);
     advance(&mut composer);
@@ -547,7 +547,7 @@ fn list_detail_scene_renders_both_entries() {
         !texts.iter().any(|t| t.contains("HomeScreen")),
         "场景只渲染末两位，Home 不应出现"
     );
-    // pop Settings：场景过渡反向，回 [H,D5] 双栏（Home 回到 list pane）
+    // pop Settings: the scene transition reverses, back to the [H,D5] two-pane scene (Home returns to the list pane)
     bs.pop();
     build(&mut composer, &bs);
     advance(&mut composer);
@@ -564,7 +564,7 @@ fn list_detail_scene_renders_both_entries() {
         !texts.iter().any(|t| t.contains("SettingsScreen")),
         "Settings 应已移除"
     );
-    // pop 回 1 项 → 场景边界（ListDetail→SinglePane）有过渡，完成后仅 Home
+    // pop back to 1 entry → the scene boundary (ListDetail→SinglePane) has a transition; after it completes only Home remains
     bs.pop();
     build(&mut composer, &bs);
     advance(&mut composer);
@@ -579,8 +579,8 @@ fn list_detail_scene_renders_both_entries() {
     );
 }
 
-/// RememberStateDecorator：entry 内 remember 状态跨 pop/push 保持
-/// （固定组合 key——对标 Nav3 SaveableStateHolder 的 contentKey 状态保持）
+/// RememberStateDecorator: remember state inside an entry persists across pop/push
+/// (fixed composite key — mirroring Nav3 SaveableStateHolder's contentKey state retention)
 #[test]
 fn remember_state_decorator_preserves_entry_state() {
     use crate::runtime::composer::Composer;
@@ -602,7 +602,7 @@ fn remember_state_decorator_preserves_entry_state() {
                 TestRoute::Detail(id) => {
                     let id = *id;
                     NavEntry::new(key.clone(), move |ctx, _| {
-                        // 状态池保持（对标 Nav3 SaveableStateHolder）
+                        // State pool retention (mirrors Nav3 SaveableStateHolder)
                         let counter = remember_entry_state(|| 0i32);
                         counter.update(|v| *v += 1);
                         crate::components::Text::new(format!(
@@ -639,19 +639,19 @@ fn remember_state_decorator_preserves_entry_state() {
             .expect("应渲染 Detail7-counterN")
     };
 
-    // 场景 1（Nav3 核心语义——覆盖返回保持）：Detail(7) → 计数累加 → push
-    // Settings（Detail 仍在栈中）→ pop 回 Detail(7) → counter 应从旧值继续
-    // （Detail 未从 back stack 移除——状态池保持，对标 Nav3 同一 entry
-    // 生命周期内状态保持）
+    // Scenario 1 (Nav3 core semantics — covered return retention): Detail(7) → counter accumulates → push
+    // Settings (Detail still on the stack) → pop back to Detail(7) → the counter should continue from its old value
+    // (Detail was not removed from the back stack — state pool retention, mirroring Nav3 state
+    // retention within the same entry lifetime)
     bs.push(TestRoute::Detail(7));
     build(&mut composer);
     advance(&mut composer);
     let first = read_counter(&mut composer);
     assert!(first > 0, "首次进入 counter 应 >0，实际 {first}");
-    bs.push(TestRoute::Settings); // 覆盖 Detail（不 pop）
+    bs.push(TestRoute::Settings); // Covers Detail (without pop)
     build(&mut composer);
     advance(&mut composer);
-    bs.pop(); // 回到 Detail(7)
+    bs.pop(); // Back to Detail(7)
     build(&mut composer);
     advance(&mut composer);
     let covered = read_counter(&mut composer);
@@ -660,9 +660,9 @@ fn remember_state_decorator_preserves_entry_state() {
         "覆盖返回保持：counter 应从 {first} 继续（实际 {covered}）"
     );
 
-    // 场景 2（Nav3 语义——pop 清理）：pop Detail（从 back stack 移除 →
-    // removeState 清理）→ 再 push 同一 Detail(7) → counter 重置（从 0 重新计数）
-    bs.pop(); // 移除 Detail(7)
+    // Scenario 2 (Nav3 semantics — pop cleanup): pop Detail (removed from the back stack →
+    // removeState cleanup) → push the same Detail(7) again → the counter resets (counting afresh from 0)
+    bs.pop(); // Removes Detail(7)
     build(&mut composer);
     advance(&mut composer);
     bs.push(TestRoute::Detail(7));
@@ -675,10 +675,10 @@ fn remember_state_decorator_preserves_entry_state() {
     );
 }
 
-/// 过渡中间帧：push/pop 后新旧两页应同树（Stack 双页层叠——对标
-/// AnimatedContent 双内容过渡），动画完成后旧页移除。
-/// 显式采用 horizontal_slide（Android 形态）——默认 fade 由
-/// `transition_spec_fade_and_none` 覆盖。
+/// Transition mid-frame: after push/pop the old and new pages should be in the same tree (Stack two-page
+/// stacking — mirroring AnimatedContent's dual-content transition); the old page is removed once the animation completes.
+/// horizontal_slide (the Android form) is used explicitly — the default fade is
+/// overridden by `transition_spec_fade_and_none`.
 #[test]
 fn transition_midframe_renders_both_pages() {
     use crate::runtime::composer::Composer;
@@ -711,7 +711,7 @@ fn transition_midframe_renders_both_pages() {
         });
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     };
-    // 单帧推进（~60ms——300ms 过渡的中段），整轮推进（>300ms——过渡完成）
+    // Single-frame advance (~60ms — the middle of the 300ms transition), full-cycle advance (>300ms — transition complete)
     let tick = |composer: &mut Composer| {
         crate::animation::update_animations();
         std::thread::sleep(std::time::Duration::from_millis(60));
@@ -725,7 +725,7 @@ fn transition_midframe_renders_both_pages() {
         out
     };
 
-    // push 中间帧：HomeScreen（旧页滑出）+ Detail7（新页滑入）同树
+    // push mid-frame: HomeScreen (old page sliding out) + Detail7 (new page sliding in) in the same tree
     build(&mut composer);
     bs.push(TestRoute::Detail(7));
     build(&mut composer);
@@ -749,7 +749,7 @@ fn transition_midframe_renders_both_pages() {
         "push 完成后旧页应移除"
     );
 
-    // pop 中间帧：Detail7（滑出）+ HomeScreen（滑入）同树；完成后 Detail7 移除
+    // pop mid-frame: Detail7 (sliding out) + HomeScreen (sliding in) in the same tree; Detail7 removed after completion
     bs.pop();
     build(&mut composer);
     tick(&mut composer);
@@ -773,10 +773,10 @@ fn transition_midframe_renders_both_pages() {
     );
 }
 
-/// dialog 标记 entry（对标 Nav3 `dialog()` metadata / DialogSceneStrategy）：
-/// 栈顶 dialog entry 渲染为模态覆盖层——**主树不渲染其内容**（测试 composer
-/// 不物化 overlay）；base 场景不受对话框开/关影响；连续 dialog 栈仅栈顶
-/// 渲染覆盖层；pop 即关闭、无残留
+/// dialog-marked entry (mirrors Nav3 `dialog()` metadata / DialogSceneStrategy):
+/// the top-of-stack dialog entry renders as a modal overlay — **the main tree does not render its content** (the test composer
+/// does not materialize the overlay); the base scene is unaffected by dialog open/close; with consecutive dialog entries only the top of the stack
+/// renders the overlay; pop closes it, leaving no residue
 #[test]
 fn dialog_entry_renders_as_overlay() {
     #[derive(Clone, PartialEq, Eq, Debug, Hash)]
@@ -813,8 +813,8 @@ fn dialog_entry_renders_as_overlay() {
         out
     };
 
-    // 开对话框：主树只渲染 base（Home）——About 内容不进主树（覆盖层由
-    // app 层独立物化，测试 composer 不渲染）；base 场景不变（无过渡）
+    // Open the dialog: the main tree renders only the base (Home) — About content does not enter the main tree (the overlay is
+    // materialized independently by the app layer, not rendered by the test composer); the base scene is unchanged (no transition)
     build(&mut composer);
     bs.push(DialogRoute::About);
     build(&mut composer);
@@ -827,7 +827,7 @@ fn dialog_entry_renders_as_overlay() {
         !t.iter().any(|x| x.contains("AboutScreen")),
         "dialog 内容不应进主树"
     );
-    // 连续 dialog 栈：仅栈顶渲染覆盖层，base 仍为 Home
+    // Consecutive dialog stack: only the top of the stack renders the overlay, base remains Home
     bs.push(DialogRoute::About);
     build(&mut composer);
     let t = texts(&mut composer);
@@ -836,12 +836,12 @@ fn dialog_entry_renders_as_overlay() {
         !t.iter().any(|x| x.contains("AboutScreen")),
         "连续 dialog 仅覆盖层，主树无内容"
     );
-    // pop 一个对话框：主树不变、无残留
+    // Pop one dialog: the main tree is unchanged, no residue
     bs.pop();
     build(&mut composer);
     let t = texts(&mut composer);
     assert!(t.iter().any(|x| x.contains("HomeScreen")));
-    // pop 到底：回到纯 base
+    // Pop all the way down: back to pure base
     bs.pop();
     build(&mut composer);
     let t = texts(&mut composer);
@@ -849,10 +849,10 @@ fn dialog_entry_renders_as_overlay() {
     assert!(!t.iter().any(|x| x.contains("AboutScreen")));
 }
 
-/// P1 回归：对话框弹到**空栈**后程序化 pop 关闭——Dialog::build 必须仍
-/// 无条件执行（记录 active=false → app 层 sync 删除 overlay），不得泄漏。
-/// 修复前 `if stack.is_empty() { return }` 提前返回 → 无 active=false 记录
-/// → overlay 永久残留（可见、拦截点击）。
+/// P1 regression: after the dialog stack is popped to **empty**, closing via programmatic pop — Dialog::build must still
+/// run unconditionally (records active=false → the app layer's sync deletes the overlay) and must not leak.
+/// Before the fix, `if stack.is_empty() { return }` returned early → no active=false record
+/// → the overlay leaked forever (visible, intercepting clicks).
 #[test]
 fn dialog_on_empty_stack_close_records_inactive() {
     #[derive(Clone, PartialEq, Eq, Debug, Hash)]
@@ -863,7 +863,7 @@ fn dialog_on_empty_stack_close_records_inactive() {
     let _g = crate::animation::tests::TEST_SERIAL
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let bs = NavBackStack::<DialogRoute>::new(); // 空栈开始
+    let bs = NavBackStack::<DialogRoute>::new(); // Start from an empty stack
     let mut composer = crate::runtime::composer::Composer::new();
     let mut build = |composer: &mut Composer| {
         composer.compose(|ctx| {
@@ -878,7 +878,7 @@ fn dialog_on_empty_stack_close_records_inactive() {
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     };
 
-    // 空栈：build 执行（无 scene、无 dialog）——Dialog::build(false) 应记录 active=false
+    // Empty stack: build runs (no scene, no dialog) — Dialog::build(false) should record active=false
     build(&mut composer);
     let inactive_ids: Vec<u64> = composer
         .overlay_active
@@ -886,10 +886,10 @@ fn dialog_on_empty_stack_close_records_inactive() {
         .filter(|(_, a)| !**a)
         .map(|(&id, _)| id)
         .collect();
-    // 空栈首帧无 overlay 记录（从未注册）——只验证不 panic
+    // First frame on an empty stack has no overlay record (never registered) — only verify it does not panic
     build(&mut composer);
 
-    // 弹入对话框（栈 [About]——唯一 entry）
+    // Push the dialog in (stack [About] — the only entry)
     bs.push(DialogRoute::About);
     build(&mut composer);
     let active_ids: Vec<u64> = composer
@@ -901,16 +901,16 @@ fn dialog_on_empty_stack_close_records_inactive() {
     assert_eq!(active_ids.len(), 1, "对话框应注册 active overlay");
     let ov_id = active_ids[0];
 
-    // 程序化 pop 关闭（按钮路径——不经过 app 层 overlay_down）
+    // Programmatic pop close (button path — does not go through the app layer's overlay_down)
     bs.pop();
     build(&mut composer);
-    // ⚠ P1 修复点：栈空后 Dialog::build 仍执行 → overlay_active 记录
-    // (ov_id, false) → app 层 sync_overlays 能删除该 overlay。
-    // 断言"记录存在且为 false"——`unwrap_or(false)` 会把"本帧无记录"
-    // （修复前：空栈 early-return → Dialog::build 不执行）与"记录为
-    // false"混为一谈，测试对 P1 不敏感。必须区分：
-    // 修复前 get=Some(true)（上帧残留）或 None（被 clear）→ 断言失败；
-    // 修复后 get=Some(&false) → 通过
+    // ⚠ P1 fix point: after the stack empties, Dialog::build still runs → the overlay_active record
+    // (ov_id, false) → the app layer's sync_overlays can delete that overlay.
+    // Asserting "the record exists and is false" — `unwrap_or(false)` would conflate "no record this frame"
+    // (before the fix: empty-stack early-return → Dialog::build does not run) with "the record is"
+    // false", making the test insensitive to P1. These must be distinguished:
+    // before the fix get=Some(true) (residue from the previous frame) or None (cleared) → the assertion fails;
+    // after the fix get=Some(&false) → passes
     assert_eq!(
         composer.overlay_active.get(&ov_id),
         Some(&false),
@@ -918,9 +918,9 @@ fn dialog_on_empty_stack_close_records_inactive() {
     );
 }
 
-/// pop 滑出期间旧页内容每帧重跑——不得把已 removeState 清理的池槽重新插回
-/// （回归测试：draining 只读作用域。组合期写入的内容最易触发重污染——
-/// 若无 draining，滑出 12 帧会把计数累加进重插的槽，重进首帧远大于 1）
+/// While the old page slides out during pop, its content re-runs every frame — pool slots already cleaned by removeState must not be re-inserted
+/// (regression test: draining is a read-only scope. Content written during composition most easily triggers re-pollution —
+/// without draining, the 12 slide-out frames would accumulate the count into the re-inserted slot, and the re-entry first frame would be far greater than 1)
 #[test]
 fn pop_slideout_does_not_repollute_entry_state_pool() {
     use crate::runtime::composer::Composer;
@@ -942,7 +942,7 @@ fn pop_slideout_does_not_repollute_entry_state_pool() {
                 TestRoute::Detail(id) => {
                     let id = *id;
                     NavEntry::new(key.clone(), move |ctx, _| {
-                        // 组合期写入（重污染路径的最小复现）
+                        // Write during composition (minimal reproduction of the re-pollution path)
                         let counter = remember_entry_state(|| 0i32);
                         counter.update(|v| *v += 1);
                         crate::components::Text::new(format!(
@@ -982,11 +982,11 @@ fn pop_slideout_does_not_repollute_entry_state_pool() {
     bs.push(TestRoute::Detail(7));
     build(&mut composer);
     advance(&mut composer);
-    bs.pop(); // removeState 清理 → 滑出 12 帧（draining 不得写池）
+    bs.pop(); // removeState cleanup → slide out 12 frames (draining must not write to the pool)
     build(&mut composer);
     advance(&mut composer);
     bs.push(TestRoute::Detail(7));
-    build(&mut composer); // 重进首帧（未推进动画——读到的即首帧值）
+    build(&mut composer); // Re-entry first frame (animation not advanced — what is read is the first-frame value)
     let first = read_counter(&mut composer);
     assert_eq!(
         first, 1,
@@ -994,9 +994,9 @@ fn pop_slideout_does_not_repollute_entry_state_pool() {
     );
 }
 
-/// contentKey（对标 NavEntry.contentKey）：同 contentKey 的不同路由共享状态池
-/// 槽（Nav3 语义：同内容 = 同状态）；默认（key hash）不同路由相互独立；
-/// 同 contentKey 多实例时弹出其一不清理（"最后一个实例"语义）
+/// contentKey (mirrors NavEntry.contentKey): different routes with the same contentKey share a state pool
+/// slot (Nav3 semantics: same content = same state); by default (key hash) different routes are independent;
+/// when multiple instances share a contentKey, popping one does not clean up ("last instance" semantics)
 #[test]
 fn content_key_shares_state_across_routes() {
     use crate::runtime::composer::Composer;
@@ -1018,8 +1018,8 @@ fn content_key_shares_state_across_routes() {
                 TestRoute::Detail(id) => {
                     let id = *id;
                     let key = key.clone();
-                    // Detail(1)/Detail(2) 共享 contentKey=42（同内容语义）；
-                    // Detail(3) 用默认（key hash）——独立状态
+                    // Detail(1)/Detail(2) share contentKey=42 (same-content semantics);
+                    // Detail(3) uses the default (key hash) — independent state
                     let entry = if id <= 2 {
                         NavEntry::with_content_key(key, 42, move |ctx, _| {
                             let counter = remember_entry_state(|| 0i32);
@@ -1070,13 +1070,13 @@ fn content_key_shares_state_across_routes() {
             .unwrap_or_else(|| panic!("应渲染 Detail{id}-counterN"))
     };
 
-    // Detail(1)（ck=42）计数累加
+    // Detail(1) (ck=42) accumulates counts
     bs.push(TestRoute::Detail(1));
     build(&mut composer);
     advance(&mut composer);
     let n1 = counter_of(&mut composer, 1);
     assert!(n1 > 0, "Detail(1) 首轮应计数 >0");
-    // push Settings 覆盖 → pop → Detail(1) 计数保持（同 ck 槽未清理）
+    // push Settings covers it → pop → Detail(1) count retained (the same-ck slot was not cleaned)
     bs.push(TestRoute::Settings);
     build(&mut composer);
     advance(&mut composer);
@@ -1085,7 +1085,7 @@ fn content_key_shares_state_across_routes() {
     advance(&mut composer);
     let n1b = counter_of(&mut composer, 1);
     assert!(n1b > n1, "覆盖返回保持：{} 应 > {n1}", n1b);
-    // push Detail(2)（同 ck=42）：共享同一池槽——计数从 Detail(1) 的值继续
+    // push Detail(2) (same ck=42): shares the same pool slot — the count continues from Detail(1)'s value
     bs.push(TestRoute::Detail(2));
     build(&mut composer);
     advance(&mut composer);
@@ -1094,7 +1094,7 @@ fn content_key_shares_state_across_routes() {
         n2 > n1b,
         "同 contentKey 应共享池槽：Detail(2) 计数 {n2} 应 > Detail(1) 的 {n1b}"
     );
-    // 弹出 Detail(2) 时 Detail(1)（同 ck）仍在栈——不清理（最后实例语义）
+    // When Detail(2) is popped, Detail(1) (same ck) is still on the stack — no cleanup (last-instance semantics)
     bs.pop();
     build(&mut composer);
     advance(&mut composer);
@@ -1103,7 +1103,7 @@ fn content_key_shares_state_across_routes() {
         n1c >= n2,
         "同 ck 多实例弹出其一不清理：Detail(1) {n1c} 应 ≥ {n2}"
     );
-    // 全部弹出（ck=42 槽清理）→ push Detail(3)（默认 ck）：全新状态
+    // Pop everything (the ck=42 slot is cleaned) → push Detail(3) (default ck): brand-new state
     bs.pop();
     build(&mut composer);
     advance(&mut composer);
@@ -1116,9 +1116,9 @@ fn content_key_shares_state_across_routes() {
     );
 }
 
-/// 过渡规格：默认 fade（Nav3 NavDisplay 默认——fadeIn togetherWith fadeOut）
-/// 中间帧双页同树；`Spec::none()`（EnterTransition.None togetherWith
-/// ExitTransition.None）瞬时切换——无旧页、无动画
+/// Transition specs: default fade (Nav3 NavDisplay default — fadeIn togetherWith fadeOut)
+/// mid-frame has both pages in the same tree; `Spec::none()` (EnterTransition.None togetherWith
+/// ExitTransition.None) switches instantly — no old page, no animation
 #[test]
 fn transition_spec_fade_and_none() {
     use crate::runtime::composer::Composer;
@@ -1162,7 +1162,7 @@ fn transition_spec_fade_and_none() {
         std::thread::sleep(std::time::Duration::from_millis(60));
     };
 
-    // —— 默认 fade：中间帧双页同树，完成后旧页移除 ——
+    // — default fade: mid-frame has both pages in the same tree, old page removed after completion —
     build_with(&mut composer, NavTransitionSpec::fade());
     bs.push(TestRoute::Detail(7));
     build_with(&mut composer, NavTransitionSpec::fade());
@@ -1189,7 +1189,7 @@ fn transition_spec_fade_and_none() {
         "fade 完成后旧页应移除"
     );
 
-    // —— none：瞬时切换（无旧页层、无动画）——
+    // — none: instant switch (no old-page layer, no animation) —
     build_with(&mut composer, NavTransitionSpec::none());
     bs.pop();
     bs.push(TestRoute::Settings);
@@ -1209,9 +1209,9 @@ fn transition_spec_fade_and_none() {
     );
 }
 
-/// 策略链切换（如自适应模式切换）：**entries 未变 → 瞬时切换**（形态切
-/// 无过渡——双层同渲同 contentKey 内容会在非宏节点键空间 dup-key，且形态
-/// 切瞬切符合平台惯例）；切换后单帧即稳态、可反复切换
+/// Strategy chain switches (e.g. adaptive mode switch): **entries unchanged → instant switch** (a form
+/// switch has no transition — rendering the same contentKey content in two layers would dup-key in the non-macro node key space, and instant
+/// form switches match platform conventions); after switching, one frame reaches steady state and switching can be repeated
 #[test]
 fn scene_strategy_switch_converges() {
     use crate::runtime::composer::Composer;
@@ -1257,7 +1257,7 @@ fn scene_strategy_switch_converges() {
                     })
                 }
             })
-            .build(ctx); // 空链 → SinglePane 兜底
+            .build(ctx); // Empty chain → SinglePane fallback
         });
         composer.layout(crate::layout::Constraints::new(0.0, 800.0, 0.0, 400.0));
     };
@@ -1269,7 +1269,7 @@ fn scene_strategy_switch_converges() {
         out
     };
 
-    // 阶段 1（single）：push D5 → 场景过渡（fade）→ 收敛后单栏仅栈顶
+    // Phase 1 (single): push D5 → scene transition (fade) → after settling, the single pane renders only the top
     single(&mut composer);
     bs.push(TestRoute::Detail(5));
     for _ in 0..12 {
@@ -1284,7 +1284,7 @@ fn scene_strategy_switch_converges() {
         "SinglePane 收敛后只渲染栈顶"
     );
 
-    // 阶段 2（切 ListDetail）：entries 未变 → 瞬时切换，单帧即双栏稳态
+    // Phase 2 (switch to ListDetail): entries unchanged → instant switch, one frame reaches the two-pane steady state
     list_detail(&mut composer);
     let t = texts(&mut composer);
     assert!(
@@ -1292,7 +1292,7 @@ fn scene_strategy_switch_converges() {
         "切双栏应瞬时稳态 H+D5"
     );
 
-    // 阶段 3（切回 single）：瞬时回单栏（H 退场）
+    // Phase 3 (switch back to single): instantly back to a single pane (H exits)
     single(&mut composer);
     let t = texts(&mut composer);
     assert!(
@@ -1300,7 +1300,7 @@ fn scene_strategy_switch_converges() {
         "切回单栏瞬时仅栈顶"
     );
 
-    // 阶段 4（再切双栏）：反复切换后仍稳态（无冻结/无残留）
+    // Phase 4 (switch to two panes again): still steady after repeated switches (no freeze / no residue)
     list_detail(&mut composer);
     let t = texts(&mut composer);
     assert!(
@@ -1309,14 +1309,14 @@ fn scene_strategy_switch_converges() {
     );
 }
 
-/// SceneStrategy 策略链（对标 Nav3 `List<SceneStrategy>` + SinglePane 兜底）：
-/// 自定义策略优先接手（自定义 Scene 渲染全部 entries）、ListDetail 次之
-/// （<2 条返回 None 落空）、SinglePane 兜底——验证链序与回退语义
+/// SceneStrategy strategy chain (mirrors Nav3 `List<SceneStrategy>` + SinglePane fallback):
+/// custom strategies take over first (the custom Scene renders all entries), ListDetail next
+/// (returns None and passes when <2 entries), SinglePane is the fallback — verifies chain order and fallback semantics
 #[test]
 fn scene_strategy_chain_priority_and_fallback() {
     use crate::runtime::composer::Composer;
 
-    /// 三栏场景：一列渲染全部 entries（自定义 Scene 形态）
+    /// Three-pane scene: one column renders all entries (custom Scene form)
     struct TriPaneScene<K: NavKey> {
         entries: Vec<NavEntry<K>>,
     }
@@ -1339,7 +1339,7 @@ fn scene_strategy_chain_priority_and_fallback() {
             });
         }
     }
-    /// 栈 ≥3 时接手（三栏）
+    /// Takes over when the stack has ≥3 entries (three panes)
     struct TriPaneStrategy;
     impl<K: NavKey> SceneStrategy<K> for TriPaneStrategy {
         fn calculate_scene(&self, entries: &[NavEntry<K>]) -> Option<Box<dyn Scene<K>>> {
@@ -1389,7 +1389,7 @@ fn scene_strategy_chain_priority_and_fallback() {
         out
     };
 
-    // 栈 1 项：TriPane 落空、ListDetail 落空 → SinglePane 兜底
+    // Stack of 1: TriPane passes, ListDetail passes → SinglePane fallback
     build(&mut composer);
     let t = texts(&mut composer);
     assert!(t.iter().any(|x| x.contains("HomeScreen")));
@@ -1398,7 +1398,7 @@ fn scene_strategy_chain_priority_and_fallback() {
         "栈 1 项应 SinglePane 兜底"
     );
 
-    // 栈 2 项：TriPane 落空 → ListDetail 接手（list+detail 双栏）
+    // Stack of 2: TriPane passes → ListDetail takes over (list+detail two panes)
     bs.push(TestRoute::Detail(5));
     build(&mut composer);
     let t = texts(&mut composer);
@@ -1407,7 +1407,7 @@ fn scene_strategy_chain_priority_and_fallback() {
         "栈 2 项应 ListDetail 接手"
     );
 
-    // 栈 3 项：TriPane 接手（自定义场景渲染全部 entries）
+    // Stack of 3: TriPane takes over (custom scene renders all entries)
     bs.push(TestRoute::Settings);
     build(&mut composer);
     let t = texts(&mut composer);
@@ -1419,10 +1419,10 @@ fn scene_strategy_chain_priority_and_fallback() {
     );
 }
 
-/// entry 级过渡覆盖（对标 Nav3 NavDisplay.TransitionKey/PopTransitionKey
-/// metadata 优先级"过渡中 entry > NavDisplay 默认"）：push 前景 = 新栈顶、
-/// pop 前景 = 被弹出的旧条目。覆盖 `none()` 生效的判别：单帧内无旧页层
-/// （若覆盖失效回退默认 fade，旧页会保留一整个过渡期）
+/// Entry-level transition overrides (mirrors Nav3 NavDisplay.TransitionKey/PopTransitionKey
+/// metadata priority "transitioning entry > NavDisplay default"): push foreground = new stack top,
+/// pop foreground = the popped old entry. Discriminator for `none()` overrides taking effect: no old-page layer within one frame
+/// (if the override fails and falls back to the default fade, the old page would persist for the whole transition period)
 #[test]
 fn entry_transition_override_wins_over_display_default() {
     use crate::runtime::composer::Composer;
@@ -1443,7 +1443,7 @@ fn entry_transition_override_wins_over_display_default() {
                 }),
                 TestRoute::Detail(id) => {
                     let id = *id;
-                    // Detail 覆盖双向为 none（瞬时）——Settings 不覆盖（对照组）
+                    // Detail overrides both directions to none (instant) — Settings has no override (control group)
                     NavEntry::new(key.clone(), move |ctx, _| {
                         crate::components::Text::new(format!("Detail{id}")).build(ctx);
                     })
@@ -1451,7 +1451,7 @@ fn entry_transition_override_wins_over_display_default() {
                     .pop_transition_spec(NavTransitionSpec::none())
                 }
             })
-            .build(ctx); // 默认 fade（display 级）
+            .build(ctx); // Default fade (display level)
         });
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     };
@@ -1468,7 +1468,7 @@ fn entry_transition_override_wins_over_display_default() {
     };
 
     build(&mut composer);
-    // push Detail（覆盖 none）→ 单帧内旧页即移除
+    // push Detail (override none) → the old page is removed within one frame
     bs.push(TestRoute::Detail(7));
     build(&mut composer);
     let t = texts(&mut composer);
@@ -1478,7 +1478,7 @@ fn entry_transition_override_wins_over_display_default() {
         "entry transition_spec 覆盖应生效（none 瞬时，无旧页层）"
     );
 
-    // 对照：push Settings（无覆盖）→ 默认 fade → 中间帧双页
+    // Control: push Settings (no override) → default fade → mid-frame has two pages
     bs.push(TestRoute::Settings);
     build(&mut composer);
     tick(&mut composer);
@@ -1494,7 +1494,7 @@ fn entry_transition_override_wins_over_display_default() {
         build(&mut composer);
     }
 
-    // pop Settings（无 pop 覆盖）→ 默认 fade → 中间帧双页
+    // pop Settings (no pop override) → default fade → mid-frame has two pages
     bs.pop();
     build(&mut composer);
     tick(&mut composer);
@@ -1510,7 +1510,7 @@ fn entry_transition_override_wins_over_display_default() {
         build(&mut composer);
     }
 
-    // pop Detail（覆盖 pop none）→ 单帧内旧页即移除
+    // pop Detail (override pop none) → the old page is removed within one frame
     bs.pop();
     build(&mut composer);
     let t = texts(&mut composer);
@@ -1521,8 +1521,8 @@ fn entry_transition_override_wins_over_display_default() {
     );
 }
 
-/// shared_axis（M3 30px 反向小位移 + 淡入淡出）——覆盖 `SlideOffset::Px`
-/// 求值与 `SlideAndFade*` 原语分支：中间帧双页同树、完成后旧页移除
+/// shared_axis (M3 30px reverse small offset + fade in/out) — covers the `SlideOffset::Px`
+/// evaluation and the `SlideAndFade*` primitive branches: mid-frame has both pages in the same tree, old page removed after completion
 #[test]
 fn transition_shared_axis_midframe() {
     use crate::runtime::composer::Composer;
@@ -1594,8 +1594,8 @@ fn transition_shared_axis_midframe() {
     );
 }
 
-/// 方向选择语义：push 用 `transition_spec`（滑动——中间帧双页）、pop 用
-/// `pop_transition_spec`（none——瞬时单页）；两个 setter 必须独立生效
+/// Direction selection semantics: push uses `transition_spec` (slide — mid-frame has two pages), pop uses
+/// `pop_transition_spec` (none — instant single page); the two setters must take effect independently
 #[test]
 fn transition_specs_selected_per_direction() {
     use crate::runtime::composer::Composer;
@@ -1636,7 +1636,7 @@ fn transition_specs_selected_per_direction() {
         out
     };
 
-    // push：走 slide spec——中间帧双页同树
+    // push: goes through the slide spec — mid-frame has both pages in the same tree
     build(&mut composer);
     bs.push(TestRoute::Detail(7));
     build(&mut composer);
@@ -1653,7 +1653,7 @@ fn transition_specs_selected_per_direction() {
         std::thread::sleep(std::time::Duration::from_millis(60));
         build(&mut composer);
     }
-    // pop：走 none spec——瞬时单页（若误用 slide，单帧内仍有旧页层）
+    // pop: goes through the none spec — instant single page (if slide were misused, the old-page layer would still exist within one frame)
     bs.pop();
     build(&mut composer);
     let t = texts(&mut composer);
@@ -1667,13 +1667,13 @@ fn transition_specs_selected_per_direction() {
     );
 }
 
-/// SceneDecoratorStrategy：装饰器包装 scene——content 渲染装饰内容 +
-/// 原 scene 内容；scene_key/entries 透传；链式应用（外层后加入）
+/// SceneDecoratorStrategy: decorators wrap a scene — content renders the decorated content +
+/// the original scene content; scene_key/entries pass through; applied as a chain (outer layers join later)
 #[test]
 fn scene_decorator_wraps_content() {
     use crate::runtime::composer::Composer;
 
-    /// 记录式装饰器——在 scene 内容前追加一行文本（模拟底部导航栏）
+    /// Recording decorator — prepends a line of text before the scene content (simulating a bottom navigation bar)
     struct BannerDecorator {
         label: &'static str,
     }
@@ -1695,9 +1695,9 @@ fn scene_decorator_wraps_content() {
                     ctx: &mut ComposeCtx,
                     render_entry: &dyn Fn(&mut ComposeCtx, &NavEntry<K2>, bool),
                 ) {
-                    // 装饰内容（顶部）
+                    // Decorated content (top)
                     crate::components::Text::new(format!("[{}]", self.label)).build(ctx);
-                    // 原 scene 内容
+                    // Original scene content
                     self.inner.content(ctx, render_entry);
                 }
             }
@@ -1753,7 +1753,7 @@ fn scene_decorator_wraps_content() {
         "原 scene 内容应保留"
     );
 
-    // 装饰不影响导航
+    // Decoration does not affect navigation
     bs.push(TestRoute::Detail(3));
     build(&mut composer);
     let t = texts(&mut composer);

@@ -474,16 +474,16 @@ fn color_state_resolution() {
         "checked 容器 = primary"
     );
     assert_eq!(colors.content_color(true, true), theme.on_primary);
-    // disabled 优先于 checked
+    // disabled takes precedence over checked
     assert_eq!(
         colors.container_color(false, true),
         colors.disabled_container
     );
     assert_eq!(colors.content_color(false, true), colors.disabled_content);
-    // 标准版 checked 内容 = primary（M3 SelectedColor）
+    // Standard checked content = primary (M3 SelectedColor)
     let s = IconToggleButtonDefaults::colors_for(&theme, IconButtonStyle::Standard);
     assert_eq!(s.content_color(true, true), theme.primary);
-    // disabled 色值本身：OnSurface 10%/38%（防与 IconButton 漂移）
+    // the disabled colour values themselves: OnSurface 10%/38% (guards against drift from IconButton)
     assert_eq!(
         s.disabled_content.a,
         (theme.on_surface.a as f32 * 0.38) as u8
@@ -493,15 +493,15 @@ fn color_state_resolution() {
         f2.disabled_container.a,
         (theme.on_surface.a as f32 * 0.10) as u8
     );
-    // Filled 未选 = surfaceContainer/onSurfaceVariant
+    // Filled unchecked = surfaceContainer/onSurfaceVariant
     let f = IconToggleButtonDefaults::colors_for(&theme, IconButtonStyle::Filled);
     assert_eq!(f.container, theme.surface_container);
     assert_eq!(f.content, theme.on_surface_variant);
-    // Tonal 选中 = secondary/onSecondary（14_1_0 token）
+    // Tonal checked = secondary/onSecondary (14_1_0 token)
     let t = IconToggleButtonDefaults::colors_for(&theme, IconButtonStyle::FilledTonal);
     assert_eq!(t.checked_container, theme.secondary);
     assert_eq!(t.checked_content, theme.on_secondary);
-    // Outlined 选中 = inverseSurface/inverseOnSurface
+    // Outlined checked = inverseSurface/inverseOnSurface
     let o = IconToggleButtonDefaults::colors_for(&theme, IconButtonStyle::Outlined);
     assert_eq!(o.checked_container, theme.inverse_surface);
     assert_eq!(o.checked_content, theme.inverse_on_surface);
@@ -569,7 +569,7 @@ fn constructors() {
             .get_size(),
         IconButtonSize::XLarge
     );
-    // 尺寸表与 IconButton 共用同一 token 表
+    // the size table shares the same token table as IconButton
     assert_eq!(
         IconToggleButton::new(true)
             .size(IconButtonSize::XSmall)
@@ -588,7 +588,7 @@ fn constructors() {
 
 #[test]
 fn checked_content_color_propagates_to_icon() {
-    // 集成：Filled checked 内 Icon（tint Auto）解析为 on_primary
+    // integration: the Icon inside a Filled checked button (tint Auto) resolves to on_primary
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| {
@@ -662,7 +662,7 @@ fn outlined_checked_has_no_border_element() {
 fn toggle_callback_receives_inverted_checked() {
     use crate::modifier::ModifierElement;
     use std::sync::atomic::{AtomicBool, Ordering};
-    // 未选中 → 点击回调应收到 true（取反）
+    // unchecked -> the click callback should receive true (inverted)
     for (checked, expect) in [(false, true), (true, false)] {
         let received = Arc::new(AtomicBool::new(false));
         let cb = received.clone();

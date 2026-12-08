@@ -1,83 +1,83 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════
-// 默认值（对标 WavyProgressIndicatorDefaults）
+// Default values (matching `WavyProgressIndicatorDefaults`)
 // ═══════════════════════════════════════════════════════
 
-/// Linear 容器宽度（Compose `LinearContainerWidth = 240dp`）
+/// Linear container width (Compose `LinearContainerWidth = 240dp`)
 pub const WAVY_LINEAR_WIDTH: f32 = 240.0;
-/// Linear 容器高度（`WaveHeight = 10dp`）
+/// Linear container height (`WaveHeight = 10dp`)
 pub const WAVY_LINEAR_HEIGHT: f32 = 10.0;
-/// Circular 容器尺寸（`WaveSize = 48dp`）
+/// Circular container size (`WaveSize = 48dp`)
 pub const WAVY_CIRCULAR_SIZE: f32 = 48.0;
-/// active/track 描边宽度（`ActiveThickness/TrackThickness = 4dp`）
+/// active/track stroke width (`ActiveThickness/TrackThickness = 4dp`)
 pub const WAVY_STROKE_WIDTH: f32 = 4.0;
 pub const WAVY_TRACK_STROKE_WIDTH: f32 = 4.0;
-/// indicator 与 track 间隙（`TrackActiveSpace = 4dp`）
+/// Gap between indicator and track (`TrackActiveSpace = 4dp`)
 pub const WAVY_GAP_SIZE: f32 = 4.0;
-/// Linear stop indicator 尺寸（`StopSize = 4dp`）
+/// Linear stop indicator size (`StopSize = 4dp`)
 pub const WAVY_LINEAR_STOP_SIZE: f32 = 4.0;
-/// Linear determinate 波长（`ActiveWaveWavelength = 40dp`）
+/// Linear determinate wavelength (`ActiveWaveWavelength = 40dp`)
 pub const WAVY_LINEAR_DETERMINATE_WAVELENGTH: f32 = 40.0;
-/// Linear indeterminate 波长（`IndeterminateActiveWaveWavelength = 20dp`）
+/// Linear indeterminate wavelength (`IndeterminateActiveWaveWavelength = 20dp`)
 pub const WAVY_LINEAR_INDETERMINATE_WAVELENGTH: f32 = 20.0;
-/// Circular 波长（`ActiveWaveWavelength = 15dp`）
+/// Circular wavelength (`ActiveWaveWavelength = 15dp`)
 pub const WAVY_CIRCULAR_WAVELENGTH: f32 = 15.0;
-/// 振幅过渡/进度动画时长（`MotionTokens.DurationLong2 = 600ms`）
+/// Amplitude transition/progress animation duration (`MotionTokens.DurationLong2 = 600ms`)
 pub const WAVY_ANIMATION_DURATION_MS: u64 = 600;
-/// 最短 wave offset 动画时长（Compose `MinAnimationDuration = 50ms`）
+/// Minimum wave offset animation duration (Compose `MinAnimationDuration = 50ms`)
 pub(crate) const MIN_WAVE_ANIMATION_MS: u64 = 50;
-/// Circular 最少顶点数（Compose `MinCircularVertexCount = 5`）
+/// Minimum Circular vertex count (Compose `MinCircularVertexCount = 5`)
 pub(crate) const MIN_CIRCULAR_VERTEX_COUNT: usize = 5;
 
-/// Wavy 进度指示器默认值。
+/// Default values for the Wavy progress indicator.
 pub struct WavyProgressIndicatorDefaults;
 
 impl WavyProgressIndicatorDefaults {
-    /// active 指示器色（`ProgressIndicatorTokens.ActiveIndicatorColor = Primary`）
+    /// Active indicator color (`ProgressIndicatorTokens.ActiveIndicatorColor = Primary`)
     pub fn indicator_color(theme: &ThemeColors) -> Color {
         theme.primary
     }
-    /// track 色（`ProgressIndicatorTokens.TrackColor = SecondaryContainer`）
+    /// Track color (`ProgressIndicatorTokens.TrackColor = SecondaryContainer`)
     pub fn track_color(theme: &ThemeColors) -> Color {
         theme.secondary_container
     }
-    /// Linear active stroke 宽度
+    /// Linear active stroke width
     pub fn linear_stroke_width() -> f32 {
         WAVY_STROKE_WIDTH
     }
-    /// Circular active stroke 宽度
+    /// Circular active stroke width
     pub fn circular_stroke_width() -> f32 {
         WAVY_STROKE_WIDTH
     }
-    /// Linear track stroke 宽度
+    /// Linear track stroke width
     pub fn linear_track_stroke_width() -> f32 {
         WAVY_TRACK_STROKE_WIDTH
     }
-    /// Circular track stroke 宽度
+    /// Circular track stroke width
     pub fn circular_track_stroke_width() -> f32 {
         WAVY_TRACK_STROKE_WIDTH
     }
-    /// Linear determinate 波长
+    /// Linear determinate wavelength
     pub fn linear_determinate_wavelength() -> f32 {
         WAVY_LINEAR_DETERMINATE_WAVELENGTH
     }
-    /// Linear indeterminate 波长
+    /// Linear indeterminate wavelength
     pub fn linear_indeterminate_wavelength() -> f32 {
         WAVY_LINEAR_INDETERMINATE_WAVELENGTH
     }
-    /// Circular 波长
+    /// Circular wavelength
     pub fn circular_wavelength() -> f32 {
         WAVY_CIRCULAR_WAVELENGTH
     }
-    /// determinate 进度动画规格（wavy 是 tween 线性，与 flat 的 Spring 不同）
+    /// Determinate progress animation spec (wavy uses a linear tween, unlike the flat variant's Spring)
     pub fn progress_animation_spec() -> AnimationSpec {
         AnimationSpec::Tween(TweenSpec::new(
             Duration::from_millis(WAVY_ANIMATION_DURATION_MS),
             interpolator::Linear::new(),
         ))
     }
-    /// 默认振幅函数（Compose `indicatorAmplitude`）
+    /// Default amplitude function (Compose `indicatorAmplitude`)
     pub fn indicator_amplitude(progress: f32) -> f32 {
         if progress <= 0.1 || progress >= 0.95 {
             0.0
@@ -87,14 +87,14 @@ impl WavyProgressIndicatorDefaults {
     }
 }
 
-/// 振幅配置：determinate 用函数，indeterminate 用固定值。
+/// Amplitude configuration: a function for determinate, a fixed value for indeterminate.
 #[derive(Clone)]
 pub(crate) enum WavyAmplitude {
-    /// 默认 Compose `indicatorAmplitude` 函数
+    /// Default Compose `indicatorAmplitude` function
     Indicator,
-    /// 自定义函数（determinate）
+    /// Custom function (determinate)
     Custom(Arc<dyn Fn(f32) -> f32 + Send + Sync>),
-    /// 固定值（indeterminate）
+    /// Fixed value (indeterminate)
     Fixed(f32),
 }
 
@@ -116,7 +116,7 @@ impl WavyAmplitude {
         sanitize_amplitude(value)
     }
 
-    /// 供 `ctx.changed` 使用的可比较 token：固定值按数值、自定义函数按 Arc 指针。
+    /// Comparable token for `ctx.changed`: fixed values by numeric value, custom functions by Arc pointer.
     pub(crate) fn change_token(&self) -> (u8, u64, usize) {
         match self {
             Self::Indicator => (0, 0, 0),

@@ -1,15 +1,15 @@
-//! Switch 组件 — 按项目自定义设计实现（用户定义的“两层 ripple + Handle 容器”模型）
+//! Switch component — implemented per the project's custom design (the user-defined "two-layer ripple + Handle container" model)
 //!
-//! 结构：
-//! - 轨道 52×32、CornerFull、2dp 边框（内缩绘制，不超出组件范围）；
-//! - Handle 是 28×28 的**容器**（自身带 unbounded ripple），位置：
-//!   关闭 (2,2)、开启 (22,2)，位置 Spring 动画；
-//! - 容器中心是**有颜色的圆形**：关闭 16×16、开启 24×24、
-//!   按下/拖拽 28×28，尺寸与颜色均动画过渡；
-//! - 背景色、边框色、中心圆颜色切换时 180ms 过渡；
-//! - 按下：中心圆放大到 28×28（有动画），按住保持，松手按状态决定
-//!   回 16×16 还是保持 28×28；
-//! - 拖拽：容器跟随手指（2..22），释放按中点 12 判定切换。
+//! Structure:
+//! - Track 52×32, CornerFull, 2dp border (drawn inset, not exceeding the component bounds);
+//! - The Handle is a 28×28 **container** (with its own unbounded ripple), positioned at:
+//!   off (2,2), on (22,2), with the position animated by a Spring;
+//! - The container center is a **colored circle**: 16×16 when off, 24×24 when on,
+//!   28×28 while pressed/dragging; both size and color animate;
+//! - Background, border, and center circle colors transition over 180ms when toggled;
+//! - Press: the center circle grows to 28×28 (animated), stays enlarged while held, and on release
+//!   it returns to 16×16 or stays at 28×28 depending on the state;
+//! - Drag: the container follows the finger (2..22); on release the toggle is decided against the midpoint 12.
 
 use crate::composable;
 use crate::graphics::{Color, Shape};
@@ -20,20 +20,20 @@ use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::theme::{ThemeColors, WiniaTheme};
 use std::sync::Arc;
 
-/// 轨道尺寸（`SwitchTokens.TrackWidth/Height`）
+/// Track size (`SwitchTokens.TrackWidth/Height`)
 pub const SWITCH_TRACK_WIDTH: f32 = 52.0;
 pub const SWITCH_TRACK_HEIGHT: f32 = 32.0;
-/// 轨道边框（`SwitchTokens.TrackOutlineWidth`）
+/// Track border (`SwitchTokens.TrackOutlineWidth`)
 pub const SWITCH_TRACK_OUTLINE_WIDTH: f32 = 2.0;
-/// Handle 容器尺寸（固定 28×28——ripple 挂在容器上）
+/// Handle container size (fixed 28×28 — ripple attaches to the container)
 pub const SWITCH_THUMB_CONTAINER_SIZE: f32 = 28.0;
-/// 中心圆尺寸：开启 24×24
+/// Center circle size: 24×24 when on
 pub const SWITCH_THUMB_CHECKED_SIZE: f32 = 24.0;
-/// 未选中拇指（`UnselectedHandleWidth = 16`）
+/// Unselected thumb (`UnselectedHandleWidth = 16`)
 pub const SWITCH_THUMB_UNCHECKED_SIZE: f32 = 16.0;
-/// 拇指内容图标尺寸（`SwitchDefaults.IconSize`）
+/// Thumb content icon size (`SwitchDefaults.IconSize`)
 pub const SWITCH_ICON_SIZE: f32 = 16.0;
-/// 容器偏移：关闭 x=2、开启 x=22（28px 容器在 52px 轨道内的 2px 边距）
+/// Container offset: x=2 when off, x=22 when on (the 28px container has a 2px margin inside the 52px track)
 pub const SWITCH_DRAG_MIN_OFFSET: f32 = SWITCH_TRACK_OUTLINE_WIDTH;
 pub const SWITCH_DRAG_MAX_OFFSET: f32 =
     SWITCH_TRACK_WIDTH - SWITCH_TRACK_OUTLINE_WIDTH - SWITCH_THUMB_CONTAINER_SIZE;
@@ -48,8 +48,8 @@ fn switch_thumb_spec() -> crate::animation::SpringSpec {
     crate::animation::SpringSpec::spatial_fast()
 }
 
-/// Switch 颜色集（对标 material3 `SwitchColors`）——enabled/disabled ×
-/// checked/unchecked 的 thumb/track/border/icon 四组色。
+/// Switch color set (modeled after material3 `SwitchColors`) — enabled/disabled ×
+/// checked/unchecked, giving four color groups: thumb/track/border/icon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwitchColors {
     pub checked_thumb: Color,
@@ -110,8 +110,8 @@ impl SwitchColors {
         }
     }
 
-    /// 从主题推导默认色（对标 `SwitchDefaults.colors()` / `SwitchTokens` 1.4.0；
-    /// disabled 为 token alpha compositeOver(surface)）
+    /// Derives default colors from the theme (modeled after `SwitchDefaults.colors()` / `SwitchTokens` 1.4.0;
+    /// disabled is the token alpha compositeOver(surface))
     pub fn from_theme(theme: &ThemeColors) -> Self {
         let transparent = Color::from_argb(0, 0, 0, 0);
         let over = |c: Color, a: f32| theme.surface.overlay(c, a);
@@ -124,7 +124,7 @@ impl SwitchColors {
             theme.surface_container_highest,             // unchecked_track
             theme.outline,                               // unchecked_border
             theme.surface_container_highest,             // unchecked_icon
-            theme.surface,                               // disabled_checked_thumb（opacity 1.0）
+            theme.surface,                               // disabled_checked_thumb (opacity 1.0)
             over(theme.on_surface, 0.12),                // disabled_checked_track
             transparent,                                 // disabled_checked_border
             over(theme.on_surface, 0.38),                // disabled_checked_icon
@@ -192,7 +192,7 @@ impl SwitchColors {
     }
 }
 
-/// Switch 默认值（对标 material3 `SwitchDefaults`）
+/// Switch defaults (modeled after material3 `SwitchDefaults`)
 pub struct SwitchDefaults;
 
 impl SwitchDefaults {
@@ -213,9 +213,9 @@ impl SwitchDefaults {
     }
 }
 
-/// Switch 组件 Builder（对标 material3 `Switch(checked, onCheckedChange,
-/// modifier, thumbContent, enabled, colors, interactionSource)`——
-/// thumbContent 对应 build 的 content 闭包，空闭包 = 无拇指内容）
+/// Switch component Builder (modeled after material3 `Switch(checked, onCheckedChange,
+/// modifier, thumbContent, enabled, colors, interactionSource)` —
+/// thumbContent maps to the build's content closure; an empty closure = no thumb content)
 pub struct Switch {
     checked: bool,
     on_checked_change: Option<Arc<dyn Fn(bool) + Send + Sync>>,
@@ -257,7 +257,7 @@ impl Switch {
         self
     }
 
-    /// 注入交互源（hoist——press/hover/focus 状态发射到此源）
+    /// Injects the interaction source (hoisted — press/hover/focus states are emitted into this source)
     pub fn interaction_source(mut self, source: MutableInteractionSource) -> Self {
         self.interaction_source = Some(source);
         self
@@ -300,7 +300,7 @@ impl Switch {
         let border_color_anim = ctx.animate_color_as_state(border_color, color_spec.clone());
         let thumb_color_anim = ctx.animate_color_as_state(thumb_color, color_spec);
 
-        // Handle 容器位置：关闭 (2,2)、开启 (22,2)
+        // Handle container position: off (2,2), on (22,2)
         let container_offset = ctx.animate_float_as_state(
             if checked {
                 SWITCH_DRAG_MAX_OFFSET
@@ -309,17 +309,17 @@ impl Switch {
             },
             crate::animation::AnimationSpec::Spring(switch_thumb_spec()),
         );
-        // 拖拽状态：drag 期间 container_offset 被覆盖；释放后从当前位置动画回目标
+        // Drag state: during drag, container_offset is overridden; after release it animates from the current position back to the target
         let drag_active = ctx.remember(|| false);
         let drag_offset = ctx.remember(|| 0.0f32);
         let drag_base = ctx.remember(|| 0.0f32);
         let drag_start_x = ctx.remember(|| 0.0f32);
 
-        // 组合期读取 drag_active（注册组合依赖）——拖拽开始/结束触发重组，
-        // 重新计算圆尺寸目标：drag 期间保持 28，不依赖 measure 期覆盖
+        // Reads drag_active at composition time (registers a composition dependency) — drag start/end triggers recomposition,
+        // recomputing the circle size target: keep 28 during drag instead of relying on the measure-pass override
         let dragging = drag_active.get();
 
-        // 中心圆尺寸：按下/拖拽 28×28、开启 24×24、关闭 16×16
+        // Center circle size: 28×28 while pressed/dragging, 24×24 when on, 16×16 when off
         let circle_size = ctx.animate_float_as_state(
             if state.pressed || dragging {
                 SWITCH_THUMB_CONTAINER_SIZE
@@ -331,7 +331,7 @@ impl Switch {
             crate::animation::AnimationSpec::Spring(switch_thumb_spec()),
         );
 
-        // 轨道：toggleable + 拖拽；波纹在 Handle 容器上
+        // Track: toggleable + drag; the ripple sits on the Handle container
         let track_shape = SwitchDefaults::shape();
         let mut modifier = Modifier::new()
             .size(SWITCH_TRACK_WIDTH, SWITCH_TRACK_HEIGHT)
@@ -345,7 +345,7 @@ impl Switch {
             && let Some(on_checked_change) = &self.on_checked_change
         {
             let cb = on_checked_change.clone();
-            // 拖拽回调：位置是轨道本地坐标，增量不用于偏移（防双倍位移）
+            // Drag callback: the position is in track-local coordinates; the delta is not used for the offset (prevents double displacement)
             let d_active = drag_active.clone();
             let d_offset = drag_offset.clone();
             let d_base = drag_base.clone();
@@ -380,8 +380,8 @@ impl Switch {
                     return;
                 }
                 let release = d_offset3.get();
-                // 从释放位置开始动画归位（Animating 写：重组但不唤醒，
-                // 避免先弹回旧目标；帧由 request_redraw 驱动）
+                // Animate back to the target from the release position (Animating write: recomposes but does not wake,
+                // avoiding a snap back to the old target first; frames are driven by request_redraw)
                 anim_offset3.as_raw().set_animating(release);
                 d_active3.set(false);
                 let target = release > SWITCH_DRAG_THRESHOLD;
@@ -421,12 +421,12 @@ impl Switch {
         match ctx.start_restartable_group(
             key,
             modifier,
-            // 容器由 Start + 动态 offset 定位：x 动画、y 固定 2
+            // The container is positioned by Start + a dynamic offset: x animated, y fixed at 2
             BoxLayout::new().alignment(crate::layout::Alignment::Start),
         ) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // Handle 容器：28×28，带 unbounded ripple；位置 (2,2)/(22,2)
+                // Handle container: 28×28, with unbounded ripple; position (2,2)/(22,2)
                 let da_x = drag_active.clone();
                 let do_x = drag_offset.clone();
                 let o1 = container_offset.clone();
@@ -449,9 +449,9 @@ impl Switch {
                 ) {
                     GroupStatus::Skip => {}
                     GroupStatus::Enter => {
-                        // 中心圆：16/28 动态尺寸 + 颜色过渡。
-                        // 双保险：组合期目标已含 drag_active；measure 期
-                        // 再覆盖一次（drag 中强制 28，防目标更新前先缩回）
+                        // Center circle: 16/28 dynamic size + color transition.
+                        // Double safeguard: the composition-time target already includes drag_active; during the measure pass
+                        // it is overridden once more (forces 28 during drag, so it does not shrink back before the target updates)
                         let da_size = drag_active.clone();
                         let cs1 = circle_size.clone();
                         let cs2 = circle_size.clone();
@@ -473,7 +473,7 @@ impl Switch {
                         ) {
                             GroupStatus::Skip => {}
                             GroupStatus::Enter => {
-                                // thumbContent：图标色下传（Icon tint Auto 跟随）
+                                // thumbContent: passes the icon color down (Icon tint Auto follows)
                                 WiniaTheme::with_content_color(icon_color, ctx, |ctx| {
                                     content(ctx);
                                 });
@@ -485,7 +485,7 @@ impl Switch {
                 ctx.end_restartable_group();
             }
         }
-        // M3 Switch 焦点指示色 = Secondary（FocusIndicatorColor token）
+        // M3 Switch focus indicator color = Secondary (FocusIndicatorColor token)
         ctx.set_current_node_focus_color(theme.secondary);
         ctx.end_restartable_group();
     }

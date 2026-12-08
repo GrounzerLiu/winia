@@ -75,18 +75,18 @@ impl NavigationSuiteDefaults {
     }
 }
 
-/// 导航套件形态（对齐 androidx NavigationSuiteType 的 Expressive 子集）
+/// Navigation suite shapes (the Expressive subset of androidx `NavigationSuiteType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationSuiteType {
-    /// 底栏 + Top 图标位 + EqualWeight（窄窗）
+    /// Bottom bar + `Top` icon slot + `EqualWeight` (narrow window)
     ShortNavigationBarCompact,
-    /// 底栏 + Start 图标位 + Centered（矮窗）
+    /// Bottom bar + `Start` icon slot + `Centered` (short window)
     ShortNavigationBarMedium,
-    /// 收起宽轨（中宽窗）
+    /// Collapsed wide rail (medium-width window)
     WideNavigationRailCollapsed,
-    /// 展开宽轨（宽窗）
+    /// Expanded wide rail (wide window)
     WideNavigationRailExpanded,
-    /// 不渲染导航
+    /// Renders no navigation
     None,
     /// The legacy `NavigationBar` shape: the classic bottom bar (`NavigationSuiteType.NavigationBar`).
     /// Upstream advises against it ("use ShortNavigationBarCompact instead") and renders it as the
@@ -125,8 +125,8 @@ pub fn navigation_suite_type() -> NavigationSuiteType {
     NavigationSuiteType::WideNavigationRailCollapsed
 }
 
-/// 套件 item 数据（形态无关——由 scaffold 按当前形态渲染成
-/// ShortNavigationBarItem 或 WideNavigationRailItem）
+/// Suite item data (shape-agnostic — the scaffold renders it into
+/// `ShortNavigationBarItem` or `WideNavigationRailItem` per the current shape)
 ///
 /// The payloads are `Arc<dyn Fn>` rather than `Box<dyn FnOnce>` because each one is composed as movable
 /// content: a handle per item, invoked by whichever shape is showing, so the state a CALLER `remember`s
@@ -140,12 +140,12 @@ pub struct NavigationSuiteItem {
     pub(crate) label: Option<Arc<dyn Fn(&mut ComposeCtx) + Send + Sync>>,
 }
 
-/// items 收集器（`NavigationSuiteScaffold::new` 的 items 闭包参数）
+/// Items collector (the `items` closure parameter of `NavigationSuiteScaffold::new`)
 #[derive(Default)]
 pub struct NavigationSuiteItems(pub(super) Vec<NavigationSuiteItem>);
 
 impl NavigationSuiteItems {
-    /// 追加一个目的地
+    /// Appends one destination
     pub fn item(
         &mut self,
         selected: bool,
@@ -161,7 +161,7 @@ impl NavigationSuiteItems {
         });
     }
 
-    /// 无 label 的目的地（rail 中渲染为空标签——WideNavigationRailItem label 必选）
+    /// Destination without a label (renders as an empty label in the rail — the `WideNavigationRailItem` label is mandatory)
     pub fn item_without_label(
         &mut self,
         selected: bool,

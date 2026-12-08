@@ -22,10 +22,10 @@ fn the_colour_spec_is_m3s_default_effects_spring() {
 fn color_state_resolution() {
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let colors = RadioButtonDefaults::radio_button_colors(&theme);
-    // Selected：Primary；Unselected：OnSurfaceVariant
+    // Selected: Primary; Unselected: OnSurfaceVariant
     assert_eq!(colors.radio_color(true, true), theme.primary);
     assert_eq!(colors.radio_color(true, false), theme.on_surface_variant);
-    // Disabled：OnSurface @ 38%（两态同值）
+    // Disabled: OnSurface @ 38% (same value for both states)
     assert_eq!(
         colors.radio_color(false, true),
         colors.disabled_selected_color
@@ -42,7 +42,7 @@ fn color_state_resolution() {
         colors.disabled_selected_color.a,
         (theme.on_surface.a as f32 * 0.38) as u8
     );
-    // 自定义色覆盖
+    // Custom color overrides
     let custom = RadioButtonColors::new(
         Color::RED,
         Color::BLUE,
@@ -178,7 +178,7 @@ fn colors_copy_overrides_only_what_it_is_given() {
     );
 }
 
-// ── 渲染级像素测试（对齐 checkbox 模式：raster surface + 像素断言）──
+// ── Render-level pixel tests (aligned with the checkbox pattern: raster surface + pixel assertions)──
 // `origin` is the touch target's OWN top-left corner: its 20 dp visual is centred inside, so the samples
 // below (the visual's centre at +20,+20, the ring's mid-stroke at radius 9 from that centre) hold for any
 // node size — 40 dp before, 48 dp now.
@@ -252,7 +252,7 @@ fn radio_frame_origin(composer: &crate::runtime::composer::Composer) -> Option<(
 }
 
 impl RenderScene {
-    /// 像素读取：raster_n32_premul 小端为 BGRA 布局——按 (R,G,B) 语义读
+    /// Pixel reads: raster_n32_premul is little-endian BGRA layout — read according to (R,G,B) semantics
     fn at(&self, x: f32, y: f32) -> (i32, i32, i32) {
         let p = self.px[(y as usize) * self.w + (x as usize)];
         (p[2] as i32, p[1] as i32, p[0] as i32)
@@ -680,7 +680,7 @@ fn the_press_ripple_is_clipped_to_the_halo_and_still_finishes() {
 
 #[test]
 fn selected_renders_ring_and_dot() {
-    // 选中：圆环 + 内点都是 selected 色（红），圆环外角为白
+    // Selected: ring + inner dot are both the selected color (red), corners outside the ring are white
     let scene = render_radio(
         true,
         true,
@@ -692,29 +692,29 @@ fn selected_renders_ring_and_dot() {
         ),
     );
     let (ox, oy) = scene.origin;
-    // 中心 (20,20)：内点红
+    // Center (20,20): inner dot red
     assert!(
         is_close(scene.at(ox + 20.0, oy + 20.0), (255, 0, 0)),
         "选中态中心应为内点色（红）"
     );
-    // 圆环顶部中径 (20,11)（距离圆心 9）：红
+    // Ring top mid-radius (20,11) (9 from center): red
     assert!(
         is_close(scene.at(ox + 20.0, oy + 11.0), (255, 0, 0)),
         "选中态圆环顶部应为红（实际 {:?}）",
         scene.at(ox + 20.0, oy + 11.0)
     );
-    // 圆环左侧中径 (11,20)：红
+    // Ring left mid-radius (11,20): red
     assert!(
         is_close(scene.at(ox + 11.0, oy + 20.0), (255, 0, 0)),
         "选中态圆环左侧应为红"
     );
-    // 视觉层外角 (11,11)：白（圆环外）
+    // Visual-layer outer corner (11,11): white (outside the ring)
     assert!(scene.is_white(ox + 11.0, oy + 11.0), "圆环外角应为白");
 }
 
 #[test]
 fn unselected_renders_ring_only() {
-    // 未选中：圆环 unselected 色（蓝），中心白（无内点）
+    // Unselected: ring is the unselected color (blue), center white (no inner dot)
     let scene = render_radio(
         false,
         true,
@@ -726,7 +726,7 @@ fn unselected_renders_ring_only() {
         ),
     );
     let (ox, oy) = scene.origin;
-    // 圆环中径半径 9：顶部 (20,11) / 左侧 (11,20) 距离圆心 9——真圆环点
+    // Ring mid-radius is 9: top (20,11) / left (11,20) are 9 from center — true ring points
     assert!(
         is_close(scene.at(ox + 20.0, oy + 11.0), (0, 0, 255)),
         "未选中态圆环顶部应为 unselected 色（蓝）（实际 {:?}）",
@@ -744,7 +744,7 @@ fn unselected_renders_ring_only() {
 
 #[test]
 fn disabled_uses_disabled_color() {
-    // 禁用：圆环/内点都用 disabled 色（绿）
+    // Disabled: ring/inner dot both use the disabled color (green)
     let scene = render_radio(
         true,
         false,
@@ -773,7 +773,7 @@ fn deselect_transition_keeps_selected_color() {
     let _g = crate::animation::tests::TEST_SERIAL
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    // 状态切换驱动：点击回调里翻转 selected
+    // State toggle driver: selected is flipped inside the click callback
     let sel = crate::runtime::state::State::new(true);
     let mut composer = crate::runtime::composer::Composer::new();
     let scene = |ctx: &mut ComposeCtx| {
@@ -791,7 +791,7 @@ fn deselect_transition_keeps_selected_color() {
     composer.compose(scene);
     composer.compose(scene);
     composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 300.0));
-    // 触发取消选中（状态立即切 false，但颜色动画尚未推进）
+    // Trigger deselect (state flips to false immediately, but the color animation has not advanced yet)
     sel.update(|v| *v = false);
     composer.compose(scene);
     composer.compose(scene);
@@ -811,15 +811,15 @@ fn deselect_transition_keeps_selected_color() {
         let p = px[(y as usize) * 300 + (x as usize)];
         (p[2] as i32, p[1] as i32, p[0] as i32) // BGRA → RGB
     };
-    // 过渡帧：内点必须仍保留 selected 色（红）——颜色动画在状态切换后
-    // 保持旧值直到动画推进（animate_color_as_state 从旧色过渡），防未来
-    // 改动把颜色瞬切（吞掉退出动画）
+    // Transition frame: the inner dot must still keep the selected color (red) — the color animation after a state change
+    // holds the old value until the animation advances (animate_color_as_state transitions from the old color), guarding against future
+    // changes snapping the color instantly (which would swallow the exit animation)
     assert!(
         is_close(at(center.0, center.1), (255, 0, 0)),
         "取消选中过渡帧内点应保留 selected 色（实际 {:?}）——颜色瞬切吞掉退出动画",
         at(center.0, center.1)
     );
-    // 动画推完 → 未选中静止态：中心白
+    // Animation finished → unselected resting state: center white
     for _ in 0..400 {
         if !crate::animation::update_animations() {
             break;

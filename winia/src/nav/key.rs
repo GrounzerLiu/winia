@@ -11,39 +11,39 @@ impl<T: Clone + PartialEq + Eq + std::hash::Hash + std::fmt::Debug + Send + Sync
 }
 
 // ═══════════════════════════════════════════════════════════
-// NavMetadata — 导航元数据（对标 Nav3 `Map<String, Any>` + NavMetadataKey）
+// NavMetadata — navigation metadata (mirrors Nav3 `Map<String, Any>` + NavMetadataKey)
 // ═══════════════════════════════════════════════════════════
 
-/// 导航元数据——entry/scene 携带的任意类型化附加信息。
+/// Navigation metadata — arbitrary typed extra information carried by entries/scenes.
 ///
-/// 对标 Nav3 `metadata { put(Key, value) }`（`Map<String, Any>` + 类型化
-/// `NavMetadataKey<T>` 键）：Kotlin 因泛型擦除用字符串键 + 运行时 cast；
-/// winia 用 **TypeId 做键**（`HashMap<TypeId, Box<dyn Any>>`）——类型安全、
-/// 无碰撞、无需用户声明 key 类型。语义等价：同类型同值 = 同 metadata 项。
+/// Mirrors Nav3 `metadata { put(Key, value) }` (`Map<String, Any>` + typed
+/// `NavMetadataKey<T>` keys): Kotlin's type erasure forces string keys + a runtime cast;
+/// winia keys by **TypeId** (`HashMap<TypeId, Box<dyn Any>>`) — type-safe,
+/// collision-free, no user-declared key type needed. Semantically equivalent: same type + same value = the same metadata item.
 ///
-/// 用途（对齐 Nav3 各 NavMetadataKey 消费者）：
-/// - 过渡覆盖（Nav3 TransitionKey/PopTransitionKey——winia 已有 typed 字段，
-///   通用 metadata 开放自定义键）
-/// - scene 级 metadata（Scene.metadata 默认 = 栈顶 entry 的 metadata）
-/// - 自定义扩展（如 DialogProperties、deep link 参数等）
+/// Intended uses (aligned with the Nav3 `NavMetadataKey` consumers):
+/// - Transition overrides (Nav3 `TransitionKey`/`PopTransitionKey` — winia already has typed fields;
+///   generic metadata stays open for custom keys)
+/// - Scene-level metadata (`Scene.metadata` defaults to the top-of-stack entry's metadata)
+/// - Custom extensions (e.g. `DialogProperties`, deep link parameters, etc.)
 ///
 /// ```rust
-/// // 定义元数据类型
+/// // define the metadata type
 /// struct MyMeta { value: u32 }
 ///
-/// // entry 携带
+/// // the entry carries it
 /// NavEntry::new(key, content)
 ///     .metadata(NavMetadata::new().with(MyMeta { value: 42 }));
 ///
-/// // 读取（类型安全）
+/// // read it back (type-safe)
 /// let meta = entry.metadata_ref();
 /// assert_eq!(meta.get::<MyMeta>().map(|m| m.value), Some(42));
 /// ```
 #[derive(Clone, Default, Debug)]
 pub struct NavMetadata {
-    /// ⚠ 值强制 Send+Sync：metadata 随 `Arc<dyn Scene>` 跨帧持有（Scene 可能被
-    /// 线程池/动画 tick 访问），且与 `SceneStrategy: Send + Sync` 约束对齐。
-    /// 单线程场景略保守，但避免将来多线程化时重构。
+    /// ⚠ Values are forced to Send+Sync: metadata is held across frames together with `Arc<dyn Scene>` (the Scene may be
+    /// touched by thread pools / animation ticks), aligning with the `SceneStrategy: Send + Sync` bound.
+    /// Slightly conservative for single-threaded use, but avoids a refactor when going multi-threaded later.
     map: std::collections::HashMap<
         std::any::TypeId,
         std::sync::Arc<dyn std::any::Any + Send + Sync>,
@@ -51,19 +51,19 @@ pub struct NavMetadata {
 }
 
 impl NavMetadata {
-    /// 空元数据
+    /// Empty metadata
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 插入一项（返回 self——链式 builder；同类型覆盖）
+    /// Inserts an item (returns self — chainable builder; inserting the same type overwrites)
     pub fn with<T: 'static + Send + Sync>(mut self, value: T) -> Self {
         self.map
             .insert(std::any::TypeId::of::<T>(), std::sync::Arc::new(value));
         self
     }
 
-    /// 读取（类型安全——TypeId 精确匹配，无 cast 失败）
+    /// Reads (type-safe — exact `TypeId` match, no cast failure)
     pub fn get<T: 'static>(&self) -> Option<&T> {
         self.map.get(&std::any::TypeId::of::<T>()).map(|v| {
             v.downcast_ref::<T>()
@@ -71,12 +71,12 @@ impl NavMetadata {
         })
     }
 
-    /// 是否含某类型
+    /// Whether a given type is present
     pub fn contains<T: 'static>(&self) -> bool {
         self.map.contains_key(&std::any::TypeId::of::<T>())
     }
 
-    /// 项数
+    /// Number of items
     pub fn len(&self) -> usize {
         self.map.len()
     }
@@ -87,20 +87,20 @@ impl NavMetadata {
 }
 
 // ═══════════════════════════════════════════════════════════
-// NavDialogProperties — 对话框属性（对标 Nav3 `dialog(dialogProperties)`）
+// NavDialogProperties — dialog properties (mirrors Nav3 `dialog(dialogProperties)`)
 // ═══════════════════════════════════════════════════════════
 
-/// 对话框属性（对标 Nav3 `DialogSceneStrategy.DialogKey` metadata 携带的
-/// `DialogProperties`——winia 取桌面相关子集）。
+/// Dialog properties (mirrors the `DialogProperties` carried by Nav3
+/// `DialogSceneStrategy.DialogKey` metadata — winia takes the desktop-relevant subset).
 ///
-/// Nav3 DialogProperties 完整字段（dismissOnBackPress / dismissOnClickOutside /
-/// usePlatformDefaultWidth / decorFitsSystemWindows / predictiveBack 等）多为
-/// Android 平台概念（系统 back 手势、窗口装饰、预测性返回）；winia 桌面场景
-/// 仅 `dismiss_on_click_outside` 语义等价（winia overlay 点击外部 dismiss）。
+/// Most full Nav3 `DialogProperties` fields (dismissOnBackPress / dismissOnClickOutside /
+/// usePlatformDefaultWidth / decorFitsSystemWindows / predictiveBack, etc.) are
+/// Android platform concepts (system back gesture, window decor, predictive back); in the
+/// winia desktop setting only `dismiss_on_click_outside` is semantically equivalent (winia overlay dismisses on an outside click).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavDialogProperties {
-    /// 点击对话框外部是否关闭（对标 Compose Dialog 默认
-    /// dismissOnClickOutside=true；winia overlay Dialog 同语义）
+    /// Whether clicking outside the dialog dismisses it (mirrors the Compose Dialog default
+    /// `dismissOnClickOutside=true`; winia's overlay Dialog has the same semantics)
     pub dismiss_on_click_outside: bool,
 }
 
@@ -113,34 +113,34 @@ impl Default for NavDialogProperties {
 }
 
 // ═══════════════════════════════════════════════════════════
-// ResultEventBus — 页面返回结果（对标 Nav3 result API 的降级版）
+// ResultEventBus — page return results (a downgraded mirror of the Nav3 result API)
 // ═══════════════════════════════════════════════════════════
 
-/// 页面返回结果总线（对标 Nav3 `ResultEventBus`/`ResultEffect` 的 winia 降级版）。
+/// Page return-result bus (winia's downgraded mirror of Nav3 `ResultEventBus`/`ResultEffect`).
 ///
-/// Nav3 用协程 Channel + Flow（`sendResult`/`ResultEffect` 持续订阅）；winia
-/// 无协程——降级为 **最新结果存储 + 一次性消费（take）**：
-/// - `send(key, result)`：存最新结果（覆盖同 key 旧值——对标 Channel 的
-///   conflate 语义）
-/// - `take(key)`：读取并**消费**（取走——A 在 B pop 后重组时读一次）
-/// - `peek(key)`：只看不消费
+/// Nav3 uses coroutine Channel + Flow (`sendResult`/`ResultEffect` subscribe continuously); winia
+/// has no coroutines — downgraded to **latest-result storage + one-shot consumption (`take`)**:
+/// - `send(key, result)`: stores the latest result (overwrites the old value under the same key — mirrors the
+///   Channel's conflate semantics)
+/// - `take(key)`: reads and **consumes** (takes away — A reads it once when recomposing after B pops)
+/// - `peek(key)`: reads without consuming
 ///
-/// 典型用法（A push B，B 返回时带结果）：
+/// Typical usage (A pushes B; B returns with a result):
 /// ```rust
-/// // B 中（返回前）：
+/// // inside B (before returning):
 /// result_bus.send("edit-result", EditResult::Saved(id));
 /// bs.pop();
 ///
-/// // A 中（B pop 后重组——每次 build 读）：
+/// // inside A (recomposing after B pops — read on every build):
 /// if let Some(r) = result_bus.take::<EditResult>("edit-result") {
-///     // 处理结果
+///     // handle the result
 /// }
 /// ```
 ///
-/// winia 组合模型下 entry 内容每次重组都重跑——take 的"读一次"语义天然匹配
-/// "返回后处理一次结果"，无需持续订阅（对标 ResultEffect 的协程收集）。
+/// Under winia's composition model, entry content re-runs on every recomposition — take's "read once" semantics
+/// naturally matches "handle the result once after returning"; no continuous subscription needed (mirrors ResultEffect's coroutine collection).
 ///
-/// 结果**不跨进程/配置变更持久**（对齐 Nav3 语义）。
+/// Results are **not persisted across process/configuration changes** (aligned with Nav3 semantics).
 #[derive(Clone, Default)]
 pub struct ResultEventBus {
     inner: std::sync::Arc<
@@ -149,48 +149,48 @@ pub struct ResultEventBus {
 }
 
 impl ResultEventBus {
-    /// 创建空总线
+    /// Creates an empty bus
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 发送结果（覆盖同 key 旧值——对标 Nav3 `sendResult`）
+    /// Sends a result (overwrites the old value under the same key — mirrors Nav3 `sendResult`)
     pub fn send<T: Send + Sync + 'static>(&self, key: impl Into<String>, result: T) {
         let key = key.into();
         self.inner.lock().unwrap().insert(key, Box::new(result));
     }
 
-    /// 读取并消费（取走——再次 take 返回 None；对标 Nav3 conflateAsState
-    /// 的"最新结果"语义 + 一次性处理）。
+    /// Reads and consumes (takes away — a second take returns None; mirrors Nav3 `conflateAsState`'s
+    /// "latest result" semantics + one-shot handling).
     ///
-    /// ⚠ **类型必须与 send 的 T 一致**：key 是字符串，`take::<T>` 在 downcast
-    /// 失败时返回 None——但**结果已被取走销毁**（先 remove 后 downcast）。
-    /// 用错类型 = 结果永久丢失且无提示。推荐用 [`result_event_bus_consume`]
-    /// （类型安全高级原语）。
+    /// ⚠ **T must match the type passed to `send`**: keys are strings; `take::<T>` returns None on downcast
+    /// failure — but **the result has already been taken and destroyed** (remove happens before downcast).
+    /// A wrong type = the result is permanently lost with no hint. Prefer [`result_event_bus_consume`]
+    /// (the type-safe high-level primitive).
     pub fn take<T: 'static>(&self, key: &str) -> Option<T> {
         let mut m = self.inner.lock().unwrap();
         m.remove(key)
             .and_then(|b| b.downcast::<T>().ok().map(|b| *b))
     }
 
-    /// 只看不消费（可多次读）——返回克隆值（T: Clone）。
-    /// 类型不匹配返回 None（同 [`Self::take`]——不 panic）
+    /// Reads without consuming (can be read repeatedly) — returns a clone (T: Clone).
+    /// Returns None on type mismatch (same as [`Self::take`] — no panic)
     pub fn peek<T: Clone + 'static>(&self, key: &str) -> Option<T> {
         let m = self.inner.lock().unwrap();
         m.get(key).and_then(|b| b.downcast_ref::<T>()).cloned()
     }
 
-    /// 移除某 key 的结果
+    /// Removes the result stored under a key
     pub fn remove(&self, key: &str) {
         self.inner.lock().unwrap().remove(key);
     }
 
-    /// 清空所有结果
+    /// Clears all results
     pub fn clear(&self) {
         self.inner.lock().unwrap().clear();
     }
 
-    /// 当前结果数
+    /// Current number of results
     pub fn len(&self) -> usize {
         self.inner.lock().unwrap().len()
     }
@@ -200,9 +200,9 @@ impl ResultEventBus {
     }
 }
 
-/// 结果总线 CompositionLocal——NavDisplay 渲染 entry 时 provides（对标 Nav3
-/// `LocalResultEventBus` + `ResultEventBusNavEntryDecorator`）；entry 内容经
-/// [`result_event_bus`] 读取。try_current 区分作用域内外。
+/// CompositionLocal for the result bus — provided by NavDisplay when rendering an entry (mirrors Nav3
+/// `LocalResultEventBus` + `ResultEventBusNavEntryDecorator`); entry content reads it via [`result_event_bus`].
+/// try_current distinguishes inside vs. outside the scope.
 pub(super) static RESULT_EVENT_BUS_SCOPE: std::sync::LazyLock<
     crate::runtime::composition_local::CompositionLocal<ResultEventBus>,
 > = std::sync::LazyLock::new(|| {
@@ -213,21 +213,21 @@ pub(super) static RESULT_EVENT_BUS_SCOPE: std::sync::LazyLock<
     })
 });
 
-/// 读取当前 entry 的结果总线（entry 内容内调用——NavDisplay 已 provides）。
+/// Reads the current entry's result bus (call inside entry content — NavDisplay already provides it).
 ///
-/// 对标 Nav3 `LocalResultEventBus.current`。每个 NavDisplay 实例一个总线
-/// （remember 跨帧稳定）；entry 内容用 [`ResultEventBus::take`] 消费返回结果。
+/// Mirrors Nav3 `LocalResultEventBus.current`. One bus per NavDisplay instance (remember keeps it stable
+/// across frames); entry content consumes return results with [`ResultEventBus::take`].
 pub fn result_event_bus() -> ResultEventBus {
     RESULT_EVENT_BUS_SCOPE.current().clone()
 }
 
-/// 当前是否处于 **draining 渲染**（退场层——同 contentKey 已在别处渲染的
-/// 滑出内容）。entry 内容内调用（NavDisplay 已 provides）。
+/// Whether the current render is a **draining render** (the exiting layer — slide-out content whose
+/// same contentKey is already rendered elsewhere). Call inside entry content (NavDisplay already provides it).
 ///
-/// 用途：**一次性消费的副作用应跳过 draining 帧**——如 [`ResultEventBus::take`]
-/// （退场层每帧重跑会抢先消费结果，重进时取不到）；`remember_entry_state`
-/// 写入同理（draining 池只读）。对标 Nav3 中退场内容与主内容共享 movable
-/// 实例（副作用只发生一次）在 winia 槽表模型上的等价判断。
+/// Purpose: **side effects that consume once should skip draining frames** — e.g. [`ResultEventBus::take`]
+/// (the exiting layer re-runs every frame and would consume the result first, leaving nothing on re-entry);
+/// `remember_entry_state` writes likewise (the draining pool is read-only). Equivalent of Nav3 exiting content and
+/// main content sharing a movable instance (side effects run once), judged on winia's slot-table model.
 /// The content keys currently on the back stack — provided by `NavDisplay` around every entry.
 ///
 /// This is what lets a decorator answer Nav3's `entries.any { it.contentKey == entry.contentKey }`
@@ -251,29 +251,29 @@ pub fn nav_is_draining() -> bool {
     DRAINING_SCOPE.try_current().unwrap_or(false)
 }
 
-/// 消费结果总线中的一次结果并**持久化到 entry 状态**（组合期调用——entry 内容内）。
+/// Consumes one result from the result bus and **persists it into entry state** (call during composition — inside entry content).
 ///
-/// 对标 Nav3 `ResultEffect`/`conflateAsState` 的 winia 高级原语——内部自动处理
-/// 裸 [`ResultEventBus::take`] 的三个非显然要求：
-/// 1. **跳过 draining 帧**（退场层每帧重跑会抢先消费结果）——内部用
-///    [`nav_is_draining`] 守卫，退场帧不消费；
-/// 2. **持久化到 `remember_entry_state`**（过渡进入层消费后，稳定帧 take 已为
-///    None——结果存入状态，跨过渡稳定显示）；
-/// 3. 类型安全消费（take 的 T 与 send 的 T 一致）。
+/// winia's high-level primitive mirroring Nav3 `ResultEffect`/`conflateAsState` — internally handles the
+/// three non-obvious requirements of a bare [`ResultEventBus::take`]:
+/// 1. **Skip draining frames** (the exiting layer re-runs every frame and would consume the result first) — guarded
+///    internally by [`nav_is_draining`]; exiting frames do not consume;
+/// 2. **Persist into `remember_entry_state`** (after the transition-entering layer consumes it, take is already
+///    None on stable frames — the result is stored in state and stays displayed across the transition);
+/// 3. Type-safe consumption (the T of `take` must match the T of `send`).
 ///
-/// 返回 `State<Option<T>>`：无结果 = None；消费到结果 = Some（**粘性**——
-/// 持续保持到下次 send 覆盖或 entry 状态清理；重进 entry 无新结果时仍显示
-/// 旧结果。与 Nav3 一次性发射语义不同——winia 取"最近结果状态"语义，
-/// 如需一次性可在消费后手动 `received.set(None)`）。
+/// Returns `State<Option<T>>`: no result = None; a consumed result = Some (**sticky** —
+/// held until the next `send` overwrites it or the entry state is cleared; re-entering the entry with no new
+/// result still shows the old one. Unlike Nav3's one-shot emission, winia uses "latest-result state" semantics;
+/// for one-shot behavior, manually `received.set(None)` after consuming).
 ///
-/// ⚠ **同一 key 多消费者 = first-wins**：多个 entry（或同 entry 多次）consume
-/// 同一 key 时，首个在非 draining 帧调用的消费者 take 到结果，其余为 None
-/// （结果只消费一次）。
+/// ⚠ **Multiple consumers on the same key = first-wins**: when several entries (or the same entry
+/// several times) consume the same key, the first consumer calling on a non-draining frame takes the result;
+/// the rest get None (the result is consumed only once).
 ///
 /// ```rust
-/// // A 页收 B 页返回的结果（B pop 前 send("key", result)）
+/// // page A receives page B's result (send("key", result) before B pops)
 /// let result = nav::result_event_bus_consume::<MyResult>("key");
-/// if let Some(r) = result.get() { /* 显示结果 */ }
+/// if let Some(r) = result.get() { /* show the result */ }
 /// ```
 pub fn result_event_bus_consume<T: Clone + PartialEq + 'static>(
     key: &str,
@@ -288,7 +288,7 @@ pub fn result_event_bus_consume<T: Clone + PartialEq + 'static>(
     stored
 }
 
-/// draining 渲染标记作用域（NavDisplay 的 render_entry 按 draining 参数 provides）
+/// Scope marking the draining-render flag (NavDisplay's render_entry provides it from its draining parameter)
 pub(super) static DRAINING_SCOPE: std::sync::LazyLock<
     crate::runtime::composition_local::CompositionLocal<bool>,
 > = std::sync::LazyLock::new(|| crate::runtime::composition_local::CompositionLocal::new(|| false));

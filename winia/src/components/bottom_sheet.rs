@@ -1,35 +1,35 @@
-//! `ModalBottomSheet`——底部模态面板（完整复刻 Compose Material3
-//! `ModalBottomSheet` 语义）。
+//! `ModalBottomSheet` — the bottom modal sheet (a full replica of Compose Material3
+//! `ModalBottomSheet` semantics).
 //!
-//! 结构（对齐 Compose `ModalBottomSheet.kt` + `BottomSheet.kt`）：
-//! - **ModalBottomSheetDialog**：winia 用 `open_overlay`（modal 遮罩 +
-//!   全屏内容）承载
-//! - **Scrim**：overlay `modal` 自动渲染半透明遮罩（淡入淡出）
-//! - **BottomSheet 面板**：`SheetState` 驱动 offset → `graphics_layer`
-//!   `translation_y` 实现上下滑动（Hidden/PartiallyExpanded/Expanded 三态锚点）
-//! - **dragHandle**：顶部把手（M3 视觉特征）
-//! - **拖拽**：`sheet_gestures_enabled`——面板 `on_drag` 增量喂入
-//!   `SheetState::drag_delta`，`on_drag_end` 吸附
+//! Structure (aligned with Compose `ModalBottomSheet.kt` + `BottomSheet.kt`):
+//! - **ModalBottomSheetDialog**: winia hosts it with `open_overlay` (modal scrim +
+//!   full-screen content)
+//! - **Scrim**: the overlay `modal` automatically renders a translucent scrim (fade in/out)
+//! - **BottomSheet panel**: `SheetState` drives the offset → `graphics_layer`
+//!   `translation_y` for vertical sliding (Hidden/PartiallyExpanded/Expanded anchors)
+//! - **dragHandle**: the top handle (an M3 visual signature)
+//! - **Dragging**: `sheet_gestures_enabled` — panel `on_drag` deltas feed into
+//!   `SheetState::drag_delta`; `on_drag_end` settles
 //!
-//! 锚点计算（对齐 Compose `BottomSheetImpl` 的 `draggableAnchors`）：
-//! - `Hidden at fullHeight`（面板顶滑出视口底部）
+//! Anchor computation (aligned with Compose `BottomSheetImpl`'s `draggableAnchors`):
+//! - `Hidden at fullHeight` (the panel's top slides out past the viewport bottom)
 //! - `PartiallyExpanded at fullHeight - min(fullHeight/2, sheetHeight)`
 //! - `Expanded at max(0, fullHeight - sheetHeight)`
 //!
-//! 与 Compose 的差异（winia 降级）：
-//! - 无 suspend——`show/hide/expand/partial_expand` 用 `push_animatable`
-//!   动画驱动（非挂起）。**能力不缺**：滑动完成的时刻由 `on_dismiss_request` 给出，
-//!   它在面板滑完之后才触发（`clicking_the_scrim_dismisses_the_sheet_completely`
-//!   钉住这条），所以"隐藏之后再移除"这种调用方写法是可行的；差别只在 API 形状
-//!   （Compose 的 `suspend fun hide()` 可以被 await，winia 只能回调）。
-//! - **退出由内容自己收尾**（`OverlayDesc::dismiss_defers_to_content`）：Escape 与
-//!   外部点击由 overlay host 交给 `on_dismiss`（组件自己 `hide()`），host **不再**
-//!   同时启动自己的 exit fade——面板滑完、调用方翻转 `visible` 之后才移除。
-//!   此前 host 会"回调 + 立即淡出"，于是面板滑到一半就开始淡出（`ComposeAPK` 无此
-//!   问题，因为 `onDismissRequest` 始终由调用方完成）。遮罩点击本来就走组件自身的
-//!   scrim 层（同样只 `hide()`），三条路径现在语义一致。
-//! - `sheetMaxWidth` 已对齐（默认 `640.dp`，`Dp::from(f32::INFINITY)` 表铺满，居中）
-//! - 拖拽 velocity 用内部估算（winia 拖拽事件无原生 velocity）
+//! Differences from Compose (winia downgrades):
+//! - No suspend — `show/hide/expand/partial_expand` are `push_animatable` animation
+//!   driven (not suspended). **No capability is missing**: the slide-finished moment
+//!   is given by `on_dismiss_request`, which fires only after the panel finishes
+//!   sliding (`clicking_the_scrim_dismisses_the_sheet_completely` pins this), so the
+//!   "hide, then remove" caller pattern works; only the API shape differs (Compose's `suspend fun hide()` is awaitable, winia only offers a callback).
+//! - **Exit is finished by the content itself** (`OverlayDesc::dismiss_defers_to_content`): Escape and
+//!   outside clicks are handed by the overlay host to `on_dismiss` (the component's own `hide()`); the host **no longer**
+//!   starts its own exit fade at the same time — removal waits until the panel finishes sliding and the caller flips `visible`.
+//!   Previously the host did "callback + immediate fade", so the panel started fading out mid-slide (`ComposeAPK` has no
+//!   such problem because `onDismissRequest` is always completed by the caller). A scrim click already went through the
+//!   component's own scrim layer (also only `hide()`), so all three paths now behave identically.
+//! - `sheetMaxWidth` is aligned (default `640.dp`; `Dp::from(f32::INFINITY)` means fill, centred)
+//! - Drag velocity is estimated internally (winia drag events carry no native velocity)
 
 use crate::components::sheet_state::{SheetState, SheetValue};
 use crate::composable;
@@ -42,7 +42,7 @@ use crate::runtime::state::State;
 use crate::unit::Dp;
 use std::sync::Arc;
 
-/// 默认 sheet 顶部圆角（M3 `BottomSheetDefaults.ExpandedShape` 28dp）
+/// Default sheet top corner radius (M3 `BottomSheetDefaults.ExpandedShape`, 28dp)
 pub const SHEET_TOP_CORNER_RADIUS: f32 = 28.0;
 /// Compose's `DragHandleVerticalPadding` (`SheetDefaults.kt:543`) — the handle box is the 32x4 bar plus
 /// this on both sides. The modal sheet had 12, which made its handle 8 px shorter than the scaffold's.
@@ -65,23 +65,23 @@ pub(crate) fn sheet_panel_geometry(max_width: Option<Dp>, window_width: f32) -> 
     (sheet_w, (window_width - sheet_w) / 2.0)
 }
 
-/// 底部模态面板（对标 Compose Material3 `ModalBottomSheet`）。
+/// Bottom modal sheet (models Compose Material3 `ModalBottomSheet`).
 pub struct ModalBottomSheet {
     on_dismiss_request: Option<Arc<dyn Fn() + Send + Sync>>,
     sheet_state: Option<SheetState>,
-    /// 是否启用拖拽手势（Compose `sheetGesturesEnabled`，默认 true）
+    /// Whether drag gestures are enabled (Compose `sheetGesturesEnabled`, default true)
     sheet_gestures_enabled: bool,
-    /// 面板顶部圆角
+    /// Panel top corner radius
     corner_radius: f32,
-    /// 面板背景色（默认主题 surface）
+    /// Panel background color (defaults to the theme surface)
     container_color: Option<Color>,
-    /// 是否显示顶部把手（默认 true）
+    /// Whether the top handle is shown (default true)
     drag_handle: bool,
-    /// 最大宽度（对标 `sheetMaxWidth = 640.dp`，`Dp::from(f32::INFINITY)` 表 `Unspecified` 铺满）
+    /// Max width (models `sheetMaxWidth = 640.dp`; `Dp::from(f32::INFINITY)` means `Unspecified`, i.e. fill)
     sheet_max_width: Option<Dp>,
-    /// 是否跳过半展开锚点（对齐 Compose `sheetState: rememberModalBottomSheetState(skipPartiallyExpanded=...)`）
+    /// Whether to skip the partially-expanded anchor (aligns with Compose `sheetState: rememberModalBottomSheetState(skipPartiallyExpanded=...)`)
     skip_partially_expanded: bool,
-    /// 是否可见（true 时注册 overlay）
+    /// Whether visible (registers the overlay when true)
     visible: bool,
 }
 
@@ -100,44 +100,44 @@ impl ModalBottomSheet {
         }
     }
 
-    /// 点击遮罩回调（对标 Compose `onDismissRequest`——点击外部后触发。
-    /// Compose 先动画到 Hidden 再回调；winia 触发 sheet 下滑动画 + 回调）
+    /// Scrim-click callback (models Compose `onDismissRequest` — fires after an outside click.
+    /// Compose animates to Hidden first and then calls back; winia runs the sheet slide-down animation + callback)
     pub fn on_dismiss_request(mut self, cb: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_dismiss_request = Some(Arc::new(cb));
         self
     }
 
-    /// 显式传入 SheetState（对标 Compose `sheetState`；不传则内部 remember）
+    /// Pass an explicit SheetState (models Compose `sheetState`; if omitted, remembered internally)
     pub fn sheet_state(mut self, s: SheetState) -> Self {
         self.sheet_state = Some(s);
         self
     }
 
-    /// 是否启用拖拽手势
+    /// Whether drag gestures are enabled
     pub fn sheet_gestures_enabled(mut self, v: bool) -> Self {
         self.sheet_gestures_enabled = v;
         self
     }
 
-    /// 面板顶部圆角
+    /// Panel top corner radius
     pub fn corner_radius(mut self, r: f32) -> Self {
         self.corner_radius = r;
         self
     }
 
-    /// 面板背景色（默认主题 surface）
+    /// Panel background color (defaults to the theme surface)
     pub fn container_color(mut self, c: Color) -> Self {
         self.container_color = Some(c);
         self
     }
 
-    /// 是否显示顶部把手
+    /// Whether the top handle is shown
     pub fn drag_handle(mut self, v: bool) -> Self {
         self.drag_handle = v;
         self
     }
 
-    /// 最大宽度（对标 `sheetMaxWidth`，默认 `640.dp`，`Dp(f32::INFINITY)` 表铺满）
+    /// Max width (models `sheetMaxWidth`, default `640.dp`; `Dp(f32::INFINITY)` means fill)
     pub fn sheet_max_width(mut self, w: Dp) -> Self {
         if w.0.is_infinite() {
             self.sheet_max_width = None;
@@ -147,25 +147,25 @@ impl ModalBottomSheet {
         self
     }
 
-    /// 是否跳过半展开锚点（对齐 Compose `rememberModalBottomSheetState(skipPartiallyExpanded)`）。
-    /// true：面板只在 Expanded 与 Hidden 之间切换（无 Partial 中间态，下滑直接折到关闭）。
+    /// Whether to skip the partially-expanded anchor (aligns with Compose `rememberModalBottomSheetState(skipPartiallyExpanded)`).
+    /// true: the sheet only toggles between Expanded and Hidden (no Partial intermediate state; a downward drag folds straight to closed).
     pub fn skip_partially_expanded(mut self, skip: bool) -> Self {
         self.skip_partially_expanded = skip;
         self
     }
 
-    /// #[composable]：`visible` 为 true 时注册 overlay（模态底部面板）。
-    /// 面板外壳（底部对齐 + 圆角 + 把手 + offset 滑动 + 拖拽）由本组件
-    /// 自动包装——用户只需提供面板主体内容。
-    /// ⚠ `visible` 参数化（对齐 Popup/Dialog）：build 总执行并记录 active——
-    /// `sync_overlays` 按 active=false 删除 overlay（主动关闭），无记录保留（Skip）
+    /// #[composable]: registers the overlay (the modal bottom sheet) when `visible` is true.
+    /// The panel shell (bottom alignment + radius + handle + offset sliding + dragging) is
+    /// wrapped automatically by this component — the user only supplies the panel body content.
+    /// ⚠ Parameterized `visible` (aligned with Popup/Dialog): build always runs and records active —
+    /// `sync_overlays` removes the overlay when active=false (explicit close); no record keeps it (Skip)
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx, content: impl Fn(&mut ComposeCtx) + 'static) {
         let id = ctx.remember(next_overlay_id);
-        // ⚠ 这两个 remember 必须在 `if !visible {return}` 之前——否则 visible=false
-        // 时不执行，`prev_visible` 永远卡在 true，第二次 visible=true 时边沿检测
-        // `!prev_visible` 为 false → 不再 show() → 面板停在 Hidden(560) 不显示。
-        // 放在记录前保证 Slot 稳定且每帧更新。
+        // ⚠ These two remembers must come before `if !visible {return}` — otherwise they
+        // never run while visible=false, `prev_visible` stays stuck at true, and the second
+        // visible=true finds the edge check `!prev_visible` false → no show() → the panel
+        // stays at Hidden(560) and never shows. Keeping them before the record keeps slots stable and updated each frame.
         let prev_visible: State<bool> = ctx.remember(|| false);
         let holder = ctx.remember(|| SheetState::new(SheetValue::Hidden));
         let should_show = self.visible && !prev_visible.get();
@@ -174,14 +174,14 @@ impl ModalBottomSheet {
         if !self.visible {
             return;
         }
-        // SheetState：外部传入或内部 remember（holder 在上方已稳定 remember）
+        // SheetState: caller-supplied or internally remembered (the holder is stably remembered above)
         let caller_supplied_state = self.sheet_state.is_some();
         let sheet_state = match self.sheet_state {
             Some(s) => s,
             None => holder.get(),
         };
-        // 应用 skipPartiallyExpanded（每次 build 刷新——方便外部在 show 前设置；
-        // SheetState.set_skip_partially_expanded 是在 update_anchors 时生效）
+        // Apply skipPartiallyExpanded (refreshed on every build — handy for setting it before show;
+        // SheetState.set_skip_partially_expanded takes effect during update_anchors)
         //
         // Only when the caller did not supply a state. With an external `sheet_state` the flag belongs
         // to THAT state — Compose has no `skipPartiallyExpanded` parameter on `ModalBottomSheet` at
@@ -200,16 +200,16 @@ impl ModalBottomSheet {
         let radius = self.corner_radius;
         let container_color = self.container_color;
         let drag_handle = self.drag_handle;
-        let sheet_max_width = self.sheet_max_width; // 对齐 Compose sheetMaxWidth=640.dp，平板居中；手机 480<640 时铺满
+        let sheet_max_width = self.sheet_max_width; // aligned with Compose sheetMaxWidth=640.dp; centred on tablets; a 480-wide phone fills
         let on_dismiss_req = self.on_dismiss_request;
-        // content 闭包也要用 on_dismiss——clone 一份（map 会 move 走原值）
+        // The content closure needs on_dismiss too — clone it (map would move the original away)
         let content_dismiss = on_dismiss_req.clone();
         ctx.open_overlay(OverlayDesc {
             host: crate::overlay::PopupHost::InWindow,
             id: id.get(),
             direction: None,
             anchor_slot: None,
-            position: PopupPosition::Center, // 面板 fill_max_size 占满 overlay；内容 Stack(End) 贴底
+            position: PopupPosition::Center, // the panel fill_max_size fills the overlay; the content Stack(End) hugs the bottom
             offset: (0.0, 0.0),
             anchor_slide: None,
             modal: true,
@@ -230,11 +230,11 @@ impl ModalBottomSheet {
             on_dismiss: on_dismiss_req.map(|cb| {
                 let st = sheet_state.clone();
                 let f: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-                    // 仅 hide，visible=false 由内部 `shown && settled==Hidden` 观察者
-                    // 在 hide 动画完成后触发（保证下滑可见；之前 hide+cb 立即重叠
-                    // 且 closing 跳过 recompose 导致下滑不可见，仅淡出）
+                    // hide only; visible=false is fired by the internal `shown && settled==Hidden` observer
+                    // after the hide animation completes (keeps the slide-down visible; previously hide+cb
+                    // overlapped immediately and closing skipped recompose, so the slide-down was invisible, only a fade)
                     st.hide();
-                    let _ = cb; // 保留 cb 供观察者用（on_dismiss 仅 hide）
+                    let _ = cb; // kept for the observer (on_dismiss only hides)
                 });
                 f
             }),
@@ -274,16 +274,16 @@ impl ModalBottomSheet {
                     },
                 );
                 let theme = crate::theme::WiniaTheme::colors();
-                // 对齐 Compose BottomSheetDefaults.ContainerColor = surfaceContainerLow
-                // + ExpandedShape 28dp + Elevation 1dp（SheetBottomTokens.DockedModalContainerElevation）
+                // Aligned with Compose BottomSheetDefaults.ContainerColor = surfaceContainerLow
+                // + ExpandedShape 28dp + Elevation 1dp (SheetBottomTokens.DockedModalContainerElevation)
                 let bg = container_color.unwrap_or(theme.surface_container_low);
                 let st = sheet_state.clone();
                 let anchors_st = sheet_state.clone();
                 let drag_st = sheet_state.clone();
                 let dismiss_cb = content_dismiss.clone();
                 let sheet_h: State<f32> = ctx.remember(|| 0.0);
-                // 仅全屏（sheetH≈fullH）时 28→0 过渡，非全屏保持 28（M3 满屏变直角）
-                // progress 基准用 Partial→Expanded 才能半展开保持 28（Hidden→Expanded 会在 Partial 已掉角）
+                // Only when full screen (sheetH≈fullH) does 28→0 transition; non-fullscreen keeps 28 (M3 goes square when full)
+                // The progress baseline must be Partial→Expanded so half-expanded keeps 28 (Hidden→Expanded would drop the corners at Partial)
                 let full_h = crate::layout::window_size().1;
                 // The anchors depend on the WINDOW height as much as on the panel's, and `on_size_changed`
                 // only fires when the panel's own measured size changes — a pure window resize does not
@@ -316,12 +316,12 @@ impl ModalBottomSheet {
                 let cur_shape = Shape::TopRoundedRect {
                     radius: if clipped_full { 0.0 } else { radius },
                 };
-                // 拖拽/动画到 Hidden → 触发 on_dismiss_request（对齐 Compose
-                // `if (!state.isVisible) onDismissRequest()`）。用 remember + once 门闩
-                // 保证 cb 仅在 settled 到 Hidden 且**动画完成**后触发一次（此前：
-                // settled 提前变 Hidden 就回调 → 父级 visible=false → overlay 立即消失，
-                // 下滑动画被截断看不到。加 is_animation_running 判定严格对齐 M3
-                // 「动画完成后再回调」）。
+                // Drag/animation to Hidden → fires on_dismiss_request (aligned with Compose
+                // `if (!state.isVisible) onDismissRequest()`). A remember + once latch
+                // guarantees cb fires exactly once after settled reaches Hidden and the **animation
+                // completes** (previously: settled flipped to Hidden early → parent visible=false →
+                // the overlay vanished at once and the slide-down was cut off unseen. The
+                // is_animation_running check strictly aligns with M3's "call back after the animation finishes").
                 let shown: State<bool> = ctx.remember(|| false);
                 let fired: State<bool> = ctx.remember(|| false);
                 let settled_hidden = sheet_state.settled_value() == SheetValue::Hidden;
@@ -355,10 +355,10 @@ impl ModalBottomSheet {
                         (cb)();
                     }
                 }
-                // 全屏容器：Scrim（可点击关闭）+ 面板（offset 定位——面板布局在
-                // 顶部，translation_y = offset 推下：Expanded=fullHeight-sheetHeight
-                // 贴底，Hidden=fullHeight 滑出视口。⚠ 不能用 Stack(End) 贴底——
-                // 会与 offset 双重偏移，面板被推到屏幕外）
+                // Full-screen container: Scrim (click to dismiss) + panel (offset positioning —
+                // the panel is laid out at the top, translation_y = offset pushes it down: Expanded=
+                // fullHeight-sheetHeight hugs the bottom, Hidden=fullHeight slides out of view.
+                // ⚠ Do NOT bottom-align with Stack(End) — it double-offsets with the offset and pushes the panel off-screen.
                 crate::layout::components::Stack::new()
                     .modifier(crate::modifier::Modifier::new().fill_max_size())
                     // The panel is centred by the BOX, not by an x inset in the panel's own modifier: this
@@ -370,11 +370,11 @@ impl ModalBottomSheet {
                     // `TOP_CENTER` is symmetric, so the inset is not needed at all.
                     .content_alignment(ContentAlignment::TOP_CENTER)
                     .build(ctx, |ctx| {
-                        // Scrim 层：占满全屏、透明、点击关闭（面板之上由 overlay
-                        // 自动画遮罩；此层只捕获点击——Compose Scrim 语义）
-                        // 仅 hide，下滑完成后由 `shown && settled==Hidden` 观察者
-                        // 触发 onDismiss（保证下滑可见；之前 hide+cb 立即
-                        // visible=false 导致 closing 冻结，下滑不可见仅淡出）
+                        // Scrim layer: fills the screen, transparent, click to dismiss (the overlay
+                        // draws its own scrim above the panel; this layer only captures clicks —
+                        // Compose Scrim semantics). hide only; after the slide-down finishes the
+                        // `shown && settled==Hidden` observer fires onDismiss (keeps the slide-down
+                        // visible; previously hide+cb immediately set visible=false, freezing closing so only a fade showed)
                         if dismiss_cb.is_some() {
                             let st_hide = st.clone();
                             crate::layout::components::Stack::new()
@@ -383,11 +383,11 @@ impl ModalBottomSheet {
                                 }))
                                 .build(ctx, |_| {});
                         }
-                        // 面板（布局在顶部，offset 推下——用布局 offset 而非
-                        // graphics_layer：布局位置与渲染一致，hit_test 命中正确）
-                        // ⚠ graphics_layer 位移不参与 hit_test → 面板布局在顶部、
-                        // 渲染在底部，点击命中错位（面板外点不到 Scrim）。
-                        // sheetMaxWidth 640.dp 平板居中（Compose 语义），手机 480 铺满
+                        // Panel (laid out at the top, pushed down by offset — a layout offset rather
+                        // than graphics_layer: layout position matches rendering, so hit_test lands right)
+                        // ⚠ graphics_layer translation does not take part in hit_test → the panel is
+                        // laid out at the top but rendered at the bottom, misplacing clicks (clicks outside the panel miss the Scrim).
+                        // sheetMaxWidth 640.dp centred on tablets (Compose semantics); a 480-wide phone fills
                         let (sheet_w, _centring_inset) =
                             sheet_panel_geometry(sheet_max_width, crate::layout::window_size().0);
                         let mut panel_mod = Modifier::new()
@@ -414,7 +414,7 @@ impl ModalBottomSheet {
                                 window_height: full_h,
                             })
                             .clip(cur_shape);
-                        // 高度上报 → 更新锚点（window_size 需在回调内重读，捕获值 resize 后 stale）
+                        // Height report → update anchors (window_size must be re-read inside the callback; the captured value goes stale after a resize)
                         let up_st = anchors_st.clone();
                         let sheet_h_for_size = sheet_h.clone();
                         panel_mod = panel_mod.on_size_changed(move |_w, h| {
@@ -457,8 +457,8 @@ impl ModalBottomSheet {
                                     source: crate::nested_scroll::NestedScrollSource,
                                 ) -> crate::nested_scroll::ScrollDelta
                                 {
-                                    // 对齐 Compose M3：向上拖(available.y<0)先展开 sheet
-                                    // （expands-first），列表只在 sheet 已到 Expanded 后滚动。
+                                    // Aligned with Compose M3: dragging up (available.y<0) expands the sheet first
+                                    // (expands-first); the list only scrolls after the sheet has reached Expanded.
                                     // Compose's connection answers USER INPUT (`SheetDefaults.kt:454-470`),
                                     // and a wheel IS user input there — `dispatchMouseWheelScroll` uses
                                     // `NestedScrollSource.UserInput` (`MouseWheelScrollingLogic.kt:303-307`) —
@@ -476,8 +476,8 @@ impl ModalBottomSheet {
                                     source: crate::nested_scroll::NestedScrollSource,
                                 ) -> crate::nested_scroll::ScrollDelta
                                 {
-                                    // 向下拖/列表到顶后的剩余增量（折叠/关闭方向）。
-                                    // 用 consumed 度量——avoid over-consumption
+                                    // Downward drag / leftover delta after the list hits the top (collapse/close direction).
+                                    // Measured with consumed — avoid over-consumption
                                     if !source.is_user_input() {
                                         return crate::nested_scroll::ScrollDelta::ZERO;
                                     }
@@ -489,9 +489,9 @@ impl ModalBottomSheet {
                                     available: crate::nested_scroll::ScrollVelocity,
                                 ) -> crate::nested_scroll::ScrollVelocity
                                 {
-                                    // 向下滑松手：dispatch 传 available.y = -vy（手指向下→负）。
-                                    // sheet 折叠（收向 Hidden）需正 velocity（offset 增大），故取反。
-                                    // ⚠ 直接用 available.y 会得到负 velocity → 朝 Expanded → 回弹。
+                                    // Fling down then release: dispatch passes available.y = -vy (finger down → negative).
+                                    // Collapsing the sheet (toward Hidden) needs a positive velocity (offset grows), hence the negation.
+                                    // ⚠ Using available.y directly yields a negative velocity → toward Expanded → bounce back.
                                     self.st.settle_with_velocity(-available.y);
                                     crate::nested_scroll::ScrollVelocity::default()
                                 }
@@ -500,10 +500,10 @@ impl ModalBottomSheet {
                                     available: crate::nested_scroll::ScrollVelocity,
                                 ) -> crate::nested_scroll::ScrollVelocity
                                 {
-                                    // 方向约定：dispatch 传 available.y = -vy（手指向上→正）。
-                                    // sheet 展开需 velocity<0（offset 减小），故取反。
-                                    // 向上拖(available.y>0)且 sheet 未到 Expanded → 吸附展开；
-                                    // 向下(available.y<=0)或已展开 → 放行（给 on_post_fling/列表）。
+                                    // Direction convention: dispatch passes available.y = -vy (finger up → positive).
+                                    // Expanding the sheet needs velocity<0 (offset shrinks), hence the negation.
+                                    // Drag up (available.y>0) with the sheet not yet Expanded → settle to expanded;
+                                    // down (available.y<=0) or already expanded → pass through (to on_post_fling/the list).
                                     if available.y <= 0.0 {
                                         return crate::nested_scroll::ScrollVelocity::default();
                                     }
@@ -514,7 +514,7 @@ impl ModalBottomSheet {
                                     if !expanded_pos.is_nan() && self.st.offset() <= expanded_pos {
                                         return crate::nested_scroll::ScrollVelocity::default();
                                     }
-                                    // 吸附展开并消费速度（阻止列表抢——Compose M3 语义）
+                                    // Settle to expanded and consume the velocity (stops the list from stealing it — Compose M3 semantics)
                                     self.st.settle_with_velocity(-available.y);
                                     crate::nested_scroll::ScrollVelocity {
                                         x: 0.0,
@@ -528,9 +528,9 @@ impl ModalBottomSheet {
                             panel_mod_with_nested = panel_mod_with_nested.nested_scroll(sheet_conn);
                         }
                         let panel_mod_with_gesture = panel_mod_with_nested;
-                        // 面板任意位置可拖（对齐 Compose anchoredDraggable——整个面板 Surface 可拖，
-                        // 不只把手）。背景/顶部文字/空白区拖拽也驱动 sheet；列表区由内层 scroll 优先
-                        //（overlay_down 命中滚动优先，见 app.rs），此处 on_drag 作为非滚动区 fallback。
+                        // The whole panel is draggable (aligned with Compose anchoredDraggable — the entire
+                        // panel Surface drags, not just the handle). Background/top-text/blank-area drags also
+                        // drive the sheet; the list area goes through the inner scroll first (overlay_down hit-scroll priority, see `app.rs`); on_drag here is the fallback for non-scrolling areas.
                         //
                         // `gestures` gates this, not only the nested-scroll connection above. Compose
                         // puts BOTH behind one flag — `Modifier.nestedScroll(..)` is skipped and

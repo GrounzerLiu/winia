@@ -1,20 +1,20 @@
 use super::*;
 
-// ── ModalWideNavigationRail（M3 Expressive 模态宽轨）──
+// ── ModalWideNavigationRail (M3 Expressive modal wide rail) ──
 //
-// 对齐 androidx-main `WideNavigationRail.kt` 的 `ModalWideNavigationRail`：
-// - 折叠时是一个普通折叠宽轨，留在布局流内；展开时抬起为一层 modal。上游用
-//   `ModalWideNavigationRailDialog` 包住展开态，winia 走自己的 `open_overlay(modal: true)`
-// - 展开容器的形状 = ModalContainerShape（CornerLarge 16dp）、颜色 = ModalContainerColor
-//   （SurfaceContainer）；折叠态沿用普通轨的形状与容器色
-// - 遮罩不自己画：overlay 的 `modal: true` 已经渲染半透明 scrim（110/255，与
-//   `ModalNavigationDrawer` 自绘的那层同一个 alpha），点击遮罩与 Escape 都走 overlay 的
-//   dismiss 通道，落到 `on_dismiss` 上收起同一份 state
-// - 内容因此是 `Fn` 而不是 `FnOnce`：overlay 每帧重新组合它的内容
-//   （`alert_dialog` 的注释记着同一件事），折叠那条路径每帧也只调用一次
+// Aligns with androidx-main `WideNavigationRail.kt`'s `ModalWideNavigationRail`:
+// - When collapsed it is an ordinary collapsed wide rail, kept in the layout flow; when expanded it lifts into a modal layer. Upstream wraps
+//   the expanded state in `ModalWideNavigationRailDialog`; winia uses its own `open_overlay(modal: true)`
+// - The expanded container's shape = ModalContainerShape (CornerLarge 16dp), color = ModalContainerColor
+//   (SurfaceContainer); the collapsed state keeps the plain rail's shape and container color
+// - The scrim is not drawn here: the overlay's `modal: true` already renders a translucent scrim (110/255, the same
+//   alpha as the layer `ModalNavigationDrawer` draws itself), and both scrim clicks and Escape go through the overlay's
+//   dismiss channel, landing on `on_dismiss` to collapse the same state
+// - The content is therefore `Fn` rather than `FnOnce`: the overlay recomposes its content every frame
+//   (the `alert_dialog` comments note the same thing), and the collapsed path also calls it only once per frame
 
-/// Modal 展开容器的形状 = NavigationRailExpandedTokens.ModalContainerShape（CornerLarge 16dp）。
-/// 折叠态沿用普通宽轨的形状（ContainerShape = CornerNone，即 `Shape::Rectangle`）。
+/// The modal expanded container's shape = NavigationRailExpandedTokens.ModalContainerShape (CornerLarge 16dp).
+/// The collapsed state keeps the plain wide rail's shape (ContainerShape = CornerNone, i.e. `Shape::Rectangle`).
 pub fn modal_rail_expanded_shape() -> Shape {
     Shape::rounded(16.0)
 }

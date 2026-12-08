@@ -82,12 +82,12 @@ pub fn density_with_system_font_scale(density: f32) -> Density {
     Density::from_density_and_font_scale(density, system_font_scale())
 }
 
-/// 读取当前子树 Density（默认 standard=1.0）
+/// Read the current subtree Density (default standard=1.0)
 pub fn current_density() -> Density {
     LOCAL_DENSITY.current()
 }
 
-/// 在子树中提供 Density
+/// Provide a Density in the subtree
 pub fn with_density<R>(density: Density, content: impl FnOnce() -> R) -> R {
     LOCAL_DENSITY.provides(density, content)
 }

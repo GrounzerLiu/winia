@@ -166,7 +166,7 @@ fn an_empty_right_aligned_caret_sits_at_the_right_edge() {
 
 #[test]
 fn tf_aux_text_paints() {
-    // label/支持文本绘制路径：build_plain_paragraph + layout + paint
+    // Label/aux-text paint path: build_plain_paragraph + layout + paint
     let mut surface = skia_safe::surfaces::raster_n32_premul((200, 40)).unwrap();
     let canvas = surface.canvas();
     canvas.clear(skia_safe::Color::WHITE);
@@ -185,12 +185,12 @@ fn tf_aux_text_paints() {
     );
     let pm = surface.peek_pixels().expect("pixmap");
     let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
-    // 文本区域应出现非白像素（红色文本）
+    // The text area should show non-white pixels (red text).
     let mut found = 0;
     for y in 10..30 {
         for x in 10..60 {
             if px[y * 200 + x][2] > 200 {
-                // R 通道（BGRA）
+                // R channel (BGRA)
                 found += 1;
             }
         }
@@ -207,9 +207,9 @@ fn fit_rect_preserves_aspect_and_centers() {
 
 #[test]
 fn backdrop_snapshot_bounds_cover_3sigma() {
-    // 快照物理像素边界必须覆盖 3σ 采样范围（blur sigma = radius，
-    // 边缘像素采样 ±3r）——不足则 Clamp 重复像素产生边缘条纹。
-    // 画布矩阵 = scale(1.5)（主画布 HiDPI 场景）。
+    // The snapshot's physical-pixel bounds must cover the 3σ sampling range (blur sigma = radius,
+    // edge pixels sample ±3r) — falling short makes Clamp repeat pixels and produce edge stripes.
+    // Canvas matrix = scale(1.5) (main-canvas HiDPI scenario).
     use skia_safe::Matrix;
     let mut m = Matrix::default();
     m.set_scale_x(1.5);
@@ -239,10 +239,10 @@ fn backdrop_snapshot_bounds_cover_3sigma() {
 
 #[test]
 fn backdrop_snapshot_irect_clamps_to_surface() {
-    // 节点跨出顶/左边缘（如滚动内容滚出顶部）：快照边界必须 clamp
-    // 到 surface——image_snapshot_with_bounds 返回图像锚定在相交原点，
-    // 画回按 clamp 后原点锚定才不错位（旧实现 .max(0.0) 语义回归点）
-    // 节点物理 AABB 在 (-50,-30)..(200,150)，surface 1350x960
+    // Node extends past the top/left edge (e.g. scroll content scrolled out of the top): the snapshot bounds must clamp
+    // to the surface — image_snapshot_with_bounds returns an image anchored at the intersection origin,
+    // and paint-back must anchor at the clamped origin to stay aligned (the regression point of the old .max(0.0) semantics)
+    // the node's physical AABB is (-50,-30)..(200,150), surface 1350x960
     let b = backdrop_snapshot_irect(-50.0, -30.0, 200.0, 150.0, 36.0, 1350, 960).expect("有交集");
     assert_eq!(
         (b.left, b.top),
@@ -250,9 +250,9 @@ fn backdrop_snapshot_irect_clamps_to_surface() {
         "顶/左边缘 clamp 到 0（相交原点锚定）"
     );
     assert_eq!((b.right, b.bottom), (236, 186), "右侧/底部保持完整扩展");
-    // 完全在 surface 外 → None
+    // Fully outside the surface → None
     assert!(backdrop_snapshot_irect(2000.0, 2000.0, 3000.0, 3000.0, 36.0, 1350, 960).is_none());
-    // 右/下边缘 clamp
+    // Right/bottom edge clamp
     let b2 =
         backdrop_snapshot_irect(1300.0, 900.0, 1360.0, 980.0, 36.0, 1350, 960).expect("有交集");
     assert_eq!(
@@ -264,8 +264,8 @@ fn backdrop_snapshot_irect_clamps_to_surface() {
 
 #[test]
 fn backdrop_draw_back_alignment_is_pixel_exact() {
-    // 画回：快照原点经逆矩阵映射回画布逻辑坐标——再经画布矩阵后精确
-    // 等于物理像素边界（像素网格对齐 → draw_image 零插值，移动不闪烁）
+    // Paint-back: the snapshot origin maps through the inverse matrix back to canvas logical coordinates — after the canvas matrix it is
+    // exactly the physical pixel bounds (pixel-grid alignment → draw_image with zero interpolation, no flicker while moving)
     use skia_safe::Matrix;
     let mut m = Matrix::default();
     m.set_scale_x(1.5);
@@ -289,9 +289,9 @@ fn backdrop_draw_back_alignment_is_pixel_exact() {
 
 #[test]
 fn backdrop_matrix_handles_ancestor_translate() {
-    // 滚动容器/overlay 场景：画布含 translate（如 overlay 定位或 scroll
-    // 偏移）——快照与画回必须基于矩阵映射的屏幕物理位置，裸逻辑坐标×sf
-    // 会错位。验证：translate 下逆矩阵画回仍精确回到物理像素。
+    // Scroll-container/overlay scenarios: the canvas carries a translate (e.g. overlay positioning or scroll
+    // offset) — snapshot and paint-back must use the matrix-mapped physical screen position; bare logical coordinates × sf
+    // would misalign. Verified: under translate, the inverse-matrix paint-back still lands exactly on physical pixels.
     use skia_safe::Matrix;
     let mut m = Matrix::default();
     m.set_scale_x(1.5);
@@ -299,7 +299,7 @@ fn backdrop_matrix_handles_ancestor_translate() {
     m.set_translate_x(120.0);
     m.set_translate_y(80.0);
     let inv = m.invert().expect("invert");
-    // 快照边界（矩阵映射后取整）
+    // Snapshot bounds (rounded after the matrix mapping)
     let left = 450i32;
     let top = 300i32;
     let origin = inv.map_point((left as f32, top as f32));
@@ -524,7 +524,7 @@ fn test_gl_3d_matrix_none_without_3d() {
         "无 3D 旋转应走 2D 路径"
     );
     let mut gl = GraphicsLayerParams::default();
-    gl.rotation_z = 45.0; // 仅 rotationZ 不触发 3D 矩阵
+    gl.rotation_z = 45.0; // rotationZ alone does not trigger the 3D matrix
     assert!(build_gl_3d_matrix(&gl, 200.0, 160.0).is_none());
 }
 
@@ -535,7 +535,7 @@ fn test_gl_3d_matrix_perspective() {
     let m = build_gl_3d_matrix(&gl, 200.0, 160.0).expect("rotationX 应返回矩阵");
     let mut row = [0.0f32; 16];
     m.get_row_major(&mut row);
-    // 有效相机距离 = max(8, max(200,160)) = 200
+    // Effective camera distance = max(8, max(200,160)) = 200
     let s = 45f32.to_radians().sin();
     let c = 45f32.to_radians().cos();
     let persp_y = row[3 * 4 + 1];
@@ -548,10 +548,10 @@ fn test_gl_3d_matrix_perspective() {
         (persp_z + c / 200.0).abs() < 1e-6,
         "w 行 z 系数应为 -cosθ/cam：{persp_z}"
     );
-    // 相机越远透视越平
+    // The farther the camera, the flatter the perspective
     let mut near = GraphicsLayerParams::default();
     near.rotation_x = 45.0;
-    near.camera_distance = 2.0; // 低于视图尺寸 → 钳制到 200
+    near.camera_distance = 2.0; // below the view size -> clamped to 200
     let mn = build_gl_3d_matrix(&near, 200.0, 160.0).unwrap();
     let mut rown = [0.0f32; 16];
     mn.get_row_major(&mut rown);
@@ -566,15 +566,15 @@ fn test_gl_3d_matrix_perspective() {
 
 #[test]
 fn test_low_elevation_shadow_is_visible() {
-    // Elevated rest=1 阴影必须可感知（“平时有高度”），hover=3 明显更高——
-    // 矩形四周采样应比纯白背景明显更暗，防强度曲线被调回不可见。
+    // The Elevated rest=1 shadow must stay perceptible ("has height at rest"), while hover=3 is clearly higher —
+    // sampling around the rectangle must be clearly darker than the pure white background, so the intensity curve cannot be tuned back to invisible.
     use skia_safe::{Color, Paint, surfaces};
     let measure = |elevation: f32| -> (i32, i32, i32) {
         let mut surface = surfaces::raster_n32_premul((120, 120)).unwrap();
         let canvas = surface.canvas();
         canvas.clear(Color::WHITE);
         let rect = skia_safe::Rect::from_xywh(20.0, 20.0, 80.0, 80.0);
-        // 真实管线顺序：先垫底阴影，再画内容
+        // Real pipeline order: lay down the shadow first, then draw the content
         draw_elevation_shadow(
             canvas,
             rect,
@@ -606,9 +606,9 @@ fn test_low_elevation_shadow_is_visible() {
                 + (bg[2] as i32 - p[2] as i32)
         };
         (
-            dark(at(60, 101)), // 下方 1px
-            dark(at(60, 19)),  // 上方 1px
-            dark(at(19, 60)),  // 左侧 1px
+            dark(at(60, 101)), // 1px below
+            dark(at(60, 19)),  // 1px above
+            dark(at(19, 60)),  // 1px to the left
         )
     };
     let (rest_below, rest_above, rest_left) = measure(1.0);
@@ -688,13 +688,13 @@ fn render_rect_with_gl(gl: &GraphicsLayerParams) -> (usize, usize, bool) {
     let mut surface = surfaces::raster_n32_premul((400, 200)).unwrap();
     let canvas = surface.canvas();
     canvas.clear(Color::BLACK);
-    // 节点位于非原点 (40,30)、尺寸 200x160、transformOrigin 中心——
-    // 复刻 render.rs 的 graphicsLayer 序列（枢轴必须含节点绝对位置）
+    // The node sits off the origin at (40,30), 200x160 in size, with the transformOrigin at its center —
+    // replicating render.rs's graphicsLayer sequence (the pivot must include the node's absolute position)
     let (x0, y0, w, h) = (40.0f32, 30.0f32, 200.0f32, 160.0f32);
     let (px, py) = (w * 0.5, h * 0.5);
     let (pivot_x, pivot_y) = (x0 + px, y0 + py);
     let sf = 1.0f32;
-    // 根平移：把节点中心（绝对 140,110）送到画布中心 (200,100)
+    // Root translation: sends the node center (absolute 140,110) to the canvas center (200,100)
     canvas.translate((200.0 - pivot_x * sf, 100.0 - pivot_y * sf));
     canvas.scale((sf, sf));
     apply_gl_transform(canvas, gl, x0, y0, w, h);
@@ -725,7 +725,7 @@ fn render_rect_with_gl(gl: &GraphicsLayerParams) -> (usize, usize, bool) {
 
 #[test]
 fn test_rotation_pivot_is_node_center() {
-    // 非原点节点：旋转后中心像素必须仍在节点中心（枢轴含绝对位置）
+    // Off-origin node: after rotation the center pixel must still sit at the node center (the pivot includes the absolute position)
     let mut gl = GraphicsLayerParams::default();
     gl.rotation_x = 45.0;
     gl.camera_distance = 150.0;
@@ -741,7 +741,7 @@ fn test_perspective_renders_in_full_sequence() {
     gl.camera_distance = 300.0;
     let (top, bottom, _) = render_rect_with_gl(&gl);
     assert!(bottom > top, "矩形应可见：top={top} bottom={bottom}");
-    // 与近似无透视（相机极远 → w≈1）的投影高度对比——透视会压缩投影
+    // Compare the projected height with the near-affine case (camera very far -> w ≈ 1) — perspective compresses the projection
     let mut affine = GraphicsLayerParams::default();
     affine.rotation_x = 45.0;
     affine.camera_distance = 1.0e9;
@@ -769,9 +769,9 @@ fn test_camera_distance_changes_projection() {
 
 #[test]
 fn test_rotation_never_disappears_with_default_camera() {
-    // 默认相机 8 对 160dp 卡片：有效距离钳制到半尺寸，任意角度 w>0
+    // Default camera of 8 vs a 160dp card: the effective distance is clamped to half the size, so w > 0 at any angle
     let mut gl = GraphicsLayerParams::default();
-    gl.rotation_x = 75.0; // 75° 仍可见（90° 侧立成线是正确行为）
+    gl.rotation_x = 75.0; // 75° is still visible (90° collapsing edge-on into a line is correct behavior)
     let (top, bottom, _) = render_rect_with_gl(&gl);
     assert!(
         bottom > top,
@@ -781,9 +781,9 @@ fn test_rotation_never_disappears_with_default_camera() {
 
 #[test]
 fn graphics_layer_color_filter_tints_content() {
-    // 完整渲染路径回归：graphics_layer color_filter(Tint SrcIn) 必须
-    // 经 saveLayer paint 染色层内内容（白背景 → 红）——render_pass1
-    // 的 save_layer + paint color_filter 分支。
+    // Full render-path regression: the graphics_layer color_filter(Tint SrcIn) must
+    // tint the layer's content through the saveLayer paint (white background -> red) — the
+    // save_layer + paint color_filter branch of render_pass1.
     use crate::graphics::{BlendMode, ColorFilter, Shape};
     use crate::layout::constraints::Constraints;
     use crate::modifier::Modifier;
@@ -826,7 +826,7 @@ fn graphics_layer_color_filter_tints_content() {
         None,
     );
     surface.read_pixels(&info, &mut px, 4, (50, 50));
-    // 中心像素：白底被 Tint(SrcIn) 染成红（R 高、G/B 低）
+    // Center pixel: the white background is tinted red by Tint(SrcIn) (R high, G/B low)
     assert!(
         px[0] > 200 && px[1] < 60 && px[2] < 60,
         "中心像素应为红（染白→红），实际 {:?}",

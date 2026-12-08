@@ -1,30 +1,30 @@
-//! Material 3 TabRow / Tab 组件 — 对标 androidx-main TabRow.kt + Tab.kt
+//! Material 3 TabRow / Tab components — modeled on androidx-main TabRow.kt + Tab.kt
 //!
-//! 当前实现：Fixed TabRow（Primary/Secondary，等分）+ ScrollableTabRow（自然宽可滚动、
-//! 选中居中）+ Tab 组件（text/icon 槽）。
-//! 指示条动画：双 State<f32>（offset/width）在 build 期创建，TabRowLayoutPolicy.measure 期
-//! 计算 target 后调 push_animatable，State::get() 注册 layout_deps（两段式依赖——动画帧只重测不重组）。
-//! 首次布局免动画：initialized 标记（AtomicBool）跳过首次 push_animatable。
+//! Current implementation: Fixed TabRow (Primary/Secondary, evenly divided) + ScrollableTabRow (natural-width scrolling,
+//! selected tab centered) + Tab component (text/icon slots).
+//! Indicator animation: the two State<f32> values (offset/width) are created during build; during TabRowLayoutPolicy.measure
+//! the target is computed and push_animatable is called; State::get() registers layout_deps (two-stage dependency — animation frames only re-measure, no recomposition).
+//! First layout skips animation: an initialized flag (AtomicBool) skips the first push_animatable call.
 //!
-//! ScrollableTabRow 的选中居中滚动依赖 fling_limit（= 内容宽 - 视口宽）——但该值由
-//! measure_node 在 policy.measure **之后**才回写（node.rs:1535-1551），首帧读到恒 0 →
-//! 目标恒 0 不滚动。故首帧用 layout_seen 标记（set(true) notify → 下帧重测）延迟消费
-//! last_selected，第二帧 fling_limit 就绪后再触发居中滚动。
+//! ScrollableTabRow's center-selected scrolling depends on fling_limit (= content width - viewport width) — but that value is
+//! written back by measure_node only **after** policy.measure (node.rs:1535-1551); the first frame always reads 0 →
+//! the target stays 0 and no scrolling happens. So the first frame uses a layout_seen flag (set(true) notify → re-measure next frame) to defer consuming
+//! last_selected, and triggers the centering scroll in the second frame once fling_limit is ready.
 //!
-//! 偏差记录（与 Compose 对照）：
-//! - 无 TabBaselineLayout 基线精确数学（text+icon 竖排垂直居中，无 firstBaseline/lastBaseline 修正）
-//! - LeadingIconTab 为 Tab builder 的 `.leading_icon()` 模式（icon 左 + 8dp + text 右，
-//!   SmallTabHeight）——非独立组合函数；无 icon-only 独立 API
-//! - Tab 颜色过渡用静态颜色（无 animateColor 插值；后续可加 graphics_layer 交叉淡化）
-//! - RTL：Fixed TabRow 与 ScrollableTabRow 均支持 RTL——tab 布局镜像（物理 left 对齐），
-//!   ScrollableTabRow 的滚动容器标记 scroll_reverse（render 平移镜像：offset 0 = 内容
-//!   末端），居中滚动 target 绕 available 镜像（offset_rtl = available - offset_ltr）
-//! - contentWidth = max(intrinsic tab width - 32dp, 24dp)（`maxIntrinsicWidth` 走框架的固有尺寸
-//!   协议：固定版先按 slot 宽问 max intrinsic height、再按该高问 max intrinsic width，TabRow.kt:450-459；
-//!   可滚动版按 `Constraints.Infinity` 问两者，TabRow.kt:582-603）
-//! - 动画 spec = spring(damping_ratio=0.6, stiffness=700)（对齐 M3 Expressive DefaultSpatial）
-//! - 指示条高固定 3dp（ActiveIndicatorHeight）
-//! - 无 TabIndicatorScope 自定义指示器 API（当前内部固定）
+//! Known deviations (compared with Compose):
+//! - No TabBaselineLayout precise baseline math (text+icon stacked vertically centered, no firstBaseline/lastBaseline correction)
+//! - LeadingIconTab is the `.leading_icon()` mode of the Tab builder (icon left + 8dp + text right,
+//!   SmallTabHeight) — not a standalone composable; no separate icon-only API
+//! - Tab color transitions use static colors (no animateColor interpolation; graphics_layer cross-fade may be added later)
+//! - RTL: both Fixed TabRow and ScrollableTabRow support RTL — tab layout mirrors (physical left alignment),
+//!   ScrollableTabRow's scroll container is flagged scroll_reverse (render translation mirrors: offset 0 = end of
+//!   content), and the centering scroll target mirrors around available (offset_rtl = available - offset_ltr)
+//! - contentWidth = max(intrinsic tab width - 32dp, 24dp) (`maxIntrinsicWidth` goes through the framework's intrinsic size
+//!   protocol: the fixed variant first queries max intrinsic height for the slot width, then queries max intrinsic width for that height, TabRow.kt:450-459;
+//!   the scrollable variant queries both with `Constraints.Infinity`, TabRow.kt:582-603)
+//! - Animation spec = spring(damping_ratio=0.6, stiffness=700) (aligned with M3 Expressive DefaultSpatial)
+//! - Indicator height is fixed at 3dp (ActiveIndicatorHeight)
+//! - No TabIndicatorScope custom indicator API (currently fixed internally)
 
 use crate::composable;
 use crate::graphics::{Color, Shape};

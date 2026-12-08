@@ -78,7 +78,7 @@ impl NavigationRailItem {
         let enabled = self.enabled;
         let has_label = self.label.is_some();
 
-        // 双进度动画（同导航栏）
+        // Dual progress animations (same as the navigation bar)
         let alpha_progress =
             ctx.animate_float_as_state(if selected { 1.0 } else { 0.0 }, rail_alpha_spec());
         let size_progress =
@@ -93,21 +93,21 @@ impl NavigationRailItem {
             .clone()
             .unwrap_or_else(|| ctx.remember(MutableInteractionSource::new).get());
 
-        // 彩色胶囊背景：颜色 x alphaProgress——绘制期 peek 不注册依赖
+        // Colored pill background: color x `alphaProgress` — `peek` at draw time registers no dependency
         let indicator_color = colors.indicator;
         let indicator_alpha = alpha_progress.clone();
         let indicator_modifier = Modifier::new().background(
             move || with_alpha_factor(indicator_color, indicator_alpha.peek()),
             Shape::Pill,
         );
-        // ripple 状态层载体——独立节点、恒定全尺寸（未选中不收拢）
+        // Ripple state-layer carrier — separate node, constant full size (does not collapse when unselected)
         let ripple_modifier = if enabled {
             Modifier::new().ripple_with_shape(&interaction, ripple_color, true, Shape::Pill)
         } else {
             Modifier::new()
         };
 
-        // label 包装层：alwaysShowLabel=false 时透明度跟 alphaProgress
+        // Label wrapper layer: when `alwaysShowLabel=false`, alpha follows `alphaProgress`
         let label_alpha_state = alpha_progress.clone();
         let label_slot_modifier = if has_label && !self.always_show_label {
             Modifier::new().graphics_layer(move || GraphicsLayerParams {
@@ -124,8 +124,8 @@ impl NavigationRailItem {
             has_label,
         };
 
-        // item：min 宽 80（NarrowContainerWidth）；androidx defaultMinSize(minHeight=ItemHeight)
-        // 由 policy 内 min_h 表达（56 基准）
+        // Item: min width 80 (`NarrowContainerWidth`); androidx `defaultMinSize(minHeight=ItemHeight)`
+        // is expressed by `min_h` in the policy (56 baseline)
         let mut item_modifier = Modifier::new().min_width(NAVIGATION_RAIL_WIDTH);
         if enabled && let Some(callback) = self.on_click.clone() {
             item_modifier = item_modifier.clickable_with_source(&interaction, move || callback());
@@ -135,18 +135,18 @@ impl NavigationRailItem {
         match ctx.start_restartable_group(key, item_modifier, policy) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 子节点顺序 = [indicator, icon, label?, ripple]——ripple 最后放置
-                // （z 序最上层，对齐 androidx placeRelative 顺序）
-                // 1) 彩色指示器胶囊（宽度随 sizeProgress 展开动画）
+                // Child node order = [indicator, icon, label?, ripple] — ripple placed last
+                // (topmost in z order, matching the androidx `placeRelative` order)
+                // 1) Colored indicator pill (width expands with the `sizeProgress` animation)
                 let ind_key = ctx.next_key();
                 ctx.start_leaf(ind_key, indicator_modifier);
                 ctx.end_node();
-                // 2) 图标（内容色注入）
+                // 2) Icon (content color injected)
                 let icon = self.icon;
                 wrap_slot(ctx, Modifier::new(), |ctx| {
                     WiniaTheme::with_content_color(icon_color, ctx, icon);
                 });
-                // 3) label（LabelMedium + 文字色）
+                // 3) Label (`LabelMedium` + text color)
                 if let Some(label) = self.label {
                     wrap_slot(ctx, label_slot_modifier, |ctx| {
                         let mut style =
@@ -155,7 +155,7 @@ impl NavigationRailItem {
                         crate::components::text::ProvideTextStyle(style, ctx, label);
                     });
                 }
-                // 4) 指示器 ripple（恒定全尺寸 leaf——悬浮/按压状态层载体）
+                // 4) Indicator ripple (constant full-size leaf — hover/pressed state-layer carrier)
                 let ripple_key = ctx.next_key();
                 ctx.start_leaf(ripple_key, ripple_modifier);
                 ctx.end_node();
@@ -166,7 +166,7 @@ impl NavigationRailItem {
     }
 }
 
-/// 单子节点包装（每个逻辑槽恰好贡献一个 arena 子节点——索引稳定）。
+/// Single-child wrapper (each logical slot contributes exactly one arena child — stable indices).
 pub(crate) fn wrap_slot(
     ctx: &mut ComposeCtx,
     modifier: Modifier,
@@ -181,17 +181,17 @@ pub(crate) fn wrap_slot(
     ctx.end_restartable_group();
 }
 
-/// item 布局：复刻 androidx NavigationRailItemLayout 的
-/// placeLabelAndIcon / placeIcon 数学。
+/// Item layout: replicates the `placeLabelAndIcon` / `placeIcon` math of
+/// androidx `NavigationRailItemLayout`.
 ///
-/// 与导航栏 policy 的差异：
-/// - 高基准 56dp（非 80）
-/// - 指示器纵向内边距按 has_label 分支（4 vs 16——无标签为圆形胶囊）
-/// - 无标签走 placeIcon 全居中路径
+/// Differences from the navigation bar policy:
+/// - Height baseline 56dp (not 80)
+/// - Indicator vertical padding branches on `has_label` (4 vs 16 — a circular pill without a label)
+/// - Without a label, takes the fully centered `placeIcon` path
 ///
-/// 子节点索引约定：children[0] = 彩色指示器胶囊，
-/// children[1] = icon，children[2] = label（仅有 label 时存在），
-/// 最后一个子节点 = indicator ripple（恒定全尺寸，z 序最上层）。
+/// Child index convention: `children[0]` = colored indicator pill,
+/// `children[1]` = icon, `children[2]` = label (present only when there is a label),
+/// the last child = indicator ripple (constant full size, topmost in z order).
 #[derive(Debug)]
 struct NavigationRailItemLayoutPolicy {
     pub(crate) size_progress: State<f32>,
@@ -207,25 +207,25 @@ impl MeasurePolicy for NavigationRailItemLayoutPolicy {
         children: &[usize],
         constraints: Constraints,
     ) -> (Size, Vec<Placement>) {
-        // 进度最先读（注册 layout_deps 到本节点）
+        // Read the progress first (registers `layout_deps` on this node)
         let size_p = self.size_progress.get().max(0.0);
 
         let min_h = NAVIGATION_RAIL_ITEM_HEIGHT.max(constraints.min_height);
         let loose = constraints.loosen();
 
-        // icon 先测（loose）
+        // Measure the icon first (loose)
         let (icon_size, _) = measure_node(nodes, policies, children[1], loose);
 
         let total_indicator_w = icon_size.width + INDICATOR_H_PADDING * 2.0;
         let animated_indicator_w = total_indicator_w * size_p;
-        // 纵向内边距按有无 label 分支（androidx IndicatorVerticalPaddingWithLabel/NoLabel）
+        // Vertical padding branches on label presence (androidx `IndicatorVerticalPaddingWithLabel/NoLabel`)
         let indicator_v_padding = if self.has_label {
             INDICATOR_V_PADDING_WITH_LABEL
         } else {
             INDICATOR_V_PADDING_NO_LABEL
         };
         let indicator_h = icon_size.height + indicator_v_padding * 2.0;
-        // ripple：恒定全尺寸（Constraints.fixed(totalW, h)）
+        // Ripple: constant full size (`Constraints.fixed(totalW, h)`)
         let ripple_idx = children.len() - 1;
         let (ripple_size, _) = measure_node(
             nodes,
@@ -238,7 +238,7 @@ impl MeasurePolicy for NavigationRailItemLayoutPolicy {
                 indicator_h,
             ),
         );
-        // 彩色指示器 tight（animatedW x indicatorH）
+        // Colored indicator tight (`animatedW` x `indicatorH`)
         let (indicator_size, _) = measure_node(
             nodes,
             policies,
@@ -258,8 +258,8 @@ impl MeasurePolicy for NavigationRailItemLayoutPolicy {
             None
         };
 
-        // 容器宽：拥抱内容、至少 rail 宽 80（androidx widthIn(min=80)，
-        // item 不横向填满——M3 规范视觉胶囊居中于 rail）
+        // Container width: wrap content, at least the rail width 80 (androidx `widthIn(min=80)`,
+        // the item does not fill horizontally — per the M3 spec the visual pill is centered in the rail)
         let container_w = if constraints.max_width < f32::MAX {
             let content_w = icon_size
                 .width
@@ -279,8 +279,8 @@ impl MeasurePolicy for NavigationRailItemLayoutPolicy {
 
         let (height, selected_icon_y, unselected_icon_y, label_y) = if let Some(label) = &label_size
         {
-            // placeLabelAndIcon：
-            // contentHeight = iconH + VPadWithLabel + ItemVerticalPadding + labelH
+            // `placeLabelAndIcon`:
+            // `contentHeight = iconH + VPadWithLabel + ItemVerticalPadding + labelH`
             let content_h = icon_size.height
                 + INDICATOR_V_PADDING_WITH_LABEL
                 + ITEM_ICON_LABEL_GAP
@@ -299,13 +299,13 @@ impl MeasurePolicy for NavigationRailItemLayoutPolicy {
                 + ITEM_ICON_LABEL_GAP;
             (height, selected_icon_y, unselected_icon_y, label_y)
         } else {
-            // placeIcon：全部垂直居中于 constrain(ItemHeight=56)
+            // `placeIcon`: everything vertically centered within `constrain(ItemHeight=56)`
             let height = min_h.min(max_h);
             let center_y = (height - icon_size.height) / 2.0;
             (height, center_y, center_y, 0.0)
         };
 
-        // 位置插值：offset = iconDistance x (1 - progress)
+        // Position interpolation: `offset = iconDistance x (1 - progress)`
         let offset = (unselected_icon_y - selected_icon_y) * (1.0 - size_p);
         let indicator_y = selected_icon_y - INDICATOR_V_PADDING_WITH_LABEL + offset;
 
@@ -327,7 +327,7 @@ impl MeasurePolicy for NavigationRailItemLayoutPolicy {
                 position: Offset::new((container_w - label.width) / 2.0, label_y + offset),
             });
         }
-        // ripple：恒定全尺寸、跟随指示器动画位置，z 序最上层
+        // Ripple: constant full size, follows the animated indicator position, topmost in z order
         placements.push(Placement {
             size: ripple_size,
             position: Offset::new((container_w - ripple_size.width) / 2.0, indicator_y),

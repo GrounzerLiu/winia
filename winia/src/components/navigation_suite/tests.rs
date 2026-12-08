@@ -1412,7 +1412,7 @@ fn a_veto_keeps_the_suite_visible() {
     );
 }
 
-/// 窄窗 → 底栏形态：Column 根，bar 在底部（高 80、贴底）
+/// Narrow window → bottom-bar shape: Column root, the bar at the bottom (80dp tall, pinned to the bottom)
 #[test]
 fn narrow_window_renders_bottom_bar() {
     crate::layout::adaptive::reset_window_size_state();
@@ -1422,7 +1422,7 @@ fn narrow_window_renders_bottom_bar() {
     composer.layout(Constraints::new(0.0, 500.0, 0.0, 700.0));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
-    // Stack 根（primary action 的宿主）→ Column → 最后子项 = bar（高 80、y = 700-80 = 620）
+    // Stack root (the primary action's host) → Column → last child = the bar (80dp tall, y = 700-80 = 620)
     let column = &nodes[*nodes[root].children.last().unwrap()];
     let bar = &nodes[*column.children.last().unwrap()];
     assert_eq!(bar.measured_size.height, 80.0);
@@ -1433,7 +1433,7 @@ fn narrow_window_renders_bottom_bar() {
     );
 }
 
-/// 宽窗 → **收起**宽轨（上游默认从不展开）：Row 根，rail 在前（宽 96），内容填余下
+/// Wide window → **collapsed** wide rail (upstream never expands by default): Row root, rail first (96dp wide), content fills the rest
 #[test]
 fn wide_window_renders_a_collapsed_rail() {
     crate::layout::adaptive::reset_window_size_state();
@@ -1444,7 +1444,7 @@ fn wide_window_renders_a_collapsed_rail() {
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
     let children = &nodes[root].children;
-    // Row 根：首子 = rail（宽 220），末子 = content（填余下 780）
+    // Row root: first child = the rail (220 wide), last child = content (fills the remaining 780)
     let rail = &nodes[children[0]];
     let content = &nodes[children[children.len() - 1]];
     assert_eq!(rail.measured_size.width, 96.0, "收起轨宽 96");
@@ -1455,7 +1455,7 @@ fn wide_window_renders_a_collapsed_rail() {
     );
 }
 
-/// 中宽窗 → 收起轨（96）
+/// Medium-width window → collapsed rail (96)
 #[test]
 fn medium_window_renders_collapsed_rail() {
     crate::layout::adaptive::reset_window_size_state();
@@ -1469,7 +1469,7 @@ fn medium_window_renders_collapsed_rail() {
     assert_eq!(rail.measured_size.width, 96.0, "收起轨宽 96");
 }
 
-/// 尺寸 State 驱动形态切换（resize 响应式通路——app 层 set() → 依赖方重组）
+/// The size State drives shape switches (the resize-reactive path — the app layer's set() → recomposition of dependents)
 #[test]
 fn window_size_state_drives_suite_type() {
     crate::layout::adaptive::reset_window_size_state();
@@ -1492,11 +1492,11 @@ fn window_size_state_drives_suite_type() {
     crate::layout::adaptive::reset_window_size_state();
 }
 
-/// 显式 layout_type 覆盖自动推算
+/// An explicit layout_type overrides the automatic inference
 #[test]
 fn explicit_layout_type_overrides_auto() {
     crate::layout::adaptive::reset_window_size_state();
-    crate::layout::adaptive::set_window_size(1000.0, 700.0); // 自动会选展开轨
+    crate::layout::adaptive::set_window_size(1000.0, 700.0); // the automatic choice would be the expanded rail
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         scaffold().layout_type(NavigationSuiteType::None).build(ctx);
@@ -1504,7 +1504,7 @@ fn explicit_layout_type_overrides_auto() {
     composer.layout(Constraints::new(0.0, 1000.0, 0.0, 700.0));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
-    // None：根 = content 容器（仅 1 个内容子节点——无 rail/bar 子树）
+    // None: root = the content container (only 1 content child — no rail/bar subtree)
     assert_eq!(
         nodes[root].children.len(),
         1,
@@ -1512,8 +1512,8 @@ fn explicit_layout_type_overrides_auto() {
     );
 }
 
-/// morph policy：容器尺寸 = 子尺寸 × progress（宽度轴），子全尺寸原点放置。
-/// progress 须在组合内创建（owner queue——set 通知才能路由到 layout 重测）
+/// Morph policy: the container's size = child size × progress (width axis); children are placed at full size from the origin.
+/// The progress must be created inside the composition (owner queue — only then does the set() notification route to the layout remeasure)
 #[test]
 fn morph_policy_scales_container_by_progress() {
     let holder: std::cell::RefCell<Option<State<f32>>> = std::cell::RefCell::new(None);
@@ -1546,7 +1546,7 @@ fn morph_policy_scales_container_by_progress() {
     build(&mut composer);
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
-    // 子项 = 24x24 图标：容器宽 = 24 × progress
+    // The child = a 24x24 icon: container width = 24 × progress
     assert!(
         (nodes[root].measured_size.width - 12.0).abs() < 0.01,
         "progress 0.5 → 容器宽 = 24x0.5，实际 {}",
@@ -1557,7 +1557,7 @@ fn morph_policy_scales_container_by_progress() {
         "高度轴不缩放（宽度轴 morph）"
     );
 
-    // set 通知 → pending → layout 重测（layout_deps 通路）
+    // set() notification → pending → layout remeasure (the layout_deps path)
     holder.borrow().as_ref().unwrap().set(0.25);
     build(&mut composer);
     let nodes = composer.arena_nodes();
@@ -1568,7 +1568,7 @@ fn morph_policy_scales_container_by_progress() {
     );
 }
 
-/// 异形切换（rail→bar）：收拢（rail 宽度收缩）→ 换形 → 展开（bar 高度生长）
+/// Shape switch (rail→bar): collapse (the rail's width shrinks) → morph → expand (the bar's height grows)
 #[test]
 fn suite_type_switch_collapses_then_expands() {
     crate::layout::adaptive::reset_window_size_state();
@@ -1607,7 +1607,7 @@ fn suite_type_switch_collapses_then_expands() {
         "初始展开轨"
     );
 
-    // 切换 → Collapsing：rail 宽度开始收缩（< 220）
+    // Switch → Collapsing: the rail's width starts to shrink (< 220)
     build(
         &mut composer,
         NavigationSuiteType::ShortNavigationBarCompact,
@@ -1626,11 +1626,11 @@ fn suite_type_switch_collapses_then_expands() {
         let column = &nodes[*nodes[root].children.last().unwrap()];
         let bar = &nodes[*column.children.last().unwrap()];
         if bar.measured_size.height == 80.0 && nodes[root].children.len() >= 1 {
-            // bar 完整出现（高 80 贴底）→ 过渡完成
+            // The bar fully appears (80dp tall, pinned to the bottom) → the transition is done
             saw_bar = true;
             break;
         }
-        // 收拢期：rail 分支仍在，宽度应小于全宽
+        // During the collapse phase: the rail branch is still there, its width should be below full
         if nodes[root].measured_size.width > 0.0 {
             let first = &nodes[nodes[root].children[0]];
             if first.measured_size.width < 220.0 && first.measured_size.width > 0.0 {

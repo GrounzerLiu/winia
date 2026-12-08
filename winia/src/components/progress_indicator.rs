@@ -1,29 +1,29 @@
-//! Progress Indicator 组件 — 对标 material3 `LinearProgressIndicator` / `CircularProgressIndicator`
-//!（Compose material3 ProgressIndicator.kt + M3 token v0_7_0）
+//! Progress Indicator component — modeled after material3 `LinearProgressIndicator` / `CircularProgressIndicator`
+//! (Compose material3 ProgressIndicator.kt + M3 token v0_7_0)
 //!
-//! M3 实现要点（对齐项）：
-//! - **两种形态**：Linear（240×4dp 轨道 + 4dp 圆点 stop indicator）与 Circular
-//!   （40dp 圆 + 4dp 弧线），`TrackThickness = 4dp`、`TrackActiveSpace = 4dp`；
-//! - **两种行为**：Determinate（`progress` 0..1，indicator 段 + track 段 + stop）与
-//!   Indeterminate（无限循环动画，不显示 track 空隙语义）——Compose 同 API 分态；
-//! - **颜色**：active = Primary、track = SecondaryContainer（`ActiveIndicatorColor/
-//!   TrackColor`），indeterminate circular 无 track（Transparent）；
-//! - **Linear gap 语义**：Round cap 时 `adjustedGap = gap + strokeWidth`（两端 cap
-//!   各占半宽，视觉间隙更大）；track 从 `progress + min(progress, gapFraction)` 开始
-//!   （进度小时 gap 收缩避免重叠）；
-//! - **Linear stop indicator**：track 末端 4dp 圆点（`StopSize`），`StopIndicatorTrailing
-//!   Space = 6dp` 限位，颜色 = active 色；
-//! - **Indeterminate 动画**（对标 Compose 无限 keyframes）——Linear：4 条线（两条
-//!   head/tail，周期 1750ms，`EasingEmphasizedAccelerate(0.3,0,0.8,0.15)`）；
-//!   Circular：全局旋转 1080°/6s 线性 + 额外旋转 90°步进（`EmphasizedDecelerate(0.05,
-//!   0.7,0.1,1)`）+ 进度 0.1↔0.87 呼吸（`Standard(0.2,0,0,1)`）；
-//! - **Stroke cap**：默认 Round（`LinearStrokeCap/CircularDeterminateStrokeCap`）；
-//!   `height > width` 时退化 Butt（Compose 兼容逻辑）；
-//! - **Circular 几何**：弧线内缩 strokeWidth/2 保持 stroke 中点在直径上；
-//!   startAngle = 270°（12 点钟方向）；gap 用弧长/周长换算成扫过角度。
+//! M3 implementation notes (alignment items):
+//! - **Two shapes**: Linear (240×4dp track + 4dp dot stop indicator) and Circular
+//!   (40dp circle + 4dp arc), `TrackThickness = 4dp`, `TrackActiveSpace = 4dp`;
+//! - **Two behaviors**: Determinate (`progress` 0..1, indicator segment + track segment + stop) and
+//!   Indeterminate (infinitely repeating animation, no track-gap semantics) — Compose splits the two on the same API;
+//! - **Colors**: active = Primary, track = SecondaryContainer (`ActiveIndicatorColor/
+//!   TrackColor`); indeterminate circular has no track (Transparent);
+//! - **Linear gap semantics**: with Round cap `adjustedGap = gap + strokeWidth` (the caps at both ends
+//!   each take half the width, so the visual gap is larger); the track starts at `progress + min(progress, gapFraction)`
+//!   (the gap shrinks at small progress to avoid overlap);
+//! - **Linear stop indicator**: a 4dp dot at the end of the track (`StopSize`), `StopIndicatorTrailing
+//!   Space = 6dp` as the limit, color = the active color;
+//! - **Indeterminate animation** (modeled after the Compose infinite keyframes) — Linear: 4 lines (two
+//!   head/tail pairs, 1750ms cycle, `EasingEmphasizedAccelerate(0.3,0,0.8,0.15)`);
+//!   Circular: global rotation 1080°/6s linear + extra rotation in 90° steps (`EmphasizedDecelerate(0.05,
+//!   0.7,0.1,1)`) + progress breathing 0.1↔0.87 (`Standard(0.2,0,0,1)`);
+//! - **Stroke cap**: default Round (`LinearStrokeCap/CircularDeterminateStrokeCap`);
+//!   falls back to Butt when `height > width` (Compose-compatible logic);
+//! - **Circular geometry**: the arc insets by strokeWidth/2 so the stroke midpoint stays on the diameter;
+//!   startAngle = 270° (12 o'clock); the gap is converted to a sweep angle via arc length / circumference.
 //!
-//! 架构：同 Slider —— `Modifier::draw()` 自定义 Canvas 绘制；indeterminate 动画
-//! 用 `remember_infinite_transition`（帧驱动在 app.rs）。
+//! Architecture: same as Slider — custom Canvas drawing via `Modifier::draw()`; the indeterminate animation
+//! uses `remember_infinite_transition` (frame driving lives in app.rs).
 
 use crate::animation::{InfiniteRepeatableSpec, interpolator};
 use crate::composable;
@@ -35,27 +35,27 @@ use crate::theme::{ThemeColors, WiniaTheme};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Linear 指示器默认宽度（Compose `LinearIndicatorWidth = 240dp`——spec 未定义 token）
+/// Linear indicator default width (Compose `LinearIndicatorWidth = 240dp` — the spec defines no token)
 pub const LINEAR_INDICATOR_WIDTH: f32 = 240.0;
-/// Linear 指示器默认高度（`LinearProgressIndicatorTokens.Height = 4dp`）
+/// Linear indicator default height (`LinearProgressIndicatorTokens.Height = 4dp`)
 pub const LINEAR_INDICATOR_HEIGHT: f32 = 4.0;
-/// Linear stop indicator 直径（`LinearProgressIndicatorTokens.StopSize = 4dp`）
+/// Linear stop indicator diameter (`LinearProgressIndicatorTokens.StopSize = 4dp`)
 pub const LINEAR_STOP_SIZE: f32 = 4.0;
-/// stop indicator 距末端的最大偏移（`StopIndicatorTrailingSpace = 6dp`）
+/// Maximum offset of the stop indicator from the end (`StopIndicatorTrailingSpace = 6dp`)
 pub const STOP_INDICATOR_TRAILING_SPACE: f32 = 6.0;
-/// Circular 指示器直径（`CircularProgressIndicatorTokens.Size = 40dp`）
+/// Circular indicator diameter (`CircularProgressIndicatorTokens.Size = 40dp`)
 pub const CIRCULAR_INDICATOR_DIAMETER: f32 = 40.0;
-/// Circular 弧线宽度（`CircularProgressIndicatorTokens.TrackThickness = 4dp`）
+/// Circular arc width (`CircularProgressIndicatorTokens.TrackThickness = 4dp`)
 pub const CIRCULAR_STROKE_WIDTH: f32 = 4.0;
-/// 指示器与轨道间隙（`Linear/CircularProgressIndicatorTokens.TrackActiveSpace = 4dp`）
+/// Gap between indicator and track (`Linear/CircularProgressIndicatorTokens.TrackActiveSpace = 4dp`)
 pub const TRACK_ACTIVE_SPACE: f32 = 4.0;
 
-/// 描边端点形状（对标 Compose `StrokeCap`——winia 组件自用枚举）
+/// Stroke endpoint shape (modeled after Compose `StrokeCap` — an enum used internally by the winia components)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressIndicatorStrokeCap {
-    /// 平头（无延伸）
+    /// Flat (no extension)
     Butt,
-    /// 圆头（两端各延伸半宽）
+    /// Round (extends by half the width at both ends)
     Round,
 }
 
@@ -68,28 +68,28 @@ impl ProgressIndicatorStrokeCap {
     }
 }
 
-/// 默认值（对标 Compose `ProgressIndicatorDefaults`）
+/// Default values (modeled after Compose `ProgressIndicatorDefaults`)
 pub struct ProgressIndicatorDefaults;
 
 impl ProgressIndicatorDefaults {
-    /// Linear/Circular 指示器色（`ProgressIndicatorTokens.ActiveIndicatorColor = Primary`）
+    /// Linear/Circular indicator color (`ProgressIndicatorTokens.ActiveIndicatorColor = Primary`)
     pub fn indicator_color(theme: &ThemeColors) -> Color {
         theme.primary
     }
-    /// Linear/Circular(determinate) 轨道色（`ProgressIndicatorTokens.TrackColor = SecondaryContainer`）
+    /// Linear/Circular (determinate) track color (`ProgressIndicatorTokens.TrackColor = SecondaryContainer`)
     pub fn track_color(theme: &ThemeColors) -> Color {
         theme.secondary_container
     }
-    /// Linear 默认 stroke cap（`LinearStrokeCap = Round`）
+    /// Linear default stroke cap (`LinearStrokeCap = Round`)
     pub fn linear_stroke_cap() -> ProgressIndicatorStrokeCap {
         ProgressIndicatorStrokeCap::Round
     }
-    /// Circular 默认 stroke cap（`CircularDeterminateStrokeCap = Round`）
+    /// Circular default stroke cap (`CircularDeterminateStrokeCap = Round`)
     pub fn circular_stroke_cap() -> ProgressIndicatorStrokeCap {
         ProgressIndicatorStrokeCap::Round
     }
-    /// determinate 进度切换动画规格（对标 `ProgressIndicatorDefaults.ProgressAnimationSpec`——
-    /// Spring 无弹跳 + 极低刚度，阈值 1/1000）
+    /// Animation spec for determinate progress transitions (modeled after `ProgressIndicatorDefaults.ProgressAnimationSpec` —
+    /// a Spring with no bouncing plus very low stiffness, threshold 1/1000)
     pub fn progress_animation_spec() -> crate::animation::AnimationSpec {
         crate::animation::AnimationSpec::Spring(crate::animation::SpringSpec {
             damping_ratio: crate::animation::SpringSpec::DAMPING_RATIO_NO_BOUNCY,
@@ -101,29 +101,29 @@ impl ProgressIndicatorDefaults {
 }
 
 // ═══════════════════════════════════════════════════════
-// Indeterminate 动画规格（对标 Compose linear/circularIndeterminate*Spec）
+// Indeterminate animation specs (modeled after the Compose linear/circularIndeterminate*Spec)
 // ═══════════════════════════════════════════════════════
 
-/// M3 `MotionTokens.EasingEmphasizedAccelerateCubicBezier`——Linear 线条动画
+/// M3 `MotionTokens.EasingEmphasizedAccelerateCubicBezier` — Linear line animation
 fn emphasized_accelerate() -> Arc<dyn interpolator::Interpolator> {
     interpolator::CubicBezier::new(0.3, 0.0, 0.8, 0.15).into()
 }
 
-/// M3 `MotionTokens.EasingStandardCubicBezier`——Circular 进度呼吸
+/// M3 `MotionTokens.EasingStandardCubicBezier` — Circular progress breathing
 fn standard_easing() -> Arc<dyn interpolator::Interpolator> {
     interpolator::CubicBezier::new(0.2, 0.0, 0.0, 1.0).into()
 }
 
-/// Linear 周期总时长（`LinearAnimationDuration = 1750ms`）
+/// Linear total cycle duration (`LinearAnimationDuration = 1750ms`)
 const LINEAR_ANIMATION_DURATION_MS: u64 = 1750;
 
-/// 构造一条线的 head/tail 无限动画规格：delay 后从 0 缓动到 1 并保持到周期末
+/// Builds the head/tail infinite animation spec for one line: after the delay it eases from 0 to 1 and holds until the end of the cycle
 fn linear_line_spec(delay_ms: u64, duration_ms: u64) -> InfiniteRepeatableSpec {
     let total = LINEAR_ANIMATION_DURATION_MS as f32;
     let e = emphasized_accelerate();
-    // keyframes：(周期内进度 0..1, 值 0..1，段间插值器)
-    // 与 Compose `keyframes { durationMillis=1750; 0 at delay; 1 at delay+dur }` 对齐：
-    // 保持段（0→0）与上升段（0→1）都用 EmphasizedAccelerate
+    // keyframes: (progress within the cycle 0..1, value 0..1, interpolator between segments)
+    // aligned with Compose `keyframes { durationMillis=1750; 0 at delay; 1 at delay+dur }`:
+    // both the hold segment (0→0) and the rising segment (0→1) use EmphasizedAccelerate
     let frames = vec![
         (0.0, 0.0, e.clone()),
         (delay_ms as f32 / total, 0.0, e.clone()),
@@ -135,27 +135,27 @@ fn linear_line_spec(delay_ms: u64, duration_ms: u64) -> InfiniteRepeatableSpec {
     )
 }
 
-/// Linear first line head：0ms 起 1000ms 到 1
+/// Linear first line head: starts at 0ms, reaches 1 over 1000ms
 pub(crate) fn linear_first_line_head_spec() -> InfiniteRepeatableSpec {
     linear_line_spec(0, 1000)
 }
 
-/// Linear first line tail：250ms 起 1000ms 到 1
+/// Linear first line tail: starts at 250ms, reaches 1 over 1000ms
 pub(crate) fn linear_first_line_tail_spec() -> InfiniteRepeatableSpec {
     linear_line_spec(250, 1000)
 }
 
-/// Linear second line head：650ms 起 850ms 到 1
+/// Linear second line head: starts at 650ms, reaches 1 over 850ms
 pub(crate) fn linear_second_line_head_spec() -> InfiniteRepeatableSpec {
     linear_line_spec(650, 850)
 }
 
-/// Linear second line tail：900ms 起 850ms 到 1
+/// Linear second line tail: starts at 900ms, reaches 1 over 850ms
 pub(crate) fn linear_second_line_tail_spec() -> InfiniteRepeatableSpec {
     linear_line_spec(900, 850)
 }
 
-/// Circular 全局旋转：0→1080° 线性 6000ms（`circularIndeterminateGlobalRotationAnimationSpec`）
+/// Circular global rotation: 0→1080° linear over 6000ms (`circularIndeterminateGlobalRotationAnimationSpec`)
 pub(crate) fn circular_global_rotation_spec() -> InfiniteRepeatableSpec {
     InfiniteRepeatableSpec::restart_tween(
         Duration::from_millis(6000),
@@ -163,37 +163,37 @@ pub(crate) fn circular_global_rotation_spec() -> InfiniteRepeatableSpec {
     )
 }
 
-/// Circular 额外旋转：90°步进 6000ms keyframes（`circularIndeterminateRotationAnimationSpec`）
+/// Circular extra rotation: 90° steps over 6000ms keyframes (`circularIndeterminateRotationAnimationSpec`)
 ///
-/// ⚠ easing 分配严格对齐 Compose 源码语义（VectorizedKeyframesSpec 实测）：
-/// `using E` 作用于【段起点帧】开始的区间，且 timestamps 自动补 0/durationMillis
-/// （无显式帧 → LinearEasing）。Compose 中 `90f at 300 using Decelerate` 的缓动
-/// 只落在 hold 段 [300, 1500]（值不变，零视觉作用）——**所有动画段实际全为线性**。
-/// 曾误将 0→90° 段设为 Decelerate（起点斜率 0.7/0.05=14 倍线性速度→猛冲，
-/// 实测一顿一顿）。winia 取【段终点帧】easing，故映射为到达帧全 Linear。
+/// ⚠ the easing assignment strictly matches Compose source semantics (verified against VectorizedKeyframesSpec):
+/// `using E` applies to the interval starting at the segment's start keyframe, and timestamps implicitly fill in 0/durationMillis
+/// (no explicit frame → LinearEasing). In Compose, the easing of `90f at 300 using Decelerate`
+/// only lands on the hold segment [300, 1500] (value unchanged, zero visual effect) — **all animated segments are effectively linear**.
+/// The 0→90° segment was once set to Decelerate by mistake (initial slope 0.7/0.05 = 14× the linear speed → it lunges forward,
+/// and stutters in practice). winia takes the easing of the segment's end keyframe, so the mapping is all-Linear for the arrival frames.
 pub(crate) fn circular_additional_rotation_spec() -> InfiniteRepeatableSpec {
     let linear: Arc<dyn interpolator::Interpolator> = Arc::new(interpolator::Linear::new());
     let total = 6000.0f32;
     let frames = vec![
         (0.0, 0.0, linear.clone()),
-        (300.0 / total, 0.25, linear.clone()), // [0, 300ms] 0°→90°：Linear（Compose 隐式 0ms 帧）
-        (1500.0 / total, 0.25, linear.clone()), // hold 至 1500ms
-        (1800.0 / total, 0.5, linear.clone()), // [1500, 1800ms] 90→180°：Linear
-        (3000.0 / total, 0.5, linear.clone()), // hold 至 3000ms
-        (3300.0 / total, 0.75, linear.clone()), // [3000, 3300ms] 180→270°：Linear
-        (4500.0 / total, 0.75, linear.clone()), // hold 至 4500ms
-        (4800.0 / total, 1.0, linear.clone()), // [4500, 4800ms] 270→360°：Linear
+        (300.0 / total, 0.25, linear.clone()), // [0, 300ms] 0°→90°: Linear (Compose implicit 0ms frame)
+        (1500.0 / total, 0.25, linear.clone()), // hold until 1500ms
+        (1800.0 / total, 0.5, linear.clone()), // [1500, 1800ms] 90→180°: Linear
+        (3000.0 / total, 0.5, linear.clone()), // hold until 3000ms
+        (3300.0 / total, 0.75, linear.clone()), // [3000, 3300ms] 180→270°: Linear
+        (4500.0 / total, 0.75, linear.clone()), // hold until 4500ms
+        (4800.0 / total, 1.0, linear.clone()), // [4500, 4800ms] 270→360°: Linear
     ];
     InfiniteRepeatableSpec::restart_keyframes(Duration::from_millis(6000), frames)
 }
 
-/// Circular 进度呼吸：0.1→0.87→0.1（`circularIndeterminateProgressAnimationSpec`）
+/// Circular progress breathing: 0.1→0.87→0.1 (`circularIndeterminateProgressAnimationSpec`)
 pub(crate) fn circular_progress_spec() -> InfiniteRepeatableSpec {
     let standard = standard_easing();
     let linear: Arc<dyn interpolator::Interpolator> = Arc::new(interpolator::Linear::new());
-    // Compose 源码语义：段 [0, 3000ms]（0.1→0.87）起点 0ms 隐式帧 → Linear；
-    // 段 [3000, 6000ms]（0.87→0.1）起点 `0.87 at 3000 using Standard` → Standard。
-    // winia 取【段终点帧】easing：上升段终点帧 0.5 挂 Linear、下降段终点帧 1.0 挂 Standard
+    // Compose source semantics: the segment [0, 3000ms] (0.1→0.87) starts from the implicit 0ms frame → Linear;
+    // the segment [3000, 6000ms] (0.87→0.1) starts at `0.87 at 3000 using Standard` → Standard.
+    // winia takes the easing of the segment's end keyframe: the rising segment's end frame 0.5 gets Linear, the falling segment's end frame 1.0 gets Standard
     let frames = vec![
         (0.0, 0.0, linear.clone()),
         (0.5, 1.0, linear.clone()),
@@ -206,10 +206,10 @@ pub(crate) fn circular_progress_spec() -> InfiniteRepeatableSpec {
 // LinearProgressIndicator
 // ═══════════════════════════════════════════════════════
 
-/// 线性进度指示器（对标 Compose `LinearProgressIndicator`）
+/// Linear progress indicator (modeled after Compose `LinearProgressIndicator`)
 ///
-/// determinate：`LinearProgressIndicator::new(progress)`（progress 0..1，越界 clamp）；
-/// indeterminate：`LinearProgressIndicator::indeterminate()`（无限线条动画，忽略 progress）。
+/// determinate: `LinearProgressIndicator::new(progress)` (progress 0..1, clamped when out of range);
+/// indeterminate: `LinearProgressIndicator::indeterminate()` (infinite line animation, ignores progress).
 #[derive(Clone)]
 pub struct LinearProgressIndicator {
     progress: f32,
@@ -223,7 +223,7 @@ pub struct LinearProgressIndicator {
 }
 
 impl LinearProgressIndicator {
-    /// determinate 构造：progress 0..1（越界自动 clamp）
+    /// determinate constructor: progress 0..1 (clamped automatically when out of range)
     pub fn new(progress: f32) -> Self {
         Self {
             progress,
@@ -237,14 +237,14 @@ impl LinearProgressIndicator {
         }
     }
 
-    /// indeterminate 构造：无限动画（忽略 progress）
+    /// indeterminate constructor: infinite animation (ignores progress)
     pub fn indeterminate() -> Self {
         Self::new(0.0).indeterminate_mode()
     }
 
     fn indeterminate_mode(mut self) -> Self {
         self.indeterminate = true;
-        // indeterminate 无 stop indicator（Compose 仅 determinate 绘制 stop）
+        // indeterminate has no stop indicator (Compose draws the stop only in determinate)
         self.draw_stop_indicator = false;
         self
     }
@@ -254,31 +254,31 @@ impl LinearProgressIndicator {
         self
     }
 
-    /// 指示器颜色（默认 Primary）
+    /// Indicator color (default Primary)
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// 轨道颜色（默认 SecondaryContainer）
+    /// Track color (default SecondaryContainer)
     pub fn track_color(mut self, color: Color) -> Self {
         self.track_color = Some(color);
         self
     }
 
-    /// 端点形状（默认 Round）
+    /// Endpoint shape (default Round)
     pub fn stroke_cap(mut self, cap: ProgressIndicatorStrokeCap) -> Self {
         self.stroke_cap = cap;
         self
     }
 
-    /// 指示器与轨道间隙（dp，默认 4——`TrackActiveSpace`）
+    /// Gap between indicator and track (dp, default 4 — `TrackActiveSpace`)
     pub fn gap_size(mut self, gap: f32) -> Self {
         self.gap_size = gap.max(0.0);
         self
     }
 
-    /// 是否绘制末端 stop indicator（默认 true，仅 determinate 有效）
+    /// Whether to draw the trailing stop indicator (default true, only effective in determinate)
     pub fn draw_stop_indicator(mut self, draw: bool) -> Self {
         self.draw_stop_indicator = draw;
         self
@@ -305,8 +305,8 @@ impl LinearProgressIndicator {
         let gap = self.gap_size;
 
         let m = if self.indeterminate {
-            // 无限动画：4 条线（first/second × head/tail）——remember_infinite_transition
-            // 生命周期绑定组合点（on_remove 自动 dispose）
+            // Infinite animation: 4 lines (first/second × head/tail) — remember_infinite_transition
+            // lifetime bound to the composition point (disposed automatically via on_remove)
             let mut inf = ctx.remember_infinite_transition();
             let fh = inf.animate_float(ctx, 0.0, 1.0, linear_first_line_head_spec());
             let ft = inf.animate_float(ctx, 0.0, 1.0, linear_first_line_tail_spec());
@@ -361,10 +361,10 @@ impl LinearProgressIndicator {
 }
 
 // ═══════════════════════════════════════════════════════
-// Linear 绘制（对齐 Compose drawLinearIndicator / determinate / indeterminate）
+// Linear drawing (aligned with Compose drawLinearIndicator / determinate / indeterminate)
 // ═══════════════════════════════════════════════════════
 
-/// 画一条水平线（fraction 相对组件宽度，y 居中；对标 Compose `drawLinearIndicator`）
+/// Draws a horizontal line (fraction is relative to the component width, y centered; modeled after Compose `drawLinearIndicator`)
 fn draw_linear_indicator(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -379,7 +379,7 @@ fn draw_linear_indicator(
     if w <= 0.0 || h <= 0.0 {
         return;
     }
-    // 从 stroke 的垂直中心开始画
+    // draw starting from the vertical center of the stroke
     let y_offset = rect.top + h / 2.0;
     let bar_start = rect.left + start_fraction * w;
     let bar_end = rect.left + end_fraction * w;
@@ -390,7 +390,7 @@ fn draw_linear_indicator(
     paint.set_stroke_width(stroke_width);
     paint.set_color(skia_color(color));
 
-    // 空间不足画 cap 时退化为 Butt（Compose 同）
+    // falls back to Butt when there is not enough room to draw the cap (same as Compose)
     if cap == ProgressIndicatorStrokeCap::Butt || h > w {
         paint.set_stroke_cap(skia_safe::paint::Cap::Butt);
         canvas.draw_line(
@@ -399,7 +399,7 @@ fn draw_linear_indicator(
             &paint,
         );
     } else {
-        // Round cap 需要为 cap 预留空间：端点内缩 strokeWidth/2
+        // Round cap needs to reserve room for the cap: the endpoint insets by strokeWidth/2
         let stroke_cap_offset = stroke_width / 2.0;
         let adjusted_start = bar_start.clamp(
             rect.left + stroke_cap_offset,
@@ -420,7 +420,7 @@ fn draw_linear_indicator(
     }
 }
 
-/// 画 track 末端 stop indicator（圆形或方形，取决于 cap；对标 Compose `drawStopIndicator`）
+/// Draws the stop indicator at the end of the track (round or square depending on the cap; modeled after Compose `drawStopIndicator`)
 fn draw_stop_indicator(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -432,9 +432,9 @@ fn draw_stop_indicator(
     if h <= 0.0 {
         return;
     }
-    // stop 不能超过 track 高度
+    // the stop must not exceed the track height
     let adjusted_stop_size = stop_size.min(h);
-    // 大高度时限制 stop 偏移（StopIndicatorTrailingSpace = 6dp）
+    // at large heights, limit the stop offset (StopIndicatorTrailingSpace = 6dp)
     let stop_offset = ((h - adjusted_stop_size) / 2.0).min(STOP_INDICATOR_TRAILING_SPACE);
     let cx = rect.right - adjusted_stop_size / 2.0 - stop_offset;
     let cy = rect.top + h / 2.0;
@@ -458,7 +458,7 @@ fn draw_stop_indicator(
     }
 }
 
-/// determinate 线性进度（对标 Compose determinate 分支）
+/// determinate linear progress (modeled after the Compose determinate branch)
 pub(crate) fn draw_linear_determinate(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -475,7 +475,7 @@ pub(crate) fn draw_linear_determinate(
         return;
     }
     let stroke_width = h;
-    // Round cap 时视觉间隙 = gap + 两端 cap 延伸（Compose 同）
+    // with Round cap the visual gap = gap + the cap extension at both ends (same as Compose)
     let adjusted_gap_size = if cap == ProgressIndicatorStrokeCap::Butt || h > w {
         gap_size
     } else {
@@ -484,7 +484,7 @@ pub(crate) fn draw_linear_determinate(
     let gap_fraction = adjusted_gap_size / w;
     let p = progress.clamp(0.0, 1.0);
 
-    // track：从 progress + min(progress, gapFraction) 到 1（进度小时 gap 收缩防重叠）
+    // track: from progress + min(progress, gapFraction) to 1 (the gap shrinks at small progress to avoid overlap)
     let track_start = p + p.min(gap_fraction);
     if track_start <= 1.0 {
         draw_linear_indicator(
@@ -497,27 +497,27 @@ pub(crate) fn draw_linear_determinate(
             cap,
         );
     }
-    // indicator：0 到 progress
+    // indicator: from 0 to progress
     draw_linear_indicator(canvas, rect, 0.0, p, color, stroke_width, cap);
-    // stop：track 末端圆点
+    // stop: the dot at the end of the track
     if draw_stop {
         draw_stop_indicator(canvas, rect, LINEAR_STOP_SIZE, color, cap);
     }
 }
 
-/// Linear indeterminate 绘制节点（exp/progress-node 迁移探针：原 `.draw` 匿名闭包）。
+/// Linear indeterminate draw node (exp/progress-node migration probe: the original `.draw` anonymous closure).
 ///
-/// 照抄 `SliderTrackNode` 形状（`slider.rs`）：具名 struct + `DrawNode`，`draw` 内
-/// 复用原绘制函数，`node_key` 纳入全部静态视觉参数。4 个无限动画值
-/// （fh/ft/sh/st）是逐帧 peek 的瞬态值，MUST NOT 进 key（进则每帧 Enter；
-/// 重绘由动画引擎每帧 `request_redraw` 驱动，与 Skip 无关——本探针验证此约定）。
+/// Mirrors the `SliderTrackNode` shape (`slider.rs`): a named struct + `DrawNode`, with `draw`
+/// reusing the original drawing functions; `node_key` covers all static visual parameters. The 4 infinite animation values
+/// (fh/ft/sh/st) are transient values peeked per frame and MUST NOT enter the key (if they did, it would Enter every frame;
+/// redraw is driven per frame by the animation engine via `request_redraw`, unrelated to Skip — this probe verifies that convention).
 #[derive(Debug)]
 pub(crate) struct LinearIndeterminateNode {
     pub(crate) color: Color,
     pub(crate) track_color: Color,
     pub(crate) cap: ProgressIndicatorStrokeCap,
     pub(crate) gap: f32,
-    /// 无限动画 4 条线进度（渲染期 peek，不进 key）
+    /// Infinite animation progress of the 4 lines (peeked at render time, not part of the key)
     pub(crate) fh: crate::runtime::state::Visual<f32>,
     pub(crate) ft: crate::runtime::state::Visual<f32>,
     pub(crate) sh: crate::runtime::state::Visual<f32>,
@@ -550,7 +550,7 @@ impl crate::modifier::DrawNode for LinearIndeterminateNode {
     }
 }
 
-/// Linear determinate 绘制节点（静态 progress，无动画值——progress 进 key）。
+/// Linear determinate draw node (static progress, no animation values — progress is part of the key).
 #[derive(Debug)]
 pub(crate) struct LinearDeterminateNode {
     pub(crate) color: Color,
@@ -587,7 +587,7 @@ impl crate::modifier::DrawNode for LinearDeterminateNode {
     }
 }
 
-/// indeterminate 线性进度（对标 Compose indeterminate 分支——两线 + 三段 track）
+/// indeterminate linear progress (modeled after the Compose indeterminate branch — two lines + three track segments)
 pub(crate) fn draw_linear_indeterminate(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -613,7 +613,7 @@ pub(crate) fn draw_linear_indeterminate(
     };
     let gap_fraction = adjusted_gap_size / w;
 
-    // Line 1 之前的 track（line1 head 未到 1-gap 前存在）
+    // track before Line 1 (exists until the line1 head reaches 1-gap)
     if first_line_head < 1.0 - gap_fraction {
         let start = if first_line_head > 0.0 {
             first_line_head + gap_fraction
@@ -623,7 +623,7 @@ pub(crate) fn draw_linear_indeterminate(
         draw_linear_indicator(canvas, rect, start, 1.0, track_color, stroke_width, cap);
     }
 
-    // Line 1（head - tail > 0 时存在）
+    // Line 1 (exists while head - tail > 0)
     if first_line_head - first_line_tail > 0.0 {
         draw_linear_indicator(
             canvas,
@@ -636,7 +636,7 @@ pub(crate) fn draw_linear_indeterminate(
         );
     }
 
-    // Line 1 与 Line 2 之间的 track
+    // track between Line 1 and Line 2
     if first_line_tail > gap_fraction {
         let start = if second_line_head > 0.0 {
             second_line_head + gap_fraction
@@ -664,7 +664,7 @@ pub(crate) fn draw_linear_indeterminate(
         );
     }
 
-    // Line 2 之后的 track
+    // track after Line 2
     if second_line_tail > gap_fraction {
         let end = if second_line_tail < 1.0 {
             second_line_tail - gap_fraction
@@ -683,11 +683,11 @@ fn skia_color(c: Color) -> skia_safe::Color {
 // CircularProgressIndicator
 // ═══════════════════════════════════════════════════════
 
-/// 圆形进度指示器（对标 Compose `CircularProgressIndicator`）
+/// Circular progress indicator (modeled after Compose `CircularProgressIndicator`)
 ///
-/// determinate：`CircularProgressIndicator::new(progress)`（0..1，12 点方向顺时针）；
-/// indeterminate：`CircularProgressIndicator::indeterminate()`（旋转 + 进度呼吸动画，
-/// 无 track——`circularIndeterminateTrackColor = Transparent`）。
+/// determinate: `CircularProgressIndicator::new(progress)` (0..1, clockwise from the 12 o'clock position);
+/// indeterminate: `CircularProgressIndicator::indeterminate()` (rotation + progress breathing animation,
+/// no track — `circularIndeterminateTrackColor = Transparent`).
 #[derive(Clone)]
 pub struct CircularProgressIndicator {
     progress: f32,
@@ -701,7 +701,7 @@ pub struct CircularProgressIndicator {
 }
 
 impl CircularProgressIndicator {
-    /// determinate 构造：progress 0..1（越界自动 clamp）
+    /// determinate constructor: progress 0..1 (clamped automatically when out of range)
     pub fn new(progress: f32) -> Self {
         Self {
             progress,
@@ -715,7 +715,7 @@ impl CircularProgressIndicator {
         }
     }
 
-    /// indeterminate 构造：无限旋转动画
+    /// indeterminate constructor: infinite rotation animation
     pub fn indeterminate() -> Self {
         Self::new(0.0).indeterminate_mode()
     }
@@ -730,31 +730,31 @@ impl CircularProgressIndicator {
         self
     }
 
-    /// 指示器颜色（默认 Primary）
+    /// Indicator color (default Primary)
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// 轨道颜色（默认 SecondaryContainer；indeterminate 无 track）
+    /// Track color (default SecondaryContainer; indeterminate has no track)
     pub fn track_color(mut self, color: Color) -> Self {
         self.track_color = Some(color);
         self
     }
 
-    /// 弧线宽度（dp，默认 4——`TrackThickness`）
+    /// Arc width (dp, default 4 — `TrackThickness`)
     pub fn stroke_width(mut self, width: f32) -> Self {
         self.stroke_width = width.max(0.0);
         self
     }
 
-    /// 端点形状（默认 Round）
+    /// Endpoint shape (default Round)
     pub fn stroke_cap(mut self, cap: ProgressIndicatorStrokeCap) -> Self {
         self.stroke_cap = cap;
         self
     }
 
-    /// 指示器与轨道间隙（dp，默认 4——`TrackActiveSpace`）
+    /// Gap between indicator and track (dp, default 4 — `TrackActiveSpace`)
     pub fn gap_size(mut self, gap: f32) -> Self {
         self.gap_size = gap.max(0.0);
         self
@@ -782,8 +782,8 @@ impl CircularProgressIndicator {
         let stroke_width = self.stroke_width;
 
         let m = if self.indeterminate {
-            // 三个无限动画：全局旋转（线性 1080°/6s）+ 额外旋转（90°步进）
-            // + 进度呼吸（0.1↔0.87）
+            // Three infinite animations: global rotation (linear 1080°/6s) + extra rotation (90° steps)
+            // + progress breathing (0.1↔0.87)
             let mut inf = ctx.remember_infinite_transition();
             let global = inf.animate_float(ctx, 0.0, 1080.0, circular_global_rotation_spec());
             let additional =
@@ -832,10 +832,10 @@ impl CircularProgressIndicator {
 }
 
 // ═══════════════════════════════════════════════════════
-// Circular 绘制（对齐 Compose drawCircularIndicator / determinate / indeterminate）
+// Circular drawing (aligned with Compose drawCircularIndicator / determinate / indeterminate)
 // ═══════════════════════════════════════════════════════
 
-/// 画一段圆弧（stroke 中心线落在直径上；对标 Compose `drawCircularIndicator`）
+/// Draws an arc (the stroke centerline falls on the diameter; modeled after Compose `drawCircularIndicator`)
 fn draw_circular_indicator(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -849,7 +849,7 @@ fn draw_circular_indicator(
     if d <= 0.0 || stroke_width <= 0.0 {
         return;
     }
-    // 弧线包围盒内缩 strokeWidth/2——stroke 中心线恰好落在直径圆上
+    // the arc's bounding box is inset by strokeWidth/2 — the stroke centerline lands exactly on the diameter circle
     let diameter_offset = stroke_width / 2.0;
     let arc_dimen = d - 2.0 * diameter_offset;
     let oval = skia_safe::Rect::from_xywh(
@@ -867,7 +867,7 @@ fn draw_circular_indicator(
     canvas.draw_arc(oval, start_angle, sweep, false, &paint);
 }
 
-/// gap 占圆周的比例换算为扫过角度（gap 长度 / 周长 × 360°）
+/// Converts the gap's fraction of the circumference into a sweep angle (gap length / circumference × 360°)
 fn gap_size_sweep(gap_size: f32, diameter: f32) -> f32 {
     if diameter <= 0.0 {
         return 0.0;
@@ -875,7 +875,7 @@ fn gap_size_sweep(gap_size: f32, diameter: f32) -> f32 {
     (gap_size / (std::f32::consts::PI * diameter)) * 360.0
 }
 
-/// determinate 圆形进度（对标 Compose determinate 分支）
+/// determinate circular progress (modeled after the Compose determinate branch)
 pub(crate) fn draw_circular_determinate(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -892,7 +892,7 @@ pub(crate) fn draw_circular_determinate(
         return;
     }
     let p = progress.clamp(0.0, 1.0);
-    // 12 点方向起画（Compose startAngle = 270°）
+    // draw starting from the 12 o'clock direction (Compose startAngle = 270°)
     let start_angle = 270.0;
     let sweep = p * 360.0;
     let adjusted_gap_size = if cap == ProgressIndicatorStrokeCap::Butt || h > d {
@@ -902,7 +902,7 @@ pub(crate) fn draw_circular_determinate(
     };
     let gap_sweep = gap_size_sweep(adjusted_gap_size, d);
 
-    // track：从 indicator 终点 + gap 扫到完整圆（360 - sweep - 2×min(sweep, gapSweep)）
+    // track: sweeps from the indicator end + gap to the full circle (360 - sweep - 2×min(sweep, gapSweep))
     let min_sweep_gap = sweep.min(gap_sweep);
     draw_circular_indicator(
         canvas,
@@ -913,11 +913,11 @@ pub(crate) fn draw_circular_determinate(
         stroke_width,
         cap,
     );
-    // indicator：12 点起顺时针 sweep
+    // indicator: clockwise sweep starting at 12 o'clock
     draw_circular_indicator(canvas, rect, start_angle, sweep, color, stroke_width, cap);
 }
 
-/// indeterminate 圆形进度（对标 Compose indeterminate 分支——整体旋转 + 进度呼吸）
+/// indeterminate circular progress (modeled after the Compose indeterminate branch — global rotation + progress breathing)
 pub(crate) fn draw_circular_indeterminate(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,
@@ -938,17 +938,17 @@ pub(crate) fn draw_circular_indeterminate(
     let cx = rect.left + d / 2.0;
     let cy = rect.top + d / 2.0;
     canvas.save();
-    // 整体旋转：全局（线性 1080°）+ 额外（90°步进）
+    // rotation: global (linear 1080°) + extra (90° steps)
     canvas.rotate(
         global_rotation + additional_rotation,
         Some(skia_safe::Point::new(cx, cy)),
     );
-    // 无 track（indeterminate track = Transparent）；只有进度弧
+    // no track (indeterminate track = Transparent); only the progress arc
     draw_circular_indicator(canvas, rect, 0.0, sweep, color, stroke_width, cap);
     canvas.restore();
 }
 
-/// Circular determinate 绘制节点（静态 progress，进 key）。
+/// Circular determinate draw node (static progress, part of the key).
 #[derive(Debug)]
 pub(crate) struct CircularDeterminateNode {
     pub(crate) color: Color,
@@ -985,8 +985,8 @@ impl crate::modifier::DrawNode for CircularDeterminateNode {
     }
 }
 
-/// Circular indeterminate 绘制节点（3 个无限动画值 peek，不进 key；
-/// `_gap_size` 在原函数即无用（无 track），故不存）。
+/// Circular indeterminate draw node (the 3 infinite animation values are peeked, not part of the key;
+/// `_gap_size` was already unused in the original function (no track), so it is not stored).
 #[derive(Debug)]
 pub(crate) struct CircularIndeterminateNode {
     pub(crate) color: Color,

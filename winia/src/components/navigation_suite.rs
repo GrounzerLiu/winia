@@ -1,20 +1,20 @@
-//! NavigationSuiteScaffold——自适应导航套件（对齐 androidx
-//! material3-adaptive-navigation-suite 的 NavigationSuiteScaffold /
-//! NavigationSuiteType）。
+//! NavigationSuiteScaffold—the adaptive navigation suite (aligned with androidx
+//! material3-adaptive-navigation-suite's NavigationSuiteScaffold /
+//! NavigationSuiteType).
 //!
-//! 一套 items 定义，按窗口尺寸类自动切换导航形态：
+//! A single items definition that switches the navigation form automatically by window size class:
 //!
-//! - `ShortNavigationBarCompact`：窄窗（宽 Compact）——底栏 + Top 图标位 +
-//!   EqualWeight 均布
-//! - `ShortNavigationBarMedium`：矮窗（高 Compact）——底栏 + Start 图标位 +
-//!   Centered 分组
-//! - `WideNavigationRailCollapsed`：中宽（宽 Medium）——收起宽轨
-//! - `WideNavigationRailExpanded`：宽窗（宽 Expanded）——展开宽轨
-//! - `None`：不渲染导航
+//! - `ShortNavigationBarCompact`: narrow window (width Compact)—bottom bar + Top icon slot +
+//!   EqualWeight even distribution
+//! - `ShortNavigationBarMedium`: short window (height Compact)—bottom bar + Start icon slot +
+//!   Centered grouping
+//! - `WideNavigationRailCollapsed`: medium width (width Medium)—collapsed wide rail
+//! - `WideNavigationRailExpanded`: wide window (width Expanded)—expanded wide rail
+//! - `None`: renders no navigation
 //!
-//! 默认推算（[`navigation_suite_type`]）：窄窗→Compact 底栏；否则矮窗→Medium
-//! 底栏；否则→**收起**宽轨（上游从不默认展开——展开是 rail 自己的状态，或显式
-//! `.layout_type(WideNavigationRailExpanded)`）。窗口 resize 由 app 层触发重组，形态实时切换。
+//! Default inference ([`navigation_suite_type`]): narrow window→Compact bottom bar; otherwise short window→Medium
+//! bottom bar; otherwise→**collapsed** wide rail (upstream never defaults to expanded—expansion is the rail's own state, or an explicit
+//! `.layout_type(WideNavigationRailExpanded)`). Window resize triggers recomposition at the app layer; the form switches in real time.
 //!
 //! `primaryActionContent` (the FAB slot) is implemented: `.primary_action(..)` floats it 16dp above
 //! the bar, 16dp in from the trailing edge by default, and `.primary_action_alignment(..)` moves it.

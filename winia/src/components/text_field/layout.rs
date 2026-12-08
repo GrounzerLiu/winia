@@ -73,26 +73,26 @@ pub(crate) fn interpolate_text_style(
         .color(color)
 }
 
-/// TextField 容器布局 policy——子节点按角色定位（M3 specs）：
-/// leading(12dp 左，垂直居中) | label(悬浮顶部/展开输入位，progress 插值)
-/// | placeholder/prefix(输入前) | input(剩余宽) | suffix(输入后)
-/// | trailing(右 12dp 居中)。图标与文本间距 16dp。
+/// TextField container layout policy — child nodes positioned by role (M3 specs):
+/// leading(12dp from left, vertically centered) | label(floating top / expanded at the input slot, progress-interpolated)
+/// | placeholder/prefix(before the input) | input(remaining width) | suffix(after the input)
+/// | trailing(12dp from right, centered). The gap between icon and text is 16dp.
 #[derive(Debug)]
 pub(crate) struct TextFieldLayout {
-    /// label 悬浮动画进度（0 = 展开 / 1 = 悬浮）——measure 期 peek 注册
-    /// layout_dep，位置随动画每帧重测
+    /// Label floating animation progress (0 = expanded / 1 = floating) — peeked and registered
+    /// as a layout_dep during measure; the position is remeasured every animation frame
     pub(crate) label_progress: crate::runtime::state::State<f32>,
-    /// 容器视觉变体（决定悬浮 label 的锚点——M3 specs）：
-    /// - Filled：label 顶在容器 8dp（悬浮区 8..24，中心 16）
-    /// - Outlined：label 中心跨边框线（容器顶 0）
+    /// Container visual variant (determines the floating label's anchor — M3 specs):
+    /// - Filled: the label top sits 8dp into the container (floating band 8..24, centre 16)
+    /// - Outlined: the label centre straddles the border line (container top 0)
     pub(crate) variant: Option<TextFieldVariant>,
-    /// 容器 padding（M3 specs：图标垂直居中于**容器**（56dp）——内容区
-    /// 顶部即 pad_top——图标锚点 = 容器中心）
+    /// Container padding (M3 specs: icons are vertically centred in the **container** (56dp) — the content
+    /// area top is pad_top — the icon anchor = the container centre)
     pub(crate) pad_top: f32,
     pub(crate) pad_bottom: f32,
-    /// supporting 区高（4 + body_small line height——容器 min_height 含此，居中推导须扣除）
+    /// Supporting strip height (4 + body_small line height — the container min_height includes it; centring derivations must subtract it)
     pub(crate) supporting_h: f32,
-    /// 输入文本行高（px）——空文本输入子节点最小尺寸用。
+    /// Input text line height (px) — used for the empty-text input child's minimum size.
     pub(crate) line_height: f32,
     /// The direction the field lays out in. Placements are computed in start-space (x measured from
     /// the start edge) and mirrored once at the end, so every slot — icons, affixes, the input, the
@@ -100,16 +100,16 @@ pub(crate) struct TextFieldLayout {
     pub(crate) direction: crate::layout::LayoutDirection,
 }
 
-/// 内容区高度推导（label/图标容器居中锚点用）：
-/// - 约束高有限（非滚动容器）→ 直接用
-/// - 滚动容器内约束高 = f32::MAX → 用约束 min 高（modifier 层
-///   min_height 经 padding offset 后 = **内容区 + supporting** min 高——
-///   ⚠ 含 supporting（4+16=20），须扣除；空字段输入节点测量高 0
-///   （空文本 paragraph），降级 input_size.height 会算负中心
-/// - 多行：input_size.height 超过 min_height 兜底（24）时取 input 高——
-///   否则 label/图标居中锚点恒为单行高，容器长高后图标/展开 label 不
-///   跟随中心下移
-/// - 兜底输入区高
+/// Content area height derivation (for the centring anchors of label/icons):
+/// - Finite constraint height (non-scrolling container) → use it directly
+/// - Inside a scrolling container the constraint height = f32::MAX → use the constraint min height (the modifier layer's
+///   min_height after the padding offset = **content area + supporting** min height —
+///   ⚠ it includes supporting (4+16=20), which must be subtracted; an empty field's input node measures 0 high
+///   (empty-text paragraph), so falling back to input_size.height would compute a negative centre
+/// - Multiline: when input_size.height exceeds the min_height floor (24), use the input height —
+///   otherwise the label/icon centring anchor stays at the single-line height and, once the container grows, icons/the expanded label do
+///   not follow the centre downward
+/// - Fallback input area height
 /// The content height the field's slots centre in: the field's OWN box, not the room its parent happens to
 /// have.
 ///
@@ -189,8 +189,8 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
         let roles: Vec<TextFieldSlotRole> = children.iter().map(|&c| role_of(c)).collect();
         let icon_c = crate::layout::Constraints::fixed(24.0, 24.0);
         let text_c = |max_w: f32| crate::layout::Constraints::new(0.0, max_w.max(0.0), 0.0, 30.0);
-        // 第一轮：leading/trailing（图标）+ prefix/suffix（文本）——宽度
-        // 决定 input 剩余空间
+        // Round 1: leading/trailing (icons) + prefix/suffix (text) — their widths
+        // determine the input's remaining space
         let (mut leading_w, mut trailing_w) = (0.0f32, 0.0f32);
         let (mut prefix_w, mut suffix_w) = (0.0f32, 0.0f32);
         let mut placements: Vec<crate::layout::Placement> = Vec::new();
@@ -199,7 +199,7 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                 TextFieldSlotRole::Leading => {
                     let (s, _) = measure_node(nodes, policies, c, icon_c);
                     leading_w = s.width;
-                    // 贴内容区左端（容器左 padding 12 提供 M3 图标距边 12dp）
+                    // Flush with the content area's left edge (the container's left padding 12 gives the M3 12dp icon inset)
                     placements.push(crate::layout::Placement {
                         size: s,
                         position: crate::unit::Offset::new(0.0, 0.0),
@@ -235,14 +235,14 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                 }),
             }
         }
-        // 第二轮：input——剩余宽 = **容器实际宽**（constraints.max_width 是
-        // 可用空间上限——容器最终宽 = min_width 提升（如 280）而非 max（如
-        // 380）——用 max 定位右对齐元素会越界（suffix/trailing 画到容器外）。
-        // M3 间距（源码 TextFieldImpl.kt）：
-        // - PrefixSuffixTextPadding = 2dp：prefix↔输入、输入↔suffix
-        // - leading 后内容间距 = 4dp（startPadding = 16 - iconPadding(12)）
-        // - suffix 右端 = trailing 左端（无间距）
-        // - leading/trailing 垂直居中容器；prefix/suffix 与输入文本同位
+        // Round 2: input — remaining width = **the container's actual width** (constraints.max_width is
+        // the available-space ceiling — the container's final width = the min_width floor (e.g. 280), not the max (e.g.
+        // 380) — positioning right-aligned elements with the max would overflow (suffix/trailing drawn outside the container).
+        // M3 spacing (from TextFieldImpl.kt):
+        // - PrefixSuffixTextPadding = 2dp: prefix↔input, input↔suffix
+        // - gap after leading = 4dp (startPadding = 16 - iconPadding(12))
+        // - suffix right edge = trailing left edge (no gap)
+        // - leading/trailing vertically centred in the container; prefix/suffix share the input text's position
         let left = if leading_w > 0.0 {
             leading_w + 4.0
         } else {
@@ -250,8 +250,8 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
         };
         let right = if trailing_w > 0.0 { trailing_w } else { 0.0 };
         const AFFIX_GAP: f32 = 2.0; // PrefixSuffixTextPadding
-        // 容器宽：min_width 兜底起步——input 测量后再按内容回算（超长输入
-        // 撑宽容器）。⚠ 循环依赖：input 测量需要 input_w → 用 min 起步
+        // Container width: start from the min_width floor — recalculated from content after measuring the input (an overlong
+        // input widens the container). ⚠ circular dependency: measuring the input needs input_w → start from min
         let width = constraints.min_width;
         let input_w = (width - left - prefix_w - AFFIX_GAP - suffix_w - right).max(0.0);
         let mut input_size = crate::unit::Size::ZERO;
@@ -264,17 +264,17 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     c,
                     crate::layout::Constraints::new(0.0, input_w, 0.0, constraints.max_height),
                 );
-                // ⚠ 空文本 paragraph 测量 0×0 → 输入节点尺寸 0 → render_pass1
-                // `w<=0 || h<=0 return` → 光标不绘制（空字段聚焦无光标）。
-                // 强制最小尺寸：高 ≥ token 行高、宽 ≥ 1（渲染进入 +
-                // 光标绘制在内容起点）。
+                // ⚠ an empty-text paragraph measures 0×0 → the input node's size is 0 → render_pass1
+                // `w<=0 || h<=0 return` → the caret is not drawn (a focused empty field has no caret).
+                // Force a minimum size: height ≥ the token line height, width ≥ 1 (lets rendering in and
+                // draws the caret at the content start).
                 let line_h = self.line_height;
                 let s = crate::unit::Size::new(
                     if s.width < 1.0 { 1.0 } else { s.width },
                     if s.height < line_h { line_h } else { s.height },
                 );
                 input_size = s;
-                // prefix 与输入 2dp（PrefixSuffixTextPadding）
+                // 2dp between prefix and input (PrefixSuffixTextPadding)
                 input_pos_x = left + prefix_w + AFFIX_GAP;
                 // Bare no_container fields: container height == input height (see final
                 // size below), so input y=0 is already centered. (Variants: M3 lower
@@ -287,7 +287,7 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                 break;
             }
         }
-        // 第三轮：label/placeholder 测量 + 全部定位
+        // Round 3: label/placeholder measurement + all positioning
         let progress = self.label_progress.peek();
         // Bare-field content height: measured children max (NOT the constraint max —
         // loose parents hand down screen-sized maxes). Variants keep the
@@ -308,14 +308,14 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
             match roles[i] {
                 TextFieldSlotRole::Label => {
                     let (s, _) = measure_node(nodes, policies, c, text_c(constraints.max_width));
-                    // 展开：**垂直居中于容器**（M3 specs：Label alignment
-                    // (unpopulated) = vertically centered——容器中心；源码
-                    // startY = CenterVertically.align(label.height, height)）；
-                    // 悬浮：内容区顶部**上方**——锚点按变体：
-                    // - Filled：label 顶对齐容器 8dp（内容区顶 24 → 偏移 -16）
-                    // - Outlined：label 中心跨边框线（顶对齐容器 -8 → 偏移 -24）
-                    // ⚠ policy 收到的是扣除 padding 后的约束——内容区顶部即
-                    // 容器 padding 边界
+                    // Expanded: **vertically centred in the container** (M3 specs: Label alignment
+                    // (unpopulated) = vertically centered — the container centre; in the source
+                    // startY = CenterVertically.align(label.height, height));
+                    // Floating: **above** the content area top — anchor by variant:
+                    // - Filled: label top aligned to 8dp into the container (content top 24 → offset -16)
+                    // - Outlined: label centre straddles the border line (top aligned to container -8 → offset -24)
+                    // ⚠ the policy receives constraints already stripped of padding — the content area top is
+                    // the container's padding boundary
                     // The RESTING label is centred in the PAINTED CONTAINER (M3's
                     // `CenterVertically.align(label.height, height)`), not in the padded content area:
                     // that area starts 24 dp down in a filled field with a label, which put the label
@@ -426,8 +426,8 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                             ((bare_content_h - placements[i].size.height) / 2.0).max(0.0),
                         );
                     } else {
-                        // M3：suffix 右端 = trailing 左端（无间距）；与输入文本
-                        // 间距 2dp（PrefixSuffixTextPadding——由 input_w 预留）
+                        // M3: suffix right edge = trailing left edge (no gap); the gap to the input text
+                        // is 2dp (PrefixSuffixTextPadding — reserved from input_w)
                         placements[i].position = crate::unit::Offset::new(
                             (width - right - placements[i].size.width).max(0.0),
                             (input_size.height - placements[i].size.height).max(0.0) / 2.0,
@@ -445,12 +445,12 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
             }
         }
         let _ = progress;
-        // 容器尺寸：宽 = 内容（输入+前后缀+间距+图标区）受约束夹取（min_width
-        // 280 兜底——超长输入撑宽）；高 = input 高 + supporting 区。
-        // ⚠ supporting 恒在输入内容区外（渲染端画在容器底部 4dp 外侧，且
-        // container_rect = 节点高 - supporting_h）——measure 高度必须含
-        // supporting_h，否则多行换行（input 高超过 min_height 兜底）时
-        // 节点总高缺 supporting 20px → 指示线/边框上移 → 穿过末行文字
+        // Container size: width = content (input + affixes + gap + icon area) clamped by the constraints (min_width
+        // 280 floor — overlong input widens it); height = input height + the supporting strip.
+        // ⚠ supporting always sits outside the input content area (the renderer draws it 4dp below the container bottom, and
+        // container_rect = node height - supporting_h) — the measure height must include
+        // supporting_h, otherwise with multiline wrapping (input height exceeding the min_height floor)
+        // the node's total height is missing the 20px supporting strip → the indicator/border moves up → it crosses the last text line
         let width = constraints
             .constrain_width(input_size.width + left + prefix_w + AFFIX_GAP + suffix_w + right);
         let height = constraints.constrain_height(input_size.height + self.supporting_h);

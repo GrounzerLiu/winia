@@ -472,11 +472,11 @@ fn param_eq_pairs_lazy_scroll_elements() {
     );
 }
 
-// ── GraphicsLayer 便捷包装（alpha/rotate/scale + transformOrigin）──
+// ── GraphicsLayer convenience wrappers (alpha/rotate/scale + transformOrigin) ──
 
 #[test]
 fn default_transform_origin_is_center() {
-    // 对标 Compose：transformOrigin 默认 Center（0.5, 0.5）
+    // Matches Compose: transformOrigin defaults to Center (0.5, 0.5)
     let p = GraphicsLayerParams::default();
     assert_eq!(p.transform_origin, TransformOrigin::CENTER);
     assert!(
@@ -518,7 +518,7 @@ fn graphics_layers_fold_and_preserve_user_colors() {
 
 #[test]
 fn alpha_creates_layer_with_clip() {
-    // 对标源码：`alpha(a) = graphicsLayer(alpha=a, clip=true)`
+    // Mirrors the source: `alpha(a) = graphicsLayer(alpha=a, clip=true)`
     let m = Modifier::new().alpha(0.5);
     let p = m.graphics_layer_params().unwrap();
     assert_eq!(p.alpha, 0.5);
@@ -541,7 +541,7 @@ fn alpha_identity_no_op() {
 
 #[test]
 fn alpha_merges_into_existing_layer() {
-    // 已存在 GraphicsLayer → 合并（alpha 相乘 + clip）而非嵌套层
+    // An existing GraphicsLayer is merged (alpha multiplied + clip) instead of nesting a layer
     let m = Modifier::new()
         .graphics_layer(GraphicsLayerParams {
             alpha: 0.8,
@@ -560,7 +560,7 @@ fn rotate_scale_merge_with_origin() {
     assert_eq!(p.rotation_z, 45.0);
     assert_eq!(p.scale_x, 2.0);
     assert_eq!(p.scale_y, 3.0);
-    // 便捷包装不动 transform_origin（默认 Center——绕中心，Compose 语义）
+    // The convenience wrappers do not touch transform_origin (defaults to Center — rotate around the center, Compose semantics)
     assert_eq!(p.transform_origin, TransformOrigin::CENTER);
 }
 
@@ -658,8 +658,8 @@ fn multiple_drop_shadows_stack() {
     assert_eq!(n, 2, "多个 drop_shadow 叠加（Compose vararg 语义）");
 }
 
-/// on_size_changed（对标 Compose onSizeChanged）：测量后上报逻辑尺寸；
-/// 尺寸未变化不重复回调，约束变化引发新尺寸时再次回调
+/// on_size_changed (mirrors Compose onSizeChanged): reports the logical size after measurement;
+/// no repeated callback while the size is unchanged, and a callback again when a constraint change yields a new size
 #[test]
 fn on_size_changed_reports_and_dedups() {
     use crate::runtime::composer::Composer;
@@ -687,10 +687,10 @@ fn on_size_changed_reports_and_dedups() {
         assert_eq!(reps.len(), 1, "测量完成后应上报一次");
         assert_eq!(reps[0].0, 400.0, "fill_max_width 宽度应等于约束 max");
     }
-    // 同约束 re-layout：尺寸未变（clean-skip 折叠）——不得重复回调
+    // Re-layout under the same constraints: the size is unchanged (folded by clean-skip) — the callback must not repeat
     composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
     assert_eq!(reported.lock().unwrap().len(), 1, "尺寸未变化不应重复回调");
-    // 约束变化 → 宽度变化 → 再次回调
+    // Constraint change -> width change -> callback again
     composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 400.0));
     let reps = reported.lock().unwrap();
     assert_eq!(reps.len(), 2, "宽度变化应再次回调");

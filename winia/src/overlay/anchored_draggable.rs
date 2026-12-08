@@ -1,23 +1,23 @@
-//! `anchored_draggable`——垂直/水平锚点拖拽（对标 Compose `AnchoredDraggable`）。
+//! `anchored_draggable` — vertical/horizontal anchored dragging (mirrors Compose `AnchoredDraggable`).
 //!
-//! 机制（移植自 androidx `AnchoredDraggable.kt`，裁剪到 winia 基建）：
-//! - **锚点**（`DraggableAnchors<T>`）：一组 `值 → 位置(px)` 映射（如
-//!   BottomSheet 的 `Hidden at 800f / Expanded at 0f`）
-//! - **`AnchoredDraggableState<T>`**：持有 `offset`（当前拖拽位移）+ `current_value`/
-//!   `settled_value`/`target_value` + 锚点。拖拽时 `on_drag` 增量更新 offset
-//!   （clamp 到 min/max 锚点）；拖拽结束 `settle`/`settle_with_velocity` 按
-//!   **位置阈值**（默认 50%）或**速度阈值**吸附到目标锚点；`animate_to`/
-//!   `snap_to` 程序化切换。
-//! - **用法**：`offset` 由使用方渲染（如 graphics_layer translation / Modifier.offset）；
-//!   `on_drag`/`on_drag_end` 由使用方接到节点的拖拽事件上（见 BottomSheet）。
+//! Mechanism (ported from androidx `AnchoredDraggable.kt`, trimmed down to winia infrastructure):
+//! - **Anchors** (`DraggableAnchors<T>`): a set of `value → position (px)` mappings (e.g.
+//!   a BottomSheet's `Hidden at 800f / Expanded at 0f`)
+//! - **`AnchoredDraggableState<T>`**: holds `offset` (the current drag displacement) + `current_value`/
+//!   `settled_value`/`target_value` + anchors. While dragging, `on_drag` updates offset incrementally
+//!   (clamped to the min/max anchors); on drag end, `settle`/`settle_with_velocity` snap to the target anchor by
+//!   **position threshold** (default 50%) or **velocity threshold**; `animate_to`/
+//!   `snap_to` switch programmatically.
+//! - **Usage**: `offset` is rendered by the consumer (e.g. graphics_layer translation / Modifier.offset);
+//!   `on_drag`/`on_drag_end` are wired by the consumer to the node's drag events (see BottomSheet).
 //!
-//! 与 Compose 的差异（winia 降级）：
-//! - 无 suspend/协程——动画用 `push_animatable`（tween）/`push_fling_with_boundary`
-//!   （decay）驱动，非挂起
-//! - 拖拽结束无原生 velocity——`DragOnMove` 提供 delta，状态内部用
-//!   `(最近 delta, 时间戳)` 估算末速度；超 100ms 未动的样本过期为 0
-//!   （`last_velocity` hold-still expiry，对标 VelocityTracker 样本 horizon）
-//! - `confirm_value_change` 同步回调（无挂起确认）
+//! Differences from Compose (winia downgrades):
+//! - No suspend/coroutines — animations are driven by `push_animatable` (tween)/`push_fling_with_boundary`
+//!   (decay), not by suspension
+//! - No native velocity at drag end — `DragOnMove` provides deltas; internally the state estimates
+//!   the release velocity from `(latest delta, timestamp)`; samples idle for over 100ms expire to 0
+//!   (`last_velocity` hold-still expiry, mirroring the VelocityTracker sample horizon)
+//! - `confirm_value_change` is a synchronous callback (no suspending confirmation)
 
 use crate::runtime::state::{Backchannel, State};
 use std::collections::BTreeMap;
@@ -35,42 +35,42 @@ const DEFAULT_VELOCITY_THRESHOLD_DP: f32 = 125.0;
 
 // ═══════════════ DraggableAnchors ═══════════════
 
-/// 锚点集合：值 → 位置(px) 映射。位置按**值**存，查询按位置找最近值。
-/// 用 BTreeMap 保持值排序（确定性 closest 查询）。
+/// Anchor set: a value → position (px) mapping. Stored keyed by **value**; queries find the nearest value by position.
+/// Uses a BTreeMap to keep values ordered (deterministic closest lookups).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DraggableAnchors<T: Clone + PartialEq + Eq + Ord> {
-    /// 值 → 位置（有序——BTreeMap 按 T 排序）
+    /// Value → position (ordered — BTreeMap sorts by T)
     by_value: BTreeMap<T, f32>,
 }
 
 impl<T: Clone + PartialEq + Eq + Ord> DraggableAnchors<T> {
-    /// 从 (值, 位置) 列表构建
+    /// Builds from a list of (value, position) pairs
     pub fn new(pairs: impl IntoIterator<Item = (T, f32)>) -> Self {
         let by_value: BTreeMap<T, f32> = pairs.into_iter().collect();
         Self { by_value }
     }
 
-    /// 值 → 位置；不存在返回 NaN
+    /// Value → position; NaN if absent
     pub fn position_of(&self, value: &T) -> f32 {
         self.by_value.get(value).copied().unwrap_or(f32::NAN)
     }
 
-    /// 是否有该值锚点
+    /// Whether an anchor exists for this value
     pub fn has_position_for(&self, value: &T) -> bool {
         self.by_value.contains_key(value)
     }
 
-    /// 最小锚点位置（无锚点返回 NaN）
+    /// Minimum anchor position (NaN if there are no anchors)
     pub fn min_position(&self) -> f32 {
         self.by_value.values().copied().fold(f32::NAN, f32::min)
     }
 
-    /// 最大锚点位置（无锚点返回 NaN）
+    /// Maximum anchor position (NaN if there are no anchors)
     pub fn max_position(&self) -> f32 {
         self.by_value.values().copied().fold(f32::NAN, f32::max)
     }
 
-    /// 距离 position 最近的锚点值；空返回 None
+    /// Anchor value closest to `position`; None when empty
     pub fn closest_anchor(&self, position: f32) -> Option<T> {
         if self.by_value.is_empty() {
             return None;
@@ -86,8 +86,8 @@ impl<T: Clone + PartialEq + Eq + Ord> DraggableAnchors<T> {
             .map(|(k, _)| k.clone())
     }
 
-    /// 沿指定方向找最近锚点。`search_upwards=true` 只考虑 position 之上（位置 ≥ position）
-    /// 的锚点；`false` 只考虑之下的。无则返回 None。
+    /// Finds the closest anchor along a direction. `search_upwards=true` only considers anchors at or above
+    /// `position` (position ≥ position); `false` only those below. Returns None if none.
     pub fn closest_anchor_directional(&self, position: f32, search_upwards: bool) -> Option<T> {
         let mut best: Option<(f32, T)> = None;
         for (k, &pos) in &self.by_value {
@@ -107,7 +107,7 @@ impl<T: Clone + PartialEq + Eq + Ord> DraggableAnchors<T> {
         best.map(|(_, k)| k)
     }
 
-    /// 锚点数量
+    /// Number of anchors
     pub fn len(&self) -> usize {
         self.by_value.len()
     }
@@ -116,7 +116,7 @@ impl<T: Clone + PartialEq + Eq + Ord> DraggableAnchors<T> {
         self.by_value.is_empty()
     }
 
-    /// 所有 (值, 位置)
+    /// All (value, position) pairs
     pub fn pairs(&self) -> impl Iterator<Item = (&T, &f32)> {
         self.by_value.iter()
     }
@@ -128,7 +128,7 @@ impl<T: Clone + PartialEq + Eq + Ord> Default for DraggableAnchors<T> {
     }
 }
 
-// ═══════════════ 进度计算 ═══════════════
+// ═══════════════ Progress computation ═══════════════
 
 /// Shared `progress(from, to)` maths: where `offset` sits between the two anchor
 /// positions, clamped to 0..1. Uninitialized geometry reports 1.0 (matches the
@@ -159,26 +159,26 @@ fn progress_impl<T: Clone + PartialEq + Eq + Ord>(
 
 // ═══════════════ AnchoredDraggableState ═══════════════
 
-/// 锚点拖拽状态机（对标 Compose `AnchoredDraggableState`）。
+/// Anchored-drag state machine (mirrors Compose `AnchoredDraggableState`).
 ///
-/// 持有拖拽 offset + 锚点 + 值状态。`offset` 由使用方渲染；拖拽增量由
-/// 使用方经 `drag_delta` 喂入；结束经 `settle`/`settle_with_velocity` 吸附。
+/// Holds the drag offset + anchors + value state. `offset` is rendered by the consumer; drag deltas are
+/// fed in by the consumer via `drag_delta`; on end, `settle`/`settle_with_velocity` snap into place.
 pub struct AnchoredDraggableState<T: Clone + PartialEq + Eq + Ord + 'static> {
-    /// 当前拖拽/动画位移（px）
+    /// Current drag/animation displacement (px)
     offset: State<f32>,
-    /// 当前经过的最近锚点值
+    /// Closest anchor value most recently passed
     current_value: State<T>,
-    /// 当前停靠的锚点值（动画/拖拽中保持，settle 完成才更新）
+    /// Anchor value currently settled on (kept during animation/drag; only updated once settle completes)
     settled_value: State<T>,
-    /// 拖拽期间锁定的目标（on_drag 中 set，结束清）——target_value 优先用它
+    /// Target locked in during a drag (set in on_drag, cleared at the end) — target_value prefers it
     drag_target: State<Option<T>>,
-    /// 锚点
+    /// Anchors
     anchors: State<DraggableAnchors<T>>,
-    /// 值变更确认（veto 时回滚）——Arc 可 Clone 共享（Box 会被 Clone 重置为 |_|true 丢 veto）
+    /// Value-change confirmation (rolls back on veto) — Arc so it is shared across Clone (a Box would reset to |_|true on Clone, losing the veto)
     confirm_value_change: std::sync::Arc<dyn Fn(&T) -> bool + Send + Sync>,
-    /// 末速度（px/s，velocity 追踪用）
+    /// Latest velocity (px/s, for velocity tracking)
     last_velocity: State<f32>,
-    /// 最近一次 drag 的 (时间, delta)——velocity 估算（State 使 drag_delta 可 &self）
+    /// (time, delta) of the latest drag — for velocity estimation (a State so drag_delta can take &self)
     last_drag: State<Option<(Instant, f32)>>,
     /// Fling threshold in dp/s above which `settle_with_velocity` snaps along the fling
     /// direction rather than by position. A plain field (not a `State`): it is a static
@@ -210,15 +210,15 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 设置锚点（布局期调用——如 sheet 高度变化后重新计算）。
-    /// 若 offset 未初始化，snap 到 current_value 对应位置。
+    /// Sets the anchors (called during layout — e.g. recomputed after the sheet height changes).
+    /// If offset is still uninitialized, snap to the position of current_value.
     pub fn update_anchors(&self, anchors: DraggableAnchors<T>) {
         let prev = self.anchors.get();
         if prev == anchors {
             return;
         }
         self.anchors.set(anchors);
-        // 初始化/重新对齐 offset
+        // Initialize/re-align offset
         let off = self.offset.get();
         if off.is_nan() {
             let pos = self.anchors.get().position_of(&self.current_value.get());
@@ -228,34 +228,34 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 当前 offset（可能 NaN 未初始化）
+    /// Current offset (may be NaN if uninitialized)
     pub fn offset(&self) -> f32 {
         self.offset.get()
     }
 
-    /// offset 的 State 引用（供布局 offset 跟随——布局位置与渲染一致）
+    /// State reference to offset (so the layout offset can follow it — layout position matches what is rendered)
     pub fn offset_state(&self) -> State<f32> {
         self.offset.clone()
     }
 
-    /// 当前 offset（要求已初始化）
+    /// Current offset (requires prior initialization)
     pub fn require_offset(&self) -> f32 {
         let o = self.offset.get();
         debug_assert!(!o.is_nan(), "offset 未初始化——先 update_anchors");
         o
     }
 
-    /// 当前值（最近经过的锚点）
+    /// Current value (most recently passed anchor)
     pub fn current_value(&self) -> T {
         self.current_value.get()
     }
 
-    /// 停靠值
+    /// Settled value
     pub fn settled_value(&self) -> T {
         self.settled_value.get()
     }
 
-    /// 目标值（拖拽锁定中优先，否则按 offset 最近锚点）
+    /// Target value (drag lock takes priority; otherwise the anchor closest to offset)
     pub fn target_value(&self) -> T {
         if let Some(t) = self.drag_target.get() {
             return t;
@@ -271,12 +271,12 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 值 → 位置
+    /// Value → position
     pub fn position_of(&self, value: &T) -> f32 {
         self.anchors.get().position_of(value)
     }
 
-    /// 从 from 到 to 的动画进度（0..1）
+    /// Animation progress from `from` to `to` (0..1)
     pub fn progress(&self, from: &T, to: &T) -> f32 {
         let off = self.offset.get();
         let anchors = self.anchors.get();
@@ -296,8 +296,8 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         self.anchors.peek().position_of(value)
     }
 
-    /// 拖拽增量（on_drag 回调——当前位置增量 delta 的轴向分量）。
-    /// 更新 offset（clamp 到 min/max 锚点），跨过半程更新 current_value。
+    /// Drag delta (the on_drag callback — the axis component of the positional delta).
+    /// Updates offset (clamped to the min/max anchors); switches current_value once the midpoint is crossed.
     pub fn drag_delta(&self, delta: f32) {
         // The flag is set only when the delta can actually be applied. It used to be set first, so dragging
         // against an EMPTY anchor set (a sheet whose anchors have not been computed yet) left
@@ -334,31 +334,31 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
             base + delta
         };
         self.offset.set(new_offset);
-        // 修正：直接按 new_offset 查 closest，不要经 drag_target 自锁的 target_value()
+        // Fix: query closest by new_offset directly, not via target_value() which is self-locked by drag_target
         let new_target = self
             .anchors
             .get()
             .closest_anchor(new_offset)
             .unwrap_or_else(|| self.current_value.get());
         self.drag_target.set(Some(new_target));
-        // velocity 追踪：用当前 delta/dt，非上一帧 d0（首帧亦有速度）
+        // velocity tracking: use the current delta/dt, not the previous frame's d0 (the first frame has velocity too)
         let now = Instant::now();
         if let Some((t0, _)) = self.last_drag.get() {
             let dt = now.duration_since(t0).as_secs_f32().max(1e-4);
             let v = delta / dt;
             self.last_velocity.set(v.clamp(-8000.0, 8000.0));
         } else {
-            // 首帧按 16ms 估算
+            // First frame estimated at 16ms
             let v = delta / 0.016;
             self.last_velocity.set(v.clamp(-8000.0, 8000.0));
         }
         self.last_drag.set(Some((now, delta)));
-        // 半程阈值更新 current_value：仅当越过 (cur+neighbor)/2 中点才切
+        // Midpoint-threshold update of current_value: switch only when the (cur+neighbor)/2 midpoint is crossed
         let cur = self.current_value.get();
         let cur_pos = self.anchors.get().position_of(&cur);
         if !cur_pos.is_nan() {
             let anchors = self.anchors.get();
-            // 紧邻锚点（Compose AnchoredDraggable 的 findNeighbor），非距 new_offset 最近
+            // Adjacent anchor (Compose AnchoredDraggable's findNeighbor), not the one closest to new_offset
             let neighbor = if new_offset >= cur_pos {
                 anchors
                     .pairs()
@@ -389,8 +389,8 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 拖拽结束：按位置最近锚点吸附（无 velocity 版本——用 50% 位置阈值）。
-    /// 返回目标值。
+    /// Drag end: settles onto the positionally closest anchor (no-velocity variant — uses a 50% position threshold).
+    /// Returns the target value.
     pub fn settle(&self) -> T {
         let off = self.require_offset();
         let target = self
@@ -402,11 +402,11 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         target
     }
 
-    /// 拖拽结束：带 velocity 吸附（对标 Compose `settle(velocity)`——
-    /// velocity ≥ 阈值走方向下一个锚点，否则按位置阈值）。
+    /// Drag end: settle with velocity (mirrors Compose `settle(velocity)` —
+    /// velocity ≥ threshold goes to the next anchor along the direction, otherwise the positional threshold applies).
     ///
-    /// - `velocity_threshold`：默认 125 px/s（Compose AnchoredDraggableMinFlingVelocity）
-    /// - `positional_threshold`: 默认距离/2
+    /// - `velocity_threshold`: default 125 px/s (Compose AnchoredDraggableMinFlingVelocity)
+    /// - `positional_threshold`: default distance/2
     pub fn settle_with_velocity(&self, velocity: f32, positional_threshold: Option<f32>) -> T {
         let off = self.require_offset();
         let target = self.compute_target(off, velocity, positional_threshold);
@@ -414,7 +414,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         target
     }
 
-    /// 计算吸附目标（对标 Compose `computeTarget`）
+    /// Computes the settle target (mirrors Compose `computeTarget`)
     fn compute_target(
         &self,
         current_offset: f32,
@@ -445,7 +445,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
         let is_moving_forward = velocity > 0.0;
         if velocity.abs() >= velocity_threshold {
-            // 高速度：沿方向下一个锚点
+            // High velocity: next anchor along the direction
             return anchors
                 .closest_anchor_directional(current_offset, is_moving_forward)
                 .unwrap_or_else(|| {
@@ -454,7 +454,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
                         .unwrap_or_else(|| self.current_value.get())
                 });
         }
-        // 低速度：按位置阈值判断（默认距离/2）
+        // Low velocity: decide by positional threshold (default distance/2)
         let left = anchors
             .closest_anchor_directional(current_offset, false)
             .unwrap_or_else(|| {
@@ -473,7 +473,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         let right_pos = anchors.position_of(&right);
         let distance = (left_pos - right_pos).abs();
         let threshold = positional_threshold.unwrap_or(distance / 2.0);
-        // 移动方向的起始锚点位置
+        // Position of the starting anchor in the movement direction
         let start_pos = if is_moving_forward {
             left_pos
         } else {
@@ -487,21 +487,21 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 吸附到指定目标（动画 tween——Compose SnapAnimationSpec）
+    /// Settles onto the given target (animated tween — Compose SnapAnimationSpec)
     fn settle_to(&self, target: &T) {
         self.dragging.set(false);
         let pos = self.anchors.get().position_of(target);
         if pos.is_nan() {
             return;
         }
-        // confirm：否决则回滚到当前停靠值
+        // confirm: roll back to the currently settled value on veto
         if (self.confirm_value_change)(target) {
             self.animate_to_pos(pos);
             self.settled_value.set(target.clone());
             self.current_value.set(target.clone());
             self.drag_target.set(None);
         } else {
-            // veto：回滚到当前停靠值（current_value/settled_value 都复位）
+            // veto: roll back to the currently settled value (both current_value/settled_value are reset)
             let prev = self.settled_value.get();
             let prev_pos = self.anchors.get().position_of(&prev);
             if !prev_pos.is_nan() {
@@ -513,19 +513,19 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 程序化吸附到目标（动画）
+    /// Programmatically settles onto the target (animated)
     pub fn animate_to(&self, target: T) {
         self.dragging.set(false);
         let pos = self.anchors.get().position_of(&target);
         if pos.is_nan() {
-            // 无此锚点：仅更新值（Compose 语义）
+            // No such anchor: update the values only (Compose semantics)
             self.settled_value.set(target.clone());
             self.current_value.set(target);
             return;
         }
         if (self.confirm_value_change)(&target) {
-            // 设置拖拽目标——target_value() 优先返回它（Compose animateTo 经
-            // anchoredDrag(targetValue=...) 设 dragTarget）
+            // Set the drag target — target_value() returns it with priority (Compose animateTo sets
+            // dragTarget via anchoredDrag(targetValue=...))
             self.drag_target.set(Some(target.clone()));
             self.animate_to_pos(pos);
             self.settled_value.set(target.clone());
@@ -533,7 +533,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 程序化瞬移到目标（无动画）
+    /// Programmatically snaps to the target (no animation)
     pub fn snap_to(&self, target: T) {
         self.dragging.set(false);
         let pos = self.anchors.get().position_of(&target);
@@ -549,7 +549,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 驱动 offset 动画到位置（tween）
+    /// Animates offset to the given position (tween)
     fn animate_to_pos(&self, pos: f32) {
         let off = self.offset.peek();
         let from = if off.is_nan() { pos } else { off };
@@ -577,7 +577,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         }
     }
 
-    /// 是否动画进行中（offset 有动画）
+    /// Whether an animation is in flight (offset has an animation)
     pub fn is_animation_running(&self) -> bool {
         crate::animation::has_animation_for_state(self.offset.state_id())
     }
@@ -592,7 +592,7 @@ impl<T: Clone + PartialEq + Eq + Ord + 'static> AnchoredDraggableState<T> {
         self.dragging.peek()
     }
 
-    /// 设置值变更确认回调（Arc 共享，Clone 后仍生效）
+    /// Sets the value-change confirmation callback (Arc-shared, still effective after Clone)
     pub fn set_confirm_value_change(&mut self, f: impl Fn(&T) -> bool + Send + Sync + 'static) {
         self.confirm_value_change = std::sync::Arc::new(f);
     }
@@ -667,9 +667,9 @@ mod tests {
         assert_eq!(a.closest_anchor(51.0), Some(V::B));
         assert_eq!(a.closest_anchor(150.0), Some(V::B));
         assert_eq!(a.closest_anchor(199.0), Some(V::C));
-        // 方向查询
-        assert_eq!(a.closest_anchor_directional(50.0, true), Some(V::B)); // 上方
-        assert_eq!(a.closest_anchor_directional(50.0, false), Some(V::A)); // 下方
+        // Directional queries
+        assert_eq!(a.closest_anchor_directional(50.0, true), Some(V::B)); // above
+        assert_eq!(a.closest_anchor_directional(50.0, false), Some(V::A)); // below
         assert_eq!(a.closest_anchor_directional(0.0, false), Some(V::A));
     }
 
@@ -686,11 +686,11 @@ mod tests {
     fn drag_updates_offset_and_current_value() {
         let mut s = AnchoredDraggableState::new(V::A);
         s.update_anchors(anchors());
-        // 拖到 60（B 的半程 50 之后）→ current_value 更新为 B
+        // Drag to 60 (past B's midpoint at 50) → current_value updates to B
         s.drag_delta(60.0);
         assert_eq!(s.offset(), 60.0);
         assert_eq!(s.current_value(), V::B);
-        // 继续到 160（C 半程 150 之后）→ C
+        // Continue to 160 (past C's midpoint at 150) → C
         s.drag_delta(100.0);
         assert_eq!(s.offset(), 160.0);
         assert_eq!(s.current_value(), V::C);
@@ -701,20 +701,20 @@ mod tests {
         let mut s = AnchoredDraggableState::new(V::A);
         s.update_anchors(anchors());
         s.drag_delta(-500.0);
-        assert_eq!(s.offset(), 0.0); // clamp 到 min (A=0)
+        assert_eq!(s.offset(), 0.0); // clamped to min (A=0)
         s.drag_delta(10000.0);
-        assert_eq!(s.offset(), 200.0); // clamp 到 max (C=200)
+        assert_eq!(s.offset(), 200.0); // clamped to max (C=200)
     }
 
     #[test]
     fn settle_uses_closest_anchor() {
         let mut s = AnchoredDraggableState::new(V::A);
         s.update_anchors(anchors());
-        s.drag_delta(40.0); // 40 → 最近 A (距离40) vs B (距离60)
+        s.drag_delta(40.0); // 40 → closest A (dist 40) vs B (dist 60)
         let target = s.settle();
         assert_eq!(target, V::A);
         assert_eq!(s.settled_value(), V::A);
-        // 60 → 最近 B
+        // 60 → closest B
         s.drag_delta(60.0);
         let target = s.settle();
         assert_eq!(target, V::B);
@@ -724,12 +724,12 @@ mod tests {
     fn settle_with_velocity_direction() {
         let mut s = AnchoredDraggableState::new(V::A);
         s.update_anchors(anchors());
-        s.drag_delta(30.0); // 30 位置，最近 A
-        // 高速向上（负速度 = 向前）→ 应选 A（方向下一个 = 下方无）→ 回 A
+        s.drag_delta(30.0); // at 30, closest is A
+        // High velocity upward (negative velocity = forward) → should pick A (next along the direction = none below) → back to A
         let t = s.settle_with_velocity(-500.0, None);
         assert_eq!(t, V::A);
-        // 高速向下（正速度）→ 沿方向下一个 = B
-        s.drag_delta(0.0); // 重置到 30
+        // High velocity downward (positive velocity) → next along the direction = B
+        s.drag_delta(0.0); // reset to 30
         let t2 = s.settle_with_velocity(500.0, None);
         assert_eq!(t2, V::B);
     }
@@ -741,7 +741,7 @@ mod tests {
         s.animate_to(V::C);
         assert_eq!(s.settled_value(), V::C);
         assert_eq!(s.current_value(), V::C);
-        // offset 动画进行中（target C=200）
+        // offset animation in flight (target C=200)
         assert!(s.is_animation_running() || s.offset() == 200.0);
     }
 
@@ -750,11 +750,11 @@ mod tests {
         let mut s = AnchoredDraggableState::new(V::A);
         s.update_anchors(anchors());
         s.set_confirm_value_change(|v| *v != V::B); // veto B
-        s.drag_delta(120.0); // 120 位置：最近 B(100)，确认目标 B
+        s.drag_delta(120.0); // at 120: closest is B(100), confirming target B
         let t = s.settle();
-        // B 被 veto → settle_to 内回滚到 settled_value (A)
-        assert_eq!(t, V::B); // settle 计算的目标是 B
-        assert_eq!(s.settled_value(), V::A); // 回滚到 A
+        // B was vetoed → settle_to rolls back to settled_value (A)
+        assert_eq!(t, V::B); // the target computed by settle is B
+        assert_eq!(s.settled_value(), V::A); // rolled back to A
         assert_eq!(s.current_value(), V::A);
     }
 

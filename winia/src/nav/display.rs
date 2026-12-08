@@ -3,32 +3,32 @@ use super::key::{DRAINING_SCOPE, NAV_BACK_STACK_SCOPE, RESULT_EVENT_BUS_SCOPE, n
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// NavTransition — 导航滑动过渡（对标 Nav3 transitionSpec 的 push/pop 动画）
+// NavTransition — navigation slide transition (mirrors Nav3 transitionSpec's push/pop animation)
 // ═══════════════════════════════════════════════════════════
 
-/// 进入过渡（对标 Compose `EnterTransition`；仅枚举常用组合——同侧 Slide+Fade，
-/// 其余 Compose `+` 组合需扩变体）。
+/// Enter transition (mirrors Compose `EnterTransition`; only the common combos are enumerated — same-side Slide+Fade,
+/// other Compose `+` combos require additional variants).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NavEnter {
-    /// EnterTransition.None——新页立即出现、无动画（过渡期间静止渲染）
+    /// EnterTransition.None — the new page appears immediately with no animation (rendered statically during the transition)
     None,
     /// fadeIn()
     FadeIn,
     /// slideInHorizontally(initialOffsetX)
     SlideIn { initial_offset_x: SlideOffset },
-    /// slideInHorizontally(initialOffsetX) + fadeIn()（Compose 用 `+` 组合）
+    /// slideInHorizontally(initialOffsetX) + fadeIn() (Compose combines them with `+`)
     SlideAndFadeIn { initial_offset_x: SlideOffset },
-    /// scaleIn(initialScale)——从初始缩放放大到 1.0（围绕中心；
-    /// 对标 Compose `scaleIn(initialScale = 0.9f)`）
+    /// scaleIn(initialScale) — scales up from the initial scale to 1.0 (around the center;
+    /// mirrors Compose `scaleIn(initialScale = 0.9f)`)
     ScaleIn { initial_scale: f32 },
 }
 
-/// 退出过渡（对标 Compose `ExitTransition`；同侧组合限制同 [`NavEnter`]）。
+/// Exit transition (mirrors Compose `ExitTransition`; same-side combo limits as [`NavEnter`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NavExit {
-    /// ExitTransition.None——旧页**原样保留**到过渡结束（Compose 语义
-    /// "keeps the content unchanged until the end of the transition"，**非**
-    /// 瞬时消失；常见搭配 `{ enter: FadeIn, exit: None }` = 新页淡入覆盖静止旧页）
+    /// ExitTransition.None — the old page is **kept as-is** until the transition ends (Compose semantics
+    /// "keeps the content unchanged until the end of the transition", **not**
+    /// an instant disappearance; the common pairing `{ enter: FadeIn, exit: None }` = the new page fades in over the static old page)
     None,
     /// fadeOut()
     FadeOut,
@@ -36,23 +36,23 @@ pub enum NavExit {
     SlideOut { target_offset_x: SlideOffset },
     /// slideOutHorizontally(targetOffsetX) + fadeOut()
     SlideAndFadeOut { target_offset_x: SlideOffset },
-    /// scaleOut(targetScale)——从 1.0 缩小到目标缩放（围绕中心；
-    /// 对标 Compose `scaleOut(targetScale = 0.9f)`）
+    /// scaleOut(targetScale) — scales down from 1.0 to the target scale (around the center;
+    /// mirrors Compose `scaleOut(targetScale = 0.9f)`)
     ScaleOut { target_scale: f32 },
 }
 
-/// 过渡规格（对标 Nav3 `transitionSpec` 返回的 `ContentTransform` =
-/// `enterTransition togetherWith exitTransition`）。含自定义时长/缓动曲线
-/// （对标各原语的 animationSpec 参数）。
+/// Transition spec (mirrors the `ContentTransform` returned by Nav3 `transitionSpec` =
+/// `enterTransition togetherWith exitTransition`). Includes custom duration/easing curve
+/// (mirroring each primitive's animationSpec parameter).
 ///
-/// `PartialEq` 手动实现：interpolator 是 `Arc<dyn Interpolator>`（无 PartialEq）——
-/// 相等性比较 enter/exit/duration + 曲线采样指纹（同曲线同参数 → 同采样；
-/// 不比较 Debug 字符串——脆弱且分配）。
+/// `PartialEq` is hand-implemented: the interpolator is `Arc<dyn Interpolator>` (no PartialEq) —
+/// equality compares enter/exit/duration + a curve sampling fingerprint (same curve, same params → same samples;
+/// the Debug string is not compared — fragile and allocating).
 #[derive(Clone, Debug)]
 pub struct NavTransitionSpec {
     pub enter: NavEnter,
     pub exit: NavExit,
-    /// 过渡时长（默认 300ms——Nav3 默认 tween(700)，winia 取更快节奏）
+    /// Transition duration (default 300ms — Nav3 defaults to tween(700); winia uses a faster pace)
     pub duration: std::time::Duration,
     /// Easing curve, default `EaseOutCubic` (fast out, slow in).
     ///
@@ -70,8 +70,8 @@ pub struct NavTransitionSpec {
     /// `slideInHorizontally`/`scaleIn` default to a spring — and winia has one spec for all primitives.
     /// Splitting them is open work, not a decision made here.
     ///
-    /// 可注入任意 `Interpolator`，见 `winia::animation::interpolator` 的
-    /// 29 个内置曲线：EaseIn/Out/InOut × Sine/Quad/Cubic/Quart/Quint/Expo/
+    /// Any `Interpolator` can be injected; see the `winia::animation::interpolator` module's
+    /// 29 built-in curves: EaseIn/Out/InOut × Sine/Quad/Cubic/Quart/Quint/Expo/
     /// Circ/Back/Elastic/Bounce + Linear
     pub interpolator: std::sync::Arc<dyn crate::animation::interpolator::Interpolator>,
 }
@@ -81,13 +81,13 @@ impl PartialEq for NavTransitionSpec {
         self.enter == other.enter
             && self.exit == other.exit
             && self.duration == other.duration
-            // 曲线采样指纹：非对称五点（0/0.25/0.5/0.75/1）插值比较。
-            // ⚠ 对称三点（0/0.5/1）不足以区分——EaseInOutSine/Quad/Cubic/
-            // Quart/Quint/Expo/Circ 中点均为 0.5，端点 clamp 到 (0,1)，三点
-            // 采样完全相同。五点（含 0.25/0.75 非对称位置）可区分绝大多数
-            // 内置曲线；极端定制曲线仍可能碰撞——PartialEq 用于 spec 快照
-            // 判定，碰撞仅导致过渡规格变化被忽略（保守场景）。
-            // 无分配、确定性。
+            // Curve sampling fingerprint: asymmetric five-point (0/0.25/0.5/0.75/1) interpolation comparison.
+            // ⚠ A symmetric three-point (0/0.5/1) sample cannot distinguish — among EaseInOutSine/Quad/Cubic/
+            // Quart/Quint/Expo/Circ the midpoint is 0.5 and endpoints clamp to (0,1), so three
+            // samples are identical. Five points (including the asymmetric 0.25/0.75 positions) distinguish the vast
+            // majority of built-in curves; extreme custom curves may still collide — PartialEq is used for spec snapshot
+            // decisions; a collision only means a transition spec change is ignored (conservative scenario).
+            // No allocation, deterministic.
             && self.interpolator.interpolate(0.0) == other.interpolator.interpolate(0.0)
             && self.interpolator.interpolate(0.25) == other.interpolator.interpolate(0.25)
             && self.interpolator.interpolate(0.5) == other.interpolator.interpolate(0.5)
@@ -97,7 +97,7 @@ impl PartialEq for NavTransitionSpec {
 }
 
 impl NavTransitionSpec {
-    /// 构造一对过渡（对标 ContentTransform 的字段构造）
+    /// Builds a pair of transitions (mirrors ContentTransform's field construction)
     pub fn new(enter: NavEnter, exit: NavExit) -> Self {
         Self {
             enter,
@@ -115,25 +115,25 @@ impl NavTransitionSpec {
         }
     }
 
-    /// Nav3 NavDisplay 默认过渡：fadeIn togetherWith fadeOut（Nav3 用
-    /// tween(700)——winia 默认 300ms）
+    /// Nav3 NavDisplay default transition: fadeIn togetherWith fadeOut (Nav3 uses
+    /// tween(700) — winia defaults to 300ms)
     pub fn fade() -> Self {
         Self::new(NavEnter::FadeIn, NavExit::FadeOut)
     }
 
-    /// 无过渡（EnterTransition.None togetherWith ExitTransition.None——瞬时切换）
+    /// No transition (EnterTransition.None togetherWith ExitTransition.None — instant switch)
     pub fn none() -> Self {
         Self::new(NavEnter::None, NavExit::None)
     }
 
-    /// 自定义时长（对标 animationSpec.durationMillis）
+    /// Custom duration (mirrors animationSpec.durationMillis)
     pub fn duration(mut self, d: std::time::Duration) -> Self {
         self.duration = d;
         self
     }
 
-    /// 自定义缓动曲线（对标 animationSpec.easing——动画系统内置插值器任意选：
-    /// `EaseInOutCubic`/`EaseOutCubic`/`EaseInCubic`/`Linear`/`EaseOutBack` 等）
+    /// Custom easing curve (mirrors animationSpec.easing — any built-in interpolator of the animation system:
+    /// `EaseInOutCubic`/`EaseOutCubic`/`EaseInCubic`/`Linear`/`EaseOutBack` etc.)
     pub fn easing(
         mut self,
         f: std::sync::Arc<dyn crate::animation::interpolator::Interpolator>,
@@ -142,10 +142,10 @@ impl NavTransitionSpec {
         self
     }
 
-    /// Android 经典视差滑动（Activity/Fragment 平台过渡形态）——返回 (push, pop)
-    /// 一对：push = 全幅右入 togetherWith 左 30% 视差滑出+淡出；pop = 左 30% 视差
-    /// 滑入 togetherWith 全幅右出。（Nav3 官方文档示例为全幅对称、无淡出——
-    /// 本预设取平台形态，视差+淡出观感更接近原生导航）
+    /// Android classic parallax slide (the Activity/Fragment platform transition shape) — returns a (push, pop)
+    /// pair: push = full-width enter from the right togetherWith a left 30% parallax slide-out+fade; pop = a left 30% parallax
+    /// slide-in togetherWith a full-width exit to the right. (The Nav3 official docs example is full-width symmetric with no fade —
+    /// this preset uses the platform shape; parallax+fade reads closer to native navigation)
     pub fn horizontal_slide() -> (Self, Self) {
         (
             Self::new(
@@ -167,7 +167,7 @@ impl NavTransitionSpec {
         )
     }
 
-    /// M3 shared-axis（30 逻辑 px 反向小位移 + 淡入淡出）——返回 (push, pop) 一对
+    /// M3 shared-axis (a 30 logical px opposing small offset + fade in/out) — returns a (push, pop) pair
     pub fn shared_axis() -> (Self, Self) {
         (
             Self::new(
@@ -189,43 +189,43 @@ impl NavTransitionSpec {
         )
     }
 
-    /// enter/exit 均为 None（瞬时切换）
+    /// Both enter/exit are None (instant switch)
     fn is_instant(&self) -> bool {
         self.enter == NavEnter::None && self.exit == NavExit::None
     }
 }
 
-/// 导航过渡状态机——同时渲染旧页（previous）与新页（current）做方向性过渡。
+/// Navigation transition state machine — renders the old page (previous) and the new page (current) at the same time for a directional transition.
 ///
-/// 对标 Nav3 `transitionSpec / popTransitionSpec`（AnimatedContent 双内容过渡）：
-/// 规格（[`NavTransitionSpec`]）由使用方经 `NavDisplay::transition_spec` /
-/// `pop_transition_spec` 给出，enter/exit 原语分别作用于新页/旧页——
-/// - **push** 用 `transition_spec`（如 `SlideIn(全宽) togetherWith SlideAndFadeOut(-30%)`）
-/// - **pop** 用 `pop_transition_spec`（方向相反的一对）
+/// Mirrors Nav3 `transitionSpec / popTransitionSpec` (the AnimatedContent dual-content transition):
+/// the spec ([`NavTransitionSpec`]) is supplied by the caller via `NavDisplay::transition_spec` /
+/// `pop_transition_spec`; the enter/exit primitives apply to the new/old page respectively —
+/// - **push** uses `transition_spec` (e.g. `SlideIn(full width) togetherWith SlideAndFadeOut(-30%)`)
+/// - **pop** uses `pop_transition_spec` (a pair with the opposite direction)
 ///
-/// 实现（winia 动画哲学——渲染期 peek 零重组）：
-/// - `progress` 1→0 过渡（push_animatable 驱动）
-/// - 渲染期用 progress 按 enter/exit 原语算 translate/alpha（graphics_layer
-///   闭包 peek——不注册依赖）
-/// - 完成检测（progress≈0）→ previous 清空（旧页移除）
+/// Implementation (winia's animation philosophy — zero recomposition, render-time peek):
+/// - `progress` runs the 1→0 transition (driven by push_animatable)
+/// - At render time, translate/alpha are computed from progress per the enter/exit primitives (graphics_layer
+///   closure peek — no dependency registration)
+/// - Completion detection (progress≈0) → previous is cleared (old page removed)
 ///
 /// Duration and easing are NOT hardcoded any more: `NavTransitionSpec { duration, interpolator }` carries
 /// them (default 300 ms + `EaseOutCubic`, see that field's doc), and the spec is snapshotted when a
 /// transition starts. See docs/navigation3.md for the Compose comparison.
 #[derive(Clone)]
 struct NavTransition<K: NavKey> {
-    /// 当前场景的场景 key（对标 Nav3 AnimatedSceneKey——过渡的驱动标识）
+    /// The current scene's scene key (mirrors Nav3 AnimatedSceneKey — the driving identity of the transition)
     current_key: State<u64>,
-    /// 过渡中的旧场景（动画完成后清空；直接持有旧场景对象——渲染"上一帧
-    /// 画面"本身，策略链切换/栈外 entry 也能正确渲染，对标 Nav3 sceneMap）
+    /// The old scene during the transition (cleared once the animation finishes; holds the old scene object directly — it renders "the previous
+    /// frame" itself, so strategy-chain switches / off-stack entries also render correctly, mirroring Nav3 sceneMap)
     previous: State<Option<SceneHolder<K>>>,
-    /// push=true（新页右入旧页左出）/ pop=false（反向）
+    /// push=true (the new page enters from the right while the old page exits to the left) / pop=false (the reverse)
     forward: State<bool>,
-    /// 过渡进度（1→0：1=旧页全显，0=新页全显/无过渡）
+    /// Transition progress (1→0: 1 = old page fully visible, 0 = new page fully visible / no transition)
     progress: State<f32>,
-    /// 过渡启动时固化的规格快照（对标 Nav3 在过渡启动时求值 transitionSpec——
-    /// 中途改配置不影响进行中的过渡；完成时清空）。Backchannel：快照只在
-    /// 过渡启动/完成瞬间读写，无订阅者需要通知（progress 的动画通知已驱动帧）。
+    /// Spec snapshot frozen at transition start (mirrors Nav3 evaluating transitionSpec when the transition starts —
+    /// mid-flight config changes do not affect the running transition; cleared on completion). Backchannel: the snapshot is only
+    /// read/written at the transition start/finish instants; no subscriber needs notifying (progress's animation notification already drives frames).
     active_spec: crate::runtime::state::Backchannel<Option<NavTransitionSpec>>,
     /// Gesture-driven pop preview: the scene that would be revealed and the scene leaving it.
     /// Present only between `begin_predictive_pop` and completion/cancellation; while set, the
@@ -251,8 +251,8 @@ struct NavTransition<K: NavKey> {
     host_id: u64,
 }
 
-/// 场景句柄（场景 key + 场景对象）。PartialEq 按 key（同 key = 同内容场景——
-/// scene key 已含场景类型与内容身份）。
+/// Scene handle (scene key + scene object). PartialEq compares by key (same key = same-content scene —
+/// the scene key already encodes the scene type and content identity).
 #[derive(Clone)]
 struct SceneHolder<K: NavKey> {
     key: u64,
@@ -273,7 +273,7 @@ impl<K: NavKey> PartialEq for SceneHolder<K> {
 }
 
 impl<K: NavKey> NavTransition<K> {
-    /// 创建（首帧 current = 初始场景）
+    /// Creates (on the first frame, current = the initial scene)
     fn init(ctx: &mut ComposeCtx, initial_key: u64) -> Self {
         Self {
             // `remember` returns the `State` itself — these slots hold the values, not a `State`
@@ -282,7 +282,7 @@ impl<K: NavKey> NavTransition<K> {
             current_key: ctx.remember(move || initial_key),
             previous: ctx.remember(|| None),
             forward: ctx.remember(|| true),
-            // 初值 0 = 无过渡（渲染层以此判定静置归位；导航时 detect 复位 1.0）
+            // Initial value 0 = no transition (the render layer uses this to decide a settled idle; on navigation, detect resets it to 1.0)
             progress: ctx.remember(|| 0.0),
             active_spec: ctx.remember_backchannel(|| None),
             predictive: ctx.remember(|| None),
@@ -297,7 +297,7 @@ impl<K: NavKey> NavTransition<K> {
         }
     }
 
-    /// 上一过渡的场景（None = 无进行中过渡）
+    /// The previous transition's scene (None = no transition in progress)
     fn previous_scene(&self) -> Option<SceneHolder<K>> {
         self.previous.peek().clone()
     }
@@ -431,13 +431,13 @@ impl<K: NavKey> NavTransition<K> {
         }
     }
 
-    /// 检测导航变化并启动过渡（每帧调用——scene key 变化即导航）。
-    /// `prev_frame` = 上一帧渲染的场景对象（退场层直接持有——策略链切换/栈外
-    /// entry 也能正确渲染，对标 Nav3 sceneMap 的场景缓存）；`None` = 首帧。
-    /// **entries 未变（仅场景形态/策略变）→ 瞬时切换**：双层同渲同 contentKey
-    /// 内容会在非宏节点键空间碰撞（dup-key），且形态切瞬切符合平台惯例。
-    /// spec 在过渡启动时固化进快照（对标 Nav3 求值 transitionSpec 的时机）——
-    /// 中途改配置不影响进行中的过渡。
+    /// Detects navigation changes and starts transitions (called every frame — a scene key change means a navigation).
+    /// `prev_frame` = the scene object rendered on the previous frame (the leaving layer holds it directly — strategy-chain switches / off-stack
+    /// entries also render correctly, mirroring Nav3 sceneMap's scene cache); `None` = first frame.
+    /// **entries unchanged (only the scene shape/strategy changed) → instant switch**: rendering both layers with the same contentKey
+    /// would collide in the non-macro node key space (dup-key), and an instant switch on a shape change matches platform convention.
+    /// The spec is frozen into a snapshot when the transition starts (mirroring when Nav3 evaluates transitionSpec) —
+    /// mid-flight config changes do not affect the running transition.
     fn detect(
         &self,
         target: &SceneHolder<K>,
@@ -445,9 +445,9 @@ impl<K: NavKey> NavTransition<K> {
         spec: &NavTransitionSpec,
         prev_frame: Option<SceneHolder<K>>,
     ) {
-        // 进度推进（动画驱动——每帧 update_animations）
+        // Progress advance (animation-driven — update_animations every frame)
         let _p = self.progress.get();
-        // entries 是否变化：未变（仅场景形态/策略变）→ 瞬时切换
+        // Whether entries changed: unchanged (only the scene shape/strategy changed) → instant switch
         let entries_changed = prev_frame
             .as_ref()
             .map(|p| !same_entry_ids(p.scene.entries(), target.scene.entries()))
@@ -455,39 +455,39 @@ impl<K: NavKey> NavTransition<K> {
         let instant = spec.is_instant() || !entries_changed;
         if target.key != self.current_key.peek() {
             if instant || prev_frame.is_none() {
-                // 瞬时切换（None togetherWith None / 形态切换 / 首帧）：无动画、
-                // 无旧页——清掉进行中的过渡（防切回动画规格后渲染出栈外幽灵页）
-                // 与孤儿动画
+                // Instant switch (None togetherWith None / shape change / first frame): no animation,
+                // no old page — clear the in-progress transition (prevents an off-stack ghost page being rendered after switching back
+                // to the animated spec) and orphan animations
                 crate::animation::cancel_animation(&self.progress);
                 self.progress.as_raw().set_backchannel(0.0);
                 self.active_spec.set(None);
                 self.previous.set(None);
             } else {
-                // 旧场景无条件进入过渡——exit==None 时旧场景原样保留到过渡结束
-                // （对标 ExitTransition.None "keeps the content unchanged"）。
-                // 直接快照上一帧的场景对象（Arc 持有——popped entry 也渲染真实
-                // 内容，对标 Nav3 sceneMap 的场景缓存）
+                // The old scene unconditionally enters the transition — with exit==None the old scene is kept as-is until the transition ends
+                // (mirrors ExitTransition.None "keeps the content unchanged").
+                // Snapshots the previous frame's scene object directly (Arc-held — a popped entry also renders its real
+                // content, mirroring Nav3 sceneMap's scene cache)
                 self.previous.set(Some(SceneHolder {
                     key: self.current_key.peek(),
                     scene: std::sync::Arc::clone(&prev_frame.as_ref().unwrap().scene),
                 }));
                 self.forward.set(forward);
                 self.active_spec.set(Some(spec.clone()));
-                // 复位进度起点 1.0（旧页全显）——上次动画结束 progress 停在 0，
-                // 不复位则 push_animatable 见 peek==target(0) 直接跳过、动画不启动。
+                // Reset the progress start to 1.0 (old page fully visible) — the previous animation ended with progress at 0,
+                // without the reset push_animatable sees peek==target(0), skips directly, and the animation never starts.
                 //
-                // 过渡中途再次导航（含反向重定向）时角色互换：本帧的 current（可见度 `1 - p`）变成
-                // previous（可见度 `p'`），两种做法都错——
-                //  - 保留 p：每个场景的可见度在一帧内跳 `|1 - 2p|`（实测 0.7732 → 0.2134、
-                //    0.2268 → 0.7866，p = 0.227 时跳 0.546）；
-                //  - 复位 1.0：本帧渲染出全显的旧页，下一帧运行中的时钟又把它拉回中途值，闪一帧。
-                // 正确起点是 `1 - p` 并**重启时钟**（旧时钟的相位属于上一次过渡），两层可见度都连续。
-                // 过渡中途再次导航（含反向重定向）时角色互换：本帧的 current（可见度 `1 - p`）变成
-                // previous（可见度 `p'`），两种做法都错——
-                //  - 保留 p：每个场景的可见度在一帧内跳 `|1 - 2p|`（实测按稳定 scene key：
-                //    0.770 → 0.216，跳 0.554）；
-                //  - 复位 1.0：本帧渲染出全显的旧页，下一帧运行中的时钟又把它拉回中途值，闪一帧。
-                // 正确起点是 `1 - p` 并**重启时钟**（旧时钟的相位属于上一次过渡），两层可见度都连续。
+                // When navigating again mid-transition (including a reverse redirect) the roles swap: this frame's current (visibility `1 - p`) becomes
+                // previous (visibility `p'`), and both naive approaches are wrong —
+                //  - keep p: each scene's visibility jumps by `|1 - 2p|` within one frame (measured 0.7732 → 0.2134 and
+                //    0.2268 → 0.7866; a jump of 0.546 at p = 0.227);
+                //  - reset to 1.0: this frame renders the old page fully visible, then the next frame's running clock pulls it back to a mid-flight value, flashing for a frame.
+                // The correct start is `1 - p` with the clock **restarted** (the old clock's phase belongs to the previous transition), keeping both layers' visibility continuous.
+                // When navigating again mid-transition (including a reverse redirect) the roles swap: this frame's current (visibility `1 - p`) becomes
+                // previous (visibility `p'`), and both naive approaches are wrong —
+                //  - keep p: each scene's visibility jumps by `|1 - 2p|` within one frame (measured with the stable scene key:
+                //    0.770 → 0.216, a jump of 0.554);
+                //  - reset to 1.0: this frame renders the old page fully visible, then the next frame's running clock pulls it back to a mid-flight value, flashing for a frame.
+                // The correct start is `1 - p` with the clock **restarted** (the old clock's phase belongs to the previous transition), keeping both layers' visibility continuous.
                 if crate::animation::has_animation_for_state(self.progress.state_id()) {
                     let p = self.progress.peek().clamp(0.0, 1.0);
                     crate::animation::cancel_animation(&self.progress);
@@ -495,7 +495,7 @@ impl<K: NavKey> NavTransition<K> {
                 } else {
                     self.progress.as_raw().set_backchannel(1.0);
                 }
-                // 过渡动画：1→0（用 spec 的时长/缓动曲线——自定义 duration/easing）
+                // Transition animation: 1→0 (using the spec's duration/easing curve — custom duration/easing)
                 push_animatable(
                     self.progress.clone(),
                     0.0,
@@ -507,25 +507,25 @@ impl<K: NavKey> NavTransition<K> {
             }
             self.current_key.set(target.key);
         }
-        // 完成检测：过渡结束 → 移除旧页、清规格快照
+        // Completion check: transition ended → remove the old page, clear the spec snapshot
         if self.previous.peek().is_some() && self.progress.peek() < 0.001 {
             self.previous.set(None);
             self.active_spec.set(None);
         }
     }
 
-    /// 渲染双场景过渡（按 spec 快照的 enter/exit 原语逐层计算——对标 Compose
-    /// AnimatedContent 的 ContentTransform：进入原语作用于新场景、退出原语作用
-    /// 于旧场景；`exit == None` 时旧场景静止渲染到过渡结束）。
+    /// Renders the two-scene transition (computing each layer per the enter/exit primitives of the spec snapshot — mirrors Compose
+    /// AnimatedContent's ContentTransform: the enter primitive applies to the new scene and the exit primitive
+    /// to the old scene; with `exit == None` the old scene renders statically until the transition ends).
     ///
-    /// 层序对标 Nav3 的方向 z 序（"z-index increases during navigate and
-    /// decreases during pop"，androidx NavDisplay.android.kt）：push 新场景在上、
-    /// pop 旧场景在上。（Nav3 的 ContentTransform.targetContentZIndex 用户覆盖
-    /// 当前被 androidx 忽略，winia 同样不支持——方向 z 序为唯一规则。）
+    /// Layer order mirrors Nav3's directional z order ("z-index increases during navigate and
+    /// decreases during pop", androidx NavDisplay.android.kt): on push the new scene is on top, on
+    /// pop the old scene is on top. (Nav3's ContentTransform.targetContentZIndex user override is
+    /// currently ignored by androidx; winia does not support it either — the directional z order is the only rule.)
     ///
-    /// 过渡期间渲染全尺寸点击屏蔽层：winia 命中测试不计 graphics_layer 位移
-    /// （布局命中盒停在原位），滑动场景的按钮过渡期可被误触（如连点返回清空栈）。
-    /// 位移基准 = 容器宽度（`on_size_changed` 上报，对标 Compose onSizeChanged）。
+    /// During the transition a full-size click-blocking layer is rendered: winia hit testing does not account for graphics_layer translation
+    /// (the layout hit box stays in place), so buttons in a sliding scene can be mis-tapped mid-transition (e.g. rapid back taps clearing the stack).
+    /// The translation baseline = the container width (reported by `on_size_changed`, mirroring Compose onSizeChanged).
     fn render(
         &self,
         ctx: &mut ComposeCtx,
@@ -539,8 +539,8 @@ impl<K: NavKey> NavTransition<K> {
         // route must not publish the same id. Allocated once in `init` (outside the scene-keyed group, which
         // would otherwise hand out a new id on every navigation).
         let host_id = self.host_id;
-        // 过渡规格：优先用启动时固化的快照；无进行中过渡时用当前配置
-        // （此时 previous 为 None，所有公式在 active 门下归位，取值无效果）
+        // Transition spec: prefer the snapshot frozen at start; when no transition is running, use the current config
+        // (there previous is None and every formula settles under the active gate, so the values have no effect)
         let spec = self
             .active_spec
             .peek()
@@ -548,12 +548,12 @@ impl<K: NavKey> NavTransition<K> {
             .unwrap_or_else(|| spec.clone());
         let prev = self.previous.peek();
         let forward = self.forward.peek();
-        // 过渡进行中 = previous 非空——cur 层位移以此为门：静置（启动/无过渡）
-        // 时 progress 不保证为 0（无过渡必须归位）
+        // Transition in progress = previous non-empty — the cur layer's translation is gated on this: at rest (start / no transition)
+        // progress is not guaranteed to be 0 (with no transition it must settle back)
         let active = prev.is_some();
-        // 容器宽度（fill_max_size 层的测量宽）——首帧测量先于渲染，peek 即得真值
+        // Container width (the fill_max_size layer's measured width) — first-frame measurement happens before rendering, so peek gives the true value
         let width = ctx.remember(|| 0.0f32);
-        // 渲染单个过渡层（graphics_layer 动画闭包——每帧 peek progress/width 零重组）
+        // Renders a single transition layer (graphics_layer animation closure — peeks progress/width each frame with zero recomposition)
         let render_layer = |ctx: &mut ComposeCtx, scene: &dyn Scene<K>, is_prev: bool| {
             let progress = self.progress.clone();
             let width = width.clone();
@@ -577,7 +577,7 @@ impl<K: NavKey> NavTransition<K> {
                     let w = width.peek().max(1.0);
                     let mut params = GraphicsLayerParams::default();
                     if is_prev {
-                        // 退出原语（对标 ExitTransition）
+                        // Exit primitives (mirrors ExitTransition)
                         match spec.exit {
                             NavExit::None => {}
                             NavExit::FadeOut => params.alpha = p,
@@ -589,14 +589,14 @@ impl<K: NavKey> NavTransition<K> {
                                 params.alpha = p;
                             }
                             NavExit::ScaleOut { target_scale } => {
-                                // p=1（过渡起点）scale=1.0 → p=0（终点）scale=target
+                                // p=1 (transition start) scale=1.0 → p=0 (end) scale=target
                                 params.scale_x = 1.0 + (target_scale - 1.0) * (1.0 - p);
                                 params.scale_y = 1.0 + (target_scale - 1.0) * (1.0 - p);
                             }
                         }
                     } else {
-                        // 进入原语（对标 EnterTransition）——以 active 为门：
-                        // 无过渡静置时 progress 静置值语义无效，必须归位
+                        // Enter primitives (mirrors EnterTransition) — gated on active:
+                        // at rest with no transition, progress's resting value is semantically invalid and must settle back
                         match spec.enter {
                             NavEnter::None => {}
                             NavEnter::FadeIn => {
@@ -617,7 +617,7 @@ impl<K: NavKey> NavTransition<K> {
                             }
                             NavEnter::ScaleIn { initial_scale } => {
                                 if active {
-                                    // p=1（起点）scale=initial → p=0（终点）scale=1.0
+                                    // p=1 (start) scale=initial → p=0 (end) scale=1.0
                                     params.scale_x =
                                         initial_scale + (1.0 - initial_scale) * (1.0 - p);
                                     params.scale_y =
@@ -631,12 +631,12 @@ impl<K: NavKey> NavTransition<K> {
             crate::layout::components::Column::new()
                 .modifier(m)
                 .build(ctx, |ctx| {
-                    // 场景 key 驱动槽身份（对标 Nav3 AnimatedSceneKey(KClass, key)
-                    // ——场景切换 = 组合身份切换）：策略链切换时 scene key 变化 →
-                    // 槽换新 → 退场/进场层各自新鲜渲染（否则内层组 params 未变会
-                    // Skip 重放旧子树）。场景内部的 pane 级 draining（如 detail
-                    // pane 退场层）与场景层的 is_prev（整层滑出）取或——任一为真
-                    // 即状态池只读
+                    // The scene key drives the slot identity (mirrors Nav3 AnimatedSceneKey(KClass, key)
+                    // — a scene switch = a composition identity switch): when the strategy chain switches, the scene key
+                    // changes → the slot is replaced → the leaving/entering layers each render fresh (otherwise, with the inner
+                    // group's params unchanged, a Skip would replay the old subtree). Pane-level draining inside a scene (e.g.
+                    // a detail pane's leaving layer) is OR-ed with the scene layer's is_prev (the whole layer sliding out) —
+                    // either being true makes the state pool read-only
                     ctx.key(scene.scene_key(), |ctx| {
                         // Publish this layer as a SCENE for the shared-transition system: during a nav
                         // transition the outgoing and incoming scenes are composed at once, so a
@@ -698,7 +698,7 @@ impl<K: NavKey> NavTransition<K> {
                     std::hash::Hasher::finish(&hasher)
                 };
                 if forward {
-                    // push：新场景在上层（对标 Nav3 "z-index increases during navigate"）
+                    // push: the new scene on the upper layer (mirrors Nav3 "z-index increases during navigate")
                     if let Some(p) = previous_scene {
                         let k = layer_key(p, true);
                         ctx.key(k, |ctx| render_layer(ctx, p, true));
@@ -706,7 +706,7 @@ impl<K: NavKey> NavTransition<K> {
                     let k = layer_key(current_scene, false);
                     ctx.key(k, |ctx| render_layer(ctx, current_scene, false));
                 } else {
-                    // pop：被弹出的旧场景在上层（对标 Nav3 "decreases during pop"）
+                    // pop: the popped old scene on the upper layer (mirrors Nav3 "decreases during pop")
                     let k = layer_key(current_scene, false);
                     ctx.key(k, |ctx| render_layer(ctx, current_scene, false));
                     if let Some(p) = previous_scene {
@@ -714,12 +714,12 @@ impl<K: NavKey> NavTransition<K> {
                         ctx.key(k, |ctx| render_layer(ctx, p, true));
                     }
                 }
-                // 过渡期输入屏蔽层：命中测试不计 graphics_layer 位移（布局命中盒
-                // 停在原位）——滑动场景的按钮过渡期可被误触（如连点返回清空栈）。
-                // 只有当原语真的位移内容时才需要兜底：`fade`/`none` 不移动命中盒，
-                // 挡下来只会让整屏在过渡期间失去响应（实测 800ms fade 下进入页的
-                // Back 按钮约 800ms 内点不动），而 Compose 的 AnimatedContent/NavDisplay
-                // 从不安插这种层。
+                // Input-blocking layer during the transition: hit testing does not account for graphics_layer translation (the layout hit box
+                // stays in place) — buttons in a sliding scene can be mis-tapped mid-transition (e.g. rapid back taps clearing the stack).
+                // The fallback is only needed when a primitive actually displaces content: `fade`/`none` do not move the hit box,
+                // and blocking them would only make the whole screen unresponsive during the transition (measured: with an 800ms fade,
+                // the entering page's Back button is untappable for ~800ms), while Compose's AnimatedContent/NavDisplay
+                // never inserts such a layer.
                 let displaces = matches!(
                     self.active_spec.peek().as_ref().unwrap_or(&spec).exit,
                     NavExit::SlideOut { .. }
@@ -741,37 +741,37 @@ impl<K: NavKey> NavTransition<K> {
 }
 
 // ═══════════════════════════════════════════════════════════
-// Scene / SceneStrategy — 多 entry 渲染（对标 Nav3 的 Scene/SceneStrategy，
-// androidx.navigation3.scene 包）
+// Scene / SceneStrategy — multi-entry rendering (mirrors Nav3's Scene/SceneStrategy,
+// the androidx.navigation3.scene package)
 // ═══════════════════════════════════════════════════════════
 
-/// Scene——渲染一个或多个 NavEntry 的具体布局（对标 Nav3 `Scene` trait）。
+/// Scene — the concrete layout rendering one or more NavEntries (mirrors Nav3's `Scene` trait).
 ///
-/// 场景实例由 [`SceneStrategy`] 从 entries 计算；同一 entry 可被不同 Scene 渲染，
-/// 过渡期间只会由最新的目标场景渲染（去重——对标 Nav3 contentKey 覆盖规则）。
+/// Scene instances are computed from entries by [`SceneStrategy`]; the same entry can be rendered by different Scenes,
+/// and during a transition only the latest target scene renders it (dedup — mirrors Nav3's contentKey override rule).
 ///
-/// **重要**：实现应为数据类语义（同 key = 同场景）——scene_key 驱动顶层过渡。
+/// **Important**: implementations should have data-class semantics (same key = same scene) — scene_key drives the top-level transition.
 pub trait Scene<K: NavKey>: 'static {
-    /// 场景标识。**须包含实现类型区分**（对标 Nav3 AnimatedSceneKey(KClass, key)：
-    /// 同类型同 key = 同场景；不同类型即便 key 相同也是不同场景）。
-    /// 内置场景用"类型 tag + entry contentKey"的确定性 hash。
+    /// The scene identity. **Must include the implementing-type distinction** (mirrors Nav3 AnimatedSceneKey(KClass, key):
+    /// same type + same key = same scene; different types are different scenes even with the same key).
+    /// Built-in scenes use a deterministic hash of "type tag + entry contentKey".
     fn scene_key(&self) -> u64;
 
-    /// 本场景可渲染的 entries（对标 Nav3 Scene.entries——过渡期间 entry 只由
-    /// 最新的目标场景渲染）
+    /// The entries this scene can render (mirrors Nav3 Scene.entries — during a transition an entry is rendered only by
+    /// the latest target scene)
     fn entries(&self) -> &[NavEntry<K>];
 
-    /// 上一场景的 entries（对标 Nav3 Scene.previousEntries——predictive back /
-    /// 过渡期间旧场景内容来源）。winia 的退场场景由 NavTransition 持有
-    /// （previous_scene）——本方法供需要显式访问上一场景内容的自定义场景使用；
-    /// 默认返回空（内置场景过渡由 NavTransition 管理，不依赖此值）。
+    /// The previous scene's entries (mirrors Nav3 Scene.previousEntries — the source of the old scene's content during
+    /// predictive back / transitions). In winia the leaving scene is held by NavTransition
+    /// (previous_scene) — this method is for custom scenes that need explicit access to the previous scene's content;
+    /// the default returns empty (built-in scene transitions are managed by NavTransition and do not rely on this).
     fn previous_entries(&self) -> &[NavEntry<K>] {
         &[]
     }
 
-    /// 场景级元数据（对标 Nav3 Scene.metadata——**默认 = 栈顶 entry 的
-    /// metadata**；过渡覆盖优先级：过渡中 NavEntry.metadata > Scene.metadata >
-    /// NavDisplay 默认）。自定义场景可覆盖以提供场景级过渡/装饰信息。
+    /// Scene-level metadata (mirrors Nav3 Scene.metadata — **default = the top-of-stack entry's
+    /// metadata**; transition override precedence: in-transition NavEntry.metadata > Scene.metadata >
+    /// the NavDisplay default). Custom scenes may override it to provide scene-level transition/decoration info.
     fn metadata(&self) -> &NavMetadata {
         self.entries()
             .last()
@@ -779,11 +779,11 @@ pub trait Scene<K: NavKey>: 'static {
             .unwrap_or_else(|| empty_nav_metadata())
     }
 
-    /// 渲染场景内容：自身装饰 + 逐个调用 `render_entry`（每个 entry 至多一次）。
-    /// `render_entry` 由 NavDisplay 提供（状态作用域 + 装饰器链包裹）；
-    /// `draining=true` 用于**同 contentKey 已在别处渲染**的退场内容——跳过
-    /// ctx.key（避免双实例 dup-key）且状态池只读（对标 Nav3 contentKey 去重
-    /// + movableContent 的组合语义在 winia 槽表上的等价实现）。
+    /// Renders the scene content: its own decoration + calling `render_entry` one by one (each entry at most once).
+    /// `render_entry` is provided by NavDisplay (wrapped with state scoping + the decorator chain);
+    /// `draining=true` is for leaving content whose **same contentKey is already rendered elsewhere** — skip
+    /// ctx.key (avoiding a two-instance dup-key) and keep the state pool read-only (the equivalent, on winia's slot
+    /// table, of Nav3's contentKey dedup + movableContent composition semantics).
     fn content(
         &self,
         ctx: &mut ComposeCtx,
@@ -794,13 +794,13 @@ pub trait Scene<K: NavKey>: 'static {
 const SINGLE_PANE_SCENE_TAG: &str = "winia/nav/SinglePaneScene";
 const LIST_DETAIL_SCENE_TAG: &str = "winia/nav/ListDetailScene";
 
-/// 静态空 metadata（Scene::metadata 默认实现的兜底引用——避免每帧分配）
+/// Static empty metadata (a fallback reference for Scene::metadata's default impl — avoids per-frame allocation)
 fn empty_nav_metadata() -> &'static NavMetadata {
     static EMPTY: std::sync::LazyLock<NavMetadata> = std::sync::LazyLock::new(NavMetadata::new);
     &EMPTY
 }
 
-/// 单栏场景（对标 Nav3 `SinglePaneScene`）——渲染栈顶 entry
+/// Single-pane scene (mirrors Nav3's `SinglePaneScene`) — renders the top-of-stack entry
 struct SinglePaneScene<K: NavKey> {
     entries: Vec<NavEntry<K>>,
 }
@@ -828,20 +828,20 @@ impl<K: NavKey> Scene<K> for SinglePaneScene<K> {
     }
 }
 
-/// 双栏场景（对标 Nav3 `ListDetailSceneStrategy` 的场景）——list = 倒数第二、
-/// detail = **栈顶**并排；entries = [list, detail]（构造时取末两位，见
-/// [`ListDetailStrategy`]）
+/// Two-pane scene (mirrors Nav3's `ListDetailSceneStrategy` scene) — list = second from last,
+/// detail = **top of stack**, side by side; entries = [list, detail] (takes the last two at construction, see
+/// [`ListDetailStrategy`])
 struct ListDetailScene<K: NavKey> {
     entries: Vec<NavEntry<K>>,
 }
 
 impl<K: NavKey> Scene<K> for ListDetailScene<K> {
     fn scene_key(&self) -> u64 {
-        // 场景 key 含 list/detail 的 contentKey——**detail 变化即场景变化**，
-        // 走 NavDisplay 场景级过渡（按 transition_spec/pop_transition_spec）。
-        // 注：Compose 的 ListDetail 场景 key 恒定、pane 内容零动画（pane 级
-        // 动画需 movableContent 级基建——winia 槽表暂缺，见路线图 P1-9）；
-        // winia 取整场景过渡（列表栏随场景淡入淡出）为当前基建下的最优观感
+        // The scene key includes the list/detail contentKeys — **a detail change means a scene change**,
+        // going through the NavDisplay scene-level transition (per transition_spec/pop_transition_spec).
+        // Note: Compose's ListDetail scene key is constant with zero animation of pane content (pane-level
+        // animation needs movableContent-level infrastructure — winia's slot table lacks it for now, see roadmap P1-9);
+        // winia uses a whole-scene transition (the list pane fades with the scene) as the best look under the current infrastructure
         fnv_hash(&(
             LIST_DETAIL_SCENE_TAG,
             self.entries.first().map(|e| e.content_key()),
@@ -874,40 +874,40 @@ impl<K: NavKey> Scene<K> for ListDetailScene<K> {
     }
 }
 
-/// 场景策略——从 entries 计算场景（对标 Nav3 `SceneStrategy` fun interface）。
+/// Scene strategy — computes a scene from entries (mirrors Nav3's `SceneStrategy` fun interface).
 ///
-/// 返回 `None` 表示本策略不接手，尝试策略链中的下一个；全部 `None` 时
-/// SinglePane 兜底（对标 `calculateSceneWithSinglePaneFallback`）。
+/// Returning `None` means this strategy declines and the next in the chain is tried; when all return `None`,
+/// SinglePane is the fallback (mirrors `calculateSceneWithSinglePaneFallback`).
 ///
-/// 用法：`NavDisplay::scene_strategies(vec![...])` / `add_scene_strategy(...)`。
+/// Usage: `NavDisplay::scene_strategies(vec![...])` / `add_scene_strategy(...)`.
 pub trait SceneStrategy<K: NavKey>: Send + Sync + 'static {
-    /// entries 非空时调用；接手则返回拥有这些 entries 的场景
+    /// Called with non-empty entries; on take-over, returns the scene owning these entries
     fn calculate_scene(&self, entries: &[NavEntry<K>]) -> Option<Box<dyn Scene<K>>>;
 }
 
-/// 场景装饰策略（对标 Nav3 `SceneDecoratorStrategy`）——给计算出的 scene
-/// 追加内容（如底部导航栏、全局 Toolbar），**对话框（overlay）场景豁免**
-/// （Nav3 语义：overlay scene 独立动画，不参与 scene 装饰）。
+/// Scene decorator strategy (mirrors Nav3's `SceneDecoratorStrategy`) — appends content to the computed
+/// scene (e.g. a bottom nav bar, a global Toolbar); **dialog (overlay) scenes are exempt**
+/// (Nav3 semantics: the overlay scene animates independently and takes no part in scene decoration).
 ///
-/// 实现：`decorate_scene` 接收原 scene，返回**包装后的新 scene**——新 scene
-/// 的 `content` 里先渲染装饰（如底部栏）再委托原 scene 的 content；`scene_key`
-/// /`entries` 原样透传（装饰不改变场景身份）。链式应用：策略列表按序逐个
-/// 包装（后加入的在最外层）。
+/// Implementation: `decorate_scene` receives the original scene and returns a **wrapped new scene** — the new scene's
+/// `content` first renders the decoration (e.g. the bottom bar) and then delegates to the original scene's content; `scene_key`
+/// /`entries` pass through unchanged (decoration does not change the scene identity). Chained application: the strategy list in order
+/// wraps one by one (later additions wrap outermost).
 ///
-/// 用法：`NavDisplay::scene_decorator_strategies(vec![...])`。
+/// Usage: `NavDisplay::scene_decorator_strategies(vec![...])`.
 pub trait SceneDecoratorStrategy<K: NavKey>: Send + Sync + 'static {
-    /// 装饰给定 scene——返回新 scene（可包含或不包含原 scene 内容）。
+    /// Decorates the given scene — returns a new scene (may or may not include the original scene's content).
     ///
-    /// ⚠ **实现必须原样透传 `scene_key()` 与 `entries()`**（委托 inner scene）：
-    /// - scene_key 变了 → NavDisplay 视为新场景 → 触发**虚假过渡动画**（每帧
-    ///   装饰重建也不应改变场景身份）；
-    /// - entries 错了 → 渲染缺失/错位（entry 去重、状态作用域都按 entries 走）。
-    /// 包装器只需在 `content()` 里追加装饰 + 委托 inner；`metadata()` 默认
-    /// 实现读 entries（透传后自动正确）。
+    /// ⚠ **Implementations must pass `scene_key()` and `entries()` through unchanged** (delegate to the inner scene):
+    /// - a changed scene_key → NavDisplay sees a new scene → triggers a **spurious transition animation** (per-frame
+    ///   decoration rebuilds must not change the scene identity either);
+    /// - wrong entries → missing/misplaced rendering (entry dedup and state scoping both follow entries).
+    /// The wrapper only needs to append decoration in `content()` + delegate to inner; the `metadata()` default
+    /// impl reads entries (automatically correct after pass-through).
     fn decorate_scene(&self, scene: Box<dyn Scene<K>>) -> Box<dyn Scene<K>>;
 }
 
-/// 策略链求值 + SinglePane 兜底（对标 Nav3 `calculateSceneWithSinglePaneFallback`）
+/// Strategy chain evaluation + SinglePane fallback (mirrors Nav3's `calculateSceneWithSinglePaneFallback`)
 pub(crate) fn calculate_scene<K: NavKey>(
     strategies: &[Box<dyn SceneStrategy<K>>],
     entries: &[NavEntry<K>],
@@ -922,8 +922,8 @@ pub(crate) fn calculate_scene<K: NavKey>(
     })
 }
 
-/// SinglePane 策略——渲染栈顶（对标 Nav3 `SinglePaneSceneStrategy`；
-/// 亦为策略链兜底语义的实现）
+/// The SinglePane strategy — renders the top of the stack (mirrors Nav3's `SinglePaneSceneStrategy`;
+/// also the implementation of the strategy-chain fallback semantics)
 pub struct SinglePaneStrategy;
 
 impl<K: NavKey> SceneStrategy<K> for SinglePaneStrategy {
@@ -934,22 +934,22 @@ impl<K: NavKey> SceneStrategy<K> for SinglePaneStrategy {
     }
 }
 
-/// ListDetail 策略——宽屏双栏（列表 + 详情）。
+/// The ListDetail strategy — two panes on wide screens (list + detail).
 ///
-/// 对标 Nav3 的 ListDetailSceneStrategy（大屏 list-detail 布局）：
-/// - 栈 ≥2 项：接手，list = 倒数第二，detail = 栈顶，双栏并排
-/// - 栈 1 项：返回 None（不接手——策略链继续，最终 SinglePane 兜底）
+/// Mirrors Nav3's ListDetailSceneStrategy (large-screen list-detail layout):
+/// - stack ≥2 items: takes over, list = second from last, detail = top of stack, two panes side by side
+/// - stack 1 item: returns None (declines — the strategy chain continues, ultimately SinglePane falls back)
 ///
-/// 与 Nav3 的差异：Nav3 靠 entry metadata 标注 list/detail 角色决定双栏归属；
-/// winia 用**位置启发**（倒数第二=列表、栈顶=详情）——重复路由连续 push
-/// （如 `Detail(1)`、`Detail(2)`）时"列表栏"语义取位置而非角色标注。
+/// Difference from Nav3: Nav3 uses entry metadata to tag the list/detail roles and decide the pane assignment;
+/// winia uses **position heuristics** (second from last = list, top of stack = detail) — when the same route is
+/// pushed repeatedly (e.g. `Detail(1)`, `Detail(2)`), the "list pane" semantics follow position rather than role tags.
 pub struct ListDetailStrategy;
 
 impl<K: NavKey> SceneStrategy<K> for ListDetailStrategy {
     fn calculate_scene(&self, entries: &[NavEntry<K>]) -> Option<Box<dyn Scene<K>>> {
         if entries.len() >= 2 {
-            // list = 倒数第二、detail = 栈顶——**只取末两位**（栈更深时右栏跟随
-            // 栈顶变化；场景不持有的 entry 由下层场景渲染）
+            // list = second from last, detail = top of stack — **only the last two are taken** (on a deeper stack the
+            // right pane follows the stack top; entries the scene does not hold are rendered by the lower scene)
             Some(Box::new(ListDetailScene {
                 entries: vec![
                     entries[entries.len() - 2].clone(),
@@ -963,17 +963,17 @@ impl<K: NavKey> SceneStrategy<K> for ListDetailStrategy {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 方向判定（对标 NavDisplay.isPop 列表差分）
+// Direction decision (mirrors NavDisplay.isPop list diffing)
 // ═══════════════════════════════════════════════════════════
 
-/// 新栈相对旧栈是否为 **pop**——对标 Nav3 `NavDisplay.isPop`（列表差分，
-/// 替代长度启发：`set_stack` 整栈替换、等长替换不再误判方向）：
-/// - 首元素不同 → 整栈替换，非 pop（navigate）
-/// - 新栈更长 → navigate，非 pop
-/// - 新栈是旧栈的**前缀子集**且更短 → pop
-/// - 长度相同但中途发散 → 替换，非 pop
+/// Whether the new stack is a **pop** relative to the old one — mirrors Nav3's `NavDisplay.isPop` (list diffing,
+/// replacing the length heuristic: `set_stack` full-stack replacement and equal-length replacement no longer misjudge the direction):
+/// - first elements differ → whole-stack replacement, not a pop (navigate)
+/// - the new stack is longer → navigate, not a pop
+/// - the new stack is a shorter **prefix subset** of the old one → pop
+/// - same length but diverging midway → replacement, not a pop
 ///
-/// 空栈侧为 winia 扩展（Nav3 require 非空栈）：旧栈空 = push；清空 = pop。
+/// The empty-stack side is a winia extension (Nav3 requires a non-empty stack): old stack empty = push; clearing = pop.
 pub(super) fn is_pop<K: NavKey>(old: &[K], new: &[K]) -> bool {
     match (old.first(), new.first()) {
         (None, None) => false,
@@ -981,19 +981,19 @@ pub(super) fn is_pop<K: NavKey>(old: &[K], new: &[K]) -> bool {
         (Some(_), None) => true,
         (Some(o), Some(n)) => {
             if o != n {
-                return false; // 整栈替换
+                return false; // whole-stack replacement
             }
             if new.len() > old.len() {
                 return false; // navigate
             }
             let diverging = new.iter().zip(old.iter()).position(|(a, b)| a != b);
-            diverging.is_none() && new.len() != old.len() // 前缀子集 → pop
+            diverging.is_none() && new.len() != old.len() // prefix subset → pop
         }
     }
 }
 
-/// 两组 entries 的内容身份是否相同（contentKey 序列一致）——场景形态/策略
-/// 切换（entries 未变）判定用
+/// Whether two groups of entries have the same content identity (identical contentKey sequences) — used to decide
+/// scene shape/strategy switches (entries unchanged)
 fn same_entry_ids<K: NavKey>(a: &[NavEntry<K>], b: &[NavEntry<K>]) -> bool {
     a.len() == b.len()
         && a.iter()
@@ -1002,11 +1002,11 @@ fn same_entry_ids<K: NavKey>(a: &[NavEntry<K>], b: &[NavEntry<K>]) -> bool {
 }
 
 // ═══════════════════════════════════════════════════════════
-// NavDisplay — 状态的投影（对标 Nav3 的 NavDisplay）
+// NavDisplay — a projection of state (mirrors Nav3's NavDisplay)
 // ═══════════════════════════════════════════════════════════
 
-/// route hash → entry 元信息（NavDisplay 跨帧 remember 映射的值）——被移除 key
-/// 不在当前帧 entries 里，on_pop 清理与 pop 方向过渡覆盖都取上一帧映射
+/// route hash → entry meta (the value of NavDisplay's cross-frame remembered map) — removed keys are
+/// not in the current frame's entries, so on_pop cleanup and pop-direction transition overrides both take the previous frame's map
 #[derive(Clone, PartialEq)]
 struct EntryRouteMeta {
     content_key: u64,
@@ -1014,21 +1014,21 @@ struct EntryRouteMeta {
     pop_transition_spec: Option<NavTransitionSpec>,
 }
 
-/// 导航显示——观察 back stack，用 entry_provider 生成内容，按 SceneStrategy 渲染。
+/// Navigation display — observes the back stack, generates content with entry_provider, and renders via SceneStrategy.
 ///
-/// 对标 Nav3 `NavDisplay(backStack, entryProvider, sceneStrategy, ...)`：
-/// - `back_stack`：观察的导航状态（读注册依赖——变化自动重组）
-/// - `entry_provider`：路由 → NavEntry 的映射（对标 Nav3 的 entryProvider）
-/// - `scene_strategy`：Scene 计算（默认 SinglePane——渲染栈顶 entry；
-///   `ListDetailStrategy` 可双栏）
-/// - 过渡：SinglePane 下栈顶变化走 NavTransition 双页过渡——规格经
-///   `transition_spec` / `pop_transition_spec` 给出（对标 Nav3 transitionSpec /
-///   popTransitionSpec 的 ContentTransform：enter/exit 原语成对；默认 fade）
-/// - 装饰器：默认含 `RememberStateDecorator`（状态保持）；`add_decorator`
-///   追加的自定义装饰器与默认装饰器**链式包裹** entry 内容（首个最外层），
-///   `on_pop` 为广播
+/// Mirrors Nav3's `NavDisplay(backStack, entryProvider, sceneStrategy, ...)`:
+/// - `back_stack`: the observed navigation state (reads register dependencies — changes recompose automatically)
+/// - `entry_provider`: the route → NavEntry mapping (mirrors Nav3's entryProvider)
+/// - `scene_strategy`: Scene computation (default SinglePane — renders the top-of-stack entry;
+///   `ListDetailStrategy` can do two panes)
+/// - transitions: under SinglePane a stack-top change goes through the NavTransition two-page transition — the spec is
+///   given via `transition_spec` / `pop_transition_spec` (mirroring Nav3 transitionSpec /
+///   popTransitionSpec's ContentTransform: enter/exit primitives in pairs; default fade)
+/// - decorators: `RememberStateDecorator` (state keeping) is included by default; custom decorators added via
+///   `add_decorator` **chain-wrap** the entry content together with the default decorators (the first is outermost),
+///   and `on_pop` is a broadcast
 ///
-/// 用法：
+/// Usage:
 /// ```rust
 /// NavDisplay::new(&back_stack, |ctx, key| match key {
 ///     Route::Home => NavEntry::new(key.clone(), |ctx, _| Text::new("Home").build(ctx)),
@@ -1041,13 +1041,13 @@ pub struct NavDisplay<'a, K: NavKey> {
     back_stack: &'a NavBackStack<K>,
     entry_provider: Box<dyn Fn(&mut ComposeCtx, &K) -> NavEntry<K> + 'a>,
     scene_strategies: Vec<Box<dyn SceneStrategy<K>>>,
-    /// scene 级装饰策略链（对标 Nav3 sceneDecoratorStrategies——依次包装
-    /// 计算出的 scene；对话框场景豁免）
+    /// The scene-level decorator strategy chain (mirrors Nav3 sceneDecoratorStrategies — wraps the
+    /// computed scene in order; dialog scenes are exempt)
     scene_decorator_strategies: Vec<Box<dyn SceneDecoratorStrategy<K>>>,
     entry_decorators: Vec<Box<dyn NavEntryDecorator<K>>>,
-    /// push 过渡（对标 Nav3 transitionSpec）——默认 fade（Nav3 本体默认）
+    /// The push transition (mirrors Nav3 transitionSpec) — default fade (Nav3's own default)
     transition_spec: NavTransitionSpec,
-    /// pop 过渡（对标 Nav3 popTransitionSpec）——默认 fade
+    /// The pop transition (mirrors Nav3 popTransitionSpec) — default fade
     pop_transition_spec: NavTransitionSpec,
 }
 
@@ -1059,10 +1059,10 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
         Self {
             back_stack,
             entry_provider: Box::new(entry_provider),
-            // 默认无自定义策略——策略链为空时 SinglePane 兜底（对标 Nav3 默认
-            // listOf(SinglePaneSceneStrategy()) 的兜底语义）
+            // No custom strategies by default — with an empty strategy chain, SinglePane is the fallback (mirrors Nav3's default
+            // listOf(SinglePaneSceneStrategy()) fallback semantics)
             scene_strategies: Vec::new(),
-            // 默认无 scene 装饰策略（对标 Nav3 sceneDecoratorStrategies 默认空）
+            // No scene decorator strategies by default (mirrors Nav3 sceneDecoratorStrategies defaulting to empty)
             scene_decorator_strategies: Vec::new(),
             // Default state holder (Nav3's default rememberSaveableStateHolderNavEntryDecorator),
             // then the entry lifecycle decorator (Nav3's internal
@@ -1072,45 +1072,45 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                 Box::new(RememberStateDecorator),
                 Box::new(super::decorator::BackStackAwareDecorator),
             ],
-            // 默认过渡 = fade（对标 Nav3 NavDisplay 默认——fadeIn togetherWith fadeOut；
-            // 水平滑动由使用方显式给出，见 NavTransitionSpec::horizontal_slide）
+            // Default transition = fade (mirrors the Nav3 NavDisplay default — fadeIn togetherWith fadeOut;
+            // horizontal sliding is given explicitly by the caller, see NavTransitionSpec::horizontal_slide)
             transition_spec: NavTransitionSpec::fade(),
             pop_transition_spec: NavTransitionSpec::fade(),
         }
     }
 
-    /// 设置 push 过渡（对标 Nav3 `transitionSpec`——新页进入 + 旧页退出的
-    /// `ContentTransform`）。pop 用 [`Self::pop_transition_spec`]（未设置时
-    /// 沿用 Nav3 默认 fade；通常两者成对给出一对方向相反的规格，
-    /// 见 [`NavTransitionSpec::horizontal_slide`] / [`NavTransitionSpec::shared_axis`]）。
+    /// Sets the push transition (mirrors Nav3's `transitionSpec` — the `ContentTransform` of the new page entering +
+    /// the old page exiting). For pop use [`Self::pop_transition_spec`] (when unset,
+    /// Nav3's default fade applies; the two are usually given as a pair of opposite-direction specs,
+    /// see [`NavTransitionSpec::horizontal_slide`] / [`NavTransitionSpec::shared_axis`]).
     pub fn transition_spec(mut self, spec: NavTransitionSpec) -> Self {
         self.transition_spec = spec;
         self
     }
 
-    /// 设置 pop 过渡（对标 Nav3 `popTransitionSpec`——返回/弹出方向的过渡）。
+    /// Sets the pop transition (mirrors Nav3's `popTransitionSpec` — the transition for the back/pop direction).
     pub fn pop_transition_spec(mut self, spec: NavTransitionSpec) -> Self {
         self.pop_transition_spec = spec;
         self
     }
 
-    /// 设置场景策略链（按顺序依次尝试，首个非 None 接手；全 None 时 SinglePane
-    /// 兜底——对标 Nav3 `sceneStrategies: List<SceneStrategy>`）。运行时可换
-    /// （如自适应布局）；进行中的过渡不受影响（spec 已快照）。
+    /// Sets the scene strategy chain (tried in order; the first non-None takes over; when all are None, SinglePane
+    /// falls back — mirrors Nav3's `sceneStrategies: List<SceneStrategy>`). Swappable at runtime
+    /// (e.g. adaptive layouts); an in-progress transition is unaffected (the spec is already snapshotted).
     pub fn scene_strategies(mut self, strategies: Vec<Box<dyn SceneStrategy<K>>>) -> Self {
         self.scene_strategies = strategies;
         self
     }
 
-    /// 追加单个场景策略到链尾（便捷版 [`Self::scene_strategies`]）
+    /// Appends a single scene strategy to the end of the chain (a convenience version of [`Self::scene_strategies`])
     pub fn add_scene_strategy(mut self, strategy: Box<dyn SceneStrategy<K>>) -> Self {
         self.scene_strategies.push(strategy);
         self
     }
 
-    /// 设置 scene 装饰策略链（对标 Nav3 `sceneDecoratorStrategies`——依次包装
-    /// 计算出的 scene；**对话框场景豁免**——overlay 独立动画不参与装饰）。
-    /// 后加入的在外层（先加入的先被包装）。
+    /// Sets the scene decorator strategy chain (mirrors Nav3's `sceneDecoratorStrategies` — wraps the
+    /// computed scene in order; **dialog scenes are exempt** — the overlay animates independently and takes no part in decoration).
+    /// Later additions wrap outermost (earlier ones get wrapped first).
     pub fn scene_decorator_strategies(
         mut self,
         strategies: Vec<Box<dyn SceneDecoratorStrategy<K>>>,
@@ -1119,39 +1119,39 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
         self
     }
 
-    /// 追加单个 scene 装饰策略到链尾
+    /// Appends a single scene decorator strategy to the end of the chain
     pub fn add_scene_decorator(mut self, strategy: Box<dyn SceneDecoratorStrategy<K>>) -> Self {
         self.scene_decorator_strategies.push(strategy);
         self
     }
 
-    /// 添加 entry 装饰器（默认已含 RememberStateDecorator；可追加自定义，
-    /// 如生命周期/状态清理——对标 Nav3 的 entryDecorators 列表）
+    /// Adds an entry decorator (RememberStateDecorator is included by default; custom ones can be appended,
+    /// e.g. lifecycle/state cleanup — mirrors Nav3's entryDecorators list)
     pub fn add_decorator(mut self, decorator: impl NavEntryDecorator<K>) -> Self {
         self.entry_decorators.push(Box::new(decorator));
         self
     }
 
-    /// 渲染当前 Scene（默认 SinglePane：栈顶 entry；ListDetail：双栏；空栈渲染空）
-    /// SinglePane 栈顶变化按 `transition_spec` / `pop_transition_spec` 过渡
-    /// （默认 fade——对标 Nav3 本体默认；见 [`NavTransitionSpec`]）。
+    /// Renders the current Scene (default SinglePane: the top-of-stack entry; ListDetail: two panes; an empty stack renders nothing)
+    /// A SinglePane stack-top change transitions per `transition_spec` / `pop_transition_spec`
+    /// (default fade — mirrors Nav3's own default; see [`NavTransitionSpec`]).
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
-        // 观察 back stack——变化触发重组
+        // Observe the back stack — changes trigger recomposition
         let stack = self.back_stack.stack();
-        // entry 状态池（跨帧稳定——NavDisplay 的 remember；Arc<Mutex> 内部可变，
-        // 不依赖组合槽——对标 Nav3 SaveableStateHolder 的外部状态池）
+        // The entry state pool (stable across frames — NavDisplay's remember; Arc<Mutex> interior mutability,
+        // independent of composition slots — mirrors Nav3 SaveableStateHolder's external state pool)
         let entry_pool: State<
             std::sync::Arc<std::sync::Mutex<HashMap<(u64, u32, std::any::TypeId), Box<dyn Any>>>>,
         > = ctx.remember(|| std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())));
         let entry_pool = entry_pool.get();
-        // 结果总线（跨帧稳定——对标 Nav3 rememberResultEventBus；每个 NavDisplay
-        // 实例一个总线，entry 内容经 RESULT_EVENT_BUS_SCOPE 读取）
+        // The result bus (stable across frames — mirrors Nav3 rememberResultEventBus; one bus per
+        // NavDisplay instance, entry content reads it through RESULT_EVENT_BUS_SCOPE)
         let result_bus: State<ResultEventBus> = ctx.remember(ResultEventBus::new);
         let result_bus = result_bus.get();
-        // 为整栈构建 entries（对标 Nav3 rememberDecoratedNavEntries——全量构建，
-        // route 元信息映射需要非渲染位 entry 的 contentKey/过渡覆盖；导航栈短，
-        // 代价可接受。⚠ entry_provider 应为纯函数：同 key → 同 contentKey/覆盖）
+        // Builds entries for the whole stack (mirrors Nav3 rememberDecoratedNavEntries — built in full:
+        // the route meta map needs the contentKey/transition overrides of non-rendered entries; navigation stacks are
+        // short, so the cost is acceptable. ⚠ entry_provider should be a pure function: same key → same contentKey/overrides)
         let entries: Vec<NavEntry<K>> = stack
             .iter()
             .map(|k| (self.entry_provider)(ctx, k))
@@ -1160,20 +1160,20 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
         // on the stack from one that is only draining out of it. Both the page and dialog paths need it.
         let stack_keys: std::sync::Arc<Vec<u64>> =
             std::sync::Arc::new(entries.iter().map(|e| e.content_key()).collect());
-        // route hash → entry 元信息映射（跨帧 remember——被移除 key 不在当前
-        // entries 里：on_pop 的 contentKey、pop 方向的过渡覆盖均取上一帧映射）
+        // The route hash → entry meta map (remembered across frames — removed keys are not in the current
+        // entries: on_pop's contentKey and the pop-direction transition override both take the previous frame's map)
         let route_meta = ctx.remember_backchannel(HashMap::new);
         let old_meta: HashMap<u64, EntryRouteMeta> = route_meta.peek().clone();
-        // on_pop：对比上一帧栈——被移除的 entry 触发装饰器回调 + 清理状态池
-        // （对标 Nav3 onPop(contentKey)：pop 时 removeState 清理）
+        // on_pop: compares against the previous frame's stack — removed entries trigger the decorator callback + state pool cleanup
+        // (mirrors Nav3 onPop(contentKey): removeState cleanup on pop)
         let prev_stack: State<Vec<K>> = ctx.remember(|| Vec::new());
         let prev = prev_stack.get();
         if prev != stack {
             for key in prev.iter() {
                 if !stack.contains(key) {
-                    // 按上一帧映射解析 contentKey；同 contentKey 仍有栈内实例时
-                    // 不清理/不回调（对标 Nav3 onPop 触发条件"该 contentKey 的
-                    // 最后一个实例被弹出"——共享 contentKey 的多实例状态保持）
+                    // Resolve the contentKey from the previous frame's map; when another on-stack instance with the same
+                    // contentKey exists, no cleanup/no callback (mirrors Nav3 onPop's trigger condition "the last
+                    // instance of that contentKey is popped" — state keeping for multi-instance shared contentKeys)
                     let kh = key_hash(key);
                     let ck = old_meta.get(&kh).map(|m| m.content_key).unwrap_or(kh);
                     let still_shared = entries.iter().any(|e| e.content_key() == ck);
@@ -1204,15 +1204,15 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                 })
                 .collect(),
         );
-        // ⚠ 空栈不提前 return：dialog 块（下方）必须无条件执行 Dialog::build
-        // （visible 参数化）——栈空时对话框是唯一 entry，程序化 pop 关闭依赖
-        // record_overlay_active(id,false) → sync 删除 overlay；提前 return 会让
-        // 关闭的对话框永久残留（泄漏）。base 场景渲染由 `scene: Option` 空跳过。
-        // 分离栈顶连续的 **dialog entry**（对标 Nav3 DialogSceneStrategy——从栈顶
-        // 向下收集连续 dialog 标记；更深处的 dialog entry 按普通 entry 渲染）：
-        // base 部分走场景/过渡主流，dialog 部分渲染为模态覆盖层（主树不渲染其内容）
+        // ⚠ An empty stack does not return early: the dialog block (below) must unconditionally run Dialog::build
+        // (parameterized by visible) — with an empty stack the dialog is the only entry, and a programmatic pop-close relies on
+        // record_overlay_active(id,false) → sync removing the overlay; an early return would leave
+        // the closed dialog behind forever (a leak). Base scene rendering is skipped when `scene: Option` is empty.
+        // Separates the contiguous **dialog entries** at the top of the stack (mirrors Nav3 DialogSceneStrategy — from the stack top,
+        // collecting contiguous dialog markers downward; deeper dialog entries render as ordinary entries):
+        // the base part goes through the scene/transition main path, and the dialog part renders as a modal overlay (the main tree does not render its content)
         let dialog_len = if stack.is_empty() {
-            0 // 空栈：无 dialog（仅需下方案件 build 记录 active=false）
+            0 // empty stack: no dialog (the dialog build below only needs to record active=false)
         } else {
             stack
                 .iter()
@@ -1223,30 +1223,30 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
         };
         let base_len = stack.len() - dialog_len;
         let dialog_entries: Vec<NavEntry<K>> = entries[base_len..].to_vec();
-        // 策略链计算 base 场景（依次尝试，SinglePane 兜底——对标
-        // calculateSceneWithSinglePaneFallback）。持有于 Arc——过渡的退场层
-        // 直接引用上一帧的场景对象（对标 Nav3 sceneMap）
+        // The strategy chain computes the base scene (tried in order, SinglePane fallback — mirrors
+        // calculateSceneWithSinglePaneFallback). Held in an Arc — the transition's leaving layer
+        // references the previous frame's scene object directly (mirrors Nav3 sceneMap)
         let scene: Option<std::sync::Arc<dyn Scene<K>>> = (base_len > 0).then(|| {
             let mut scene = calculate_scene(&self.scene_strategies, &entries[..base_len]);
-            // scene 装饰策略链（对标 Nav3 sceneDecoratorStrategies——依次包装；
-            // 后加入的在外层；对话框场景不经过这里）
+            // The scene decorator strategy chain (mirrors Nav3 sceneDecoratorStrategies — wrapped in order;
+            // later ones wrap outermost; dialog scenes do not pass through here)
             for d in &self.scene_decorator_strategies {
                 scene = d.decorate_scene(scene);
             }
             scene.into()
         });
         if let Some(scene) = &scene {
-            // 导航过渡状态机（跨帧 remember——scene key 维度）
+            // Navigation transition state machine (remembered across frames — keyed by scene key)
             let transition = NavTransition::init(ctx, scene.scene_key());
             // Starting or finishing a predictive gesture must re-render; progress itself stays silent.
             let _predictive_active = transition.predictive.get();
             // Subscribe to the motion-completion wake-up (see `transition_tick`).
             let _settled = transition.transition_tick.get();
-            // 方向：isPop 列表差分（对标 NavDisplay.isPop）
+            // Direction: isPop list diffing (mirrors NavDisplay.isPop)
             let forward = !is_pop(&prev, &stack);
-            // 过渡规格：过渡中 entry 的覆盖 > NavDisplay 默认（对标 Nav3 优先级
-            // "transitioning NavEntry.metadata > NavDisplay defaults"——前景 =
-            // push 新场景末位 entry / pop 被弹出的旧条目；旧条目覆盖取上一帧映射）
+            // Transition spec: the transitioning entry's override > the NavDisplay default (mirrors Nav3's precedence
+            // "transitioning NavEntry.metadata > NavDisplay defaults" — the foreground = the last entry of
+            // the pushed new scene on push / the popped old entry on pop; the old entry's override comes from the previous frame's map)
             let spec = if forward {
                 scene
                     .entries()
@@ -1259,10 +1259,10 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                     .and_then(|m| m.pop_transition_spec.clone())
                     .unwrap_or_else(|| self.pop_transition_spec.clone())
             };
-            // 上一帧渲染的场景对象（退场层来源）——读取须在 last_scene 更新前
+            // The scene object rendered on the previous frame (source of the leaving layer) — must be read before last_scene is updated
             let last_scene = ctx.remember_backchannel(|| None);
             let prev_frame = last_scene.peek().clone().unwrap_or_else(|| {
-                // 首帧无上一帧场景——用当前场景兜底（首帧 key 必相同，不会触发过渡）
+                // No previous scene on the first frame — fall back to the current scene (the first-frame key is necessarily the same, so no transition triggers)
                 SceneHolder {
                     key: scene.scene_key(),
                     scene: std::sync::Arc::clone(scene),
@@ -1324,29 +1324,29 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                     },
                 );
             }
-            // 检测导航变化并启动过渡（手势预览期间由手势驱动，不要让时钟抢走 progress）
+            // Detect navigation changes and start transitions (during a gesture preview the gesture drives it — do not let the clock steal progress)
             if transition.predictive.peek().is_none() {
                 transition.detect(&scene_holder, forward, &spec, Some(prev_frame));
             }
-            // 渲染双场景过渡（Stack 层叠：旧场景退出 + 新场景进入）
-            // 状态作用域：过渡期两场景的 entries 都提供（滑出层只读——draining）
+            // Renders the two-scene transition (Stack layering: the old scene exits + the new scene enters)
+            // State scoping: both scenes' entries are provided during the transition (the sliding-out layer is read-only — draining)
             let decorators = &self.entry_decorators;
             let entry_pool = entry_pool.clone();
             let result_bus = result_bus.clone();
 
             let render_entry = |ctx: &mut ComposeCtx, entry: &NavEntry<K>, draining: bool| {
                 let counter = ctx.remember_backchannel(|| 0u32);
-                counter.set(0); // 每帧重置——seq 按 entry 内调用顺序分配（槽 key 稳定）
+                counter.set(0); // reset every frame — seq is assigned by call order within the entry (stable slot key)
                 let scope = EntryStateScope {
                     pool: entry_pool.clone(),
                     key: entry.content_key(),
                     counter,
                     draining,
                 };
-                // CompositionLocal provides——PopGuard 自动弹栈（panic/嵌套安全）。
-                // draining 内容**裸渲染**：跳过 ctx.key（同 contentKey 已在别处渲染时
-                // 会 dup-key）且状态池只读（draining 作用域——remember_entry_state
-                // miss 不入池），对标 Nav3 contentKey 去重 + movableContent 语义
+                // CompositionLocal provides — PopGuard pops the stack automatically (panic/nesting safe).
+                // Draining content is **rendered bare**: skip ctx.key (it would dup-key when the same
+                // contentKey is already rendered elsewhere) and keep the state pool read-only (the draining
+                // scope — a remember_entry_state miss does not enter the pool), mirroring Nav3's contentKey dedup + movableContent semantics
                 NAV_BACK_STACK_SCOPE.provides(stack_keys.clone(), || {
                     ENTRY_STATE_SCOPE.provides(scope, || {
                         // Result bus scope (Nav3's ResultEventBusNavEntryDecorator provides
@@ -1363,10 +1363,10 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
                     });
                 });
             };
-            // 场景 key 驱动渲染语句的组合身份（keyed_stmt）：策略/场景切换时
-            // scene key 变化 → 渲染语句组换新 → 强制 Enter（否则语句组 params
-            // 比较看不见策略变化 → Skip 重放旧子树）。内部 ctx.key(scene_key)
-            // 同理作用于场景内容子树
+            // The scene key drives the render statement's composition identity (keyed_stmt): on a strategy/scene
+            // switch the scene key changes → the render statement group is replaced → a forced Enter (otherwise the
+            // statement group's params comparison cannot see the strategy change → a Skip replays the old subtree). The
+            // inner ctx.key(scene_key) likewise applies to the scene content subtree
             let preview_scene = transition
                 .predictive
                 .peek()
@@ -1394,25 +1394,25 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
             // Record this frame's scene (next frame's exit source).
             last_scene.set(Some(scene_holder));
         }
-        // dialog 覆盖层：栈顶 dialog entry 注册为模态覆盖层（渲染于主树之上，
-        // 主树不渲染其内容；dismiss = 弹栈）。winia overlay v1 单层限制 →
-        // 仅渲染栈顶一个；⚠ 覆盖层内容由独立 Composer 渲染——entry 内 plain
-        // ctx.remember 不跨帧持久（remember_entry_state 池化状态不受影响）。
-        // ⚠ build 必须**无条件调用**（visible 参数化）：overlay sync 依赖
-        // record_overlay_active(id, active)——pop 后 dialog_len=0 时记录
-        // active=false → sync 删除 overlay。条件 build（if dialog_len>0）会让
-        // 注册方 Skip → sync 视为"无记录保留" → 关闭的对话框残留。
-        // 但仅当栈顶 dialog 存在时有内容可渲染——visible=false 时 build 不渲染
+        // Dialog overlay: the top-of-stack dialog entry registers as a modal overlay (rendered above the main tree,
+        // which does not render its content; dismiss = pop). winia overlay v1 is single-layer →
+        // only the topmost one renders; ⚠ the overlay content is rendered by an independent Composer — a plain
+        // ctx.remember inside the entry does not persist across frames (remember_entry_state pooled state is unaffected).
+        // ⚠ build must be **called unconditionally** (parameterized by visible): the overlay sync depends on
+        // record_overlay_active(id, active) — after a pop with dialog_len=0 it records
+        // active=false → sync removes the overlay. A conditional build (if dialog_len>0) would make
+        // the registrant Skip → sync treats it as "no record, keep" → the closed dialog lingers.
+        // But there is content to render only when a top dialog exists — with visible=false the build renders nothing
         let dialog_visible = dialog_len > 0;
         let dialog_top = (dialog_len > 0)
             .then(|| dialog_entries.last().cloned())
             .flatten();
         let bs = self.back_stack.clone();
         let pool = entry_pool.clone();
-        // 栈顶 dialog 的 key——dismiss 回调幂等防护用（直接 key 相等比较——
-        // K: PartialEq + Eq；不用 hash：避免 FNV 碰撞击穿防护误弹下层 entry）
+        // The top dialog's key — used for the dismiss callback's idempotency guard (a direct key equality comparison —
+        // K: PartialEq + Eq; no hash: avoids an FNV collision punching through the guard and wrongly popping the entry below)
         let dialog_key = dialog_top.as_ref().map(|t| t.key.clone());
-        // 对话框属性（对标 Nav3 dialog(dialogProperties)——dismiss_on_click_outside）
+        // Dialog properties (mirrors Nav3 dialog(dialogProperties) — dismiss_on_click_outside)
         let dialog_dismiss_outside = dialog_top
             .as_ref()
             .and_then(|t| t.dialog_properties())
@@ -1426,10 +1426,10 @@ impl<'a, K: NavKey> NavDisplay<'a, K> {
         }
         dialog
             .on_dismiss_request(move || {
-                // dismiss 幂等防护：外部点击 / overlay 关闭 sync / 按钮显式 pop
-                // 都可能触发 on_dismiss——只在 dialog 顶仍在栈顶时 pop，
-                // 否则重复 pop 会误弹下层 entry（实测：按钮关闭后 sync 又触发
-                // on_dismiss → Detail 被连带弹掉）
+                // Dismiss idempotency guard: an outside click / the overlay-close sync / an explicit button pop
+                // can all trigger on_dismiss — pop only while the dialog top is still the stack top,
+                // otherwise a repeated pop would wrongly pop the entry below (measured: after a button close, the sync
+                // fired on_dismiss again → Detail got popped along with it)
                 let guard_bs = bs.clone();
                 let is_dialog_top = match (&dialog_key, guard_bs.top()) {
                     (Some(dk), Some(tk)) => dk == &tk,

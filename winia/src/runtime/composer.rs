@@ -1,13 +1,13 @@
-//! 组合引擎 — ComposeCtx 和 Composer
+//! Composition engine — ComposeCtx and Composer
 //!
-//! ComposeCtx 是 composable 函数的入口点，提供:
-//! - remember(): 在组合中持久化状态（重组时返回同一个 State 实例）
-//! - next_key(): 生成组合 key，用于 start_node/end_node
+//! ComposeCtx is the entry point for composable functions and provides:
+//! - remember(): persists state across recomposition (returns the same State instance)
+//! - next_key(): generates composition keys for start_node/end_node
 //!
-//! Composer 管理组合树的生命周期:
-//! - SlotTable: 存储组合节点和 remembered 状态
-//! - 重组调度: 批处理状态变化，在下一帧重组
-//! - Key 管理: 全局唯一 key 计数器
+//! Composer manages the lifecycle of the composition tree:
+//! - SlotTable: stores composition nodes and remembered state
+//! - Recomposition scheduling: batches state changes and recomposes on the next frame
+//! - Key management: a globally unique key counter
 
 use crate::layout::constraints::Constraints;
 use crate::layout::node::{LayoutNode, MeasurePolicy};
@@ -22,8 +22,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// RAII guard：语句作用域结束（含 return/break/continue/panic 提前退出）自动 pop_stmt。
-/// 零大小——Drop 直接操作 thread_local 栈（不持有 &mut ctx，无借用冲突）。
+/// RAII guard: automatically pops the statement when the statement scope ends (including early exits via return/break/continue/panic).
+/// Zero-sized — Drop operates on the thread_local stack directly (holds no &mut ctx, so no borrow conflicts).
 pub struct StmtGuard;
 
 impl Drop for StmtGuard {
@@ -34,10 +34,10 @@ impl Drop for StmtGuard {
     }
 }
 
-/// RAII 组合 scope guard——Drop 时调用 end_scope（配对 start_scope_guarded）。
-/// 持有 composer 裸指针：guard 生命周期内 composer 必须存活且无并发访问
-/// （组合单线程）；guard 由 `#[composable]` 宏注入声明在函数开头、函数返回
-/// 时最后 drop——end_scope 在所有语句 guard pop 之后执行，配对正确。
+/// RAII composition scope guard — calls end_scope on Drop (paired with start_scope_guarded).
+/// Holds a raw composer pointer: within the guard's lifetime the composer must stay alive and see no concurrent access
+/// (composition is single-threaded); the `#[composable]` macro injects the guard, declared at the top of the function, and it drops
+/// last on return — end_scope runs after all statement guards pop, so the pairing is correct.
 pub struct ScopeGuard {
     composer: *mut Composer,
 }
@@ -153,8 +153,8 @@ impl Drop for RuntimeFrameGuard {
     }
 }
 
-/// 参数值（阶段5 参数相等跳过用）——`ComposeCtx::changed` 暂存的参数，
-/// 支持跨帧按类型比较（`Box<dyn Any>` 无法通用 PartialEq，用 trait object 桥接）。
+/// Parameter values (for the phase-5 parameter-equality skip) — parameters staged by `ComposeCtx::changed`,
+/// supporting cross-frame comparison by type (`Box<dyn Any>` cannot do generic PartialEq, so a trait object bridges it).
 pub(crate) trait ParamValue: Any {
     fn eq_any(&self, other: &dyn Any) -> bool;
 
@@ -208,7 +208,7 @@ pub(crate) mod param_alloc {
     }
 }
 
-/// 两个参数序列是否逐项相等（数量相同 + 类型/值全等）
+/// Whether two parameter sequences are equal item by item (same count + identical types and values)
 fn params_equal(a: &[Box<dyn ParamValue>], b: &[Box<dyn ParamValue>]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -216,15 +216,15 @@ fn params_equal(a: &[Box<dyn ParamValue>], b: &[Box<dyn ParamValue>]) -> bool {
     a.iter().zip(b.iter()).all(|(x, y)| x.eq_any(&**y))
 }
 
-/// 读取当前组合作用域的依赖注册目标：最内层 scope（容器组件/函数 scope）；
-/// scope 栈空（组合外/测量）→ ACTIVE_SLOT_KEY。
+/// Read the dependency registration target of the current composition scope: the innermost scope (container component / function scope);
+/// when the scope stack is empty (outside composition / measuring) → ACTIVE_SLOT_KEY.
 pub(crate) fn with_active_scope(f: impl FnOnce(u64)) {
-    // 统一依赖注册目标 = 最内层 scope（容器组件 start_restartable_group 时 push、
-    // `#[composable]` 函数 start_scope 时 push）：组件内读取（Text build）注册到最近
-    // 容器 scope（对标 Compose ReplaceGroup 内联语义）；content 闭包内表达式注册到
-    // 所在容器 scope。NODE_DEPTH 不再参与（此前导致 content scope 收不到依赖——
-    // content 闭包内 NODE_DEPTH 恒 ≥1，永远走 ACTIVE_SLOT_KEY）。
-    // scope 栈空（组合外/测量阶段）→ 回退 ACTIVE_SLOT_KEY（测量时节点）
+    // The unified dependency registration target = the innermost scope (pushed when a container component calls start_restartable_group and
+    // when a `#[composable]` function calls start_scope): reads inside a component (Text build) register to the nearest
+    // container scope (mirroring Compose's ReplaceGroup inline semantics); expressions inside a content closure register to
+    // the container scope they run in. NODE_DEPTH no longer participates (it previously made content scopes miss dependencies —
+    // inside a content closure NODE_DEPTH was always ≥1, so it always fell through to ACTIVE_SLOT_KEY).
+    // when the scope stack is empty (outside composition / during measurement) → fall back to ACTIVE_SLOT_KEY (the measured node)
     GROUP_STACK.with(|s| {
         let s = s.borrow();
         if let Some(&k) = s.last() {
@@ -235,14 +235,14 @@ pub(crate) fn with_active_scope(f: impl FnOnce(u64)) {
     });
 }
 
-/// 读取当前 compose 位置的 slot key（供 state.rs 依赖追踪使用）
+/// Read the slot key of the current compose position (used by state.rs for dependency tracking)
 pub(crate) fn with_active_slot_key(f: impl FnOnce(u64)) {
     ACTIVE_SLOT_KEY.with(|c| f(c.get()));
 }
 
-/// key = fnv(base, 序号)——全 64 位混合身份与实例序号，不丢熵。
-/// 拼接方案（`(base << 32) | c` 或 `base 高 32 位 | c`）会把 base 截到 32 位
-/// → 身份空间 2^32（碰撞概率高——checkbox 循环子项即碰撞）。
+/// key = fnv(base, ordinal) — mixes the identity and the instance ordinal across all 64 bits, losing no entropy.
+/// A concatenation scheme (`(base << 32) | c` or `high 32 bits of base | c`) would truncate base to 32 bits
+/// → an identity space of 2^32 (high collision odds — checkbox loop children collide immediately).
 pub(crate) fn mix_key(base: u64, c: u64) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     h ^= base;
@@ -252,7 +252,7 @@ pub(crate) fn mix_key(base: u64, c: u64) -> u64 {
     h
 }
 
-/// 设置当前 slot key（measure_node 用它把动态尺寸的依赖注册到节点）
+/// Set the current slot key (measure_node uses it to register dynamic-size dependencies against the node)
 pub(crate) fn set_active_slot_key(key: u64) {
     ACTIVE_SLOT_KEY.with(|c| c.set(key));
     MEASURED_LAYOUT_KEYS.with(|keys| {

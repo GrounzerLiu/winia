@@ -747,7 +747,7 @@ pub(super) fn render_pass1(
                         let (lx, ly) = (x + cn.position.x, y + cn.position.y);
                         if ly >= container_rect.top {
                             return None;
-                        } // 展开态：无缺口
+                        } // Expanded state: no gap
                         Some(Rect::new(
                             lx - 4.0,
                             ly,

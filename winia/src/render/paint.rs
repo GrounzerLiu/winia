@@ -2,7 +2,7 @@ use super::helpers::*;
 use super::text_field::*;
 use super::*;
 
-// ── 视觉 Modifier 渲染（Background / Border / TextContent）──
+// ── Visual Modifier rendering (Background / Border / TextContent) ──
 
 pub(super) struct TextParams<'a> {
     pub(super) content: &'a str,
@@ -18,16 +18,16 @@ pub(super) struct TextParams<'a> {
     pub(super) line_height: Option<f32>,
 }
 
-/// 单层阴影绘制——严格对齐 Compose `DropShadowPainter`：
-/// 1. Alpha8 离屏画布（扩边 = radius×2 + spread×2——Compose outset）
-/// 2. 画**黑色**形状（BlurMaskFilter(radius) 近似：sigma = radius×0.3535，
-///    Skia kBlurRadiusToSigma=1/√8；spread>0 时 Fill + Stroke 两遍）
-///    ——Alpha8 画布只写 alpha（黑形状 → alpha 形状）
-/// 3. drawImage 带 paint：colorFilter = Blend(color, SrcIn)（Compose
-///    ColorFilter.tint 等价——保留 alpha 形状染成 color）+ alpha（整体透明度）
-/// 4. 平移 offset（Compose onDrawShadow：offset = -(radius+spread)）
-/// graphicsLayer 变换序列：transformOrigin（枢轴=节点绝对位置+偏移）
-/// → 平移 → 2D/3D 变换 → 平移回。阴影绘制与内容绘制共用。
+/// Single-layer shadow drawing — strictly aligned with Compose `DropShadowPainter`:
+/// 1. Alpha8 offscreen canvas (expanded bounds = radius×2 + spread×2 — Compose outset)
+/// 2. Draw the **black** shape (BlurMaskFilter(radius) approximation: sigma = radius×0.3535,
+///    Skia kBlurRadiusToSigma=1/√8; when spread>0, Fill + Stroke in two passes)
+///    — the Alpha8 canvas only writes alpha (black shape → alpha shape)
+/// 3. drawImage with paint: colorFilter = Blend(color, SrcIn) (equivalent to Compose
+///    ColorFilter.tint — keeps the alpha shape, tinted to color) + alpha (overall opacity)
+/// 4. Translate by offset (Compose onDrawShadow: offset = -(radius+spread))
+/// graphicsLayer transform sequence: transformOrigin (pivot = node absolute position + offset)
+/// → translate → 2D/3D transform → translate back. Shared by shadow drawing and content drawing.
 pub(super) fn apply_gl_transform(
     canvas: &Canvas,
     gl: &crate::graphics::GraphicsLayerParams,
@@ -36,14 +36,14 @@ pub(super) fn apply_gl_transform(
     w: f32,
     h: f32,
 ) {
-    // 枢轴 = 节点绝对位置 + transformOrigin 偏移（绘制用绝对坐标——
-    // 只平移 (px,py) 会让旋转中心落在相对窗口原点的位置）
+    // Pivot = node absolute position + transformOrigin offset (drawing uses absolute coordinates —
+    // translating only (px,py) would leave the rotation center at a position relative to the window origin)
     let (px, py) = (w * gl.transform_origin.0, h * gl.transform_origin.1);
     let (pivot_x, pivot_y) = (x + px, y + py);
     canvas.translate((gl.translation_x, gl.translation_y));
     canvas.translate((pivot_x, pivot_y));
-    // 3D 旋转（rotationX/Y + cameraDistance 透视）：整体拼成 4x4 矩阵
-    // （scale → rotationZ → rotationY → rotationX → 相机透视）
+    // 3D rotation (rotationX/Y + cameraDistance perspective): assembled into a single 4x4 matrix
+    // (scale → rotationZ → rotationY → rotationX → camera perspective)
     match build_gl_3d_matrix(gl, w, h) {
         Some(m) => {
             canvas.concat_44(&m);
@@ -56,10 +56,10 @@ pub(super) fn apply_gl_transform(
     canvas.translate((-pivot_x, -pivot_y));
 }
 
-/// graphicsLayer 3D 变换矩阵（rotationX/Y + cameraDistance 透视）。
-/// 顺序：scale → rotationZ → rotationY → rotationX → 相机透视
-/// （矩阵左乘序与 Compose RenderNode 一致；调用方负责先平移到 pivot）。
-/// 无 3D 旋转时返回 None（走 2D 路径）。
+/// graphicsLayer 3D transform matrix (rotationX/Y + cameraDistance perspective).
+/// Order: scale → rotationZ → rotationY → rotationX → camera perspective
+/// (matrix left-multiply order matches Compose RenderNode; the caller is responsible for translating to the pivot first).
+/// Returns None when there is no 3D rotation (takes the 2D path).
 pub(super) fn build_gl_3d_matrix(
     gl: &crate::graphics::GraphicsLayerParams,
     w: f32,
@@ -68,15 +68,15 @@ pub(super) fn build_gl_3d_matrix(
     if gl.rotation_x == 0.0 && gl.rotation_y == 0.0 {
         return None;
     }
-    // 相机透视投影必须**左乘**到组合矩阵（P·Rx·Ry·Rz·S）：
-    // 直接 set_rc(3,2) 只改 w 行 z 列，2D 点 z 恒为 0 → 透视永远不参与
-    // （相机距离无效的根因）。左乘后 w 行自动折叠出 -sinθ/cam 等系数。
-    // 有效相机距离下限 = max(视图宽, 高)（Compose 文档：cameraDistance
-    // 应 ≥ 视图尺寸）：默认 8 对 170dp 卡片太小，近边 z' 会超过相机 →
-    // w 变负 → 卡片“飞走”。半尺寸在 rotationX+rotationY 组合大角度下
-    // 仍可能越界（z' ≤ h/2 + w/2），用 max(w,h) 保证任意角度 w>0。
-    // ⚠ 钳制按中心枢轴估算——自定义 transformOrigin 时边缘距离不同。
-    // 低于下限的相机值统一表现为最大合理透视。
+    // The camera perspective projection must be **left-multiplied** into the combined matrix (P·Rx·Ry·Rz·S):
+    // set_rc(3,2) alone only touches row w, column z; a 2D point always has z = 0 → the perspective never takes effect
+    // (the root cause of the camera distance being ineffective). Left-multiplied, the w row automatically folds out coefficients such as -sinθ/cam.
+    // Effective camera distance lower bound = max(view width, height) (Compose docs: cameraDistance
+    // should be ≥ the view size): the default 8 is too small for a 170dp card; the near edge z' would exceed the camera →
+    // w goes negative → the card "flies away". A half size under large combined rotationX+rotationY angles
+    // can still go out of bounds (z' ≤ h/2 + w/2), so max(w,h) guarantees w>0 at any angle.
+    // ⚠ The clamp is estimated for a center pivot — edge distances differ with a custom transformOrigin.
+    // Camera values below the lower bound uniformly appear as the maximum reasonable perspective.
     let effective_cam = gl.camera_distance.max(w.max(h)).max(1.0);
     let mut persp = skia_safe::M44::new_identity();
     persp.set_rc(3, 2, -1.0 / effective_cam);
@@ -108,7 +108,7 @@ pub(super) fn build_gl_3d_matrix(
             ),
         );
     }
-    // 缩放最内层（先缩放后旋转——Compose 变换序）
+    // Scale is the innermost layer (scale first, then rotate — Compose transform order)
     let mut s = skia_safe::M44::new_identity();
     s.set_scale(gl.scale_x, gl.scale_y, 1.0);
     m = skia_safe::M44::concat(&m, &s);
@@ -141,9 +141,9 @@ pub(super) fn compressed_elevation(elevation: f32) -> f32 {
     (ELEVATION_KNEE + 1.0) * elevation / (ELEVATION_KNEE + elevation)
 }
 
-/// GraphicsLayer shadow：使用 Skia `SkShadowUtils::draw_shadow` 绘制真正的
-/// ambient + spot 阴影。elevation 是 Compose 语义的 Z 高度，不再手工换算
-/// blur radius 或 spot offset；光源参数集中在这里，便于后续校准平台差异。
+/// GraphicsLayer shadow: uses Skia `SkShadowUtils::draw_shadow` to draw a true
+/// ambient + spot shadow. elevation is the Z height in Compose semantics; no more manual conversion of
+/// blur radius or spot offset; the light parameters are centralized here for later calibration of platform differences.
 ///
 /// The elevation is COMPRESSED before it becomes Skia's Z (see compressed_elevation): Compose's
 /// physical Z makes every extra dp grow the shadow about linearly (Skia's spot blur and offset
@@ -289,14 +289,14 @@ pub(super) fn shadow_path(rect: Rect, shape: &crate::graphics::Shape) -> skia_sa
     }
 }
 
-/// 单层阴影绘制——严格按参考实现（D:\winia 阴影绘制）：
-/// 1. 离屏 surface = **内容尺寸**（不扩边）
-/// 2. 白色形状（含 spread 外圈 stroke）画到离屏
-/// 3. draw_paint(SrcIn) 染成阴影色（透明区域保持透明）
-/// 4. 主画布 draw_image + ImageFilter::blur（**blur 在绘制时应用**——
-///    不存在离屏边缘 clamp/裁切）+ CropRect 限定模糊输入范围
-///    （内容 rect ± pad——blur 可正确溢出 image 边界）
-/// 5. 偏移应用在 draw_image 位置（参考实现：y + shadow_offset）
+/// Single-layer shadow drawing — strictly follows the reference implementation (D:\winia shadow drawing):
+/// 1. Offscreen surface = **content size** (no outset)
+/// 2. Draw the white shape (including the spread outer stroke) to the offscreen
+/// 3. draw_paint(SrcIn) tints it into the shadow color (transparent areas stay transparent)
+/// 4. Main canvas draw_image + ImageFilter::blur (**blur is applied at draw time** —
+///    no offscreen edge clamp/crop) + CropRect to bound the blur input range
+///    (content rect ± pad — the blur can overflow the image bounds correctly)
+/// 5. The offset is applied at the draw_image position (reference implementation: y + shadow_offset)
 pub(super) fn draw_shadow_layer(
     canvas: &Canvas,
     rect: Rect,
@@ -310,11 +310,11 @@ pub(super) fn draw_shadow_layer(
     if w <= 0.0 || h <= 0.0 || (params.radius <= 0.0 && params.spread <= 0.0) {
         return;
     }
-    let sigma = params.radius * 0.57735; // Skia ConvertRadiusToSigma：BlurMaskFilter(radius) → sigma = radius/√3
-    // blur 输入范围扩边（CropRect 边界 = 内容 ± pad）——参考实现 e×6 同款
+    let sigma = params.radius * 0.57735; // Skia ConvertRadiusToSigma: BlurMaskFilter(radius) → sigma = radius/√3
+    // Outset the blur input range (CropRect bounds = content ± pad) — same as the reference implementation's e×6
     let pad = params.radius * 2.0 + params.spread * 2.0;
 
-    // 1. 离屏（内容尺寸）
+    // 1. Offscreen (content size)
     let Some(mut surface) =
         surfaces::raster_n32_premul((w.ceil().max(1.0) as i32, h.ceil().max(1.0) as i32))
     else {
@@ -323,7 +323,7 @@ pub(super) fn draw_shadow_layer(
     let sc = surface.canvas();
     sc.clear(skia_safe::Color::TRANSPARENT);
     let local = Rect::new(0.0, 0.0, w, h);
-    // 2. 白色形状
+    // 2. White shape
     let mut mask = Paint::default();
     mask.set_color(skia_safe::Color::WHITE);
     mask.set_anti_alias(true);
@@ -380,7 +380,7 @@ pub(super) fn draw_shadow_layer(
             sc.draw_rrect(RRect::new_rect_xy(local, r, r), &mask);
         }
     }
-    // spread：外圈 stroke（Fill + Stroke 两遍——Compose createOuterShadowBitmap 同款）
+    // spread: outer stroke (Fill + Stroke two passes — same as Compose createOuterShadowBitmap)
     if params.spread > 0.0 {
         let mut stroke = Paint::default();
         stroke.set_color(skia_safe::Color::WHITE);
@@ -441,7 +441,7 @@ pub(super) fn draw_shadow_layer(
             }
         }
     }
-    // 3. SrcIn 染色（阴影色 × 形状 alpha——透明区保持透明）
+    // 3. SrcIn tinting (shadow color × shape alpha — transparent areas stay transparent)
     let a = params.color.a as f32 / 255.0 * params.alpha.clamp(0.0, 1.0);
     let mut tint = Paint::default();
     tint.set_color4f(
@@ -457,8 +457,8 @@ pub(super) fn draw_shadow_layer(
     sc.draw_paint(&tint);
     let image = surface.image_snapshot();
 
-    // 4. 主画布：draw_image（绝对位置，参考实现同款）+ blur（绘制时应用）
-    //    + CropRect 限定模糊输入范围（绝对坐标——与 draw 同一空间）
+    // 4. Main canvas: draw_image (absolute position, same as the reference implementation) + blur (applied at draw time)
+    //    + CropRect bounds the blur input range (absolute coordinates — the same space as draw)
     let mut blur_paint = Paint::default();
     if sigma > 0.0 {
         let crop = skia_safe::image_filters::CropRect::from(Rect::from_xywh(
@@ -481,7 +481,7 @@ pub(super) fn draw_shadow_layer(
     );
 }
 
-/// 渲染 Background / Border / 提取 TextContent
+/// Render Background / Border / extract TextContent
 pub(super) fn render_modifier_element<'a>(
     canvas: &Canvas,
     el: &'a ModifierElement,
@@ -587,12 +587,12 @@ pub(super) fn render_modifier_element<'a>(
             letter_spacing: *letter_spacing,
             line_height: *line_height,
         }),
-        // DrawIcon 由 render_pass1 主循环显式分支绘制（内容区域 rect——含 padding 偏移）
+        // DrawIcon is drawn by an explicit branch in the render_pass1 main loop (content-area rect — includes the padding offset)
         _ => None,
     }
 }
 
-/// 图标绘制：SVG path / SVG 文档 / 图片文件 / 可变字体符号
+/// Icon drawing: SVG path / SVG document / image file / variable-font symbol
 pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection, spec: &IconSpec) {
     let mirror = spec.auto_mirror && direction == LayoutDirection::Rtl;
     if mirror {
@@ -627,8 +627,8 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
                         {
                             paint.set_color_filter(filter);
                         }
-                        // 位图缩放用线性 + 线性 mipmap（三线性）与 Strict 约束：
-                        // 避免放大锯齿/缩小摩尔纹（默认 Fast + 低质量采样）
+                        // Bitmap scaling uses linear + linear mipmap (trilinear) with the Strict constraint:
+                        // avoids aliasing when upscaling / moiré when downscaling (the default Fast + low-quality sampling)
                         canvas.draw_image_rect_with_sampling_options(
                             image,
                             Some((&src, skia_safe::canvas::SrcRectConstraint::Strict)),
@@ -765,7 +765,7 @@ mod tests {
 /// winia `Color` → Skia color. Public because the `Canvas`/`DrawScope` API
 /// (`crate::components::draw_scope`) draws through it too — one conversion for the whole crate rather than a
 /// second copy inside the public drawing surface.
-/// 映射 winia BlendMode → skia BlendMode（同源 29 值）
+/// Maps winia BlendMode → skia BlendMode (the same 29 values)
 pub(super) fn to_skia_blend_mode(bm: crate::graphics::BlendMode) -> BlendMode {
     use crate::graphics::BlendMode as BM;
     match bm {
@@ -801,7 +801,7 @@ pub(super) fn to_skia_blend_mode(bm: crate::graphics::BlendMode) -> BlendMode {
     }
 }
 
-/// 映射 winia ColorFilter → skia ColorFilter（Tint/Matrix/Lighting）
+/// Maps winia ColorFilter → skia ColorFilter (Tint/Matrix/Lighting)
 pub(super) fn to_skia_color_filter(
     cf: &crate::graphics::ColorFilter,
 ) -> Option<skia_safe::ColorFilter> {
@@ -817,7 +817,7 @@ pub(super) fn to_skia_color_filter(
     }
 }
 
-/// FilterQuality → SamplingOptions（None/Low/Medium/High）
+/// FilterQuality → SamplingOptions (None/Low/Medium/High)
 pub(super) fn sampling_options_for(q: crate::graphics::FilterQuality) -> SamplingOptions {
     use crate::graphics::FilterQuality as FQ;
     match q {
@@ -828,9 +828,9 @@ pub(super) fn sampling_options_for(q: crate::graphics::FilterQuality) -> Samplin
     }
 }
 
-/// Image 组件绘制：ContentScale 缩放 + 对齐 + alpha + colorFilter + filterQuality
-///（内容区域 rect）。位图/SVG 统一走 content_scale_rect（完整缩放/对齐/RTL），
-/// 超出 bounds 时 clipToBounds（Crop/FillWidth/FillHeight 裁剪）。
+/// Image component drawing: ContentScale scaling + alignment + alpha + colorFilter + filterQuality
+/// (content-area rect). Bitmap/SVG both go through content_scale_rect (full scaling/alignment/RTL),
+/// and clipToBounds when exceeding the bounds (Crop/FillWidth/FillHeight cropping).
 pub(super) fn draw_image_content(
     canvas: &Canvas,
     rect: Rect,
@@ -863,8 +863,8 @@ pub(super) fn draw_image_content(
             if dst.width() <= 0.0 || dst.height() <= 0.0 {
                 return;
             }
-            // 对齐 Compose Image 的 clipToBounds：内容超出 bounds（Crop/FillWidth/
-            // FillHeight 等比放大）时裁剪到 bounds；Fit/Inside 不超出则零开销
+            // Aligned with Compose Image's clipToBounds: when the content exceeds the bounds (Crop/FillWidth/
+            // FillHeight uniform upscale), clip to the bounds; Fit/Inside never exceeds, so zero overhead
             let clipped = dst.left < rect.left
                 || dst.top < rect.top
                 || dst.right > rect.right
@@ -894,7 +894,7 @@ pub(super) fn draw_image_content(
             }
         }
         crate::graphics::DecodedIcon::Svg { dom, width, height } => {
-            // 与位图同一事实来源：content_scale_rect 完整缩放/对齐 + clipToBounds
+            // Same source of truth as the bitmap: content_scale_rect full scaling/alignment + clipToBounds
             let dst = crate::graphics::content_scale_rect(
                 content_scale,
                 rect,
@@ -922,7 +922,7 @@ pub(super) fn draw_image_content(
     }
 }
 
-/// 等比缩放居中（ContentScale.Fit 语义）
+/// Uniformly scale and center (ContentScale.Fit semantics)
 pub(super) fn fit_rect(rect: Rect, iw: f32, ih: f32) -> Rect {
     if iw <= 0.0 || ih <= 0.0 {
         return rect;
@@ -948,8 +948,8 @@ pub(super) fn draw_svg_dom(
     if dst.width() <= 0.0 || dst.height() <= 0.0 {
         return;
     }
-    // 直接画布渲染（与字体路径一致）：容器尺寸设为目标尺寸后 render。
-    // colorFilter 用 saveLayer 颜色滤镜 + alpha 在图层合成时统一应用。
+    // Direct canvas rendering (consistent with the font path): set the container size to the target size, then render.
+    // colorFilter uses a saveLayer color filter + alpha is applied uniformly during layer compositing.
     canvas.save();
     canvas.translate((dst.left, dst.top));
     let need_layer = color_filter.is_some() || alpha < 1.0;
@@ -967,7 +967,7 @@ pub(super) fn draw_svg_dom(
     } else {
         None
     };
-    // 缓存线程本地，绘制期 set_container_size 不跨线程
+    // Cached thread-locally; set_container_size during drawing is not cross-thread
     dom.borrow_mut()
         .set_container_size((dst.width(), dst.height()));
     dom.borrow().render(canvas);

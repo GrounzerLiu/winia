@@ -272,8 +272,8 @@ mod paragraph_builder_test {
         b.add_text("A中文B");
         // A(0), then two three-byte CJK glyphs (1-3, 4-6), then B(7): 8 bytes, 4 characters.
         // UTF-16: A is unit 0, the first CJK glyph 1, the second 2, B 3.
-        assert_eq!(b.byte_to_utf16_indices.get_by_left(&1).copied(), Some(1)); // 中 byte 1 -> utf16 1
-        assert_eq!(b.byte_to_utf16_indices.get_by_left(&4).copied(), Some(2)); // 文 byte 4 -> utf16 2
+        assert_eq!(b.byte_to_utf16_indices.get_by_left(&1).copied(), Some(1)); // first CJK char: byte 1 -> utf16 1
+        assert_eq!(b.byte_to_utf16_indices.get_by_left(&4).copied(), Some(2)); // second CJK char: byte 4 -> utf16 2
     }
 
     // ── Several add_text calls joined ──

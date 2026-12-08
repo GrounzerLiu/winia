@@ -1,9 +1,9 @@
 use super::*;
 
-// ── 纯函数：刻度/吸附/换算 ──
+// ── Pure functions: ticks/snapping/conversion ──
 #[test]
 fn tick_fractions_matches_compose() {
-    // steps=4 → 6 点（含两端）：[0, .2, .4, .6, .8, 1]（Compose steps+2）
+    // steps=4 → 6 points (both ends included): [0, .2, .4, .6, .8, 1] (Compose steps+2)
     let tf = tick_fractions(4);
     assert_eq!(tf.len(), 6);
     for (i, f) in tf.iter().enumerate() {
@@ -14,14 +14,14 @@ fn tick_fractions_matches_compose() {
 
 #[test]
 fn snap_value_to_nearest_tick() {
-    // 0..10 4 步 → 允许 2/4/6/8（Compose 语义）
+    // 0..10 with 4 steps → allows 2/4/6/8 (Compose semantics)
     assert_eq!(snap_value(0.0, 4, 0.0, 10.0), 0.0);
     assert_eq!(snap_value(10.0, 4, 0.0, 10.0), 10.0);
     assert_eq!(snap_value(2.0, 4, 0.0, 10.0), 2.0);
     assert_eq!(snap_value(1.2, 4, 0.0, 10.0), 2.0, "1.2 → 最近刻度 2");
     assert_eq!(snap_value(2.9, 4, 0.0, 10.0), 2.0, "2.9 → 最近刻度 2");
     assert_eq!(snap_value(3.1, 4, 0.0, 10.0), 4.0, "3.1 → 最近刻度 4");
-    // 连续：clamp 不吸附
+    // Continuous: clamp does not snap
     assert_eq!(snap_value(3.3, 0, 0.0, 10.0), 3.3);
     assert_eq!(snap_value(11.0, 0, 0.0, 10.0), 10.0, "越界 clamp");
 }
@@ -37,19 +37,19 @@ fn value_at_x_and_fraction() {
     assert_eq!(fraction_from_value(-1.0, 0.0, 10.0), 0.0);
 }
 
-// ── 颜色解析 ──
+// ── Color resolution ──
 #[test]
 fn slider_colors_resolution() {
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let c = SliderDefaults::slider_colors(&theme);
-    // enabled：thumb/active = primary、inactive = secondary_container
+    // enabled: thumb/active = primary, inactive = secondary_container
     assert_eq!(c.thumb_color(true), theme.primary);
     assert_eq!(c.track_color(true, true), theme.primary);
     assert_eq!(c.track_color(true, false), theme.secondary_container);
-    // tick 交叉（Compose defaultSliderColors）：active 区 = inactive track 色
+    // tick cross (Compose defaultSliderColors): the active region uses the inactive track color
     assert_eq!(c.tick_color(true, true), theme.secondary_container);
     assert_eq!(c.tick_color(true, false), theme.primary);
-    // disabled：38%/38%/12%
+    // disabled: 38%/38%/12%
     assert_eq!(
         c.thumb_color(false).a,
         (theme.on_surface.a as f32 * 0.38) as u8
@@ -64,7 +64,7 @@ fn slider_colors_resolution() {
     );
 }
 
-// ── 键盘步进（对齐 slideOnKeyEvents）──
+// ── Keyboard stepping (aligned with slideOnKeyEvents) ──
 #[test]
 fn keyboard_steps_and_pages() {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -84,7 +84,7 @@ fn keyboard_steps_and_pages() {
         last_cb.store((v * 100.0) as u32, Ordering::Relaxed);
     });
     let none: Option<Arc<dyn Fn() + Send + Sync>> = None;
-    // 连续：方向键 = 1% 值域
+    // Continuous: arrow keys = 1% of the value range
     assert!(handle_key(
         &mk(Key::Named(NamedKey::ArrowRight), KbEventType::KeyDown),
         5.0,
@@ -105,7 +105,7 @@ fn keyboard_steps_and_pages() {
         &none
     ));
     assert_eq!(last.load(Ordering::Relaxed), 490, "5 - 0.1 = 4.9");
-    // 离散 4 步：步长 = 10/5 = 2
+    // Discrete 4 steps: step size = 10/5 = 2
     assert!(handle_key(
         &mk(Key::Named(NamedKey::ArrowRight), KbEventType::KeyDown),
         4.0,
@@ -116,7 +116,7 @@ fn keyboard_steps_and_pages() {
         &none
     ));
     assert_eq!(last.load(Ordering::Relaxed), 600, "4 + 2 = 6");
-    // Home/End 端点
+    // Home/End endpoints
     assert!(handle_key(
         &mk(Key::Named(NamedKey::Home), KbEventType::KeyDown),
         5.0,
@@ -137,7 +137,7 @@ fn keyboard_steps_and_pages() {
         &none
     ));
     assert_eq!(last.load(Ordering::Relaxed), 1000);
-    // 无关键不消费
+    // Unrelated keys are not consumed
     assert!(!handle_key(
         &mk(Key::Named(NamedKey::Escape), KbEventType::KeyDown),
         5.0,
@@ -225,7 +225,7 @@ fn rtl_mirrors_the_thumb_position() {
     );
 }
 
-// ── 像素测试：track/thumb 渲染 ──
+// ── Pixel tests: track/thumb rendering ──
 fn render_slider_px(build: impl FnOnce(&mut ComposeCtx)) -> (Vec<[u8; 4]>, usize) {
     use skia_safe::{Color as SkColor, surfaces};
     let theme = ThemeColors::light_from_seed(0x6750A4);
@@ -274,7 +274,7 @@ fn slider_renders_track_and_thumb() {
         theme.secondary_container.g as i32,
         theme.secondary_container.b as i32,
     );
-    // 节点 48 高 → 轨道中心 y=24；值 0.5 → active 0..150
+    // Node 48 tall → track center y=24; value 0.5 → active 0..150
     assert!(
         close(at(&px, w, 75.0, 24.0), prim),
         "active 轨道应为 primary"
@@ -283,12 +283,12 @@ fn slider_renders_track_and_thumb() {
         close(at(&px, w, 225.0, 24.0), sec),
         "inactive 轨道应为 secondary_container"
     );
-    // thumb 中心 x=150（宽 4 高 44）
+    // thumb center x=150 (width 4, height 44)
     assert!(close(at(&px, w, 150.0, 24.0), prim), "thumb 应为 primary");
     assert!(close(at(&px, w, 150.0, 10.0), prim), "thumb 上段应 primary");
     assert!(close(at(&px, w, 250.0, 24.0), sec), "inactive 轨道右侧");
-    // M3 轨道两段独立：active 到 thumb 左侧 gap=6（end_gap=8，thumb 半宽 2）
-    // → active 终点 142、inactive 起点 158——间隙区（145, 155）应为白
+    // M3 track segments are independent: the active segment ends gap=6 to the left of the thumb (end_gap=8, thumb half-width 2)
+    // → active ends at 142, inactive starts at 158 — the gap region (145, 155) should be white
     assert!(
         close(at(&px, w, 145.0, 24.0), (255, 255, 255)),
         "active 与 thumb 间隙应为白（实际 {:?}）",
@@ -299,15 +299,15 @@ fn slider_renders_track_and_thumb() {
         "inactive 与 thumb 间隙应为白（实际 {:?}）",
         at(&px, w, 155.0, 24.0)
     );
-    // stop indicator：inactive 段右端头中心 = track_right - corner = 300-8 = 292——
-    // primary 点画在 secondary 轨道端头上（可见）；stop 不贴边（距边 corner）
+    // stop indicator: the inactive segment's right end-cap center = track_right - corner = 300-8 = 292 —
+    // the primary dot is drawn on the secondary track's end cap (visible); the stop is inset from the edge by corner
     assert!(
         close(at(&px, w, 292.0, 24.0), prim),
         "inactive 端头 stop indicator 应为 primary（实际 {:?}）",
         at(&px, w, 292.0, 24.0)
     );
-    // 连续时 active 段左端 stop（8,24）与 active track 同色（primary）——
-    // 用户规范（连续时开始的 stop 与 active track 同色）
+    // When continuous, the active segment's left stop (8,24) shares the active track color (primary) —
+    // per the spec (when continuous, the start stop matches the active track color)
     assert!(
         close(at(&px, w, 8.0, 24.0), prim),
         "连续时 active 端头 stop 应与 active track 同色（primary，实际 {:?}）",
@@ -339,8 +339,8 @@ fn slider_zero_value_full_inactive() {
         close(at(&px, w, 150.0, 24.0), sec),
         "轨道中部 inactive（无 active）"
     );
-    // 端点几何：thumb 中心 = corner = 8（轨道端头圆心 = stop 位置）——
-    // handle 端点正好停在 stop 上（stop 不贴边，thumb 左缘 6）
+    // Endpoint geometry: thumb center = corner = 8 (the track end-cap center = the stop position) —
+    // the handle's endpoint sits exactly on the stop (the stop is not flush with the edge; thumb left edge at 6)
     assert!(
         close(at(&px, w, 8.0, 24.0), prim),
         "value=0 时 thumb 中心应在 x=8（stop 上，实际 {:?}）",
@@ -457,9 +457,9 @@ fn slider_steps_renders_ticks() {
         theme.secondary_container.g as i32,
         theme.secondary_container.b as i32,
     );
-    // tick 位置沿轨道内缩 corner：x = 8 + (300-16)*f = 8+284f
-    // f=0.2 → 64.8、f=0.8 → 235.2；active_end = 150-8 = 142
-    //（≤142 用 active 色 secondary_container，>142 用 inactive 色 primary）
+    // Tick positions are inset from the track by corner: x = 8 + (300-16)*f = 8+284f
+    // f=0.2 → 64.8, f=0.8 → 235.2; active_end = 150-8 = 142
+    // (≤142 uses the active color secondary_container, >142 the inactive color primary)
     assert!(
         close(at(&px, w, 64.8, 24.0), sec),
         "active 区 tick = secondary_container（在 primary 轨道上）"
@@ -468,8 +468,8 @@ fn slider_steps_renders_ticks() {
         close(at(&px, w, 235.2, 24.0), prim),
         "inactive 区 tick = primary（在 secondary 轨道上）"
     );
-    // 离散时 active 段左端 stop（8,24，与 f=0 的 tick 同位）应与同区 tick 同色
-    //（secondary_container）——用户规范（离散与其它 stop 一致）
+    // In discrete mode the active segment's left stop (8,24, same position as the f=0 tick) should match its region's tick color
+    // (secondary_container) — per the spec (discrete stops behave like the other stops)
     assert!(
         close(at(&px, w, 8.0, 24.0), sec),
         "离散时 active 端头 stop 应与同区 tick 同色（secondary_container，实际 {:?}）",
@@ -477,7 +477,7 @@ fn slider_steps_renders_ticks() {
     );
 }
 
-// ── 交互测试：按下立即跳转（用户规范——不等 tap/drag）──
+// ── Interaction tests: press jumps immediately (per the spec — do not wait for tap/drag) ──
 #[test]
 fn press_callback_jumps_immediately() {
     use std::sync::atomic::{AtomicI32, Ordering};
@@ -495,13 +495,13 @@ fn press_callback_jumps_immediately() {
     };
     composer.compose(scene);
     composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 300.0));
-    // 渲染一次让 draw 闭包写入轨道宽度（200）
+    // Render once so the draw closure records the track width (200)
     let mut surface = skia_safe::surfaces::raster_n32_premul((200, 300)).unwrap();
     let canvas = surface.canvas();
     let root = composer.layout_root_idx().expect("root");
     let nodes = composer.arena_nodes();
     crate::render::render(nodes, root, canvas);
-    // 找 TapOnPress 回调并模拟按下 x=100（值应 = 10 * (100-8)/(200-16) = 5）
+    // Find the TapOnPress callback and simulate a press at x=100 (value should = 10 * (100-8)/(200-16) = 5)
     let mut press: Option<Arc<dyn Fn((f32, f32)) + Send + Sync>> = None;
     for n in composer.arena_nodes() {
         for el in n.modifier.elements() {
@@ -517,14 +517,14 @@ fn press_callback_jumps_immediately() {
         500,
         "按下 x=100/200 → value=5（立即跳转）"
     );
-    // 按下 x=150 → (150-8)/(200-16) = 0.7717 → 7.717
+    // Press x=150 → (150-8)/(200-16) = 0.7717 → 7.717
     press((150.0, 24.0));
     assert_eq!(got.load(Ordering::Relaxed), 771, "按下 x=150 → value=7.717");
 }
 
-// ── 防回归：非根节点（rect.left ≠ 0）时 thumb 必须相对轨道居中 ──
-// 2026-08 debug server 实测：thumb 绘制曾双重加 rect.left（value_pos 已是
-// 绝对坐标）——根节点测试（left=0）无法暴露，真实窗口（left=24）偏右 24px
+// ── Regression guard: when the node is not the root (rect.left ≠ 0), the thumb must stay centered on the track ──
+// Observed on the 2026-08 debug server: thumb drawing used to add rect.left twice (value_pos is already
+// an absolute coordinate) — the root-node test (left=0) cannot expose it; a real window (left=24) was 24px to the right
 #[test]
 fn thumb_centered_when_embedded_offsets() {
     use skia_safe::{Color as SkColor, surfaces};
@@ -532,7 +532,7 @@ fn thumb_centered_when_embedded_offsets() {
     let mut composer = crate::runtime::composer::Composer::new();
     let scene = |ctx: &mut ComposeCtx| {
         WiniaTheme::with_theme(theme.clone(), ctx, |ctx| {
-            // 外层容器：size(300, 300) 把 slider 推到 (50, 100)
+            // Outer container: size(300, 300) pushes the slider to (50, 100)
             let k = ctx.next_key();
             ctx.start_container(
                 k,
@@ -577,14 +577,14 @@ fn thumb_centered_when_embedded_offsets() {
         theme.primary.g as i32,
         theme.primary.b as i32,
     );
-    // slider fill_max_width → 宽 300，在 (50,100)；轨道中心 y=100+24=124
-    // value=0.5 → thumb 中心 = 50+2+296*0.5 = 200（fix 前右偏 50 → 250）
+    // slider fill_max_width → width 300, at (50,100); track center y=100+24=124
+    // value=0.5 → thumb center = 50+2+296*0.5 = 200 (before the fix it sat 50 to the right → 250)
     let thumb = at(200.0, 124.0);
     assert!(
         close(thumb, prim),
         "thumb 应居中于轨道（x=200，实际 {thumb:?}）"
     );
-    // thumb 两侧间隙（end_gap=8：thumb [198,202]，间隙 [190,197]/[203,210]）
+    // Gaps on both sides of the thumb (end_gap=8: thumb [198,202], gaps [190,197]/[203,210])
     let gap_l = at(193.0, 124.0);
     let gap_r = at(207.0, 124.0);
     assert!(
@@ -597,9 +597,9 @@ fn thumb_centered_when_embedded_offsets() {
     );
 }
 
-// ── 防回归：拖动时 thumb 宽度减半（4→2）──
-// 手势回调（on_drag_start）必须发射 interaction.dragged——否则 thumb_active
-// 恒 false（2026-08 实测：拖动时 thumb 不变窄）
+// ── Regression guard: the thumb width halves while dragging (4→2) ──
+// The gesture callback (on_drag_start) must emit interaction.dragged — otherwise thumb_active
+// stays false (observed 2026-08: the thumb did not narrow while dragging)
 #[test]
 fn drag_interaction_narrows_thumb() {
     use skia_safe::{Color as SkColor, surfaces};
@@ -626,8 +626,8 @@ fn drag_interaction_narrows_thumb() {
         crate::render::render(nodes, root, canvas);
         let pm = surface.peek_pixels().expect("pixmap");
         let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
-        // 中心行 y=24（slider 根节点）；thumb 在 148-152（value=0.5）——
-        // 扫描 x=144..156 避开 active 轨道终点 142 与 inactive 起点 158
+        // Center row y=24 (slider root node); the thumb spans 148-152 (value=0.5) —
+        // scan x=144..156 to avoid the active track end at 142 and the inactive start at 158
         let prim = (
             theme.primary.r as i32,
             theme.primary.g as i32,
@@ -643,25 +643,25 @@ fn drag_interaction_narrows_thumb() {
         }
         w
     };
-    // 静止：thumb 宽 4
+    // At rest: thumb width 4
     let w0 = render(&mut composer);
     assert_eq!(w0, 4, "静止时 thumb 宽应为 4（实际 {w0}）");
-    // 拖动开始：dragged=true → 重组 → thumb 宽 2
+    // Drag starts: dragged=true → recompose → thumb width 2
     src.emit_drag_start();
     let w1 = render(&mut composer);
     assert_eq!(
         w1, 2,
         "拖动时 thumb 宽应减半为 2（实际 {w1}）——on_drag_start 必须 emit_drag_start"
     );
-    // 拖动结束：恢复 4
+    // Drag ends: back to 4
     src.emit_drag_end();
     let w2 = render(&mut composer);
     assert_eq!(w2, 4, "拖动结束 thumb 宽应恢复 4（实际 {w2}）");
 }
 
-// ── 防回归：与 thumb 重合的 stop 不显示 ──
-// steps=4、value=0.4：thumb 中心 121.6 恰在 f=0.4 的 tick 上——该 tick 不画
-//（121.6 处为轨道色 primary）；f=0.2 的 tick（64.8）不重合仍显示
+// ── Regression guard: a stop coinciding with the thumb is not drawn ──
+// steps=4, value=0.4: the thumb center 121.6 lands exactly on the f=0.4 tick — that tick is not drawn
+// (121.6 shows the track color primary); the f=0.2 tick (64.8) does not coincide and still shows
 #[test]
 fn tick_under_thumb_is_hidden() {
     let theme = ThemeColors::light_from_seed(0x6750A4);
@@ -682,13 +682,13 @@ fn tick_under_thumb_is_hidden() {
         theme.secondary_container.g as i32,
         theme.secondary_container.b as i32,
     );
-    // thumb 中心 = 8+284×0.4 = 121.6——重合 tick 不画：121.6 处是轨道色（primary）
+    // thumb center = 8+284×0.4 = 121.6 — the coinciding tick is not drawn: 121.6 shows the track color (primary)
     let under = at(&px, w, 121.6, 24.0);
     assert!(
         close(under, prim),
         "thumb 下的 tick 不应绘制（应为轨道 primary，实际 {under:?}）"
     );
-    // 不重合的 tick（f=0.2 → 64.8）仍显示（secondary_container）
+    // The non-coinciding tick (f=0.2 → 64.8) still shows (secondary_container)
     let other = at(&px, w, 64.8, 24.0);
     assert!(
         close(other, sec),
@@ -696,7 +696,7 @@ fn tick_under_thumb_is_hidden() {
     );
 }
 
-// ── 防回归：焦点环包围 thumb 胶囊（而非整个组件 rect）──
+// ── Regression guard: the focus ring wraps the thumb capsule (not the whole component rect) ──
 #[test]
 fn focus_ring_wraps_thumb_not_component() {
     use skia_safe::{Color as SkColor, surfaces};
@@ -736,14 +736,14 @@ fn focus_ring_wraps_thumb_not_component() {
         theme.primary.g as i32,
         theme.primary.b as i32,
     );
-    // 无焦点：(145,24) 是 thumb 左侧间隙（白）
+    // No focus: (145,24) is the gap to the left of the thumb (white)
     let px0 = render(&mut composer);
     let gap0 = at(&px0, 145.0, 24.0);
     assert!(
         gap0.0 > 245 && gap0.1 > 245 && gap0.2 > 245,
         "未聚焦时 thumb 左侧应为间隙（实际 {gap0:?}）"
     );
-    // 聚焦 + 推进焦点环淡入动画
+    // Focus + advance the focus-ring fade-in animation
     src.emit_focus();
     for _ in 0..60 {
         if !crate::animation::update_animations() {
@@ -752,28 +752,28 @@ fn focus_ring_wraps_thumb_not_component() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let px1 = render(&mut composer);
-    // 焦点环环带中心线 = track 端头（value_pos ± end_gap = 142/158）——
-    // 环带间距与两个轨道端头距离一致（16dp）
-    // inactive 侧环带（中心线 158 = track 端头）画在 secondary 轨道上——primary 可见
+    // The focus-ring band centerline = the track end caps (value_pos ± end_gap = 142/158) —
+    // the band spacing matches the distance between the two track end caps (16dp)
+    // the inactive-side band (centerline 158 = the track end cap) draws over the secondary track — primary is visible
     let ring_r = at(&px1, 158.0, 24.0);
     assert!(
         close(ring_r, prim),
         "焦点环环带应对齐 inactive 轨道端头（x=158，实际 {ring_r:?}）"
     );
-    // thumb 紧邻处（145）无环——环带已外移到轨道端头
+    // Right next to the thumb (145) there is no ring — the band has moved out to the track end cap
     let near = at(&px1, 145.0, 24.0);
     assert!(
         near.0 > 245 && near.1 > 245 && near.2 > 245,
         "thumb 紧邻处不应有环带（环带在轨道端头，实际 {near:?}）"
     );
-    // 整组件焦点环会在组件顶部 y=0 全宽分布（gap2+宽3 外圈）；thumb 环只在
-    // thumb 附近（x 144.5..155.5）——验证 y=0 行远离 thumb 处无环色
+    // A whole-component focus ring would spread full width at the component top y=0 (gap2 + width 3 outer ring); the thumb ring only
+    // appears near the thumb (x 144.5..155.5) — verify there is no ring color at y=0 far from the thumb
     let far_top = at(&px1, 50.0, 0.0);
     assert!(
         far_top.0 > 245 && far_top.1 > 245 && far_top.2 > 245,
         "y=0 远离 thumb 处不应有焦点环（整组件环会全宽分布，实际 {far_top:?}）"
     );
-    // 环顶/底水平段在组件外（sr 顶 -4，环带 -5.5..-2.5）——y=0 无环色
+    // The ring's top/bottom horizontal segments are outside the component (sr top -4, band -5.5..-2.5) — no ring color at y=0
     let top = at(&px1, 150.0, 0.0);
     assert!(
         top.0 > 245 && top.1 > 245 && top.2 > 245,
@@ -781,7 +781,7 @@ fn focus_ring_wraps_thumb_not_component() {
     );
 }
 
-// ── exp/modifier-node 首个真实迁移验证 ──
+// ── exp/modifier-node first real migration verification ──
 #[test]
 fn slider_track_node_key_covers_all_visual_params() {
     use crate::modifier::DrawNode;
@@ -790,7 +790,7 @@ fn slider_track_node_key_covers_all_visual_params() {
     let colors = SliderDefaults::slider_colors(&theme);
     let mut colors2 = colors;
     colors2.thumb_color = Color::from_argb(255, 1, 2, 3);
-    // 同一 interaction 源（换源单独测——每次 new 源 id 不同）
+    // Same interaction source (source swapping is tested separately — each new source has a different id)
     let shared_src = MutableInteractionSource::new();
     let shared_tw = crate::runtime::state::Backchannel::new(300.0);
     #[allow(clippy::too_many_arguments)]
@@ -815,12 +815,12 @@ fn slider_track_node_key_covers_all_visual_params() {
         }
     };
     let base = mk(0.5, true, false, colors, 0.0, 1.0, 0);
-    // 同参 → 相等（Skip）
+    // Same params → equal (Skip)
     assert_eq!(
         base.node_key(),
         mk(0.5, true, false, colors, 0.0, 1.0, 0).node_key()
     );
-    // 值/开关/状态任一变化 → 不等（Enter）
+    // Any change to value/enabled/state → not equal (Enter)
     assert_ne!(
         base.node_key(),
         mk(0.6, true, false, colors, 0.0, 1.0, 0).node_key(),
@@ -836,7 +836,7 @@ fn slider_track_node_key_covers_all_visual_params() {
         mk(0.5, true, true, colors, 0.0, 1.0, 0).node_key(),
         "thumb_active 应进 key"
     );
-    // P0-2 补：colors/min/max/steps 任一变化 → 不等
+    // P0-2 addition: any change to colors/min/max/steps → not equal
     assert_ne!(
         base.node_key(),
         mk(0.5, true, false, colors2, 0.0, 1.0, 0).node_key(),
@@ -857,18 +857,18 @@ fn slider_track_node_key_covers_all_visual_params() {
         mk(0.5, true, false, colors, 0.0, 1.0, 4).node_key(),
         "steps 应进 key"
     );
-    // P0-2 补：track_width 回写通道不进 key（值变化 → key 相等，走依赖通道）
+    // P0-2 addition: the track_width write-back channel is not part of the key (a changed value keeps the key equal and flows through the dependency channel)
     shared_tw.set(999.0);
     assert_eq!(
         base.node_key(),
         mk(0.5, true, false, colors, 0.0, 1.0, 0).node_key(),
         "track_width 回写值变化不应进 key"
     );
-    // 换源 → 不等（重建绑定）
+    // Different source → not equal (bindings are rebuilt)
     let other = SliderTrackNode {
         rtl: false,
         track_width: crate::runtime::state::Backchannel::new(300.0),
-        interaction: MutableInteractionSource::new(), // 新源 id 不同
+        interaction: MutableInteractionSource::new(), // new source has a different id
         colors,
         enabled: true,
         value: 0.5,
@@ -887,7 +887,7 @@ fn slider_track_node_key_covers_all_visual_params() {
 #[cfg(feature = "debug-server")]
 #[test]
 fn slider_track_node_visible_in_debug_tree() {
-    // 调试树应含 node(slidertrack:...) 条目（具名可观测——匿名闭包无此能力）。
+    // The debug tree should contain a node(slidertrack:...) entry (named observability — anonymous closures cannot provide this).
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let mut composer = crate::runtime::composer::Composer::new();
     let scene = |ctx: &mut ComposeCtx| {

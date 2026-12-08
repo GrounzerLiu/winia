@@ -4,8 +4,8 @@ use crate::layout::constraints::Constraints;
 use crate::runtime::composer::Composer;
 use crate::runtime::state::State;
 
-/// 集成：visible 切换 → 内容进入/退出组合树（exit 完成才移除）。
-/// 通过多次 compose + 手动推进动画模拟可见性生命周期。
+/// Integration: visible toggle → content enters/exits the composition tree (removed only after exit completes).
+/// Simulates the visibility lifecycle via multiple compose passes + manually advancing animations.
 #[test]
 fn visibility_toggle_enters_and_exits() {
     let _g = crate::animation::tests::TEST_SERIAL
@@ -35,22 +35,22 @@ fn visibility_toggle_enters_and_exits() {
         }
     };
 
-    // 首帧：visible=false → 内容不在组合
+    // First frame: visible=false → content not in the composition
     recompose(&mut composer);
     present.push(count_text(&composer));
 
-    // visible=true → 内容进入组合（enter 动画 0→1）
+    // visible=true → content enters the composition (enter animation 0→1)
     visible.set(true);
     recompose(&mut composer);
     present.push(count_text(&composer));
     advance(&mut composer); // progress → 1.0
 
-    // visible=false → exit 动画中：内容保留（progress 1→0 途中）
+    // visible=false → during exit animation: content retained (progress 1→0 in flight)
     visible.set(false);
     recompose(&mut composer);
     present.push(count_text(&composer));
 
-    // 推进到 exit 完成（progress → 0 → removed 标记 → 下帧移除）
+    // Advance until exit completes (progress → 0 → removed flag → removed on the next frame)
     advance(&mut composer);
     present.push(count_text(&composer));
 
@@ -560,11 +560,11 @@ fn the_default_transition_expands_as_well_as_fades() {
     );
 }
 
-/// 复现 demo（animated_visibility_demo panel_c）回归：Column 内
-/// [兄弟A, AnimatedVisibility, 兄弟B]——toggle AV 后兄弟 A（按钮位置）必须
-/// 保留。用户反馈：点第三个按钮后按钮本身消失。
-/// ⚠ visible 必须用 remember 创建（绑定 owner queue——State::new 外部
-/// 创建的 notify 不入队，不会触发重组——测试环境的既有陷阱）。
+/// Reproduces a demo (animated_visibility_demo panel_c) regression: inside a Column,
+/// [sibling A, AnimatedVisibility, sibling B] — after toggling AV, sibling A (the button slot) must
+/// survive. User report: after tapping the third button, the button itself disappears.
+/// ⚠ visible must be created via remember (bound to the owner queue — a notify from a State::new
+/// created outside never enqueues and will not trigger recomposition — a known trap of this test environment).
 #[test]
 fn siblings_survive_visibility_toggle() {
     let _g = crate::animation::tests::TEST_SERIAL
@@ -573,17 +573,17 @@ fn siblings_survive_visibility_toggle() {
     let mut composer = Composer::new();
     let visible_holder = std::cell::RefCell::new(None::<State<bool>>);
     let mut counts = Vec::new();
-    // AV content 执行计数——区分「Column Skip 冻结 AV」vs「动画未推进」
+    // AV content execution counter — distinguishes "Column Skip freezes AV" vs "animation not advanced"
     let content_runs = std::rc::Rc::new(std::cell::Cell::new(0u32));
     let cr = content_runs.clone();
 
     let mut recompose = |composer: &mut Composer| {
         composer.compose(crate::compose!(|ctx| {
             Column::new().build(ctx, |ctx| {
-                // 兄弟 A（模拟 toggle 按钮——AV 的兄弟，应始终保留）
+                // sibling A (stands in for the toggle button — AV's sibling, should always survive)
                 LeafBox::new(40.0, 24.0).build(ctx);
-                // AV：show 变化 → exit 动画 → removed → 子树回收
-                let visible = ctx.remember(|| true); // remember 绑定 owner queue
+                // AV: show changes → exit animation → removed → subtree reclaimed
+                let visible = ctx.remember(|| true); // remember binds the owner queue
                 *visible_holder.borrow_mut() = Some(visible.clone());
                 AnimatedVisibility::new(visible.clone())
                     .enter(VisibilityTransition::fade_in(
@@ -596,13 +596,13 @@ fn siblings_survive_visibility_toggle() {
                         cr.set(cr.get() + 1);
                         LeafBox::new(80.0, 40.0).build(ctx);
                     });
-                // 兄弟 B（固定锚点——AV 收缩后应保留）
+                // sibling B (fixed anchor — should survive after AV shrinks)
                 LeafBox::new(20.0, 20.0).build(ctx);
             });
         }));
         composer.layout(Constraints::new(0.0, 400.0, 0.0, 600.0));
     };
-    // 推进动画帧
+    // Advance animation frames
     let mut advance = |composer: &mut Composer| {
         for _ in 0..8 {
             crate::animation::update_animations();
@@ -610,23 +610,23 @@ fn siblings_survive_visibility_toggle() {
             recompose(composer);
         }
     };
-    // 单次 toggle：翻转 visible → 逐帧推进 → 断言 AV 子树被回收（A/B 保留）
+    // One toggle: flip visible → advance frame by frame → assert the AV subtree is reclaimed (A/B survive)
     let mut toggle = |composer: &mut Composer| {
         let v = visible_holder.borrow().clone().unwrap();
-        v.set(!v.get()); // notify → 下帧重组（remember 创建的 State 绑定队列）
+        v.set(!v.get()); // notify → recomposition on the next frame (State created by remember is bound to the queue)
         recompose(composer);
         advance(composer);
         node_count(composer)
     };
 
-    // 首帧：全显示 + enter 动画完成（progress 0→1——用户场景 toggle 时动画已就绪）
+    // First frame: everything visible + enter animation done (progress 0→1 — in the user scenario the animation is settled by toggle time)
     recompose(&mut composer);
     advance(&mut composer);
     let n0 = node_count(&composer);
     counts.push(n0);
     assert!(n0 >= 4, "首帧应含 Column+A+B+AV内容（实际 {n0}）");
 
-    // toggle(false)：exit 动画 → removed → AV 子树回收（Column+A+B=3；A 不应消失）
+    // toggle(false): exit animation → removed → AV subtree reclaimed (Column+A+B=3; A must not disappear)
     let n1 = toggle(&mut composer);
     counts.push(n1);
     assert_eq!(
@@ -634,7 +634,7 @@ fn siblings_survive_visibility_toggle() {
         "AV 移除后应剩 Column+A+B（实际 {n1}，序列 {counts:?}）——兄弟 A 不应消失"
     );
 
-    // toggle(true)：enter 动画 → AV 内容恢复（A/B 仍保留）
+    // toggle(true): enter animation → AV content restored (A/B still survive)
     let n2 = toggle(&mut composer);
     counts.push(n2);
     assert!(
@@ -643,7 +643,7 @@ fn siblings_survive_visibility_toggle() {
     );
 }
 
-/// 测试用固定尺寸叶子（Text 需字体环境——用固定尺寸盒子代替）
+/// Fixed-size leaf for tests (Text needs a font environment — a fixed-size box is used instead)
 struct TextLeaf;
 impl TextLeaf {
     const fn new() -> Self {
@@ -660,7 +660,7 @@ impl TextLeaf {
     }
 }
 
-/// 指定尺寸的叶子（siblings_survive_visibility_toggle 用）
+/// Leaf with a given size (used by siblings_survive_visibility_toggle)
 struct LeafBox {
     w: f32,
     h: f32,

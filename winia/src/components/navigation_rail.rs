@@ -1,38 +1,38 @@
-//! Material 3 NavigationRail / NavigationRailItem（侧边导航栏）。
+//! Material 3 NavigationRail / NavigationRailItem (side navigation bar).
 //!
-//! 对齐 androidx-main NavigationRail.kt（Collapsed 基线，785 行）：
+//! Aligned with androidx-main NavigationRail.kt (Collapsed baseline, 785 lines):
 //!
-//! - rail 最小宽 80dp（NarrowContainerWidth）、撑满高度、surface 底色
-//!   （CollapsedTokens.ContainerColor = Surface——注意与导航栏的
-//!   surfaceContainer 不同）、垂直 padding 4dp、item 间 spacedBy(4dp)、
-//!   header 之后 8dp Spacer
-//! - item 高基准 56dp（= ActiveIndicatorWidth，非导航栏的 80）
-//! - 指示器胶囊 56×32 由图标推导；纵向内边距按有无 label 分支：
-//!   有标签 (32−24)/2 = 4、无标签 (56−24)/2 = 16 → 无标签为 56×56 圆形
-//! - 颜色 token 与导航栏完全一致（OnSecondaryContainer/Secondary/
+//! - Rail minimum width 80dp (NarrowContainerWidth), fills the height, surface background
+//!   (CollapsedTokens.ContainerColor = Surface — note this differs from the navigation bar's
+//!   surfaceContainer), vertical padding 4dp, spacedBy(4dp) between items,
+//!   an 8dp Spacer after the header
+//! - Item height base 56dp (= ActiveIndicatorWidth, not the navigation bar's 80)
+//! - Indicator pill 56×32 derived from the icon; vertical padding branches on label presence:
+//!   with label (32−24)/2 = 4, without label (56−24)/2 = 16 → label-less is a 56×56 circle
+//! - Color tokens identical to the navigation bar (OnSecondaryContainer/Secondary/
 //!   SecondaryContainer/OnSurfaceVariant/@38% DisabledAlpha）
-//! - 双进度动画（alphaProgress stiffness200 / sizeProgress stiffness400）
-//!   与两段式布局依赖同导航栏
-//! - ripple 独立恒定全尺寸节点（z 序最上层）——未选中悬浮也有完整胶囊
-//!   状态层热区；选中态展开动画不受影响
+//! - Dual-progress animation (alphaProgress stiffness200 / sizeProgress stiffness400)
+//!   and the two-stage layout dependencies same as the navigation bar
+//! - Ripple on a separate constant full-size node (topmost in z order) — hovering unselected also has the full pill
+//!   state layer hit area; the selected-state expansion animation is unaffected
 //!
-//! ## 与导航栏的差异速查
+//! ## Quick diff vs the navigation bar
 //!
-//! | 项 | NavigationBar | NavigationRail |
+//! | Item | NavigationBar | NavigationRail |
 //! |---|---|---|
-//! | 方向 | 底部横条 | 侧边竖列 |
-//! | item 高基准 | 80dp | 56dp |
-//! | 无标签胶囊 | ——（始终有标签位） | 56×56 圆形 |
-//! | 容器色 | surfaceContainer | surface |
-//! | header 槽 | 无 | 有（FAB/logo） |
+//! | Direction | bottom horizontal bar | side vertical column |
+//! | Item height base | 80dp | 56dp |
+//! | Label-less pill | — (always has a label slot) | 56×56 circle |
+//! | Container color | surfaceContainer | surface |
+//! | Header slot | none | present (FAB/logo) |
 //!
-//! ## 平台差异（有意为之）
+//! ## Platform differences (intentional)
 //!
-//! - windowInsets：桌面默认零值。API 已预留（[WindowInsets] +
-//!   [NavigationRail::window_insets]），未来 Android 支持或自定义窗口装饰
-//!   （标题栏模拟状态栏）时由平台层填充真实尺寸
-//! - PredictiveBack 缩放效果：依赖 Android 返回手势进度输入，桌面无此源
-//! - Expanded 宽轨已实现（见本文件后半部分）；组件文档：docs/navigation-rail.md
+//! - windowInsets: zero by default on desktop. The API is reserved ([WindowInsets] +
+//!   [NavigationRail::window_insets]); future Android support or custom window decorations
+//!   (title bar simulating the status bar) will fill in the real sizes at the platform layer
+//! - PredictiveBack scale effect: depends on the Android back-gesture progress input; desktop has no such source
+//! - The Expanded wide rail is implemented (see the second half of this file); component docs: docs/navigation-rail.md
 
 use crate::composable;
 use crate::graphics::{Color, GraphicsLayerParams, Shape};

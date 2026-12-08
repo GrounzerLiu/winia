@@ -159,7 +159,7 @@ fn color_state_resolution() {
     assert_eq!(colors.container_color(false), colors.disabled_container);
     assert_eq!(colors.content_color(true), theme.on_primary);
     assert_eq!(colors.content_color(false), colors.disabled_content);
-    // M3 token：禁用容器 OnSurface 10%、禁用内容 OnSurface 38%
+    // M3 token: disabled container OnSurface 10%, disabled content OnSurface 38%
     assert_eq!(
         colors.disabled_container.a,
         (theme.on_surface.a as f32 * 0.10) as u8
@@ -357,7 +357,7 @@ fn a_press_morphs_the_container_shape_over_time() {
 
 #[test]
 fn content_color_propagates_to_subtree() {
-    // with_content_color 覆盖子树内容色（Icon tint Auto 的取值来源）
+    // with_content_color overrides the subtree content color (the value source for Icon tint Auto)
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| {
         WiniaTheme::with_content_color(Color::RED, ctx, |ctx| {
@@ -383,7 +383,7 @@ fn theme_default_content_color_is_on_surface() {
 
 #[test]
 fn filled_button_icon_tint_resolves_to_content_color() {
-    // 集成：Filled IconButton 内容中的 Icon（tint Auto）应解析为 on_primary
+    // Integration: an Icon inside a Filled IconButton's content (tint Auto) should resolve to on_primary
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| {

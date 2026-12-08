@@ -243,7 +243,7 @@
         let children = &nodes[root].children;
         let ind = &nodes[children[4]];
         // selected=1, tabWidth=120.0, contentWidth≈33 (natural≈65-32)
-        // 居中后: offset = 120 + (120-33)/2 = 163.5
+        // After centring: offset = 120 + (120-33)/2 = 163.5
         let tab_width = 120.0;
         let content_width = 33.0; // natural width - 32, min 24
         let expected_x = tab_width + (tab_width - content_width) / 2.0;
@@ -386,7 +386,7 @@
 
     #[test]
     fn tab_leading_icon_lays_out_horizontally() {
-        // LeadingIconTab：icon 左 + 8dp + text 右（水平排列），整体水平居中
+        // LeadingIconTab: icon left + 8dp + text right (horizontal layout), horizontally centred as a whole
         use crate::components::icon::{Icon};
         use crate::graphics::{IconSource};
         let mut c = Composer::new();
@@ -416,26 +416,26 @@
         let icon = &nodes[children[0]];
         let text = &nodes[children[1]];
         let ripple = &nodes[children[2]];
-        // icon 在 text 左侧（非 leading 是 icon 上 text 下）
+        // icon is to the left of text (when not leading, icon is above and text below)
         assert!(icon.position.x < text.position.x, "icon.x={} 应 < text.x={}", icon.position.x, text.position.x);
-        // 垂直方向对齐：各自在 slot 内垂直居中（icon 24px → y=12，text 20px →
-        // y=14——差异来自尺寸不同）。关键判据：text 顶不落于 icon 底之下
-        // （非 leading 竖排时 text.y 远大于 icon.y + icon.h）
+        // Vertical alignment: each vertically centred in its slot (icon 24px → y=12, text 20px →
+        // y=14 — the difference comes from the differing sizes). Key criterion: text's top must not land below icon's bottom
+        // (in the non-leading vertical layout, text.y is far greater than icon.y + icon.h)
         assert!(text.position.y < icon.position.y + icon.measured_size.height + 2.0,
             "leading icon/text 应同一水平带：icon.y={} h={} text.y={}",
             icon.position.y, icon.measured_size.height, text.position.y);
-        // 间距 = LEADING_ICON_TEXT_SPACING（icon 右缘到 text 左缘）
+        // Spacing = LEADING_ICON_TEXT_SPACING (icon's right edge to text's left edge)
         let gap = text.position.x - (icon.position.x + icon.measured_size.width);
         assert!((gap - LEADING_ICON_TEXT_SPACING).abs() < 1.0, "icon-text 间距应=8，实际 {gap}");
-        // 整组水平居中 + ripple 覆盖全 tab
+        // The whole group is horizontally centred + ripple covers the full tab
         assert!(icon.position.x > 0.0, "leading 内容应居中（icon.x={}）", icon.position.x);
         assert_eq!(ripple.measured_size.width, nodes[root].measured_size.width);
     }
 
     #[test]
     fn tab_leading_icon_rtl_mirrors_icon_to_right() {
-        // RTL 回归：LeadingIconTab 在 RTL 下 icon 应移右侧、text 移左侧
-        //（用户实测：Tab Three 切 RTL 后不镜像——Tab 内部布局此前不感知方向）
+        // RTL regression: under RTL LeadingIconTab's icon should move right and text left
+        // (user-tested: Tab Three did not mirror after switching to RTL — Tab's internal layout was not direction-aware before)
         use crate::components::icon::{Icon};
         use crate::graphics::{IconSource};
         let mut c = Composer::new();
@@ -462,21 +462,21 @@
         let children = &nodes[root].children;
         let icon = &nodes[children[0]];
         let text = &nodes[children[1]];
-        // RTL：icon 在 text 右侧（LTR 是 icon 在左）
+        // RTL: icon is to the right of text (in LTR icon is on the left)
         assert!(icon.position.x > text.position.x,
             "RTL leading icon.x={} 应 > text.x={}（icon 移右）",
             icon.position.x, text.position.x);
-        // 间距保持 8dp（text 右缘到 icon 左缘）
+        // Spacing stays 8dp (text's right edge to icon's left edge)
         let gap = icon.position.x - (text.position.x + text.measured_size.width);
         assert!((gap - LEADING_ICON_TEXT_SPACING).abs() < 1.0, "RTL icon-text 间距应=8，实际 {gap}");
-        // 同一水平带
+        // Same horizontal band
         assert!(text.position.y < icon.position.y + icon.measured_size.height + 2.0);
     }
 
     #[test]
     fn tab_accepts_injected_interaction_source() {
-        // interaction_source 注入：外部 remember 创建的源应被使用
-        //（不 panic，渲染结构同内部创建路径）
+        // interaction_source injection: a source created by an external remember should be used
+        // (no panic; the rendered structure matches the internally-created path)
         use crate::input::interaction::MutableInteractionSource;
         let mut c = Composer::new();
         let colors = crate::theme::ThemeColors::default_light();
@@ -504,8 +504,8 @@
 
     #[test]
     fn tab_content_version_ripple_covers_full_tab() {
-        // P0-1 回归：自定义 content 版 ripple 必须全尺寸覆盖 tab slot
-        // （BoxLayout(Center) 测子节点用 loosen——无尺寸则塌缩 0×0）
+        // P0-1 regression: in the custom-content variant the ripple must cover the full tab slot
+        // (BoxLayout(Center) measures children with loosen — with no size they collapse to 0×0)
         let mut c = Composer::new();
         let colors = crate::theme::ThemeColors::default_light();
         c.compose(|ctx| {
@@ -532,14 +532,14 @@
         // tab children = [content, ripple]
         assert_eq!(tab_children.len(), 2, "content 版应有 content + ripple");
         let ripple = &nodes[tab_children[1]];
-        // content 版无 spec 高——tab 高度 = 内容高（20），宽度 = 整行（1 tab → 360）
+        // content variant has no spec height — tab height = content height (20), width = full row (1 tab → 360)
         assert_eq!(ripple.measured_size.width, 360.0, "ripple 应全宽覆盖 tab slot");
         assert_eq!(ripple.measured_size.height, 20.0, "ripple 应全高覆盖 tab slot");
     }
 
     #[test]
     fn tab_row_selected_out_of_range_falls_back_to_origin() {
-        // selected >= tab_count 时指示条归位 (0,0)，不 panic
+        // When selected >= tab_count the indicator falls back to (0,0), no panic
         let c = tab_row_layout(99, true, 2, LayoutDirection::Ltr);
         let root = c.layout_root_idx().unwrap();
         let nodes = c.arena_nodes();
@@ -696,7 +696,7 @@
 
     #[test]
     fn tab_row_indicator_animates_on_selected_change() {
-        // 动画推进：selected 0→1 → 步进 update_animations → offset 单调变化并收敛到新 target
+        // Animation advance: selected 0→1 → step update_animations → offset changes monotonically and converges to the new target
         use crate::runtime::state::State;
         use std::time::{Duration, Instant};
         // The animation registry is global, so hold the serial lock against a parallel
@@ -731,7 +731,7 @@
         c.compose(make_scene(selected.clone(), colors.clone()));
         c.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
 
-        // 首帧：initialized=false → Reactive set 直接到位（tab0，居中 ≈ 43.5）
+        // First frame: initialized=false → Reactive set places it directly (tab0, centred ≈ 43.5)
         {
             let root = c.layout_root_idx().unwrap();
             let nodes = c.arena_nodes();
@@ -741,7 +741,7 @@
             assert!(x0 > 0.0 && x0 < 120.0, "首帧指示条应在 tab0 内，x={x0}");
         }
 
-        // 切到 tab1：recompose + layout → push_animatable 分支启动动画
+        // Switch to tab1: recompose + layout → push_animatable branch starts the animation
         selected.set(1);
         assert!(c.recompose(make_scene(selected.clone(), colors)), "状态变化应触发重组");
         c.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
@@ -750,7 +750,7 @@
         let content_width = 33.0; // natural≈65-32
         let target = tab_width + (tab_width - content_width) / 2.0; // ≈163.5
 
-        // 首帧动画刚启动——位置应开始离开 tab0 方向（不要求立即到位）
+        // First-frame animation has just started — the position should begin moving away from tab0 (does not need to arrive immediately)
         let deadline = Instant::now() + Duration::from_millis(2000);
         let mut last_x = {
             let root = c.layout_root_idx().unwrap();
@@ -768,7 +768,7 @@
             let children = &nodes[root].children;
             let x = nodes[children[4]].position.x;
             frames += 1;
-            // 单调逼近 + 收敛到 target ±1
+            // Monotonic approach + convergence to target ±1
             if (x - last_x).abs() < 0.5 && (x - target).abs() < 1.0 {
                 converged = true;
                 break;
@@ -799,15 +799,15 @@
 
     #[test]
     fn tab_row_rtl_indicator_mirrors() {
-        // RTL：selected=0 指示条应镜像到最右侧 tab（x=180，2 tabs）
+        // RTL: with selected=0 the indicator should mirror to the rightmost tab (x=180, 2 tabs)
         let c = tab_row_layout(0, true, 2, LayoutDirection::Rtl);
         let root = c.layout_root_idx().unwrap();
         let nodes = c.arena_nodes();
         let children = &nodes[root].children;
         let ind = &nodes[children[3]]; // [tab0, tab1, divider, indicator]
-        // tab0 在 RTL 下 x=180；指示条居中于该 slot
+        // tab0 is at x=180 under RTL; the indicator is centred on that slot
         let tab_width = 180.0;
-        // contentWidth ≈ 35（natural≈67-32），居中偏移 = 180 + (180-35)/2 = 252.5
+        // contentWidth ≈ 35 (natural≈67-32), centring offset = 180 + (180-35)/2 = 252.5
         assert!(
             (ind.position.x - 252.5).abs() < 1.0,
             "RTL 指示条 x={} 应≈252.5",
@@ -864,7 +864,7 @@
         let children = &nodes[root].children;
         // children = [tab0, tab1, tab2, divider, indicator]
         assert_eq!(children.len(), 5);
-        // 每个 tab ≥ minTabWidth(90)，从 edgePadding(52) 起排
+        // each tab >= minTabWidth(90), laid out starting from edgePadding(52)
         let tab0 = &nodes[children[0]];
         let tab1 = &nodes[children[1]];
         assert!(tab0.position.x >= SCROLLABLE_TAB_ROW_EDGE_START_PADDING - 0.01, "tab0 x={}", tab0.position.x);
@@ -883,10 +883,10 @@
         let nodes = c.arena_nodes();
         let children = &nodes[root].children;
         let ind = &nodes[children[5]]; // [tab0..3, divider, indicator]
-        // tab1 起点 = 52 + w0；指示条居中于该 slot
+        // tab1 starts at 52 + w0; the indicator is centred on that slot
         let tab1 = &nodes[children[1]];
         let expected = tab1.position.x + tab1.measured_size.width / 2.0;
-        // 指示条中心 = x + width/2；Primary followContent → width < tab width
+        // indicator centre = x + width/2; Primary followContent → width < tab width
         let ind_center = ind.position.x + ind.measured_size.width / 2.0;
         assert!(
             (ind_center - expected).abs() < 1.0,
@@ -898,7 +898,7 @@
 
     #[test]
     fn scrollable_tab_row_scrolls_selected_into_view() {
-        // 选中变化 → ScrollableTabData 触发居中滚动（offset 动画推进）
+        // selection change → ScrollableTabData triggers centring scroll (offset animation advance)
         use crate::runtime::state::State;
         use std::time::{Duration, Instant};
         let _g = crate::animation::tests::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -940,7 +940,7 @@
         let off0 = scroll_state.offset.get();
         assert_eq!(off0, 0.0, "首帧 offset 0");
 
-        // 切到最后一个 tab → 居中滚动（动画推进）
+        // switch to the last tab → centring scroll (animation advance)
         selected.set(9);
         assert!(c.recompose(make_scene(selected.clone(), scroll_state.clone(), colors)));
         c.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
@@ -958,21 +958,21 @@
             std::thread::sleep(Duration::from_millis(8));
         }
         assert!(moved, "选中变化应触发滚动动画（offset 单调增加）");
-        // 内容总宽 = 2*52 + ΣtabW（10 个 ≥90）→ 远超视口 360，应滚到末尾附近
+        // total content width = 2*52 + ΣtabW (10 tabs, each ≥90) → far beyond the 360 viewport, should scroll to near the end
         assert!(last > 200.0, "应滚到末尾附近（offset={last}）");
     }
 
     #[test]
     fn scrollable_tab_row_centers_initial_selection() {
-        // 回归：一开始 selected=9（10 tabs）——首帧 fling_limit 未回写，
-        // 居中滚动应延迟到第二帧执行（此前首帧 target 恒 0 永不居中）
+        // regression: selected=9 from the start (10 tabs) — on the first frame fling_limit is not written back yet,
+        // the centring scroll should be deferred to the second frame (before this, the first frame's target was always 0 and never centred)
         use std::time::{Duration, Instant};
         let _g = crate::animation::tests::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
 
         let (mut c, scroll_state) = scrollable_tab_row_layout(9, 10);
-        // 首帧布局：layout_seen=false → 不滚动（此时 fling_limit 尚为 0）
+        // first-frame layout: layout_seen=false → no scrolling (fling_limit is still 0 at this point)
         assert_eq!(scroll_state.offset.get(), 0.0, "首帧不应滚动");
-        // 第二帧：fling_limit 已回写 → 触发居中滚动
+        // second frame: fling_limit has been written back → triggers the centring scroll
         c.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
 
         let deadline = Instant::now() + Duration::from_millis(3000);
@@ -988,40 +988,40 @@
             std::thread::sleep(Duration::from_millis(8));
         }
         assert!(moved, "初始选中 9 应触发居中滚动（第二帧起）");
-        // 选中末尾 tab：内容总宽 > 视口 → offset 应滚到末尾附近（> 200）
+        // last tab selected: total content width > viewport → offset should scroll to near the end (> 200)
         assert!(last > 200.0, "应滚到末尾附近（offset={last}）");
     }
 
     #[test]
     fn scrollable_tab_row_rtl_mirrors_tab_positions() {
-        // RTL：tabs 从右往左排（tab0 在最右），滚动容器标记 scroll_reverse
+        // RTL: tabs are laid out right to left (tab0 rightmost), the scroll container is marked scroll_reverse
         let (c, _) = scrollable_tab_row_layout_dir(0, 3, LayoutDirection::Rtl);
         let root = c.layout_root_idx().unwrap();
         let nodes = c.arena_nodes();
-        // scroll_reverse 已由 node.rs 从 modifier 提取（render 平移镜像）
+        // scroll_reverse is already extracted from the modifier by node.rs (render translation mirror)
         assert!(nodes[root].scroll_reverse, "RTL 滚动容器应标记 scroll_reverse");
         let children = &nodes[root].children;
         // children = [tab0, tab1, tab2, divider, indicator]
         let tab0 = &nodes[children[0]];
         let tab1 = &nodes[children[1]];
         let tab2 = &nodes[children[2]];
-        // 内容总宽 = 2*52 + Σw；tab0 在最右（x 最大）
+        // total content width = 2*52 + Σw; tab0 is rightmost (largest x)
         assert!(tab0.position.x > tab1.position.x, "tab0.x={} 应 > tab1.x={}（RTL 镜像）",
             tab0.position.x, tab1.position.x);
         assert!(tab1.position.x > tab2.position.x, "tab1.x={} 应 > tab2.x={}",
             tab1.position.x, tab2.position.x);
-        // 右边缘 = 总宽 - edge_padding（tab0 右端对齐内容末端）
+        // right edge = total width - edge_padding (tab0's right end aligns with the content's end)
         let total = tab0.position.x + tab0.measured_size.width;
         assert!((total + SCROLLABLE_TAB_ROW_EDGE_START_PADDING - (c.arena_nodes()[children[3]].position.x + c.arena_nodes()[children[3]].measured_size.width)).abs() < 0.01,
             "tab0 右端应贴内容末端（总宽={total}）");
-        // 左边缘 = edge_padding（tab2 左端对齐内容起点）
+        // left edge = edge_padding (tab2's left end aligns with the content's start)
         assert!((tab2.position.x - SCROLLABLE_TAB_ROW_EDGE_START_PADDING).abs() < 0.01,
             "tab2.x={} 应 = edge_padding", tab2.position.x);
     }
 
     #[test]
     fn scrollable_tab_row_rtl_indicator_centered_on_selected() {
-        // RTL：selected=1（中间 tab）→ 指示条居中于镜像后的 tab1 slot
+        // RTL: selected=1 (middle tab) → the indicator is centred on the mirrored tab1 slot
         let (c, _) = scrollable_tab_row_layout_dir(1, 4, LayoutDirection::Rtl);
         let root = c.layout_root_idx().unwrap();
         let nodes = c.arena_nodes();
@@ -1040,8 +1040,8 @@
 
     #[test]
     fn scrollable_tab_row_rtl_scrolls_selected_into_view() {
-        // RTL：选中变化 → 居中滚动（target 绕 available 镜像：
-        // offset_rtl = available - offset_ltr——首帧不滚、第二帧起动画推进）
+        // RTL: selection change → centring scroll (target is mirrored around available:
+        // offset_rtl = available - offset_ltr — no scroll on the first frame, animation advance from the second frame on)
         use crate::runtime::state::State;
         use std::time::{Duration, Instant};
         let _g = crate::animation::tests::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1083,7 +1083,7 @@
         let off0 = scroll_state.offset.get();
         assert_eq!(off0, 0.0, "首帧 offset 0");
 
-        // 切到最后一个 tab → RTL 镜像居中滚动（动画推进）
+        // switch to the last tab → RTL mirrored centring scroll (animation advance)
         selected.set(9);
         assert!(c.recompose(make_scene(selected.clone(), scroll_state.clone(), colors)));
         c.layout(Constraints::new(0.0, 360.0, 0.0, 640.0));
@@ -1101,8 +1101,8 @@
             std::thread::sleep(Duration::from_millis(8));
         }
         assert!(moved, "RTL 选中变化应触发镜像居中滚动");
-        // 内容总宽 = 2*52 + ΣtabW（10 个 ≥90）→ 远超视口 360
-        // tab9 物理最左（x≈52）→ LTR centered = c - vw/2 < 0 → clamp 0；
-        // RTL target = available - centered ≈ available（滚到末尾附近）
+        // total content width = 2*52 + ΣtabW (10 tabs, each ≥90) → far beyond the 360 viewport
+        // tab9 is physically leftmost (x≈52) → LTR centered = c - vw/2 < 0 → clamp 0;
+        // RTL target = available - centered ≈ available (scrolls to near the end)
         assert!(last > 200.0, "RTL 应滚到末尾附近（offset={last}）");
     }

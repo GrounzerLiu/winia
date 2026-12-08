@@ -1,15 +1,15 @@
-//! RadioButton 组件 — 对标 material3 `RadioButton`（M3 1.4.0 / Compose androidx-main）
+//! RadioButton component — aligned with material3 `RadioButton` (M3 1.4.0 / Compose androidx-main)
 //!
-//! M3 实现要点（对齐项）：
-//! - 视觉 20×20（`RadioButtonTokens.IconSize`）：外圈 2dp 圆环描边 +
-//!   选中时内实心圆点（半径 = DotSize/2 - 描边/2 = 5dp，`RadioButtonDotSize = 12dp`）；
-//! - 触摸目标/状态层 40×40（`StateLayerSize`），波纹 unbounded（半径 20）；
-//! - 选中动画：内点半径 0→5dp（Compose `animateDpAsState(FastSpatial)`）——
-//!   本框架用 graphics_layer scale 0→1 近似（半径比例动画视觉等价）；
-//!   颜色动画 `animateColorAsState(DefaultEffects)`——Tween 300ms；
-//! - 颜色只分 enabled×selected（`RadioButtonColors` 四字段，无 hover/focus/press
-//!   变体——交互反馈由 ripple/state layer 承担）；
-//! - `onClick = null` → 不可交互（不挂 clickable），与 Compose 语义一致。
+//! Key M3 implementation points (alignment items):
+//! - Visual 20×20 (`RadioButtonTokens.IconSize`): outer 2dp ring stroke +
+//!   solid inner dot when selected (radius = DotSize/2 - stroke/2 = 5dp, `RadioButtonDotSize = 12dp`);
+//! - Touch target/state layer 40×40 (`StateLayerSize`), unbounded ripple (radius 20);
+//! - Selection animation: inner dot radius 0→5dp (Compose `animateDpAsState(FastSpatial)`) —
+//!   approximated here by graphics_layer scale 0→1 (visually equivalent radius-ratio animation);
+//!   colour animation `animateColorAsState(DefaultEffects)` — Tween 300ms;
+//! - Colour only distinguishes enabled×selected (`RadioButtonColors` has four fields, no hover/focus/press
+//!   variants — interactive feedback is carried by ripple/state layer);
+//! - `onClick = null` → non-interactive (no clickable attached), matching Compose semantics.
 
 use crate::composable;
 use crate::graphics::{Color, GraphicsLayerParams, Shape};
@@ -20,7 +20,7 @@ use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::theme::{ThemeColors, WiniaTheme};
 use std::sync::Arc;
 
-/// 视觉图标尺寸（`RadioButtonTokens.IconSize = 20dp`）
+/// Visual icon size (`RadioButtonTokens.IconSize = 20dp`)
 pub const RADIO_BUTTON_SIZE: f32 = 20.0;
 /// The node a CLICKABLE radio occupies: `Modifier.minimumInteractiveComponentSize()` = 48 dp, with the 20 dp
 /// icon centred inside (`material3/RadioButton.kt:100-115`; applied whenever `onClick != null`, disabled or not).
@@ -32,14 +32,14 @@ pub const RADIO_STATE_LAYER_SIZE: f32 = 40.0;
 /// The node a radio WITHOUT a click handler occupies: the 20 dp icon plus Compose's 2 dp padding on each side
 /// (`RadioButtonPadding`, `material3/RadioButton.kt:264`), and no minimum interactive size.
 pub const RADIO_IDLE_SIZE: f32 = RADIO_BUTTON_SIZE + 4.0;
-/// 圆环描边宽度（Compose `RadioStrokeWidth = 2dp`——对齐 M3 stroke 规格）
+/// Ring stroke width (Compose `RadioStrokeWidth = 2dp` — aligned with the M3 stroke spec)
 pub const RADIO_STROKE_WIDTH: f32 = 2.0;
-/// 选中内点直径（Compose `RadioButtonDotSize = 12dp`；绘制半径 =
-/// DotSize/2 - 描边/2 = 5dp——外圈内缘 8dp 与内点 5dp 间 3dp 间隙）
+/// Selected inner dot diameter (Compose `RadioButtonDotSize = 12dp`; drawn radius =
+/// DotSize/2 - stroke/2 = 5dp — a 3dp gap between the 8dp ring inner edge and the 5dp dot)
 pub const RADIO_DOT_SIZE: f32 = 12.0;
 
-/// 单选按钮颜色集（对标 material3 `RadioButtonColors`）——selected/unselected ×
-/// enabled/disabled 四组色。M3 `RadioButtonColors` 无 hover/focus/press 变体。
+/// Radio button colour set (aligned with material3 `RadioButtonColors`) — selected/unselected ×
+/// enabled/disabled, four colour groups in total. M3 `RadioButtonColors` has no hover/focus/press variants.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadioButtonColors {
     pub selected_color: Color,
@@ -63,14 +63,14 @@ impl RadioButtonColors {
         }
     }
 
-    /// 从主题推导默认色（对标 `RadioButtonDefaults.colors()`：
-    /// `RadioButtonTokens` v0_117）
+    /// Derive the default colours from the theme (aligned with `RadioButtonDefaults.colors()`:
+    /// `RadioButtonTokens` v0_117)
     pub fn from_theme(theme: &ThemeColors) -> Self {
         let alpha = |c: Color, a: f32| Color::from_argb((c.a as f32 * a) as u8, c.r, c.g, c.b);
         Self::new(
             theme.primary,
             theme.on_surface_variant,
-            // Disabled：OnSurface @ 0.38（Disabled*IconOpacity = 0.38f）
+            // Disabled: OnSurface @ 0.38 (Disabled*IconOpacity = 0.38f)
             alpha(theme.on_surface, 0.38),
             alpha(theme.on_surface, 0.38),
         )
@@ -105,7 +105,7 @@ impl RadioButtonColors {
         }
     }
 
-    /// 按 enabled×selected 解析当前色（对标 M3 `radioColor(enabled, selected)`）
+    /// Resolve the current colour by enabled×selected (aligned with M3 `radioColor(enabled, selected)`)
     pub fn radio_color(&self, enabled: bool, selected: bool) -> Color {
         if !enabled {
             if selected {
@@ -121,7 +121,7 @@ impl RadioButtonColors {
     }
 }
 
-/// RadioButton 默认值（对标 material3 `RadioButtonDefaults`）
+/// RadioButton defaults (aligned with material3 `RadioButtonDefaults`)
 pub struct RadioButtonDefaults;
 
 impl RadioButtonDefaults {
@@ -129,8 +129,8 @@ impl RadioButtonDefaults {
         RadioButtonColors::from_theme(theme)
     }
 
-    /// 状态层/视觉形状（RadioButtonTokens 为 Circle——与 checkbox 的
-    /// CheckboxDefaults::shape() 对应）
+    /// State layer/visual shape (RadioButtonTokens is Circle — corresponds to the checkbox's
+    /// CheckboxDefaults::shape())
     pub fn shape() -> Shape {
         Shape::Circle
     }
@@ -153,8 +153,8 @@ fn radio_dot_spec() -> crate::animation::SpringSpec {
     crate::animation::SpringSpec::spatial_fast()
 }
 
-/// 共享实现（对标 M3 `RadioButtonImpl`）。
-/// #[composable]：内部圆环/内点叶子节点语句注入——多实例隔离
+/// Shared implementation (aligned with M3 `RadioButtonImpl`).
+/// #[composable]: injects statements for the inner ring/dot leaf nodes — per-instance isolation
 #[allow(clippy::too_many_arguments)]
 #[composable]
 fn radio_button_impl(
@@ -257,8 +257,8 @@ fn radio_button_impl(
         GroupStatus::Skip => {}
         GroupStatus::Enter => {
             // Visual 20×20: the ring (a 2dp Circle border - the outer circle's centre-line
-            // (20-2)/2 = 9dp，与 Compose drawCircle(radius = IconSize/2 -
-            // strokeWidth/2, Stroke) 一致）+ 内点（background 实心圆）。
+            // (20-2)/2 = 9dp, matching Compose drawCircle(radius = IconSize/2 -
+            // strokeWidth/2, Stroke)) + inner dot (solid circle background).
             let ring_color = color_anim.clone();
             let visual = Modifier::new()
                 .size(RADIO_BUTTON_SIZE, RADIO_BUTTON_SIZE)
@@ -271,9 +271,9 @@ fn radio_button_impl(
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    // 内点：10×10 实心圆（半径 5 = DotSize/2 - 描边/2），
-                    // scale 0→1 动画（Compose 半径 0→5dp 动画的视觉等价——
-                    // 同心圆从 0 放大到最终半径）。未选中静止态 scale=0 隐藏。
+                    // Inner dot: 10×10 solid circle (radius 5 = DotSize/2 - stroke/2),
+                    // scale 0→1 animation (visually equivalent to Compose's radius 0→5dp animation —
+                    // the concentric circle scales from 0 up to its final radius). Hidden at scale=0 in the unselected resting state.
                     let k = ctx.next_key();
                     let scale = dot_scale.clone();
                     let c = color_anim.clone();
@@ -301,8 +301,8 @@ fn radio_button_impl(
     ctx.end_restartable_group();
 }
 
-/// RadioButton 组件 Builder（对标 material3 `RadioButton(selected, onClick,
-/// modifier, enabled, colors, interactionSource)`）
+/// RadioButton component Builder (aligned with material3 `RadioButton(selected, onClick,
+/// modifier, enabled, colors, interactionSource)`)
 pub struct RadioButton {
     selected: bool,
     on_click: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -329,7 +329,7 @@ impl RadioButton {
         self
     }
 
-    /// 点击回调。None → 不可交互（不挂 clickable，对标 Compose onClick = null）。
+    /// Click callback. None → non-interactive (no clickable attached, aligned with Compose onClick = null).
     pub fn on_click(mut self, f: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_click = Some(Arc::new(f));
         self
@@ -345,7 +345,7 @@ impl RadioButton {
         self
     }
 
-    /// 注入交互源（hoist——press/hover/focus 状态发射到此源）
+    /// Inject the interaction source (hoisted — press/hover/focus state is emitted to this source)
     pub fn interaction_source(mut self, source: MutableInteractionSource) -> Self {
         self.interaction_source = Some(source);
         self

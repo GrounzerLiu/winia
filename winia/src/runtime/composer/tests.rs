@@ -186,14 +186,14 @@ mod core_tests {
         let mut composer = Composer::new();
         let key = composer.next_group_key();
         let key2 = composer.next_group_key();
-        // key = fnv(base, 序号)（mix_key 全 64 位混合）——同 base 相邻序号 key 不同
+        // key = fnv(base, index) (mix_key mixes across all 64 bits) — adjacent indices with the same base get different keys
         assert_ne!(key, key2);
-        // 序号混合应改变低 32 位（fnv 扩散）——不要求高 32 位相同（旧拼接语义）
+        // Index mixing should change the low 32 bits (fnv diffusion); the high 32 bits are not required to match (old concatenation semantics)
         assert_ne!(
             key as u32, key2 as u32,
             "序号应扩散到低 32 位（mix_key 全 64 位混合）"
         );
-        // mix_key 本身：不同序号 → 不同 key（跨 base 也不碰撞丢熵）
+        // mix_key itself: different indices → different keys (no collisions or entropy loss across bases either)
         assert_ne!(
             mix_key(0x1234, 0),
             mix_key(0x1234, 1),
@@ -206,12 +206,12 @@ mod core_tests {
         );
     }
 
-    /// Phase 4.1：ScaleFactorChanged → request_recomposition → build 重跑并读到
-    /// 新 density（TextUnit::Px 组合期转换随 DPI 变化刷新，而非保留旧值）。
+    /// Phase 4.1: ScaleFactorChanged → request_recomposition → build reruns and reads
+    /// the new density (TextUnit::Px composition-time conversion refreshes with DPI changes instead of keeping the old value).
     #[test]
     fn test_request_recomposition_reruns_build_with_new_density() {
         let mut composer = Composer::new();
-        // build 读 density（模拟 Text font_size Px 组合期转换）存入外部 State
+        // build reads density (simulating the Text font_size Px composition-time conversion) and stores it in the external State
         let seen = State::new(0.0f32);
         let build = |ctx: &mut ComposeCtx| {
             let d = crate::runtime::density::current_density();
@@ -220,12 +220,12 @@ mod core_tests {
             ctx.start_leaf(key, Modifier::new());
             ctx.end_node();
         };
-        // 帧 1：density 2.0
+        // Frame 1: density 2.0
         crate::runtime::density::with_density(crate::unit::Density::from_density(2.0), || {
             composer.compose(build);
         });
         assert_eq!(seen.get(), 2.0, "首帧 density 2.0");
-        // 模拟 ScaleFactorChanged：request_recomposition + density 变为 1.0
+        // Simulate ScaleFactorChanged: request_recomposition + density changes to 1.0
         composer.request_recomposition(0);
         crate::runtime::density::with_density(crate::unit::Density::from_density(1.0), || {
             assert!(
@@ -234,7 +234,7 @@ mod core_tests {
             );
         });
         assert_eq!(seen.get(), 1.0, "重组后 build 读到新 density 1.0");
-        // 无 request 时 recompose 应跳过（needs_recomposition 已消费）
+        // Without a request, recompose should be skipped (needs_recomposition already consumed)
         crate::runtime::density::with_density(crate::unit::Density::from_density(1.0), || {
             assert!(!composer.recompose(build), "无变化时 recompose 应跳过");
         });
@@ -270,14 +270,14 @@ mod core_tests {
     fn test_remember_persistence() {
         let mut composer = Composer::new();
 
-        // 首次组合
+        // First composition
         composer.compose(|ctx| {
             let state: State<i32> = ctx.remember(|| 42);
             assert_eq!(state.get(), 42);
             state.set(100);
         });
 
-        // 重组：同一个 remember 应返回同一个 State，值保持 100
+        // Recomposition: the same remember should return the same State, with the value kept at 100
         composer.recompose(|ctx| {
             let state: State<i32> = ctx.remember(|| 42);
             assert_eq!(state.get(), 100);
@@ -320,7 +320,7 @@ mod core_tests {
 
     use crate::layout::BoxLayout;
 
-    /// Popup 锚点：当前作用域最后一个兄弟的 slot key（无兄弟 → None）
+    /// Popup anchor: the slot key of the last sibling in the current scope (None if there are no siblings)
     #[test]
     fn test_prev_sibling_slot_key() {
         let mut composer = Composer::new();
@@ -347,8 +347,8 @@ mod core_tests {
             vec![Some(leaf1_key), Some(leaf2_key), Some(root_key)]
         );
 
-        // 重组帧：上一帧有 A/B/C 三个兄弟，本帧只重组合 A 后查询——
-        // 必须返回 A（而非残留的 C）——复现 Popup 锚点错位到 Dialog 按钮的 bug
+        // Recomposition frame: the previous frame had three siblings A/B/C; this frame only recomposes A, then queries —
+        // it must return A (not the stale C) — reproduces the bug where the Popup anchor is misplaced onto the Dialog button
         composer.compose(|ctx| {
             for _ in 0..3 {
                 let k = ctx.next_key();
@@ -371,13 +371,13 @@ mod core_tests {
         );
     }
 
-    /// 测试 restartable group 的 skip → replay 路径：
-    /// 状态变化只影响某个 leaf slot，兄弟 slot 应被 clean skip 并正确 replay。
+    /// Tests the skip → replay path of a restartable group:
+    /// a state change only affects one leaf slot; sibling slots should be clean-skipped and replayed correctly.
     #[test]
     fn test_restartable_skip_replay_tree_integrity() {
         let mut composer = Composer::new();
 
-        // Frame 1: 建立初始树
+        // Frame 1: build the initial tree
         composer.compose(|ctx| {
             let root_key = ctx.next_key();
             match ctx.start_restartable_group(
@@ -387,7 +387,7 @@ mod core_tests {
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    // 子 1: state-dependent leaf
+                    // Child 1: state-dependent leaf
                     let text_key = ctx.next_key();
                     {
                         let _count: State<i32> = ctx.remember(|| 0);
@@ -395,7 +395,7 @@ mod core_tests {
                     }
                     ctx.end_node();
 
-                    // 子 2: clean restartable group
+                    // Child 2: clean restartable group
                     let btn_key = ctx.next_key();
                     match ctx.start_restartable_group(
                         btn_key,
@@ -415,7 +415,7 @@ mod core_tests {
             ctx.end_restartable_group();
         });
 
-        // 断言 Frame 1 树结构
+        // Assert the Frame 1 tree structure
         let root = composer.layout_root_idx().expect("root should exist");
         assert_eq!(
             composer.arena_nodes()[root].children.len(),
@@ -437,7 +437,7 @@ mod core_tests {
             "button should have 1 child (content)"
         );
 
-        // Frame 2: recompose（button 应被 skip/replay）
+        // Frame 2: recompose (the button should be skipped/replayed)
         composer.recompose(|ctx| {
             let root_key = ctx.next_key();
             match ctx.start_restartable_group(
@@ -473,7 +473,7 @@ mod core_tests {
             ctx.end_restartable_group();
         });
 
-        // 断言 Frame 2 树结构仍正确
+        // Assert the Frame 2 tree structure is still correct
         let root = composer.layout_root_idx().expect("root should exist");
         assert_eq!(
             composer.arena_nodes()[root].children.len(),
@@ -497,7 +497,7 @@ mod core_tests {
         );
     }
 
-    /// 3 层嵌套 restartable group: Column → Column → Text，验证深层 replay 正确性
+    /// A three-level nested restartable group: Column → Column → Text, verifying deep replay correctness
     #[test]
     fn test_deep_nested_skip_replay() {
         let mut composer = Composer::new();
@@ -608,13 +608,13 @@ mod core_tests {
         );
     }
 
-    /// 验证 compose 时 slot 计数功能正常（增量重组的前提）
+    /// Verifies that slot counting works correctly during compose (a prerequisite for incremental recomposition)
     #[test]
     fn test_compose_counts_clean_and_dirty() {
         let mut composer = Composer::new();
         let count: State<i32> = State::new(0);
 
-        // Frame 1: 初始 compose
+        // Frame 1: initial compose
         composer.compose(|ctx| {
             let root_key = ctx.next_key();
             match ctx.start_restartable_group(
@@ -858,9 +858,9 @@ fn test_parameter_boxes_are_recycled_across_frames() {
     );
 }
 
-/// 阶段4 键修复验证：复用索引（slot_key → 节点）改用 slot_key 后，
-/// 无变化帧的 clean group 应真正 Skip（键 miss 时恒 Enter）。
-/// 帧1 组合 root+leaf（无 scope）→ 帧2 无状态变化 → root 应返回 Skip。
+/// Phase 4 key-fix verification: after the reuse index (slot_key → node) switched to slot_key,
+/// the clean group of an unchanged frame should truly Skip (always Enter on a key miss).
+/// Frame 1 composes root+leaf (no scope) → frame 2 has no state change → root should return Skip.
 #[test]
 fn test_is_skip_after_clean_frame() {
     let mut composer = Composer::new();
@@ -886,12 +886,12 @@ fn test_is_skip_after_clean_frame() {
         ctx.end_restartable_group();
     });
 
-    // layout 一次：填充复用索引（真实流程：compose → layout → 下帧 compose）
+    // layout once: populate the reuse index (real flow: compose → layout → next frame's compose)
     composer.layout(crate::layout::constraints::Constraints::new(
         0.0, 100.0, 0.0, 100.0,
     ));
 
-    // 帧2：无状态变化 → root slot Clean → 索引按 slot_key 命中 → Skip
+    // Frame 2: no state change → root slot Clean → index hit by slot_key → Skip
     let mut skip_happened = false;
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
@@ -918,14 +918,14 @@ fn test_is_skip_after_clean_frame() {
     );
 }
 
-/// 回归：同帧二次 compose（recompose 循环）——首次物化后 drain 了 prev_node_by_key，
-/// 第二次 materialize 必须保留现有树（守卫：prev 空 + root 有）——否则空 prev 重建
-/// → Skip 恢复全失败 → 树塌缩（动画启动瞬间坐标错乱 bug）。
+/// Regression: composing twice in the same frame (recompose loop) — after the first materialization, prev_node_by_key has been drained,
+/// the second materialize must keep the existing tree (guard: prev empty + root present) — otherwise an empty-prev rebuild
+/// → Skip recovery fails entirely → tree collapse (the bug where coordinates scrambled the instant an animation started).
 #[test]
 fn test_same_frame_second_compose_retains_tree() {
     let mut composer = Composer::new();
 
-    // 帧 1：初始 compose + layout（prev 构建）
+    // Frame 1: initial compose + layout (prev built)
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -945,11 +945,11 @@ fn test_same_frame_second_compose_retains_tree() {
         ctx.end_restartable_group();
     });
 
-    // 帧 2 同帧两次 compose（模拟 recompose 循环——中间无 layout）：
-    // 第一次 compose 物化并 drain prev_node_by_key；第二次 materialize
-    // 不再命中守卫（8548718 守卫已移除——守卫会错误阻断同帧二次 compose 的
-    // 真实 Enter 内容，如 AnimatedContent 切换帧）——走防御降级重建：
-    // Skip 无缓存 → 按 Enter 重建（dirty 重测）——不塌缩、内容正确
+    // Frame 2: two composes in the same frame (simulating the recompose loop — no layout in between):
+    // the first compose materializes and drains prev_node_by_key; the second materialize
+    // no longer hits the guard (the 8548718 guard was removed — it wrongly blocked real Enter content of a second same-frame compose,
+    // such as an AnimatedContent switch frame) — so it takes the defensive fallback rebuild:
+    // Skip has no cache → rebuild as Enter (dirty re-measure) — no collapse, content correct
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -988,14 +988,14 @@ fn test_same_frame_second_compose_retains_tree() {
     });
 
     let root2 = composer.layout_root_idx().expect("帧2 root");
-    // 树完整（root 有效 + 内容保留——降级重建不塌缩）
+    // Tree intact (root valid + content preserved — the fallback rebuild does not collapse)
     let nodes = composer.arena_nodes();
     assert!(
         nodes[root2].children.len() == 1,
         "root 仍有一个 leaf 子节点（未塌缩）"
     );
 
-    // 帧 3：prev 空（帧2 无 layout——collect 未跑）→ 降级重建（不塌缩、内容正确）
+    // Frame 3: prev empty (frame 2 had no layout — collect never ran) → fallback rebuild (no collapse, content correct)
     let nodes2 = composer.arena_nodes().len();
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
@@ -1022,7 +1022,7 @@ fn test_same_frame_second_compose_retains_tree() {
         "帧3 重建后树完整"
     );
 
-    // 帧 4：帧3 已 collect → 恢复 Skip 复用（节点数不再增长）
+    // Frame 4: frame 3 already collected → back to Skip reuse (node count stops growing)
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -1045,9 +1045,9 @@ fn test_same_frame_second_compose_retains_tree() {
     assert_eq!(nodes3, nodes4, "帧4 应恢复 Skip 复用（节点数不变）");
 }
 
-/// 阶段4 键修复的**关键回归用例**：scope 层存在时（scope 是 slot 树中 group 的父，
-/// LayoutNode 树无 scope 层——两棵树路径不一致），复用索引按 slot_key 仍应命中。
-/// path 键实现下此场景 miss → 恒 Enter；slot_key 键修复后应 Skip。
+/// **Key regression case** for the Phase 4 key fix: when a scope layer exists (the scope is the parent of the group in the slot tree,
+/// while the LayoutNode tree has no scope layer — the two trees' paths disagree), the reuse index should still hit by slot_key.
+/// Under the path-key implementation this scenario missed → always Enter; after the slot_key fix it should Skip.
 #[test]
 fn test_is_skip_with_scope_layer() {
     let mut composer = Composer::new();
@@ -1075,12 +1075,12 @@ fn test_is_skip_with_scope_layer() {
         ctx.end_scope();
     });
 
-    // layout 一次：填充复用索引（真实流程：compose → layout → 下帧 compose）
+    // layout once: populate the reuse index (real flow: compose → layout → next frame's compose)
     composer.layout(crate::layout::constraints::Constraints::new(
         0.0, 100.0, 0.0, 100.0,
     ));
 
-    // 帧2：无状态变化 → group slot Clean → 索引按 slot_key 命中 → Skip（尽管 scope 层在 slot 树中）
+    // Frame 2: no state change → group slot Clean → index hit by slot_key → Skip (even though the scope layer exists in the slot tree)
     let mut skip_happened = false;
     composer.compose(|ctx| {
         ctx.start_scope();
@@ -1107,16 +1107,16 @@ fn test_is_skip_with_scope_layer() {
         skip_happened,
         "含 scope 层的 clean group 应 Skip（slot_key 键修复后两棵树路径错位不再导致 miss）——若 Enter 说明回归"
     );
-    // 自清洁：帧2 后 layout（复位依赖记录模式——take_deps 等价）
+    // Self-cleanup: layout after frame 2 (resets the dependency-recording mode — equivalent to take_deps)
 }
 
-/// 阶段5：changed 参数比较机制——帧1 参数写入 slot.params，帧2 同参数比较返回 false（未变）。
-/// 参数变化时返回 true（触发重建）。
+/// Phase 5: the changed parameter-comparison mechanism — frame 1 writes the parameter into slot.params; in frame 2 the same parameter compares as false (unchanged).
+/// Returns true when the parameter changed (triggering a rebuild).
 #[test]
 fn test_changed_param_comparison() {
     let mut composer = Composer::new();
 
-    // 帧1：参数 "hello"（首次 → changed=true）
+    // Frame 1: parameter "hello" (first time → changed=true)
     let mut p1 = None;
     composer.compose(|ctx| {
         p1 = Some(ctx.changed(&"hello".to_string()));
@@ -1126,7 +1126,7 @@ fn test_changed_param_comparison() {
     });
     assert_eq!(p1, Some(true), "首次 changed 应返回 true");
 
-    // 帧2：同参数 → changed=false（未变）
+    // Frame 2: same parameter → changed=false (unchanged)
     let mut p2 = None;
     composer.compose(|ctx| {
         p2 = Some(ctx.changed(&"hello".to_string()));
@@ -1136,7 +1136,7 @@ fn test_changed_param_comparison() {
     });
     assert_eq!(p2, Some(false), "同参数 changed 应返回 false（未变）");
 
-    // 帧3：参数变化 → changed=true
+    // Frame 3: parameter changed → changed=true
     let mut p3 = None;
     composer.compose(|ctx| {
         p3 = Some(ctx.changed(&"world".to_string()));
@@ -1146,7 +1146,7 @@ fn test_changed_param_comparison() {
     });
     assert_eq!(p3, Some(true), "参数变化 changed 应返回 true");
 
-    // 帧4：回到帧2 的参数（同位置 → 与上帧比较——上帧是 "world" → 变化 → true）
+    // Frame 4: back to frame 2's parameter (same slot → compared against the previous frame, which was "world" → changed → true)
     let mut p4 = None;
     composer.compose(|ctx| {
         p4 = Some(ctx.changed(&"hello".to_string()));
@@ -1157,8 +1157,8 @@ fn test_changed_param_comparison() {
     assert_eq!(p4, Some(true), "与上帧比较（hello vs world）→ 变化 → true");
 }
 
-/// 阶段5：参数相等跳过集成测试——`#[composable]` 组件用 ctx.changed 声明参数，
-/// 参数未变 + slot clean → group Skip；参数变化 → Enter。
+/// Phase 5: parameter-equality skip integration test — a `#[composable]` component declares its parameter via ctx.changed,
+/// parameter unchanged + slot clean → group Skip; parameter changed → Enter.
 #[test]
 fn test_param_equal_skip_integration() {
     let mut composer = Composer::new();
@@ -1167,7 +1167,7 @@ fn test_param_equal_skip_integration() {
 
     let compose_once = |composer: &mut Composer, title: &str, out: &mut Option<GroupStatus>| {
         composer.compose(|ctx| {
-            // 组件（模拟 `#[composable]`）：参数声明（start group 前）
+            // component (simulating `#[composable]`): parameter declaration (before starting the group)
             let _changed = ctx.changed(&title.to_string());
             let key = ctx.next_key();
             let status =
@@ -1184,15 +1184,15 @@ fn test_param_equal_skip_integration() {
         });
     };
 
-    // 帧1：参数 "hello"（首次 → Enter）
+    // Frame 1: parameter "hello" (first time → Enter)
     compose_once(&mut composer, &title, &mut last_status);
     assert_eq!(last_status, Some(GroupStatus::Enter), "首次应 Enter");
-    // layout（填充复用索引）
+    // layout (populates the reuse index)
     composer.layout(crate::layout::constraints::Constraints::new(
         0.0, 100.0, 0.0, 100.0,
     ));
 
-    // 帧2：参数未变 → Skip（参数相等 + slot clean）
+    // Frame 2: parameter unchanged → Skip (parameter equality + slot clean)
     compose_once(&mut composer, &title, &mut last_status);
     assert_eq!(
         last_status,
@@ -1203,7 +1203,7 @@ fn test_param_equal_skip_integration() {
         0.0, 100.0, 0.0, 100.0,
     ));
 
-    // 帧3：参数变化 → Enter（即使 slot clean）
+    // Frame 3: parameter changed → Enter (even though the slot is clean)
     title = "world".to_string();
     compose_once(&mut composer, &title, &mut last_status);
     assert_eq!(
@@ -1213,13 +1213,13 @@ fn test_param_equal_skip_integration() {
     );
 }
 
-/// 阶段5 边界：changed 调用次数变化（上帧 2 参，本帧 1 参）→ 保守 Enter（不等）。
+/// Phase 5 edge case: the number of changed calls changes (2 params last frame, 1 this frame) → conservative Enter (unequal).
 #[test]
 fn test_changed_count_change_enters() {
     let mut composer = Composer::new();
     let mut last_status = None;
 
-    // 帧1：2 个参数
+    // Frame 1: 2 parameters
     composer.compose(|ctx| {
         ctx.changed(&"a".to_string());
         ctx.changed(&1u32);
@@ -1232,7 +1232,7 @@ fn test_changed_count_change_enters() {
         ctx.end_restartable_group();
     });
 
-    // 帧2：1 个参数（次数变化）→ 与上帧 2 参比较 → 数量不等 → Enter（保守）
+    // Frame 2: 1 parameter (call count changed) → compared against last frame's 2 params → counts unequal → Enter (conservative)
     composer.compose(|ctx| {
         ctx.changed(&"a".to_string());
         let k = ctx.next_key();
@@ -1249,7 +1249,7 @@ fn test_changed_count_change_enters() {
         "changed 次数变化（2→1）应保守 Enter"
     );
 
-    // 帧3：恢复 2 参（与帧2 的 1 参比较 → 数量不等 → Enter）
+    // Frame 3: back to 2 params (compared against frame 2's 1 param → counts unequal → Enter)
     composer.compose(|ctx| {
         ctx.changed(&"a".to_string());
         ctx.changed(&1u32);
@@ -1268,13 +1268,13 @@ fn test_changed_count_change_enters() {
     );
 }
 
-/// 阶段5 边界：组件结构切换（参数组件 → 无参数容器）→ 保守 Enter，不错 Skip。
+/// Phase 5 edge case: component structure switch (parameterized component → parameterless container) → conservative Enter, not a wrong Skip.
 #[test]
 fn test_param_to_plain_switch_enters() {
     let mut composer = Composer::new();
     let mut last_status = None;
 
-    // 帧1：声明参数的组件（changed 1 次）
+    // Frame 1: the component that declares a parameter (changed called once)
     composer.compose(|ctx| {
         ctx.changed(&"x".to_string());
         let k = ctx.next_key();
@@ -1286,7 +1286,7 @@ fn test_param_to_plain_switch_enters() {
         ctx.end_restartable_group();
     });
 
-    // 帧2：同位置换成无参数容器（不调 changed）→ pending 空 vs 上帧 params 非空 → 不等 → Enter
+    // Frame 2: the same slot now holds a parameterless container (changed not called) → pending empty vs last frame's params non-empty → unequal → Enter
     composer.compose(|ctx| {
         let k = ctx.next_key();
         let s = ctx.start_restartable_group(k, Modifier::new(), crate::layout::BoxLayout::new());
@@ -1303,14 +1303,14 @@ fn test_param_to_plain_switch_enters() {
     );
 }
 
-/// 量化：无变化帧的重组粒度——clean（可跳过/复用缓存）vs dirty（需重建）占比。
-/// 若 clean 占比高 → 增量重组已达成（对象复用收益边际）；dirty 高 → 重建是主开销。
+/// Quantification: recomposition granularity of an unchanged frame — the ratio of clean (skippable / cache reusable) vs dirty (needs rebuild).
+/// A high clean ratio → incremental recomposition achieved (marginal benefit of object reuse); a high dirty ratio → rebuilds are the main cost.
 #[test]
 fn test_quantify_reuse_ratio() {
     let mut composer = Composer::new();
     let count: State<i32> = State::new(0);
 
-    // 模拟 demo 结构：root Column(scope) → 7 节 × (标题 Text + 动画 box Column + Text)
+    // Simulated demo structure: root Column(scope) → 7 sections × (title Text + animated box Column + Text)
     let build_tree = |composer: &mut Composer| {
         composer.compose(|ctx| {
             ctx.start_scope();
@@ -1327,7 +1327,7 @@ fn test_quantify_reuse_ratio() {
                             let k = ctx.next_key();
                             ctx.start_leaf(k, Modifier::new());
                             ctx.end_node();
-                        } // 标题
+                        } // title
                         let g = ctx.next_key();
                         match ctx.start_restartable_group(
                             g,
@@ -1358,7 +1358,7 @@ fn test_quantify_reuse_ratio() {
     let dirty1 = composer.compose_dirty_count;
     eprintln!("[quant] 帧1: clean={} dirty={}", clean1, dirty1);
 
-    // 帧2：无变化 → 应全 clean（Skip）
+    // Frame 2: no changes → everything should be clean (Skip)
     build_tree(&mut composer);
     let clean2 = composer.compose_clean_count;
     let dirty2 = composer.compose_dirty_count;
@@ -1378,8 +1378,8 @@ fn test_quantify_reuse_ratio() {
     );
 }
 
-/// 阶段D：节点复用生效验证——连续 compose+layout 多帧，arena 节点数应稳定
-/// （复用 = 不新增 alloc；无复用 = 每帧全新建 → 持续增长）。
+/// Phase D: verifying node reuse is in effect — over several consecutive compose+layout frames, the arena node count should stay stable
+/// (reuse = no new allocs; no reuse = freshly allocated every frame → keeps growing).
 #[test]
 fn test_arena_reuse_stabilizes() {
     let mut composer = Composer::new();
@@ -1447,7 +1447,7 @@ fn test_arena_reuse_stabilizes() {
     );
 }
 
-/// 遗留问题验证：policy 池是否每帧增长（节点复用但 policy 每帧 alloc → 内存泄漏）
+/// Legacy-issue verification: does the policy pool grow every frame (nodes are reused but a policy is allocated every frame → memory leak)
 #[test]
 fn test_policy_pool_growth() {
     let mut composer = Composer::new();
@@ -1488,9 +1488,9 @@ fn test_policy_pool_growth() {
     );
 }
 
-/// 回归测试（review 发现的 Blocking bug）：复用节点必须按 slot_status 设 dirty——
-/// State 变化只标记 slot，与 LayoutNode.dirty 无桥接；复用节点不设 dirty 会被
-/// 常量折叠返回旧尺寸（动画/文本不更新）。本测试：帧2 set State → 节点应重测。
+/// Regression test (Blocking bug found in review): reused nodes must be marked dirty according to slot_status —
+/// a State change only marks the slot, with no bridge to LayoutNode.dirty; a reused node that is not marked dirty gets
+/// its old size back from constant folding (animation/text never updates). This test: frame 2 sets the State → the node must be re-measured.
 #[test]
 fn test_reused_node_remeasures_on_state_change() {
     let mut composer = Composer::new();
@@ -1510,7 +1510,7 @@ fn test_reused_node_remeasures_on_state_change() {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
                     let _ = s.get();
-                    // 尺寸由 State 驱动（动态 size——测量时求值 + 注册依赖）
+                    // size driven by the State (dynamic size — evaluated at measure time + registers a dependency)
                     let k = ctx.next_key();
                     ctx.start_leaf(k, Modifier::new().size(&s, 10.0));
                     ctx.end_node();
@@ -1529,7 +1529,7 @@ fn test_reused_node_remeasures_on_state_change() {
     let size1 = composer.arena_nodes()[w1].measured_size.width;
     eprintln!("[remeasure] frame1 w={}", size1);
 
-    // 帧2：State 变化（尺寸目标变）→ 节点复用 → 必须重测（dirty 桥接）
+    // Frame 2: State changed (size target changed) → node reused → must be re-measured (dirty bridging)
     let s = holder.borrow().clone().unwrap();
     s.set(300.0);
     build(&mut composer);
@@ -1546,7 +1546,7 @@ fn test_reused_node_remeasures_on_state_change() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 两段式依赖测试（P2-1：布局期读动画值只重测不重组）
+// Two-phase dependency test (P2-1: reading an animated value during layout only re-measures, no recomposition)
 // ═══════════════════════════════════════════════════════════
 
 #[test]
@@ -1583,7 +1583,7 @@ fn test_dependency_reverse_graph_rebuilds_from_forward_reads() {
     composer.debug_assert_dependency_graphs();
 }
 
-/// T1 记录分流：组合期 get() 进 slot_deps；布局期（measure 中 SizeDynamic）get() 进 layout_deps
+/// T1 record routing: get() during composition goes into slot_deps; get() during layout (SizeDynamic inside measure) goes into layout_deps
 #[test]
 fn test_layout_dep_recording_split() {
     let mut composer = Composer::new();
@@ -1600,9 +1600,9 @@ fn test_layout_dep_recording_split() {
         ) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                let _ = s.get(); // 组合期读 → slot_deps
+                let _ = s.get(); // composition-time read → slot_deps
                 let k = ctx.next_key();
-                ctx.start_leaf(k, Modifier::new().size(&s, 10.0)); // 布局期读 → layout_deps
+                ctx.start_leaf(k, Modifier::new().size(&s, 10.0)); // layout-time read → layout_deps
                 ctx.end_node();
             }
         }
@@ -1622,7 +1622,7 @@ fn test_layout_dep_recording_split() {
         composer.layout_deps.contains_key(&sid),
         "布局期（SizeDynamic）get() 应注册进 layout_deps"
     );
-    // 同一 State 双通道（组合+布局）各自记录
+    // The same State recorded on two channels (composition + layout) separately
     let keys_layout = composer.layout_deps.get(&sid).unwrap();
     assert_eq!(keys_layout.len(), 1, "layout_deps 应含叶子节点 key");
     let leaf_key = *keys_layout.iter().next().unwrap();
@@ -2069,7 +2069,7 @@ fn test_layout_panic_restores_reuse_index() {
     );
 }
 
-/// T2 布局失效传播：layout_dirty_keys 命中的节点 + 祖先链全部标 layout_dirty
+/// T2 layout invalidation propagation: nodes hit by layout_dirty_keys plus their whole ancestor chain are marked layout_dirty
 #[test]
 fn test_layout_dirty_propagates_to_ancestors() {
     let mut composer = Composer::new();
@@ -2101,7 +2101,7 @@ fn test_layout_dirty_propagates_to_ancestors() {
     let leaf_idx = composer.arena_nodes()[root_idx].children[0];
     let leaf_key = composer.arena_nodes()[leaf_idx].slot_key;
 
-    // 模拟 pending 消费收集 → 直接测 apply_layout_dirty（裸函数：DFS + 祖先传播）
+    // Simulate pending consumption/collection → test apply_layout_dirty directly (bare function: DFS + ancestor propagation)
     composer.layout_dirty_keys.insert(leaf_key);
     let mut nodes = std::mem::take(&mut composer.arena.nodes);
     crate::layout::node::apply_layout_dirty(&mut nodes, root_idx, &composer.layout_dirty_keys);
@@ -2110,7 +2110,7 @@ fn test_layout_dirty_propagates_to_ancestors() {
     composer.arena.nodes = nodes;
 }
 
-/// T3 动画尺寸只重测不重组：布局依赖 State 变化 → 组合不重跑（clean 计数）+ 尺寸更新
+/// T3 animated size only re-measures, no recomposition: a layout-dependent State change → composition does not rerun (clean count) + size updates
 #[test]
 fn test_layout_dep_remesures_without_recompose() {
     let mut composer = Composer::new();
@@ -2145,7 +2145,7 @@ fn test_layout_dep_remesures_without_recompose() {
     let leaf_idx = composer.arena_nodes()[root_idx].children[0];
     let size1 = composer.arena_nodes()[leaf_idx].measured_size.width;
 
-    // 布局动画值变化（Animating 写——动画推进语义）
+    // Layout animated value changes (Animating write — animation-advance semantics)
     let s = holder.borrow().clone().unwrap();
     s.as_raw().set_animating(300.0);
     build(&mut composer);
@@ -2159,7 +2159,7 @@ fn test_layout_dep_remesures_without_recompose() {
         size1,
         size2
     );
-    // 关键断言：不重组——leaf slot 应为 Clean（layout_dirty 不触发组合级 dirty）
+    // Key assertion: no recomposition — the leaf slot should be Clean (layout_dirty does not trigger composition-level dirty)
     assert_eq!(
         composer.compose_dirty_count, 0,
         "布局动画值变化不应触发组合级 dirty（只重测不重组）——dirty_count={}",
@@ -2167,7 +2167,7 @@ fn test_layout_dep_remesures_without_recompose() {
     );
 }
 
-/// T4 常量折叠保留布局依赖：折叠帧不重新注册 → layout_deps 旧项保留；notify 后重测
+/// T4 constant folding preserves layout dependencies: the folded frame does not re-register → old entries in layout_deps are kept; after notify the node re-measures
 #[test]
 fn test_layout_dep_survives_const_fold() {
     let mut composer = Composer::new();
@@ -2204,7 +2204,7 @@ fn test_layout_dep_survives_const_fold() {
         "帧1 应注册布局依赖"
     );
 
-    // 帧2：无 notify 的重复 build——compose 全 Skip、measure 常量折叠命中
+    // Frame 2: repeated build without notify — compose fully Skips, measure hits constant folding
     use crate::layout::node::MEASURE_COUNT;
     let m1 = MEASURE_COUNT.with(|c| c.get());
     build(&mut composer);
@@ -2228,7 +2228,7 @@ fn test_layout_dep_survives_const_fold() {
         "旧依赖项（state→leaf key）应保留"
     );
 
-    // 帧3：notify → 重测并维持依赖
+    // Frame 3: notify → re-measure and keep the dependency
     let s = holder.borrow().clone().unwrap();
     s.as_raw().set_animating(123.0);
     build(&mut composer);
@@ -2237,9 +2237,9 @@ fn test_layout_dep_survives_const_fold() {
     assert!(composer.layout_deps.contains_key(&sid), "重测后依赖应续期");
 }
 
-/// 跨 Composer 订阅（端到端）：overlay 独立 Composer 组合期读主树 State →
-/// 主树 set 后 overlay Composer 的 pending 队列收到失效 → recompose 读到新值。
-/// 这是 Popup / 浮层内容响应主树变化的通路。
+/// Cross-Composer subscription (end to end): the overlay's independent Composer reads the main tree's State during composition →
+/// after the main tree sets, the overlay Composer's pending queue receives the invalidation → recompose reads the new value.
+/// This is the channel through which Popup / overlay content responds to main-tree changes.
 #[test]
 fn test_overlay_composer_invalidated_by_main_tree_state() {
     let mut main = Composer::new();
@@ -2255,7 +2255,7 @@ fn test_overlay_composer_invalidated_by_main_tree_state() {
     });
     let items = holder.borrow().clone().unwrap();
 
-    // overlay：独立 Composer，content 读主树 State
+    // overlay: an independent Composer; content reads the main tree's State
     let mut ov = Composer::new();
     let seen = std::cell::RefCell::new(None::<usize>);
     {
@@ -2269,7 +2269,7 @@ fn test_overlay_composer_invalidated_by_main_tree_state() {
     }
     assert_eq!(seen.borrow().as_ref(), Some(&1), "首帧读到初值");
 
-    // 主树 set：两个队列都应入队（fan-out）
+    // Main tree set: both queues should be enqueued (fan-out)
     items.set(vec!["x".into(), "y".into(), "z".into()]);
     assert!(main.has_pending_states());
     assert!(
@@ -2277,7 +2277,7 @@ fn test_overlay_composer_invalidated_by_main_tree_state() {
         "跨 Composer 读取应建立订阅——否则 overlay 永不更新"
     );
 
-    // overlay recompose：消费 pending、读到新值、依赖续期
+    // overlay recompose: consumes pending, reads the new value, renews the dependency
     let ran = {
         let seen_ref = &seen;
         ov.recompose(|ctx| {
@@ -2291,7 +2291,7 @@ fn test_overlay_composer_invalidated_by_main_tree_state() {
     assert_eq!(seen.borrow().as_ref(), Some(&3));
     assert!(!ov.has_pending_states(), "recompose 后 pending 清空");
 
-    // 再次 set：订阅仍在（重组时 record_dep 续订）→ 持续响应
+    // Set again: the subscription still exists (record_dep re-subscribes during recomposition) → keeps responding
     items.set(Vec::new());
     assert!(ov.has_pending_states(), "重组后依赖续期——持续响应后续变化");
 }
@@ -2517,8 +2517,8 @@ fn test_mixed_compose_layout_pending_reaches_recompose() {
     );
 }
 
-/// 回归测试（review 发现）：register_modifier_deps_recursive（scroll 等 modifier 内
-/// State::get）必须在 take_deps 之前执行——否则依赖被静默丢弃、滚动不刷新。
+/// Regression test (found in review): register_modifier_deps_recursive (State::get inside
+/// modifiers such as scroll) must run before take_deps — otherwise the dependency is silently dropped and scrolling never refreshes.
 #[test]
 fn test_modifier_scroll_dep_registered() {
     let mut composer = Composer::new();
@@ -2555,7 +2555,7 @@ fn test_modifier_scroll_dep_registered() {
         "scroll offset 应注册组合依赖（register_modifier_deps_recursive）——丢失则滚动不刷新"
     );
 
-    // offset 变化 → 下帧该 slot 组合级 dirty（滚动触发重组）
+    // offset changes → next frame that slot goes composition-level dirty (scrolling triggers recomposition)
     holder.borrow().as_ref().unwrap().offset.set(50.0);
     build(&mut composer);
     assert!(
@@ -2626,9 +2626,9 @@ fn test_compose_late_cleanup_panic_restores_dependency_graph() {
     );
 }
 
-/// 崩溃边界（P3-3）前提验证：content panic 后（catch_unwind 捕获），
-/// 下帧恢复正常内容应自愈——slot 表/依赖缓冲（DEP_MODE 残留由 begin 清空）
-/// 从半状态重建，不残留垃圾。
+/// Crash-boundary (P3-3) precondition verification: after a content panic (caught by catch_unwind),
+/// restoring normal content the next frame should self-heal — the slot table / dependency buffers (DEP_MODE residue cleared by begin)
+/// rebuild from the half-state, leaving no garbage.
 #[test]
 fn test_compose_runtime_snapshot_restores_key_context_after_panic() {
     let mut composer = Composer::new();
@@ -2682,13 +2682,13 @@ fn test_compose_panic_recovers_next_frame() {
         ctx.end_restartable_group();
     };
 
-    // 帧1：panic（上层 catch_unwind 捕获——此处直接验证 panic 确实发生）
+    // Frame 1: panic (caught by the outer catch_unwind — here we directly verify the panic does happen)
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         composer.compose(content);
     }));
     assert!(r.is_err(), "帧1 应 panic（模拟渲染路径崩溃边界触发）");
 
-    // 帧2：恢复正常内容 → 自愈
+    // Frame 2: restore normal content → self-heal
     should_panic.set(false);
     composer.compose(content);
     composer.layout(crate::layout::constraints::Constraints::new(
@@ -3094,8 +3094,8 @@ fn test_compose_pending_batch_restored_after_panic() {
     );
 }
 
-/// 组合场景：drain 后帧内新到的通知与已消费批在 panic 恢复时同时保留——
-/// 已消费的 ID 恢复（去重），新通知留在队列等下一批（不丢不重）。
+/// Combined scenario: after a drain, notifications arriving within the frame and the already-consumed batch are both preserved on panic recovery —
+/// the consumed IDs are restored (deduplicated), new notifications stay in the queue waiting for the next batch (nothing lost, nothing duplicated).
 #[test]
 fn test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification() {
     use std::panic::AssertUnwindSafe;
@@ -3103,13 +3103,13 @@ fn test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification() {
     let mut composer = Composer::new();
     let state_a = State::new(0i32);
     let state_b = State::new(0i32);
-    // 建立依赖：state_a 和 state_b 都被 compose 读取
+    // Set up dependencies: state_a and state_b are both read by compose
     composer.compose(|_ctx| {
         let _ = state_a.get();
         let _ = state_b.get();
     });
 
-    // 进入下一帧前：激活两个 state
+    // Before entering the next frame: activate both states
     state_a.as_raw().set_animating(1);
     state_b.as_raw().set_animating(1);
     let id_a = state_a.signal_id();
@@ -3117,14 +3117,14 @@ fn test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification() {
     let pending = composer.pending_states.pending_ids();
     assert!(pending.contains(&id_a) && pending.contains(&id_b));
 
-    // 帧内：drain 消费 id_a（假设 id_a 先被消费），随后帧中新通知 id_b；
-    // 帧尾 panic → Drop 恢复已消费的 id_a，同时 id_b 仍在队列
+    // Within the frame: drain consumes id_a (assuming id_a is consumed first), then a new notification id_b arrives in the frame;
+    // panic at the end of the frame → Drop restores the consumed id_a while id_b stays in the queue
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         composer.compose(|_ctx| {
             let _ = state_a.get();
             let _ = state_b.get();
-            // 模拟帧内新通知：在 drain 后、panic 前 set state_b
-            // （真实帧内 set 由用户回调触发，这里直接模拟）
+            // Simulate an in-frame new notification: set state_b after the drain, before the panic
+            // (a real in-frame set is triggered by a user callback; here we simulate directly)
             if std::cell::Cell::new(true).take() {
                 state_b.as_raw().set_animating(2);
             }
@@ -3133,8 +3133,8 @@ fn test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification() {
     }));
     assert!(result.is_err());
 
-    // 恢复后：id_a（已消费的批）被 restore，id_b（帧内新通知）保留——
-    // 两者都在队列中（去重后各一次）
+    // After recovery: id_a (the consumed batch) is restored, id_b (the in-frame new notification) is kept —
+    // both are in the queue (one entry each after dedup)
     let recovered = composer.pending_states.pending_ids();
     assert!(recovered.contains(&id_a), "consumed batch must be restored");
     assert!(
@@ -3148,7 +3148,7 @@ fn test_panic_restore_keeps_both_consumed_batch_and_in_frame_notification() {
     );
 }
 
-/// Helper: 深度优先检查 Slot 树上是否有残留 desc（panic 帧产物）。The test below is its only
+/// Helper: checks the Slot tree depth-first for any leftover desc (an artifact of a panicked frame). The test below is its only
 /// caller, so the lib build cannot see the use.
 #[allow(dead_code)]
 fn slot_tree_has_residual_desc(slot: &Slot) -> bool {
@@ -3168,7 +3168,7 @@ fn test_panic_residual_desc_cleared_by_next_compose_reset() {
 
     let mut composer = Composer::new();
 
-    // 帧1：start_restartable_group Enter 路径写入 desc 后 panic（模拟渲染路径崩溃边界）
+    // Frame 1: start_restartable_group writes desc on the Enter path, then panics (simulating the render-path crash boundary)
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         composer.compose(|ctx| {
             let root_key = ctx.next_key();
@@ -3190,13 +3190,13 @@ fn test_panic_residual_desc_cleared_by_next_compose_reset() {
     }));
     assert!(result.is_err(), "帧1 应 panic");
 
-    // panic 后：Enter 已写入的 desc 残留在 slot 树上（collect_desc_tree 未执行）
+    // After the panic: the desc written by Enter remains on the slot tree (collect_desc_tree never ran)
     assert!(
         slot_tree_has_residual_desc(&composer.slot_table.root_slot),
         "panic 后应存在残留 desc（本修复的触发条件）"
     );
 
-    // 帧2：compose 开头 reset() 清空残留 desc → Clean 复用不再误收集
+    // Frame 2: reset() at the start of compose clears the leftover desc → Clean reuse no longer collects it by mistake
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -3214,7 +3214,7 @@ fn test_panic_residual_desc_cleared_by_next_compose_reset() {
         ctx.end_restartable_group();
     });
 
-    // 成功帧结束后所有 desc 被 collect take 或 reset 清空——树上不应再有残留
+    // After a successful frame ends, all descs are taken by collect or cleared by reset — nothing should remain on the tree
     assert!(
         !slot_tree_has_residual_desc(&composer.slot_table.root_slot),
         "成功帧后不应残留 desc"
@@ -3247,8 +3247,8 @@ fn test_removed_read_notification_during_compose_is_dropped() {
     );
 }
 
-/// 数据驱动的结构变化：State 变 → root Enter → 新增 leaf 生效。
-/// （源码级结构变化在 Skip 语义下不触发——对标 Compose：结构变化必须由数据驱动）
+/// Data-driven structural change: the State changes → root Enter → the newly added leaf takes effect.
+/// (source-level structural changes do not trigger under Skip semantics — mirroring Compose: structural changes must be data-driven)
 #[test]
 fn test_data_driven_structure_change() {
     let mut composer = Composer::new();
@@ -3287,7 +3287,7 @@ fn test_data_driven_structure_change() {
         });
     };
 
-    // 帧1：1 leaf（Enter）
+    // Frame 1: 1 leaf (Enter)
     build(&mut composer, false);
     let root = composer.layout_root_idx().unwrap();
     assert_eq!(
@@ -3296,7 +3296,7 @@ fn test_data_driven_structure_change() {
         "帧1 应有 1 leaf"
     );
 
-    // 帧2：s 变化 → Enter → 2 leaf（数据驱动结构变化）
+    // Frame 2: s changes → Enter → 2 leaves (data-driven structural change)
     let s = holder.borrow().clone().unwrap();
     s.set(1);
     build(&mut composer, true);
@@ -3308,7 +3308,7 @@ fn test_data_driven_structure_change() {
     );
     eprintln!("[struct-change] ok: 1 leaf → 2 leaf（数据驱动）");
 
-    // 帧3：s 再变 → 结构回退 1 leaf（未复用节点回收）
+    // Frame 3: s changes again → structure falls back to 1 leaf (non-reused nodes are reclaimed)
     let s = holder.borrow().clone().unwrap();
     s.set(2);
     build(&mut composer, false);
@@ -3320,19 +3320,19 @@ fn test_data_driven_structure_change() {
     );
 }
 
-/// 回归测试（23ad6a7）：Skip/Enter 交替时 key 稳定性——
-/// 模拟 demo 场景：帧1 全 Enter → 帧2 部分 Skip（Row 的 content 不执行，
-/// 其内 next_key 消失——全局 counter 会平移，每路径 counter 不漂移）→
-/// 帧3 全 Enter——关键：帧3 的 scroll 内节点 key 与帧1 相同（复用命中）。
+/// Regression test (23ad6a7): key stability under Skip/Enter alternation —
+/// simulated demo scenario: frame 1 all Enter → frame 2 partially Skip (Row's content does not run,
+/// its inner next_key disappears — a global counter would shift, the per-path counter does not drift) →
+/// frame 3 all Enter — the key point: the scroll's node keys in frame 3 are identical to frame 1 (reuse hits).
 #[test]
 fn test_key_stable_across_skip_enter() {
     let mut composer = Composer::new();
     let count_holder = std::cell::RefCell::new(None::<State<i32>>);
     let row_holder = std::cell::RefCell::new(None::<State<i32>>);
 
-    // 模拟：root Column → [Row(Text+spacer+Button), scroll Column(2 节 × (标题+box))]
-    // row_state 驱动 Row（帧2 不变 → Row Skip → 其内 3 个 next_key 消失——全局
-    // counter 会平移 scroll 的 key；每路径 counter 不漂移）
+    // Simulated: root Column → [Row(Text+spacer+Button), scroll Column(2 sections × (title+box))]
+    // row_state drives the Row (unchanged in frame 2 → Row Skips → its 3 inner next_keys disappear — a global
+    // counter would shift the scroll's keys; the per-path counter does not drift)
     let build = |composer: &mut Composer| {
         composer.compose(|ctx| {
             let count = ctx.remember(|| 0i32);
@@ -3348,8 +3348,8 @@ fn test_key_stable_across_skip_enter() {
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    let _ = count.get(); // root 依赖（root scope 内注册——帧2 count 变 → root Enter）
-                    // Row（帧2 依赖 row_state 未变 → Clean → Skip——content 不执行）
+                    let _ = count.get(); // root dependency (registered in the root scope — count changes in frame 2 → root Enter)
+                    // Row (its dependency row_state unchanged in frame 2 → Clean → Skip — content does not run)
                     let row_key = ctx.next_key();
                     match ctx.start_restartable_group(
                         row_key,
@@ -3358,7 +3358,7 @@ fn test_key_stable_across_skip_enter() {
                     ) {
                         GroupStatus::Skip => {}
                         GroupStatus::Enter => {
-                            let _ = row_state.get(); // Row 依赖
+                            let _ = row_state.get(); // Row dependency
                             {
                                 let k = ctx.next_key();
                                 ctx.start_leaf(k, Modifier::new());
@@ -3377,7 +3377,7 @@ fn test_key_stable_across_skip_enter() {
                         }
                     }
                     ctx.end_restartable_group();
-                    // scroll Column（依赖 count——帧2 Enter：count 变 → scroll 重跑）
+                    // scroll Column (depends on count — Enters in frame 2: count changed → scroll reruns)
                     let scroll_key = ctx.next_key();
                     match ctx.start_restartable_group(
                         scroll_key,
@@ -3386,13 +3386,13 @@ fn test_key_stable_across_skip_enter() {
                     ) {
                         GroupStatus::Skip => {}
                         GroupStatus::Enter => {
-                            let _ = count.get(); // scroll 依赖（帧2 count 变 → scroll Enter）
+                            let _ = count.get(); // scroll dependency (count changes in frame 2 → scroll Enter)
                             for _ in 0..2 {
                                 {
                                     let k = ctx.next_key();
                                     ctx.start_leaf(k, Modifier::new());
                                     ctx.end_node();
-                                } // 标题
+                                } // title
                                 let g = ctx.next_key();
                                 match ctx.start_restartable_group(
                                     g,
@@ -3418,14 +3418,14 @@ fn test_key_stable_across_skip_enter() {
         });
     };
 
-    // 帧1：全 Enter（count + row_state 首次 → dirty）
+    // Frame 1: all Enter (count + row_state first seen → dirty)
     build(&mut composer);
     let n1 = composer.arena.nodes.len();
     eprintln!("[key-stable] 帧1 nodes={}", n1);
 
-    // 帧2：count 变（root/scroll Enter）但 row_state 不变 → **Row Skip**（其内
-    // 3 个 next_key 消失——旧全局 counter 会平移 scroll 的 key → 不复用 → arena 增长；
-    // 每路径 counter 恒定 → scroll 节点 key 同帧1 → 全复用）
+    // Frame 2: count changes (root/scroll Enter) but row_state unchanged → **Row Skip** (its
+    // 3 inner next_keys disappear — the old global counter would shift the scroll's keys → no reuse → arena growth;
+    // the per-path counter is constant → the scroll's node keys match frame 1 → full reuse)
     let s = count_holder.borrow().clone().unwrap();
     s.set(1);
     build(&mut composer);
@@ -3441,15 +3441,15 @@ fn test_key_stable_across_skip_enter() {
     );
 }
 
-/// 回归测试（TextField 输入不显示 bug）：文本内容变化（依赖注册在父容器 →
-/// leaf slot Clean）→ 复用节点必须重测（节点的 last_text 快照比对）——
-/// 否则常量折叠 + cached_paragraph 旧内容 → 渲染画旧文本。
+/// Regression test (TextField input not showing bug): the text content changes (dependency registered on the parent container →
+/// the leaf slot is Clean) → the reused node must re-measure (comparing the node's last_text snapshot) —
+/// otherwise constant folding + cached_paragraph's old content → rendering paints the stale text.
 #[test]
 fn test_text_content_change_remeasures() {
     let mut composer = Composer::new();
     let holder = std::cell::RefCell::new(None::<crate::runtime::state::State<String>>);
 
-    // 模拟 TextField：外部 value State（依赖注册在容器 scope）+ TextContent leaf
+    // Simulated TextField: an external value State (dependency registered in the container scope) + a TextContent leaf
     let build = |composer: &mut Composer, text: &str| {
         composer.compose(|ctx| {
             let value = ctx.remember(|| "".to_string());
@@ -3462,9 +3462,9 @@ fn test_text_content_change_remeasures() {
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    let _ = value.get(); // 依赖注册到容器 scope（对标 TextField）
+                    let _ = value.get(); // dependency registered on the container scope (mirroring TextField)
                     let k = ctx.next_key();
-                    // TextContent leaf（content 来自 value——但内容在 build 时快照）
+                    // TextContent leaf (content comes from value — but the text is snapshotted at build time)
                     let modifier =
                         Modifier::new().push(crate::modifier::ModifierElement::TextContent {
                             content: text.to_string(),
@@ -3502,7 +3502,7 @@ fn test_text_content_change_remeasures() {
     let w1 = composer.arena_nodes()[leaf].measured_size.width;
     eprintln!("[text-change] frame1 w={}", w1);
 
-    // 帧2：value 变（容器 Enter）+ content 新（"hello"）→ leaf 复用但内容变 → 必须重测
+    // Frame 2: value changes (container Enter) + new content ("hello") → the leaf is reused but its content changed → must re-measure
     let s = holder.borrow().clone().unwrap();
     s.set("hello".to_string());
     build(&mut composer, "hello");
@@ -3544,7 +3544,7 @@ fn test_text_style_change_remeasures() {
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    let _ = value.get(); // 依赖注册到容器 scope（对标 TextField）
+                    let _ = value.get(); // dependency registered on the container scope (mirroring TextField)
                     let k = ctx.next_key();
                     let modifier =
                         Modifier::new().push(crate::modifier::ModifierElement::TextContent {
@@ -3586,7 +3586,7 @@ fn test_text_style_change_remeasures() {
         "precondition: frame 1 measured and folded"
     );
 
-    // 帧2：alpha 0 → 255（容器 Enter，leaf slot 仍 Clean）→ 必须判定为变化
+    // Frame 2: alpha 0 → 255 (container Enter, leaf slot still Clean) → must be judged as changed
     let s = holder.borrow().clone().unwrap();
     s.set("trigger".to_string());
     build(&mut composer, 255);
@@ -3601,8 +3601,8 @@ fn test_text_style_change_remeasures() {
 #[test]
 fn test_stmt_key_stable_across_structure_change() {
     let mut composer = Composer::new();
-    // 模拟 `#[composable]` 宏注入：帧 1 语句 5 内组合两个节点；帧 2 前插入一条语句
-    // （运行时结构变化——但语句 id 是源码位置，不受影响）→ key 应稳定。
+    // Simulating `#[composable]` macro injection: frame 1 composes two nodes inside statement 5; before frame 2 one statement is inserted
+    // (a runtime structural change — but statement ids are source positions, unaffected) → keys should stay stable.
     let mut keys_frame1 = Vec::new();
     composer.compose(|ctx| {
         let _ = ctx.start_scope_keyed(0xABCD);
@@ -3620,9 +3620,9 @@ fn test_stmt_key_stable_across_structure_change() {
     let mut keys_frame2 = Vec::new();
     composer.compose(|ctx| {
         let _ = ctx.start_scope_keyed(0xABCD);
-        ctx.push_stmt(3); // 模拟"前面插入的新语句"（源码里在语句 5 前新增）
+        ctx.push_stmt(3); // simulating the "new statement inserted earlier" (added before statement 5 in the source)
         ctx.pop_stmt();
-        ctx.push_stmt(5); // 原语句 5——id 不变
+        ctx.push_stmt(5); // original statement 5 — id unchanged
         let k1 = ctx.next_key();
         ctx.start_leaf(k1, Modifier::new());
         ctx.end_node();
@@ -3709,31 +3709,31 @@ fn test_stmt_guard_drops_on_scope_exit() {
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         let _ = ctx.start_scope_keyed(0xABCD);
-        // 块内 enter_stmt——块尾（模拟 return/break 提前退出）guard drop 自动 pop
+        // enter_stmt inside the block — at the block end (simulating an early return/break) the guard drop pops automatically
         {
             let _g = ctx.enter_stmt(7);
-            // seq = 链哈希（位置分量）——只断言 id 与"非零 seq"（值不固定）
+            // seq = chain hash (position component) — only assert the id and a "non-zero seq" (value not fixed)
             let (id, seq) = STMT_STACK.with(|s| s.borrow().last().copied()).unwrap();
             assert_eq!(id, 7, "guard 生效：栈顶 id=7");
             let _ = seq;
-        } // 块退出——guard drop
+        } // block exit — guard drop
         assert!(
             STMT_STACK.with(|s| s.borrow().is_empty()),
             "提前退出后栈应自动恢复（无泄漏）"
         );
-        // guard 存活期间显式 pop 配对（guard 仍持有——drop 时再 pop 一次无害）
+        // explicit pop pairing while the guard is alive (the guard still holds — popping once more on drop is harmless)
         let _g8 = ctx.enter_stmt(8);
-        ctx.pop_stmt(); // 显式配对也正常
+        ctx.pop_stmt(); // explicit pairing also works
         drop(_g8);
         ctx.end_scope();
     });
 }
 
-/// for 循环迭代 key 回归（seq 位置化后）：行容器语句的 seq = slot 树兄弟
-/// index——start_slot 每帧无条件执行（Skip 帧也执行）→ index 跨帧稳定 =
-/// 迭代位置。content 闭包内语句（只在 Enter 执行）继承外层行语句的迭代
-/// 位置（outer_seq）。滚动后部分行 Skip → 行容器的 index 不变 → key 稳定
-/// （防 text29 撞 text0——旧执行计数机制在 Skip 帧漂移的根因）。
+/// for-loop iteration key regression (after seq became positional): the row container statement's seq = its sibling
+/// index in the slot tree — start_slot runs unconditionally every frame (Skip frames included) → the index is stable across frames =
+/// the iteration position. Statements inside the content closure (run only on Enter) inherit the iteration
+/// position (outer_seq) of the outer row statement. After scrolling some rows Skip → the row container's index is unchanged → keys stay stable
+/// (preventing text29 from colliding with text0 — the root cause of the old execution-counter mechanism drifting on Skip frames).
 #[test]
 fn test_stmt_seq_inherits_outer_iteration_position() {
     use crate::layout::components::Column;
@@ -3741,14 +3741,14 @@ fn test_stmt_seq_inherits_outer_iteration_position() {
     let mut composer = Composer::new();
     let keys_first = RefCell::new(Vec::new());
     let keys_recompose = RefCell::new(Vec::new());
-    // 记录行容器 key（enter_stmt(6) 后 next_key——真实组合场景）
+    // Record the row container key (the next_key after enter_stmt(6) — a real composition scenario)
     let mut scene = |composer: &mut Composer, skip_before: usize| {
-        // Column 每帧传变化的 spacing → 强制 Enter（content 重跑）——
-        // 模拟滚动触发 Column 重跑；行容器本身 clean + 参数未变 → content Skip
+        // the Column is passed a changing spacing every frame → forced Enter (content reruns) —
+        // simulating scrolling that re-runs the Column; the row container itself is clean + parameters unchanged → content Skips
         composer.compose(crate::compose!(|ctx| {
             Column::new().spacing(skip_before as f32).build(ctx, |ctx| {
                 for i in 0..30u32 {
-                    // 行容器语句（每迭代执行）——seq = 兄弟 index = 迭代位置
+                    // row container statement (runs every iteration) — seq = sibling index = iteration position
                     let _g = ctx.enter_stmt(6);
                     let k = ctx.next_key();
                     match ctx.start_restartable_group(
@@ -3758,7 +3758,7 @@ fn test_stmt_seq_inherits_outer_iteration_position() {
                     ) {
                         crate::runtime::composer::GroupStatus::Skip => {}
                         crate::runtime::composer::GroupStatus::Enter => {
-                            // content 内语句（仅 Enter 执行）——继承外层迭代位置
+                            // statements inside content (run only on Enter) — inherit the outer iteration position
                             let _g2 = ctx.enter_stmt(7);
                             let _ = ctx.next_key();
                             drop(_g2);
@@ -3776,14 +3776,14 @@ fn test_stmt_seq_inherits_outer_iteration_position() {
             0.0, 400.0, 0.0, 600.0,
         ));
     };
-    // 首帧：30 行全 Enter（全部执行）
+    // First frame: all 30 rows Enter (everything runs)
     scene(&mut composer, 0);
     keys_first
         .borrow_mut()
         .extend(keys_recompose.borrow().iter().copied());
     keys_recompose.borrow_mut().clear();
-    // 重组：前 29 行 content Skip（只 start 不 Enter），第 30 行 Enter——
-    // 行容器 index 仍 0..29（start_slot 无条件）→ 第 30 行 key 与首帧一致
+    // Recomposition: the first 29 rows' content Skips (started but not Entered), row 30 Enters —
+    // the row containers' indexes are still 0..29 (start_slot is unconditional) → row 30's key matches the first frame
     scene(&mut composer, 29);
     assert_eq!(
         keys_first.borrow()[29],
@@ -3797,16 +3797,16 @@ fn test_stmt_seq_inherits_outer_iteration_position() {
     );
 }
 
-/// 跨函数 seq 隔离回归：不同 `#[composable]` 函数的语句 id 各自从 0 开始——
-/// seq 取 slot 树兄弟位置（next_sibling_index）——函数 A/B 在不同 scope 槽位，
-/// 各自 child_counters 独立 → seq 天然隔离（函数 B 行数变化不影响 A 的 key）。
+/// Cross-function seq isolation regression: statement ids of different `#[composable]` functions each start from 0 —
+/// seq comes from the slot tree's sibling position (next_sibling_index) — functions A/B occupy different scope slots,
+/// their child_counters are independent → seq is naturally isolated (function B's row count changes do not affect A's keys).
 #[test]
 fn test_stmt_seq_isolated_across_functions() {
     let mut composer = Composer::new();
     let mut keys_a = Vec::new();
     let mut keys_b = Vec::new();
     composer.compose(|ctx| {
-        // 函数 A（scope 0xAAAA）：3 次迭代
+        // function A (scope 0xAAAA): 3 iterations
         let _ = ctx.start_scope_keyed(0xAAAA);
         for _ in 0..3 {
             ctx.push_stmt(1);
@@ -3814,29 +3814,29 @@ fn test_stmt_seq_isolated_across_functions() {
             ctx.pop_stmt();
         }
         ctx.end_scope();
-        // 函数 B（scope 0xBBBB）：语句 id 也从 1 开始——位置独立于 A
+        // function B (scope 0xBBBB): statement ids also start from 1 — positions independent of A
         let _ = ctx.start_scope_keyed(0xBBBB);
         ctx.push_stmt(1);
         keys_b.push(ctx.next_key());
         ctx.pop_stmt();
         ctx.end_scope();
     });
-    // 新语义（seq = 链哈希位置）：A 的 3 次迭代位置互异（行实例区分）；
-    // B 的位置含"A 在其前"的兄弟序号——与 B_alone（无 A）位置不同是正确
-    // 行为（位置不同 = 不同 key = 各自独立，非"基数泄漏"）
+    // New semantics (seq = chain-hash position): A's 3 iteration positions are mutually distinct (row instances distinguished);
+    // B's position includes the sibling ordinal of "A before it" — differing from B_alone's (no A) position is correct
+    // behavior (different position = different key = each independent, not "cardinality leakage")
     assert_ne!(keys_a[0], keys_a[1], "函数 A 内迭代位置互异（行实例区分）");
     assert_ne!(keys_a[1], keys_a[2], "函数 A 内迭代位置互异（行实例区分）");
 }
 
-/// 串位 bug 回归：两个不同 scope（不同源码哈希）内**相同的语句 id**（同 push_stmt(5)）
-/// 必须生成不同 key——旧 bug（start_scope_keyed 双重 push None → scope=0）下
-/// 同 stmt id 跨函数碰撞 → 节点复用串位（nest_demo row 0 ↔ [extra] button）
+/// Misalignment bug regression: the **same statement id** (the same push_stmt(5)) inside two different scopes (different source hashes)
+/// must produce different keys — under the old bug (start_scope_keyed pushed None twice → scope=0)
+/// the same stmt id collided across functions → node reuse misaligned (nest_demo row 0 ↔ [extra] button)
 #[test]
 fn test_scope_isolates_stmt_key_across_functions() {
     let mut composer = Composer::new();
     let mut keys = Vec::new();
     composer.compose(|ctx| {
-        // 函数 A（hash A）
+        // function A (hash A)
         let _ = ctx.start_scope_keyed(0xAAAA);
         ctx.push_stmt(5);
         let k_a = ctx.next_key();
@@ -3844,9 +3844,9 @@ fn test_scope_isolates_stmt_key_across_functions() {
         ctx.end_node();
         ctx.pop_stmt();
         ctx.end_scope();
-        // 函数 B（hash B——不同）
+        // function B (hash B — different)
         let _ = ctx.start_scope_keyed(0xBBBB);
-        ctx.push_stmt(5); // 相同语句 id
+        ctx.push_stmt(5); // the same statement id
         let k_b = ctx.next_key();
         ctx.start_leaf(k_b, Modifier::new());
         ctx.end_node();
@@ -3854,7 +3854,7 @@ fn test_scope_isolates_stmt_key_across_functions() {
         ctx.end_scope();
         keys.push((k_a, k_b));
     });
-    // 断言 key 基（高位）不同——旧 bug（scope=0）下两函数 base 相同（仅 counter 区分）
+    // Assert that the key bases (high bits) differ — under the old bug (scope=0) both functions had the same base (only the counter distinguished them)
     let base_a = keys[0].0 >> 32;
     let base_b = keys[0].1 >> 32;
     assert_ne!(
@@ -3863,14 +3863,14 @@ fn test_scope_isolates_stmt_key_across_functions() {
     );
 }
 
-/// 手动 start_scope（push None）与宏 start_scope_keyed（push Some）混用——配对正确
+/// Mixing manual start_scope (push None) with the macro's start_scope_keyed (push Some) — pairing is correct
 #[test]
 fn test_mixed_manual_and_keyed_scope_pairing() {
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         let _ = ctx.start_scope_keyed(0xAAAA);
         {
-            // 手动 scope（None——不覆盖外层 Some）
+            // manual scope (None — does not overwrite the outer Some)
             let _ = ctx.start_scope();
             ctx.end_scope();
         }
@@ -3880,20 +3880,20 @@ fn test_mixed_manual_and_keyed_scope_pairing() {
         ctx.end_node();
         ctx.pop_stmt();
         ctx.end_scope();
-        // 外层 keyed scope 的 source 应保留（未被手动 scope 的 None 破坏）
+        // the outer keyed scope's source should be preserved (not clobbered by the manual scope's None)
         assert_eq!(STMT_STACK.with(|s| s.borrow().len()), 0, "stmt 栈应清空");
     });
 }
 
-/// 阶段 5 集成测试：容器组件参数（spacing）相等跳过——
-/// 参数变化 → Enter（content 重跑）；参数未变 + slot clean → Skip（content 不跑）
+/// Phase 5 integration test: container component parameter (spacing) equality skip —
+/// parameter changed → Enter (content reruns); parameter unchanged + slot clean → Skip (content does not run)
 #[test]
 fn test_component_param_change_forces_reenter() {
     use crate::layout::components::Column;
     let mut composer = Composer::new();
     let mut run_count = std::cell::Cell::new(0);
 
-    // 帧 1：spacing 0（首帧——Enter）
+    // Frame 1: spacing 0 (first frame — Enter)
     composer.compose(|ctx| {
         Column::new().spacing(0.0).build(ctx, |ctx| {
             run_count.set(run_count.get() + 1);
@@ -3902,10 +3902,10 @@ fn test_component_param_change_forces_reenter() {
     });
     composer.layout(crate::layout::constraints::Constraints::new(
         0.0, 800.0, 0.0, 600.0,
-    )); // 复用索引在 layout 更新
+    )); // the reuse index is updated in layout
     assert_eq!(run_count.get(), 1, "首帧 content 执行");
 
-    // 帧 2：spacing 10（参数变化 → Enter——content 重跑）
+    // Frame 2: spacing 10 (parameter changed → Enter — content reruns)
     run_count.set(0);
     composer.compose(|ctx| {
         Column::new().spacing(10.0).build(ctx, |ctx| {
@@ -3918,7 +3918,7 @@ fn test_component_param_change_forces_reenter() {
     ));
     assert_eq!(run_count.get(), 1, "参数变化 → content 重跑");
 
-    // 帧 3：spacing 10（参数未变 + clean → Skip——content 不跑）
+    // Frame 3: spacing 10 (parameter unchanged + clean → Skip — content does not run)
     run_count.set(0);
     composer.compose(|ctx| {
         Column::new().spacing(10.0).build(ctx, |ctx| {
@@ -4063,8 +4063,8 @@ fn test_second_compose_in_a_frame_still_skips_unchanged_containers() {
     );
 }
 
-/// 参数变化后布局层必须更新（should-fix 回归：Enter 时置 dirty——
-/// 否则 measure_node 常量折叠返回上帧尺寸/子位置）
+/// After a parameter change the layout layer must update (should-fix regression: Enter marks dirty —
+/// otherwise measure_node's constant folding returns the previous frame's size / child positions)
 #[test]
 fn test_param_change_updates_layout() {
     use crate::layout::components::Column;
@@ -4072,7 +4072,7 @@ fn test_param_change_updates_layout() {
     let mut composer = Composer::new();
     let root_id = std::cell::Cell::new(0u64);
 
-    // 帧 1：spacing 0，两个子 Text
+    // Frame 1: spacing 0, two child Texts
     composer.compose(crate::compose!(|ctx| {
         Column::new().spacing(0.0).build(ctx, |ctx| {
             crate::components::text::Text::new("a").build(ctx);
@@ -4082,7 +4082,7 @@ fn test_param_change_updates_layout() {
     let c = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
     composer.layout(c);
 
-    // 帧 2：spacing 10——参数变化 → Enter + dirty → 布局更新
+    // Frame 2: spacing 10 — parameter changed → Enter + dirty → layout updates
     composer.compose(crate::compose!(|ctx| {
         Column::new().spacing(10.0).build(ctx, |ctx| {
             crate::components::text::Text::new("a").build(ctx);
@@ -4091,8 +4091,8 @@ fn test_param_change_updates_layout() {
     }));
     composer.layout(c);
     let nodes = &composer.arena.nodes;
-    // b 的 position（相对 Column——spacing 10 后应 > spacing 0 时）
-    // 子 Text 的 position（相对 Column）：a 在 0，b 在 a 高 + spacing 之后
+    // b's position (relative to the Column — after spacing 10 it should be greater than with spacing 0)
+    // the child Texts' positions (relative to the Column): a at 0, b after a's height + spacing
     let positions: Vec<f32> = nodes
         .iter()
         .filter(|n| n.slot_key != 0 && n.measured_size.height > 0.0)
@@ -4106,8 +4106,8 @@ fn test_param_change_updates_layout() {
     );
 }
 
-/// ③ 布局树独立缓存边界：结构变化删除的节点槽位应回收复用（free 池）——
-/// arena 容量不随结构变化持续增长
+/// ③ Layout-tree independent cache boundary: node slots removed by structural changes should be recycled for reuse (free pool) —
+/// the arena capacity must not keep growing with structural changes
 #[test]
 fn test_arena_recycles_freed_slots() {
     use crate::components::text::Text;
@@ -4116,7 +4116,7 @@ fn test_arena_recycles_freed_slots() {
     let show = crate::runtime::state::State::new(true);
     let c = crate::layout::constraints::Constraints::new(0.0, 800.0, 0.0, 600.0);
 
-    // 帧 1：show=true——含 extra 分支（3 个 Text）
+    // Frame 1: show=true — includes the extra branch (3 Texts)
     let mut cap1 = 0;
     composer.compose(crate::compose!(|ctx| {
         Column::new().build(ctx, |ctx| {
@@ -4131,7 +4131,7 @@ fn test_arena_recycles_freed_slots() {
     cap1 = composer.arena.nodes.len();
     assert!(cap1 >= 4, "帧1 应有 4+ 节点（根+3 Text）");
 
-    // 帧 2：show=false——extra 分支删除（2 节点 free）
+    // Frame 2: show=false — the extra branch is removed (2 nodes freed)
     show.set(false);
     composer.compose(crate::compose!(|ctx| {
         Column::new().build(ctx, |ctx| {
@@ -4144,7 +4144,7 @@ fn test_arena_recycles_freed_slots() {
     }));
     composer.layout(c);
 
-    // 帧 3：show=true——重新创建分支——槽位应复用（容量不持续增长）
+    // Frame 3: show=true — the branch is recreated — slots should be reused (capacity must not keep growing)
     show.set(true);
     composer.compose(crate::compose!(|ctx| {
         Column::new().build(ctx, |ctx| {
@@ -4165,12 +4165,12 @@ fn test_arena_recycles_freed_slots() {
 
 #[test]
 fn test_materialize_structure_change_window_insert() {
-    // 结构变化回归：if 分支插入（Window 场景）——slot 树重建——物化树应完整
+    // Structural-change regression: inserting an if branch (Window scenario) — the slot tree rebuilds — the materialized tree should be complete
     let mut composer = Composer::new();
-    // show 必须经 remember 创建（owner queue 绑定——notify 定向推送本 Composer）
+    // show must be created via remember (owner-queue binding — notify is pushed directly to this Composer)
     let mut show: Option<crate::runtime::state::State<bool>> = None;
 
-    // 帧1：false（无 Window 分支）
+    // Frame 1: false (no Window branch)
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -4199,7 +4199,7 @@ fn test_materialize_structure_change_window_insert() {
     let r = composer.layout_root_idx().unwrap();
     assert_eq!(composer.arena_nodes()[r].children.len(), 2, "帧1 应 2 leaf");
 
-    // 帧2：true（Window 分支插入——结构变化）
+    // Frame 2: true (Window branch inserted — structural change)
     show.as_ref().unwrap().set(true);
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
@@ -4234,7 +4234,7 @@ fn test_materialize_structure_change_window_insert() {
         "帧2 应 2 leaf（if 插入后）"
     );
 
-    // 帧3：false（结构回退）
+    // Frame 3: false (structure falls back)
     show.as_ref().unwrap().set(false);
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
@@ -4277,12 +4277,12 @@ fn test_materialize_structure_change_window_insert() {
 
 #[test]
 fn test_materialize_skip_restores_subtree() {
-    // Skip 恢复（物化核心路径）：帧2 无 State 变化/无参数变化 → 容器 Skip →
-    // content 不执行 → 物化从 prev_node_by_key 恢复整个子树（children 重新挂接）
+    // Skip restore (the core materialization path): frame 2 has no State change / no parameter change → the container Skips →
+    // content does not run → materialization restores the whole subtree from prev_node_by_key (children re-attached)
     let mut composer = Composer::new();
     let c = crate::layout::constraints::Constraints::new(0.0, 100.0, 0.0, 100.0);
 
-    // 帧1：Enter——容器 + 2 leaf
+    // Frame 1: Enter — container + 2 leaves
     composer.compose(|ctx| {
         let key = ctx.next_key();
         match ctx.start_restartable_group(key, Modifier::new(), crate::layout::BoxLayout::new()) {
@@ -4306,7 +4306,7 @@ fn test_materialize_skip_restores_subtree() {
     let r = composer.layout_root_idx().unwrap();
     assert_eq!(composer.arena_nodes()[r].children.len(), 2, "帧1 应 2 leaf");
 
-    // 帧2：无变化 → 容器 Skip（content 不跑）→ 物化恢复上帧子树
+    // Frame 2: no change → the container Skips (content does not run) → materialization restores the previous frame's subtree
     composer.compose(|ctx| {
         let key = ctx.next_key();
         match ctx.start_restartable_group(key, Modifier::new(), crate::layout::BoxLayout::new()) {
@@ -4344,10 +4344,10 @@ fn test_materialize_skip_restores_subtree() {
     }
 }
 
-/// review 修复回归：复用路径必须刷新 layout_direction 快照。
-/// 帧1 无方向元素 → Ltr；帧2 modifier 加 layout_direction(Rtl) →
-/// param_eq 变化 → Enter 复用旧节点 → 快照必须更新为 Rtl
-/// （修复前只有新建节点路径设置快照，复用节点保持旧 Ltr → padding 镜像失效）
+/// Review-fix regression: the reuse path must refresh the layout_direction snapshot.
+/// Frame 1 has no direction element → Ltr; frame 2 adds layout_direction(Rtl) to the modifier →
+/// param_eq differs → Enter reuses the old node → the snapshot must be updated to Rtl
+/// (before the fix only the fresh-node path set the snapshot; reused nodes kept the old Ltr → padding mirroring broke)
 #[test]
 fn test_materialize_reuse_refreshes_layout_direction() {
     use crate::layout::LayoutDirection;
@@ -4374,7 +4374,7 @@ fn test_materialize_reuse_refreshes_layout_direction() {
         "帧1 无方向元素 → Ltr"
     );
 
-    // 帧2：modifier 加 layout_direction(Rtl) → param_eq 不等 → Enter 复用旧节点
+    // Frame 2: the modifier adds layout_direction(Rtl) → param_eq unequal → Enter reuses the old node
     composer.compose(|ctx| {
         let key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -4400,15 +4400,15 @@ fn test_materialize_reuse_refreshes_layout_direction() {
     );
 }
 
-/// 语义角色切换回归（audit §3.5 残留场景）：TextField 输入叶子（有 IME/cursor
-/// 回调）→ 普通 Text（无回调）切换时，残留的 IME/cursor 状态必须被清理——
-/// 否则新 Text 节点仍持有旧 IME 回调，渲染/输入路径污染。
+/// Semantic role-switch regression (audit §3.5 leftover scenario): when a TextField input leaf (with IME/cursor
+/// callbacks) switches to a plain Text (no callbacks), the leftover IME/cursor state must be cleaned up —
+/// otherwise the new Text node still holds the old IME callbacks, polluting the render/input paths.
 #[test]
 fn test_materialize_reuse_clears_stale_textfield_state_on_role_switch() {
     let mut composer = Composer::new();
     let c = crate::layout::constraints::Constraints::new(0.0, 500.0, 0.0, 500.0);
 
-    // 帧1：TextField 输入叶子——挂 IME 回调（对标 text_field.rs 的 set_current_node_ime_callback）
+    // Frame 1: a TextField input leaf — attaches IME callbacks (mirroring text_field.rs's set_current_node_ime_callback)
     let mut leaf_key = 0u64;
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
@@ -4449,8 +4449,8 @@ fn test_materialize_reuse_clears_stale_textfield_state_on_role_switch() {
         "帧1 应有 IME 提交/删除回调（TextField 场景）"
     );
 
-    // 帧2：同位置变成普通 Text——无 IME/cursor 回调 → 复用节点应清理残留
-    // 根容器加 size 参数强制 Enter（否则参数/结构不变 → Skip 导致 build 不执行）
+    // Frame 2: the same position becomes a plain Text — no IME/cursor callbacks → the reused node should clean up leftovers
+    // the root container gets a size parameter to force Enter (otherwise nothing changes → Skip means build never runs)
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -4462,7 +4462,7 @@ fn test_materialize_reuse_clears_stale_textfield_state_on_role_switch() {
             GroupStatus::Enter => {
                 let k = ctx.next_key();
                 assert_eq!(k, leaf_key, "同位置 leaf key 应稳定");
-                // 普通 Text 叶子：仅 TextContent，无 IME/cursor 回调
+                // plain Text leaf: TextContent only, no IME/cursor callbacks
                 let modifier =
                     Modifier::new().push(crate::modifier::ModifierElement::TextContent {
                         content: "plain".to_string(),
@@ -4518,17 +4518,17 @@ fn test_materialize_reuse_clears_stale_textfield_state_on_role_switch() {
     );
 }
 
-/// RTL 全局切换修复回归：组合期 provides 作用域内捕获方向到 desc——
-/// 物化在组合回调后执行（主题的 provider 已退出作用域），
-/// 修复前物化期读 theme 恒 Ltr → offset/padding 镜像全部失效（用户实测
-/// "都是同向运动"根因）。此测试验证 desc 携带方向。
+/// RTL global-switch fix regression: the direction is captured into the desc inside the composition-time provides scope —
+/// materialization runs after the composition callback (the theme's provider has already exited its scope),
+/// before the fix, reading the theme at materialization time always gave Ltr → offset/padding mirroring broke entirely (user-reported:
+/// "everything moving in the same direction" was the root cause). This test verifies that the desc carries the direction.
 #[test]
 fn test_compose_captures_direction_in_provides_scope() {
     use crate::theme::WiniaTheme;
     let mut composer = Composer::new();
     let c = crate::layout::constraints::Constraints::new(0.0, 100.0, 0.0, 100.0);
 
-    // 模拟 demo 全局切换：with_theme_and_direction(Rtl) 包住组合回调
+    // Simulating the demo's global switch: with_theme_and_direction(Rtl) wraps the composition callback
     composer.compose(|ctx| {
         WiniaTheme::with_theme_and_direction(
             WiniaTheme::colors(),
@@ -4549,7 +4549,7 @@ fn test_compose_captures_direction_in_provides_scope() {
         "组合期 provides 作用域内必须捕获 Rtl（物化期读 theme 会退回 Ltr）"
     );
 
-    // 对照组：无 provides → Ltr
+    // Control group: no provides → Ltr
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         let key = ctx.next_key();
@@ -4566,11 +4566,11 @@ fn test_compose_captures_direction_in_provides_scope() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// P3-1 Skip 恢复健壮性测试（结构签名）
+// P3-1 Skip-restore robustness tests (structural signatures)
 // ═══════════════════════════════════════════════════════════
 
-/// T2：State 驱动结构变化回归——if 分支增删（show_b State）→ root Enter 重建，
-/// A 位置不复用 B 缓存，B 移除后无残留。
+/// T2: State-driven structural-change regression — an if branch added/removed (show_b State) → root Enters and rebuilds,
+/// position A must not reuse B's cache, and no leftovers remain after B is removed.
 #[test]
 fn test_skip_recovery_structure_change_by_state() {
     let mut composer = Composer::new();
@@ -4588,13 +4588,13 @@ fn test_skip_recovery_structure_change_by_state() {
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    // A 叶子（始终在）
+                    // A leaf (always present)
                     {
                         let k = ctx.next_key();
                         ctx.start_leaf(k, Modifier::new());
                         ctx.end_node();
                     }
-                    // B 分支（show_b 控制）
+                    // B branch (controlled by show_b)
                     if show_b.get() {
                         let k = ctx.next_key();
                         ctx.start_leaf(k, Modifier::new().size(100.0, 50.0));
@@ -4617,7 +4617,7 @@ fn test_skip_recovery_structure_change_by_state() {
         "帧1 应有 A+B 两个 leaf"
     );
 
-    // 帧2：show_b=false（State 驱动 → root Enter → content 重跑 → B 分支不建）
+    // Frame 2: show_b=false (State-driven → root Enter → content reruns → the B branch is not built)
     holder.borrow().as_ref().unwrap().set(false);
     build(&mut composer, &holder);
     let r = composer.layout_root_idx().unwrap();
@@ -4626,7 +4626,7 @@ fn test_skip_recovery_structure_change_by_state() {
         1,
         "帧2 应只剩 A（B 移除）"
     );
-    // A 正常保留；不应复用 B 的缓存（B 的 size 100x50）
+    // A is kept normally; it must not reuse B's cache (B's size 100x50)
     let a = composer.arena_nodes()[r].children[0];
     assert!(
         composer.arena_nodes()[a].measured_size.width < 100.0,
@@ -4634,7 +4634,7 @@ fn test_skip_recovery_structure_change_by_state() {
         composer.arena_nodes()[a].measured_size.width
     );
 
-    // 帧3：B 恢复
+    // Frame 3: B is restored
     holder.borrow().as_ref().unwrap().set(true);
     build(&mut composer, &holder);
     let r = composer.layout_root_idx().unwrap();
@@ -4921,12 +4921,12 @@ fn test_live_keys_exclude_unvisited_slots() {
     );
 }
 
-/// T3：结构签名直接验证——手动构造"缓存 children 数 != desc children 数"，
-/// materialize_node Skip 恢复应放弃（重建 + key 保留待回收，防张冠李戴与泄漏）。
+/// T3: direct verification of the structural signature — manually construct "cached children count != desc children count",
+/// the materialize_node Skip restore should give up (rebuild + keep the key pending reclaim, preventing mismatches and leaks).
 #[test]
 fn test_skip_recovery_sig_mismatch_direct() {
     let mut composer = Composer::new();
-    // 帧1：root + 2 leaf
+    // Frame 1: root + 2 leaves
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -4957,7 +4957,7 @@ fn test_skip_recovery_sig_mismatch_direct() {
     let old_root_key = composer.arena_nodes()[old_root].slot_key;
     let leaf0_key = composer.arena_nodes()[composer.arena_nodes()[old_root].children[0]].slot_key;
 
-    // 手动构造 Skip desc：root 只有 1 子（缓存 2 子——签名不等）
+    // Manually construct the Skip desc: root has only 1 child (2 children cached — signatures differ)
     let desc = crate::runtime::materialize::DescNode {
         key: old_root_key,
         skip: true,
@@ -5005,13 +5005,13 @@ fn test_skip_recovery_sig_mismatch_direct() {
             children: vec![],
         }],
     };
-    composer.arena.root = None; // 模拟新帧物化开始
+    composer.arena.root = None; // simulating the start of a new frame's materialization
     let new_root =
         crate::runtime::materialize::materialize_node(&mut composer, desc, None).unwrap();
 
-    // 断言：签名不等 → 重建（new_root != old_root）而非恢复缓存
+    // Assert: signatures differ → rebuild (new_root != old_root) instead of restoring the cache
     assert_ne!(new_root, old_root, "签名不等应重建而非恢复缓存");
-    // 旧 root 未被复用（不在 reused_nodes）；key 保留在 prev_node_by_key（待 compose 末尾回收 free）
+    // the old root is not reused (not in reused_nodes); its key stays in prev_node_by_key (freed at the end of compose)
     assert!(
         !composer.reused_nodes.contains(old_root),
         "旧节点不应标记复用（待回收）"
@@ -5144,7 +5144,7 @@ fn test_stale_arena_shape_makes_the_claim_bail() {
     );
 }
 
-/// T4：数量相同内容不同（A→B 同位置）——保持恢复（Compose 位置复用语义，不强制 Enter）
+/// T4: same count, different content (A→B at the same position) — keep the restore (Compose's positional-reuse semantics; no forced Enter)
 #[test]
 fn test_skip_recovery_same_count_different_content() {
     let mut composer = Composer::new();
@@ -5160,7 +5160,7 @@ fn test_skip_recovery_same_count_different_content() {
             ) {
                 GroupStatus::Skip => {}
                 GroupStatus::Enter => {
-                    // 同位置单个 leaf（数量恒 1）——内容由 cell 控制（无 state 驱动）
+                    // a single leaf at the same position (count always 1) — content controlled by the cell (no state driving it)
                     let _ = content.get();
                     let k = ctx.next_key();
                     ctx.start_leaf(k, Modifier::new());
@@ -5175,10 +5175,10 @@ fn test_skip_recovery_same_count_different_content() {
     };
 
     build(&mut composer, &content);
-    // 帧2：内容 cell 变化但无 state notify → slot clean + 参数相同 → Skip（恢复）
+    // Frame 2: the content cell changes but no state notify → slot clean + same parameters → Skip (restore)
     content.set(1);
     build(&mut composer, &content);
-    // 关键断言：帧2 全 Skip（clean 计数 > 0）——同数量同位置保持恢复（Compose 语义）
+    // Key assertion: frame 2 is all Skip (clean count > 0) — same count, same position keeps the restore (Compose semantics)
     assert!(
         composer.compose_clean_count > 0,
         "数量相同内容不同应保持 Skip（clean_count={}）",
@@ -5187,19 +5187,19 @@ fn test_skip_recovery_same_count_different_content() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// app_root! 根入口宏——稳定 key 测试（T7）
+// app_root! root-entry macro — stable key tests (T7)
 // ═══════════════════════════════════════════════════════════
 
-/// T7：app_root! 覆盖下，根闭包内组件调用点获得语句级稳定 key——
-/// if 分支结构增删后同位置组件 key 不变、remember 状态保留。
+/// T7: under app_root! coverage, component call sites inside the root closure get statement-level stable keys —
+/// after if-branch structural additions/removals, a component at the same position keeps its key and remember state.
 #[test]
 fn test_app_root_stable_keys_across_structure_change() {
     let mut composer = Composer::new();
     let show_holder = std::cell::RefCell::new(None::<State<bool>>);
-    // B 组件的 key 记录（跨帧断言）
+    // Record component B's key (asserted across frames)
     let b_key = std::cell::Cell::new(None::<u64>);
 
-    // 根入口用 app_root!（宏注入语句级 key——根闭包内调用点稳定）
+    // the root entry uses app_root! (the macro injects statement-level keys — call sites in the root closure are stable)
     let root = crate::app_root!(|ctx: &mut ComposeCtx| {
         let show = ctx.remember(|| true);
         *show_holder.borrow_mut() = Some(show.clone());
@@ -5211,13 +5211,13 @@ fn test_app_root_stable_keys_across_structure_change() {
         ) {
             crate::runtime::composer::GroupStatus::Skip => {}
             crate::runtime::composer::GroupStatus::Enter => {
-                // A 组件（if 分支包裹——结构变化场景）
+                // component A (wrapped in an if branch — the structural-change scenario)
                 if show.get() {
                     let k = ctx.next_key();
                     ctx.start_leaf(k, Modifier::new());
                     ctx.end_node();
                 }
-                // B 组件（始终存在——key 应跨结构变化稳定）
+                // component B (always present — its key should stay stable across structural changes)
                 let k2 = ctx.next_key();
                 ctx.start_leaf(k2, Modifier::new().size(50.0, 20.0));
                 ctx.end_node();
@@ -5233,31 +5233,31 @@ fn test_app_root_stable_keys_across_structure_change() {
         composer.layout(crate::layout::constraints::Constraints::new(
             0.0, 500.0, 0.0, 500.0,
         ));
-        // 记录 B 组件（最后一个 leaf）的 slot_key
+        // record the slot_key of component B (the last leaf)
         let r = composer.layout_root_idx().unwrap();
         let children = composer.arena_nodes()[r].children.clone();
         let b = children[children.len() - 1];
         b_key.set(Some(composer.arena_nodes()[b].slot_key));
     };
 
-    // 帧1：[A, B]
+    // Frame 1: [A, B]
     build(&mut composer);
     let k1 = b_key.get().unwrap();
-    // show 状态 id（跨帧保留断言）
+    // the show state id (asserted to persist across frames)
     let show_id = show_holder.borrow().as_ref().unwrap().id();
 
-    // 帧2：show=false → [B]（A 移除——结构变化）。
-    // ⚠ seq 位置化（方案 B）：B 的 seq = 兄弟 index——A 移除后 B 从 index 1 变 0
-    // → key 变 → B leaf 重建。这是结构变化（start 本身被跳过）的已知边界
-    // （Compose 组栈位置同语义：结构变化 = 位置记忆重置）；B 无状态，重建无
-    // 视觉影响。show 的 remember 在 if 外（根闭包首语句，index 恒 0）→ 仍稳定。
+    // Frame 2: show=false → [B] (A removed — a structural change).
+    // ⚠ seq positionalization (plan B): B's seq = its sibling index — after A is removed, B goes from index 1 to 0
+    // → key changes → B's leaf is rebuilt. This is a known boundary of structural change (start itself is skipped)
+    // (Compose's group-stack position has the same semantics: structural change = position memory reset); B is stateless, so the rebuild has no
+    // visual impact. show's remember is outside the if (the root closure's first statement, index always 0) → still stable.
     show_holder.borrow().as_ref().unwrap().set(false);
     build(&mut composer);
     let k2 = b_key.get().unwrap();
-    // B 节点仍存在（重建后 leaf）
+    // the B node still exists (a leaf after the rebuild)
     assert!(b_key.get().is_some(), "B 组件应存在（重建）");
 
-    // 帧3：show=true → [A, B]（A 恢复——B index 回到 1）
+    // Frame 3: show=true → [A, B] (A restored — B's index returns to 1)
     show_holder.borrow().as_ref().unwrap().set(true);
     build(&mut composer);
     let k3 = b_key.get().unwrap();
@@ -5266,7 +5266,7 @@ fn test_app_root_stable_keys_across_structure_change() {
         "A 恢复后 B 的 key 应回到帧1 值（index 回到 1）——key 由兄弟位置决定"
     );
 
-    // remember 状态（show）跨结构变化保留（同一 State id——根闭包首语句 index 稳定）
+    // the remember state (show) persists across structural changes (the same State id — the root closure's first statement has a stable index)
     assert_eq!(
         show_holder.borrow().as_ref().unwrap().id(),
         show_id,
@@ -5274,10 +5274,10 @@ fn test_app_root_stable_keys_across_structure_change() {
     );
 }
 
-/// 回归（文档 1.3 原始 bug 的直接验证）：**条件分支内的 remember 增删不影响
-/// 分支外语句的 remember**——语句 id 编译期固定 + per-base 独立计数：
-/// if 分支（语句 1）的 remember 在自己的 base 下计数，a（语句 0）/c（语句 2）
-/// 的 base 独立——show 切换平移 if 内序号，不触碰 a/c 的 key。
+/// Regression (direct verification of the original bug from doc 1.3): **remember additions/removals inside a conditional branch do not affect
+/// the remembers of statements outside the branch** — statement ids are fixed at compile time + per-base independent counting:
+/// the if branch's (statement 1) remembers count under their own base, while a (statement 0) / c (statement 2)
+/// have independent bases — toggling show shifts the ordinals inside the if without touching a/c's keys.
 #[test]
 fn test_conditional_branch_remember_does_not_drift_siblings() {
     let mut composer = Composer::new();
@@ -5287,23 +5287,23 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
 
     let build = |composer: &mut Composer| {
         composer.compose(crate::compose!(|ctx| {
-            let a = ctx.remember(|| 0i32); // 语句 0
+            let a = ctx.remember(|| 0i32); // statement 0
             *a_holder.borrow_mut() = Some(a.clone());
             if show.get() {
-                // 语句 1（if 注入）内 remember——show 切换时整个分支增删
+                // remember inside statement 1 (injected by the if) — the whole branch is added/removed when show toggles
                 let _b = ctx.remember(|| 1i32);
             }
-            let c = ctx.remember(|| 2i32); // 语句 2——独立 base
+            let c = ctx.remember(|| 2i32); // statement 2 — independent base
             *c_holder.borrow_mut() = Some(c.clone());
         }));
     };
 
-    // 帧1：show=true——a/c + if 内 b 全部创建
+    // Frame 1: show=true — a/c plus b inside the if are all created
     build(&mut composer);
     let a1 = a_holder.borrow().clone().unwrap().id();
     let c1 = c_holder.borrow().clone().unwrap().id();
 
-    // 帧2：show=false——if 分支 remember 消失（结构变化）→ 平移 if 内序号
+    // Frame 2: show=false — the if branch's remember disappears (structural change) → the ordinals inside the if shift
     show.set(false);
     build(&mut composer);
     let a2 = a_holder.borrow().clone().unwrap().id();
@@ -5317,7 +5317,7 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
         "c（语句 2）的 State 应跨 if 分支增删保留——跨语句不漂移"
     );
 
-    // 帧3：show=true——b 恢复（新 State——结构变化 = 重置，符合语义）
+    // Frame 3: show=true — b is restored (a new State — structural change = reset, as intended)
     show.set(true);
     build(&mut composer);
     let a3 = a_holder.borrow().clone().unwrap().id();
@@ -5326,8 +5326,8 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
     assert_eq!(c1, c3, "c 恢复帧仍应保留");
 }
 
-/// 语义边界验证（非 bug——Compose 同语义）：**同语句内** remember 数量变化
-/// → 序号平移 → 状态重置（可预测）。明确记录该行为，防止被误当漂移 bug 报。
+/// Semantic boundary verification (not a bug — Compose behaves the same): **within the same statement**, a change in the remember count
+/// → ordinals shift → state resets (predictable). Documented explicitly so it is not mistaken for a drift bug.
 #[test]
 fn test_same_stmt_remember_count_change_resets() {
     let mut composer = Composer::new();
@@ -5337,12 +5337,12 @@ fn test_same_stmt_remember_count_change_resets() {
     let build = |composer: &mut Composer| {
         composer.compose(crate::compose!(|ctx| {
             if show_extra.get() {
-                // 同语句内两个 remember——数量随 show_extra 变化
+                // two remembers in the same statement — the count changes with show_extra
                 let _x = ctx.remember(|| 1i32); // seq 0
                 let y = ctx.remember(|| 2i32); // seq 1
                 *first_holder.borrow_mut() = Some(y.clone());
             } else {
-                let y = ctx.remember(|| 2i32); // 只剩一个——seq 0（原 x 的槽）
+                let y = ctx.remember(|| 2i32); // only one remains — seq 0 (x's former slot)
                 *first_holder.borrow_mut() = Some(y.clone());
             }
         }));
@@ -5350,7 +5350,7 @@ fn test_same_stmt_remember_count_change_resets() {
 
     build(&mut composer);
     let id1 = first_holder.borrow().clone().unwrap().id();
-    // 同语句内 remember 数量 2→1 → 序号平移 → y 拿到原 x 的 key → State 重置
+    // the remember count in the same statement goes 2→1 → ordinals shift → y gets x's former key → State resets
     show_extra.set(false);
     build(&mut composer);
     let id2 = first_holder.borrow().clone().unwrap().id();

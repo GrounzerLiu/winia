@@ -49,8 +49,8 @@
 pub mod assets;
 pub mod runtime;
 pub mod unit;
-/// 调试日志宏：仅 `debug-server` feature 下打印（用户构建零噪音）。
-/// 用法：`debug_log!("[tag] {}", x);`——编译期折叠（非 feature 构建零开销）。
+/// Debug log macro: prints only under the `debug-server` feature (zero noise in user builds).
+/// Usage: `debug_log!("[tag] {}", x);` — folded at compile time (zero overhead when the feature is off).
 #[macro_export]
 macro_rules! debug_log {
     ($($arg:tt)*) => {
@@ -114,7 +114,7 @@ pub mod permissions;
 #[cfg(target_os = "android")]
 pub mod platform;
 
-// 公开核心类型
+// Public core types
 #[cfg(target_os = "android")]
 pub use jni;
 #[cfg(target_os = "android")]
@@ -139,7 +139,7 @@ pub use nested_scroll::{
 pub use runtime::state_list::{ListSnapshot, MapSnapshot, StateList, StateMap};
 pub use winia_macros::{app_root, composable, composable_keyed, compose, keyed_stmt, run_app};
 
-/// Prelude: 使用 Winia 时通常需要的所有导入
+/// Prelude: all imports typically needed when using Winia
 pub mod prelude {
     pub use crate::components::alert_dialog::{AlertDialogStyling, AlertDialogStylingScope};
     pub use crate::components::badge::{BadgeStyling, BadgeStylingScope};

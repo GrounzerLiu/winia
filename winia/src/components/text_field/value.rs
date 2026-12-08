@@ -1,16 +1,16 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// TextFieldValue — 文本输入状态
+// TextFieldValue — text input state
 // ═══════════════════════════════════════════════════════════
 
-/// 文本输入状态（对齐 Compose TextFieldValue）
+/// Text input state (aligned with Compose TextFieldValue)
 #[derive(Clone, PartialEq)]
 pub struct TextFieldValue {
     pub text: String,
-    /// 光标/选区范围（start == end 表示无选区仅光标）
+    /// Cursor/selection range (start == end means no selection, caret only)
     pub selection: Range<usize>,
-    /// IME 组合范围（预输入文本在 text 中的字节范围，None 表示无组合）
+    /// IME composing range (byte range of the preedit text within `text`, None means no composition)
     pub composing_range: Option<Range<usize>>,
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn extend_toward(
     }
 }
 
-/// 文本变更描述
+/// Description of a text change
 #[derive(Clone)]
 pub enum TextChange {
     Inserted { index: usize, text: String },
@@ -118,9 +118,9 @@ impl TextChange {
     pub fn apply_to(&self, value: &mut TextFieldValue) {
         match self {
             TextChange::Inserted { index, text } => {
-                // 有选区：先删选区再插入（替换语义——旧版 v1 的
-                // Ime::Commit 先 Deleted 再 Inserted；选中文本输入
-                // 应替换选区而非保留）
+                // With a selection: delete the selection first, then insert (replacement semantics — the legacy v1
+                // Ime::Commit did Deleted then Inserted; typing into selected text
+                // must replace the selection instead of keeping it)
                 let selection =
                     clamped_range(&value.text, value.selection.start, value.selection.end);
                 if selection.start != selection.end {
@@ -129,8 +129,8 @@ impl TextChange {
                 } else {
                     value.selection = selection.start..selection.start;
                 }
-                // 插入位置 = 删选区后的光标（传参 index 是原 selection.start——
-                // 反向选区时 > 删后长度，须以删后光标为准）；插入点同样须落在字符边界上。
+                // Insert position = the caret after deleting the selection (the index argument is the original selection.start —
+                // with a reversed selection it exceeds the post-delete length, so the post-delete caret wins); the insert point must also fall on a character boundary.
                 let pos = value
                     .text
                     .floor_char_boundary(value.selection.start.min(*index));
@@ -138,9 +138,9 @@ impl TextChange {
                 value.selection = (pos + text.len())..(pos + text.len());
             }
             TextChange::Deleted { range } => {
-                // 防御 clamp（§5.4）：stale selection/IME/registrar range 可能越界
-                // 或落在多字节字符中间——drain 前对齐 char 边界 + 限制在文本长度内，
-                // 否则字符串边界 panic
+                // Defensive clamp (§5.4): a stale selection/IME/registrar range may be out of bounds
+                // or land inside a multibyte character — align to char boundaries and clamp to the text length before draining,
+                // otherwise the string boundary panics
                 let len = value.text.len();
                 let s = value.text.floor_char_boundary(range.start.min(len));
                 let e = value.text.floor_char_boundary(range.end.min(len).max(s));
@@ -154,15 +154,15 @@ impl TextChange {
 }
 
 // ═══════════════════════════════════════════════════════════
-// UndoManager — 撤销/重做（对齐 Compose UndoManager 简化版）
+// UndoManager — undo/redo (aligned with a simplified Compose UndoManager)
 // ═══════════════════════════════════════════════════════════
 
-/// 撤销/重做（对齐 Compose UndoManager 核心语义，双栈实现：
-/// - `push` 记录编辑前状态；同文本只更新 selection（光标移动合并）
-/// - 新编辑清空 redo 栈（undo 后输入 → 丢弃 redo 分支）
-/// - undo/redo 需要调用方传入"当前状态"（当前状态在调用方，不在栈内——
-///   双栈让 redo 能精确回到 undo 前的状态）
-/// - 上限 100 条，超出丢最旧）
+/// Undo/redo (aligned with Compose UndoManager core semantics, implemented as a dual stack:
+/// - `push` records the pre-edit state; for identical text it only updates the selection (cursor moves merge)
+/// - A new edit clears the redo stack (typing after undo discards the redo branch)
+/// - undo/redo requires the caller to pass in the "current state" (the current state lives in the caller, not in the stacks —
+///   the dual stack lets redo return exactly to the pre-undo state)
+/// - Capped at 100 entries, oldest dropped beyond that)
 #[derive(Default)]
 pub(crate) struct UndoManager {
     pub(crate) undo_stack: Vec<(String, Range<usize>, Option<Range<usize>>)>,
@@ -176,7 +176,7 @@ impl UndoManager {
         Self::default()
     }
 
-    /// 编辑前调用：记录 (text, selection, composing_range) 快照；新编辑丢弃 redo 分支
+    /// Call before an edit: records a (text, selection, composing_range) snapshot; a new edit discards the redo branch
     pub(crate) fn push(
         &mut self,
         text: &str,
@@ -186,7 +186,7 @@ impl UndoManager {
         if let Some(last) = self.undo_stack.last_mut()
             && last.0 == text
         {
-            // 同文本：只更新 selection 与 composing（光标移动/组合态变化不产生新条目）
+            // Same text: only update selection and composing (cursor moves / composition changes do not create a new entry)
             last.1 = selection.clone();
             last.2 = composing;
             return;
@@ -199,7 +199,7 @@ impl UndoManager {
         }
     }
 
-    /// 撤销：当前状态入 redo 栈，返回上一快照
+    /// Undo: pushes the current state onto the redo stack and returns the previous snapshot
     pub(crate) fn undo(
         &mut self,
         current: (String, Range<usize>, Option<Range<usize>>),
@@ -209,7 +209,7 @@ impl UndoManager {
         Some(s)
     }
 
-    /// 重做：当前状态入 undo 栈，返回 redo 快照
+    /// Redo: pushes the current state onto the undo stack and returns the redo snapshot
     pub(crate) fn redo(
         &mut self,
         current: (String, Range<usize>, Option<Range<usize>>),
@@ -220,9 +220,9 @@ impl UndoManager {
     }
 }
 
-/// 结束组合（删除组合文本并收拢 selection——对齐 Compose
-/// `FinishComposingTextCommand`：键盘编辑前先移除组合文本，否则
-/// 拼音 Commit 时 preedit 文本残留在正文中）。clamp 防删组合后越界。
+/// Ends the composition (deletes the composing text and collapses the selection — aligned with Compose
+/// `FinishComposingTextCommand`: remove the composing text before keyboard edits, otherwise
+/// pinyin Commit leaves preedit text behind in the body). The clamp guards against out-of-bounds deletion after the composition.
 pub(crate) fn end_composition(val: &mut TextFieldValue) {
     if let Some(comp) = val.composing_range.clone() {
         // A controlled parent can rewrite the text on every `on_value_change` (preedit notifies

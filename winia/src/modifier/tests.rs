@@ -872,14 +872,14 @@ fn test_chain_syntax() {
 
 #[test]
 fn test_padding_sides_queries() {
-    // 非对称 padding：四边独立
+    // Asymmetric padding: four sides independent
     let m = Modifier::new().padding_sides(2.0, 4.0, 6.0, 8.0);
     assert_eq!(m.get_padding_sides(), (2.0, 4.0, 6.0, 8.0));
     assert_eq!(m.get_padding_horizontal(), (2.0, 6.0));
     assert_eq!(m.get_padding_vertical(), (4.0, 8.0));
     assert_eq!(m.get_padding_values(), (8.0, 12.0));
 
-    // 与等距/对称 padding 叠加（累积）
+    // Stacks with uniform/symmetric padding (cumulative)
     let m = Modifier::new()
         .padding(1.0)
         .padding_horizontal(10.0)
@@ -890,7 +890,7 @@ fn test_padding_sides_queries() {
 
 #[test]
 fn test_padding_single_sides() {
-    // 单边方法：只影响对应边
+    // Per-side methods: only affect the corresponding side
     let m = Modifier::new()
         .padding_start(3.0)
         .padding_end(5.0)
@@ -901,7 +901,7 @@ fn test_padding_single_sides() {
 
 #[test]
 fn test_padding_dynamic_value() {
-    // 动态 padding：State 驱动（动画作用于 padding 的机制）
+    // Dynamic padding: State-driven (mechanism where animation acts on the padding)
     let s = crate::runtime::state::State::new(4.0f32);
     let m = Modifier::new().padding_start(s.clone());
     let (start, _, _, _) = m.get_padding_sides();
@@ -913,32 +913,32 @@ fn test_padding_dynamic_value() {
 
 #[test]
 fn test_offset_basic_and_single_axis() {
-    // 全参 + 单轴
+    // Full params + single axis
     let m = Modifier::new().offset(10.0, 20.0);
     assert_eq!(m.get_offset(), Some((10.0, 20.0)));
     let m = Modifier::new().offset_x(5.0);
     assert_eq!(m.get_offset(), Some((5.0, 0.0)));
     let m = Modifier::new().offset_y(7.0);
     assert_eq!(m.get_offset(), Some((0.0, 7.0)));
-    // 无 offset → None
+    // No offset → None
     assert_eq!(Modifier::new().get_offset(), None);
 }
 
 #[test]
 fn test_offset_axis_chained_merges_into_single_element() {
-    // ⚠ 回归保护：offset_x/offset_y 连用必须**合并**为单元素——
-    // get_offset 只取第一个 Offset，若各自 push 会静默丢 y（y=0 bug，
-    // 曾致 BottomSheetScaffold 片贴顶）。
+    // ⚠ Regression guard: offset_x/offset_y combined must be **merged** into a single element —
+    // get_offset only takes the first Offset; pushing each separately would silently drop y (y=0 bug,
+    // which once caused the BottomSheetScaffold sheet to stick to the top).
     let m = Modifier::new().offset_x(5.0).offset_y(7.0);
     assert_eq!(
         m.get_offset(),
         Some((5.0, 7.0)),
         "offset_x+offset_y 连用应得 (5,7)"
     );
-    // 与全参 offset 连用：后者合并进已有 Offset
+    // Combined with the full-param offset: the latter merges into the existing Offset
     let m = Modifier::new().offset_y(7.0).offset(5.0, 8.0);
     assert_eq!(m.get_offset(), Some((5.0, 8.0)), "offset 应覆盖 y 分量");
-    // 链上只应有一个 Offset 元素
+    // Only one Offset element should exist on the chain
     assert_eq!(
         m.elements
             .iter()
@@ -951,7 +951,7 @@ fn test_offset_axis_chained_merges_into_single_element() {
 
 #[test]
 fn test_offset_dynamic_animation() {
-    // 动态 offset：State 驱动（动画作用于 offset——Compose offset 动画语义）
+    // Dynamic offset: State-driven (animation acts on the offset — Compose offset animation semantics)
     let s = crate::runtime::state::State::new(0.0f32);
     let m = Modifier::new().offset(s.clone(), 10.0);
     assert_eq!(m.get_offset(), Some((0.0, 10.0)));
@@ -961,13 +961,13 @@ fn test_offset_dynamic_animation() {
 
 #[test]
 fn test_absolute_offset() {
-    // absolute_offset：单独查询，与普通 offset 互不影响
+    // absolute_offset: queried separately, independent of the normal offset
     let m = Modifier::new().absolute_offset(3.0, 4.0);
     assert_eq!(m.get_offset(), None, "absolute 不进普通 offset 查询");
     assert_eq!(m.get_absolute_offset(), Some((3.0, 4.0)));
     let m = Modifier::new().absolute_offset_x(9.0);
     assert_eq!(m.get_absolute_offset(), Some((9.0, 0.0)));
-    // 两者共存：各查各的
+    // Both coexist: each has its own query
     let m = Modifier::new().offset(1.0, 2.0).absolute_offset(3.0, 4.0);
     assert_eq!(m.get_offset(), Some((1.0, 2.0)));
     assert_eq!(m.get_absolute_offset(), Some((3.0, 4.0)));
@@ -1080,9 +1080,9 @@ fn test_modifier_immutable() {
     let a = Modifier::new().size(100.0, 50.0);
     let b = a.clone().padding(8.0);
 
-    // a 不变
+    // a unchanged
     assert_eq!(a.elements().len(), 1);
-    // b 追加了
+    // b has an element appended
     assert_eq!(b.elements().len(), 2);
 }
 

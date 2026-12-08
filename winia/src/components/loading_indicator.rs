@@ -1,16 +1,16 @@
-//! Loading Indicator 组件 — 对标 M3 Expressive `LoadingIndicator` / `ContainedLoadingIndicator`
+//! Loading Indicator component — modeled on M3 Expressive `LoadingIndicator` / `ContainedLoadingIndicator`
 //!
-//! M3 实现要点（对齐项）：
+//! M3 implementation key points (aligned items):
 //! - **Two configurations**: Uncontained (`LoadingIndicator` — no container, the indicator is Primary)
 //!   and Container (`.contained(true)` — a round container in PrimaryContainer with the indicator in
 //!   OnPrimaryContainer);
-//! - **尺寸**：容器 48×48dp、active indicator 38dp（`md.comp.loading-indicator.container.width/
-//!   height = 48dp`、`active-indicator.size = 38dp`），容器 shape = Full（圆）；
-//! - **形状序列**：7 个 Material 3 shapes（SoftBurst → Cookie9Sided → Pentagon → Pill →
-//!   Sunny → Cookie4Sided → Oval），`Morph` 相邻插值 + 首尾回环；
-//! - **动画**：每个 morph 周期 Spring(bouncy 0.6/200) 0→1，周期约 650ms；
-//!   每个周期额外旋转 90°（quarter rotation）；全局旋转 360° / 4666ms 线性无限循环；
-//! - **绘制**：`Morph.to_path(progress)` → 缩放到 active indicator 尺寸 → 绕容器中心旋转。
+//! - **Size**: container 48×48dp, active indicator 38dp (`md.comp.loading-indicator.container.width/
+//!   height = 48dp`, `active-indicator.size = 38dp`), container shape = Full (circle);
+//! - **Shape sequence**: 7 Material 3 shapes (SoftBurst → Cookie9Sided → Pentagon → Pill →
+//!   Sunny → Cookie4Sided → Oval), `Morph` interpolates adjacent shapes + wraps from the last back to the first;
+//! - **Animation**: Spring(bouncy 0.6/200) runs 0→1 per morph cycle, each cycle about 650ms;
+//!   each cycle additionally rotates 90° (quarter rotation); global rotation is a linear 360° / 4666ms infinite loop;
+//! - **Drawing**: `Morph.to_path(progress)` → scale to the active indicator size → rotate about the container center.
 
 use crate::animation::interpolator;
 use crate::animation::{InfiniteRepeatableSpec, SpringSpec, TweenSpec};
@@ -26,14 +26,14 @@ use material_shapes::{MaterialShapes, Morph, MorphToPath, RoundedPolygon};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-/// 容器总尺寸（`md.comp.loading-indicator.container.width/height = 48dp`）
+/// Total container size (`md.comp.loading-indicator.container.width/height = 48dp`)
 pub const LOADING_INDICATOR_SIZE: f32 = 48.0;
-/// Active indicator 尺寸（`md.comp.loading-indicator.active-indicator.size = 38dp`）
+/// Active indicator size (`md.comp.loading-indicator.active-indicator.size = 38dp`)
 pub const LOADING_INDICATOR_ACTIVE_SIZE: f32 = 38.0;
-/// 默认容器形状（M3 容器 shape 为 Full）
+/// Default container shape (the M3 container shape is Full)
 pub const LOADING_INDICATOR_CONTAINER_SHAPE: Shape = Shape::Circle;
 
-/// 默认的 7 个 Material 3 shapes（对齐 `LoadingIndicatorDefaults.IndeterminateIndicatorPolygons`）
+/// The default 7 Material 3 shapes (aligned with `LoadingIndicatorDefaults.IndeterminateIndicatorPolygons`)
 static POLYGONS: LazyLock<[RoundedPolygon; 7]> = LazyLock::new(|| {
     [
         MaterialShapes::soft_burst().normalized(),
@@ -46,7 +46,7 @@ static POLYGONS: LazyLock<[RoundedPolygon; 7]> = LazyLock::new(|| {
     ]
 });
 
-/// 预计算的相邻 shape Morph 序列（含首尾回环）
+/// Precomputed Morph sequence over adjacent shapes (including wrap-around from last to first)
 static MORPH_SEQUENCE: LazyLock<Vec<Morph<'static>>> = LazyLock::new(|| {
     let polygons: &'static [RoundedPolygon] = &POLYGONS[..];
     morph_sequence(polygons)
@@ -75,15 +75,15 @@ static DETERMINATE_MORPH: LazyLock<Morph<'static>> = LazyLock::new(|| {
     Morph::new(&polygons[0], &polygons[1])
 });
 
-/// 把归一化 shape 缩放/平移到容器内 active indicator 区域的缩放因子
+/// Scale factor that scales/translates the normalized shape into the active indicator area within the container
 static SHAPE_SCALE_FACTOR: LazyLock<f32> = LazyLock::new(|| {
     calculate_scale_factor(&POLYGONS[..]) * (LOADING_INDICATOR_ACTIVE_SIZE / LOADING_INDICATOR_SIZE)
 });
 
-/// Loading Indicator 组件。
+/// Loading Indicator component.
 ///
-/// 默认是 **uncontained**（对标 Compose `LoadingIndicator`）：
-/// - 无容器，indicator 色 = `Primary`
+/// Defaults to **uncontained** (modeled on Compose `LoadingIndicator`):
+/// - No container, indicator color = `Primary`
 ///
 /// Call [`.contained()`](Self::contained) to switch to the **Container** configuration (M3's default):
 /// - the round container is `PrimaryContainer`, the indicator `OnPrimaryContainer`
@@ -151,25 +151,25 @@ impl LoadingIndicator {
         self
     }
 
-    /// 应用外部 Modifier。
+    /// Applies the external Modifier.
     pub fn modifier(mut self, modifier: Modifier) -> Self {
         self.modifier = self.modifier.then(modifier);
         self
     }
 
-    /// 覆盖 active indicator 颜色。
+    /// Overrides the active indicator color.
     pub fn indicator_color(mut self, color: Color) -> Self {
         self.indicator_color = Some(color);
         self
     }
 
-    /// 覆盖容器颜色（仅在 contained 配置下可见）。
+    /// Overrides the container color (visible only in the contained configuration).
     pub fn container_color(mut self, color: Color) -> Self {
         self.container_color = Some(color);
         self
     }
 
-    /// 覆盖容器形状（默认圆形；仅在 contained 配置下可见）。
+    /// Overrides the container shape (circle by default; visible only in the contained configuration).
     pub fn container_shape(mut self, shape: Shape) -> Self {
         self.container_shape = shape;
         self
@@ -190,7 +190,7 @@ impl LoadingIndicator {
         self
     }
 
-    /// 当前是否 contained。
+    /// Whether currently contained.
     pub fn is_contained(&self) -> bool {
         self.is_contained
     }
@@ -234,7 +234,7 @@ impl LoadingIndicator {
         let theme = WiniaTheme::colors();
         let (indicator_color, container_color) = self.resolve_colors(&theme);
 
-        // 动画状态（remember 保证重组时保持同一份）
+        // Animation state (remember keeps the same instance across recompositions)
         let morph_progress: State<f32> = ctx.remember(|| 0.0);
         let morph_index: State<usize> = ctx.remember(|| 0);
         let morph_rotation_target: State<f32> = ctx.remember(|| QUARTER_ROTATION);
@@ -243,7 +243,7 @@ impl LoadingIndicator {
         // through the shapes nor rotates, which is what upstream reaches `LoadingIndicatorImpl` with
         // (`containerColor = Color.Unspecified`, no rotation animation).
         let global_rotation = if self.progress.is_none() {
-            // Morph 序列循环：Spring 0→1 → 切到下一 shape + 90° 步进 → 重置 progress
+            // Morph sequence loop: Spring 0→1 → switch to the next shape + 90° step → reset progress
             LaunchedEffect::new(()).build(ctx, {
                 let morph_progress = morph_progress.clone();
                 let morph_index = morph_index.clone();
@@ -257,7 +257,7 @@ impl LoadingIndicator {
                             crate::animation::AnimationSpec::Spring(SpringSpec::bouncy()),
                         );
                         tokio::time::sleep(Duration::from_millis(650)).await;
-                        // 防止弹簧尚未完全收敛时被下一轮覆盖
+                        // Prevents the spring from being overwritten by the next cycle before it fully settles
                         crate::animation::cancel_animation(&morph_progress);
                         let current = morph_index.get();
                         let next = (current + 1) % sequence_len;
@@ -269,7 +269,7 @@ impl LoadingIndicator {
                 }
             });
 
-            // 全局旋转：360° / 4666ms 线性无限循环
+            // Global rotation: 360° / 4666ms linear infinite loop
             let mut inf = ctx.remember_infinite_transition();
             Some(inf.animate_float(
                 ctx,
@@ -316,9 +316,9 @@ impl LoadingIndicator {
     }
 }
 
-/// Loading 绘制节点（exp/wavy-node 迁移：原 `.draw` 匿名闭包）。
-/// 4 个动画值（morph_progress/index/rotation_target/global_rotation）peek，
-/// 不进 key；静态参数全进。
+/// Loading draw node (migrated from exp/wavy-node: the former `.draw` anonymous closure).
+/// The 4 animated values (morph_progress/index/rotation_target/global_rotation) are peeked,
+/// not included in the key; all static parameters are.
 pub(crate) struct LoadingIndicatorNode {
     pub(crate) is_contained: bool,
     pub(crate) container_shape: Shape,
@@ -422,7 +422,7 @@ impl crate::modifier::DrawNode for LoadingIndicatorNode {
     }
 }
 
-/// 绘制 contained 容器（默认圆形 Full）。
+/// Draws the contained container (circle / Full by default).
 fn draw_container(canvas: &skia_safe::Canvas, rect: skia_safe::Rect, color: Color, shape: Shape) {
     let mut paint = skia_safe::Paint::default();
     paint.set_anti_alias(true);
@@ -511,7 +511,7 @@ fn draw_container(canvas: &skia_safe::Canvas, rect: skia_safe::Rect, color: Colo
     }
 }
 
-/// 把 Morph 生成的 Path 缩放到 active indicator 尺寸并居中。
+/// Scales the Path produced by the Morph to the active indicator size and centers it.
 fn progress_path(path: skia_safe::Path, size: (f32, f32), scale_factor: f32) -> skia_safe::Path {
     let scale_x = size.0 * scale_factor;
     let scale_y = size.1 * scale_factor;
@@ -528,7 +528,7 @@ fn progress_path(path: skia_safe::Path, size: (f32, f32), scale_factor: f32) -> 
 const FULL_ROTATION: f32 = 360.0;
 const QUARTER_ROTATION: f32 = FULL_ROTATION / 4.0;
 
-/// 计算一组归一化 polygon 相对其最大旋转包围盒的缩放因子。
+/// Computes the scale factor of a group of normalized polygons relative to their maximum rotated bounding box.
 fn calculate_scale_factor(polygons: &[RoundedPolygon]) -> f32 {
     let mut scale_factor = 1.0_f32;
     for polygon in polygons {
@@ -541,7 +541,7 @@ fn calculate_scale_factor(polygons: &[RoundedPolygon]) -> f32 {
     scale_factor
 }
 
-/// 构造相邻 shape 的 Morph 序列（含首尾回环）。
+/// Builds the Morph sequence over adjacent shapes (including wrap-around from last to first).
 fn morph_sequence(polygons: &[RoundedPolygon]) -> Vec<Morph<'_>> {
     let mut morphs = Vec::new();
     for i in 0..polygons.len() {
@@ -612,7 +612,7 @@ mod tests {
     fn morph_sequence_has_seven_morphs() {
         assert_eq!(POLYGONS.len(), 7);
         assert_eq!(MORPH_SEQUENCE.len(), 7);
-        // 每个 morph 都能生成非空 path
+        // Every morph can produce a non-empty path
         let morph = &MORPH_SEQUENCE[0];
         let path = morph.to_path(0.5, 0, None, None, None, None);
         assert!(!path.is_empty());
@@ -622,7 +622,7 @@ mod tests {
     fn scale_factor_fits_all_shapes() {
         let factor = *SHAPE_SCALE_FACTOR;
         assert!(factor > 0.0 && factor <= 1.0);
-        // 对每个 shape：缩放后 bounds 应落在容器内
+        // For each shape: the scaled bounds should fall within the container
         for polygon in POLYGONS.iter() {
             let bounds = polygon.calculate_bounds(None);
             let max_bounds = polygon.calculate_max_bounds();
@@ -639,7 +639,7 @@ mod tests {
         let path = Morph::new(polygon, polygon).to_path(0.0, 0, None, None, None, None);
         let scaled = progress_path(path, (48.0, 48.0), *SHAPE_SCALE_FACTOR);
         let b = scaled.bounds();
-        // 缩放后应居中：中心 ≈ (24, 24)
+        // After scaling it should be centered: center ≈ (24, 24)
         assert!(
             (b.center_x() - 24.0).abs() < 1.0,
             "center_x {}",
@@ -650,20 +650,20 @@ mod tests {
             "center_y {}",
             b.center_y()
         );
-        // 不应超出 48 容器
+        // Must not exceed the 48 container
         assert!(b.width() <= 48.0 + 1.0);
         assert!(b.height() <= 48.0 + 1.0);
     }
 
     fn render_loading(build: impl FnOnce(&mut ComposeCtx)) -> (Vec<[u8; 4]>, usize) {
         use skia_safe::{Color as SkColor, surfaces};
-        // indeterminate 会注册无限动画（永不完成）——持串行锁并前后清理，
-        // 防止残留污染其他测试的全局注册表断言/排空循环
+        // Indeterminate registers infinite animations (they never finish) — hold the serial lock and clean up before and after,
+        // so leftovers cannot pollute other tests' global registry assertions / drain loops
         let _g = crate::animation::tests::TEST_SERIAL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         crate::animation::clear_all_animations();
-        // LaunchedEffect 需要 tokio 运行时上下文；渲染测试不依赖任务推进，仅需 Handle 存在
+        // LaunchedEffect needs a tokio runtime context; the render tests do not depend on task progress, they only need a Handle to exist
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();
         let theme = ThemeColors::default_light();
@@ -819,7 +819,7 @@ mod tests {
         assert!(ignored.shapes.is_none(), "a single shape is ignored");
     }
 
-    // ── LoadingIndicatorNode 迁移（exp/wavy-node）──
+    // ── LoadingIndicatorNode migration (exp/wavy-node) ──
     #[test]
     fn loading_node_key_covers_static_params() {
         use crate::modifier::DrawNode;
@@ -864,8 +864,8 @@ mod tests {
 
     #[test]
     fn loading_node_renders_identical_to_enum_draw() {
-        // 双路对照（首帧确定值：progress=0/index=0/rot=90/global=0）：node 路 vs
-        // 旧闭包复刻，裸 leaf 同尺寸 surface 逐字节。
+        // Two-path comparison (deterministic first-frame values: progress=0/index=0/rot=90/global=0): node path vs
+        // old-closure replica, bare leaf, same-size surface, byte-for-byte.
         let theme = ThemeColors::default_light();
         let render_leaf = |modifier: crate::modifier::Modifier| {
             let mut composer = Composer::new();

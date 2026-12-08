@@ -1,12 +1,12 @@
-//! Material Symbols 可变字体图标（仅在启用对应 cargo feature 时编译）。
+//! Material Symbols variable-font icons (compiled only when the corresponding cargo feature is enabled).
 //!
-//! 默认不启用任何特性——Icon 默认不内置任何图标。启用后：
-//! - 内嵌对应主题的 Material Symbols 可变字体（Outlined / Rounded / Sharp）；
-//! - 提供 4200+ 码点常量（如 `Outlined::ADD`、`Rounded::ARROW_BACK`）；
-//! - 支持可变轴 FILL / GRAD / opsz / wght（范围见 `docs/icon.md`）。
+//! Nothing is enabled by default — `Icon` ships with no built-in icons. Once enabled:
+//! - Embeds the Material Symbols variable font for the corresponding theme (Outlined / Rounded / Sharp);
+//! - Provides 4200+ codepoint constants (e.g. `Outlined::ADD`, `Rounded::ARROW_BACK`);
+//! - Supports the variable axes FILL / GRAD / opsz / wght (see `docs/icon.md` for ranges).
 //!
-//! 字体与码点表来源：<https://github.com/google/material-design-icons>
-//! （Apache License 2.0，见本目录 NOTICE）。
+//! Font and codepoint table source: <https://github.com/google/material-design-icons>
+//! (Apache License 2.0, see the NOTICE in this directory).
 
 /// The Skia and std types the symbol path needs. `Typeface`, `Font`, `TextBlob`, `FontMgr`,
 /// `FontArguments` and the variation coordinates are all used by name below, so the imports have to be
@@ -131,10 +131,10 @@ fn typeface_for(symbol: MaterialSymbol) -> &'static Typeface {
     }
 }
 
-/// 按可变轴参数生成字形 TextBlob。
+/// Builds a glyph `TextBlob` from the variable-axis parameters.
 ///
-/// 轴范围（官方）：FILL 0..=1、GRAD -50..=200、opsz 20..=48、wght 100..=700。
-/// 调用方负责先钳制；这里只透传。
+/// Axis ranges (official): FILL 0..=1, GRAD -50..=200, opsz 20..=48, wght 100..=700.
+/// The caller is responsible for clamping first; this function only passes the values through.
 #[cfg(any(
     feature = "material-symbols-outlined",
     feature = "material-symbols-rounded",
@@ -148,7 +148,7 @@ pub(crate) fn symbol_text_blob(
     opsz: f32,
     wght: f32,
 ) -> Option<TextBlob> {
-    // 绘制路径不做 panic：轴参数/缺字形失败时返回 None，渲染层跳过绘制
+    // The drawing path must not panic: returns `None` when the axis parameters or glyph lookup fail, and the render layer skips drawing
     let typeface = typeface_for(symbol).clone_with_arguments(
         &FontArguments::new().set_variation_design_position(VariationPosition {
             coordinates: &[

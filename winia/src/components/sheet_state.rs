@@ -1,27 +1,27 @@
-//! `sheet_state`——BottomSheet 状态（对标 Compose Material3 `SheetState`）。
+//! `sheet_state` — BottomSheet state (models Compose Material3 `SheetState`).
 //!
-//! 三态：`Hidden`（隐藏）/ `PartiallyExpanded`（半展开，显示一半或内容高）/
-//! `Expanded`（全展开，内容顶到顶）。底层用 [`AnchoredDraggableState`]
-//! 管理拖拽位移与锚点；锚点由使用方在布局期按 `full_height`（视口高）和
-//! `sheet_height`（面板内容高）经 [`SheetState::update_anchors`] 计算：
+//! Three states: `Hidden` (hidden) / `PartiallyExpanded` (half-expanded, showing half the viewport or the content height) /
+//! `Expanded` (fully expanded, content reaching the top). Underneath it uses [`AnchoredDraggableState`]
+//! to manage drag offsets and anchors; the consumer computes anchors at layout time from `full_height` (viewport height) and
+//! `sheet_height` (panel content height) via [`SheetState::update_anchors`]:
 //! - `Hidden at full_height`
 //! - `PartiallyExpanded at full_height - min(full_height/2, sheet_height)`
 //! - `Expanded at max(0, full_height - sheet_height)`
 //!
-//! 提供程序化控制：`show`/`hide`/`expand`/`partial_expand`；拖拽增量经
-//! `drag_delta` 喂入，结束经 `settle`/`settle_with_velocity` 吸附。
+//! Provides programmatic control: `show`/`hide`/`expand`/`partial_expand`; drag deltas are fed in via
+//! `drag_delta`, and the end settles via `settle`/`settle_with_velocity`.
 
 use crate::overlay::anchored_draggable::{AnchoredDraggableState, DraggableAnchors};
 use crate::runtime::state::State;
 
-/// Sheet 值（对标 Compose `SheetValue`）
+/// Sheet value (models Compose `SheetValue`)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SheetValue {
-    /// 隐藏（sheet 完全滑出视口）
+    /// Hidden (the sheet has fully slid out of the viewport)
     Hidden,
-    /// 半展开（显示一半视口或内容自身高度，取小者）
+    /// Partially expanded (half the viewport or the content's own height, whichever is smaller)
     PartiallyExpanded,
-    /// 全展开（内容顶到视口顶部）
+    /// Fully expanded (content reaches the top of the viewport)
     Expanded,
 }
 
@@ -32,8 +32,8 @@ impl PartialOrd for SheetValue {
 }
 impl Ord for SheetValue {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // 位置序：Hidden(大) < Partial(中) < Expanded(小) 对应 offset 递减
-        // 保证 DraggableAnchors 的 BTree 按位置序最贴近物理排序，避免 Hidden 最小导致最近锚点误判
+        // Position order: Hidden(large) < Partial(medium) < Expanded(small), matching decreasing offsets
+        // Keeps DraggableAnchors' BTree closest to the physical ordering by position, avoiding a nearest-anchor misjudgment when Hidden is the minimum
         let order = |v: &SheetValue| match v {
             SheetValue::Hidden => 0,
             SheetValue::PartiallyExpanded => 1,
@@ -62,25 +62,25 @@ enum Fallback {
     Scaffold,
 }
 
-/// BottomSheet 状态机（对标 Compose `SheetState`）。
+/// BottomSheet state machine (models Compose `SheetState`).
 pub struct SheetState {
-    /// 底层锚点拖拽状态
+    /// Underlying anchored drag state
     anchored: AnchoredDraggableState<SheetValue>,
-    /// 跳过半展开（sheet 只 Hidden/Expanded 两态）— State 以便 Clone 后共享
+    /// Skip half-expanded (the sheet has only Hidden/Expanded states) — a State so clones share it
     skip_partially_expanded: State<bool>,
     /// Compose's `SheetState(skipHiddenState)` (`SheetDefaults.kt:…`): the DOCKED sheet skips it by default
     /// (`rememberStandardBottomSheetState(skipHiddenState = true)`, `BottomSheetScaffold.kt:207-215`) — a
     /// standard sheet cannot be swiped off the screen, which is why its drag handle collapses it instead of
     /// hiding it. The modal sheet keeps `false` (`rememberModalBottomSheetState`).
     skip_hidden_state: State<bool>,
-    /// 是否启用半展开锚点（sheet 高度 > 视口一半）
+    /// Whether the half-expanded anchor is enabled (sheet height > half the viewport)
     has_partially_expanded: State<bool>,
-    /// 是否有 Expanded 锚点
+    /// Whether an Expanded anchor exists
     has_expanded: State<bool>,
 }
 
 impl SheetState {
-    /// 创建（初始值通常 `Hidden`）
+    /// Creates (the initial value is usually `Hidden`)
     pub fn new(initial_value: SheetValue) -> Self {
         Self {
             anchored: AnchoredDraggableState::new(initial_value),
@@ -91,7 +91,7 @@ impl SheetState {
         }
     }
 
-    /// 是否跳过半展开（Clone 后共享，改后下次 update_anchors 生效）
+    /// Whether to skip half-expanded (shared after Clone; a change takes effect at the next update_anchors)
     pub fn set_skip_partially_expanded(&self, v: bool) {
         self.skip_partially_expanded.set(v);
     }
@@ -106,7 +106,7 @@ impl SheetState {
         self.skip_hidden_state.get()
     }
 
-    /// 设置值变更确认回调（veto 时回滚）
+    /// Sets the value-change confirmation callback (rolls back on veto)
     pub fn set_confirm_value_change(
         &mut self,
         f: impl Fn(SheetValue) -> bool + Send + Sync + 'static,
@@ -115,9 +115,9 @@ impl SheetState {
             .set_confirm_value_change(move |v: &SheetValue| f(*v));
     }
 
-    /// 布局期更新锚点（`full_height` = 视口高，`sheet_height` = 面板内容高）。
-    /// 对标 Compose BottomSheet 的 `draggableAnchors` 计算。`&self`——
-    /// on_size_changed 回调（Fn 闭包）中调用。
+    /// Updates anchors at layout time (`full_height` = viewport height, `sheet_height` = panel content height).
+    /// Models Compose BottomSheet's `draggableAnchors` computation. `&self` —
+    /// callable from an on_size_changed callback (Fn closure).
     /// Compose's `newTarget` resolution inside a `draggableAnchors` block: the sheet keeps the state it is
     /// in while that state still has an anchor, and otherwise falls back in the order that component's own
     /// state machine allows (see `Fallback`). `Hidden` keeps its value only while `Hidden` itself has an
@@ -207,11 +207,11 @@ impl SheetState {
 
     pub fn update_anchors(&self, full_height: f32, sheet_height: f32) {
         let mut pairs = vec![(SheetValue::Hidden, full_height)];
-        // 半展开锚点：sheet 高 > 视口一半 才启用（或强制）
+        // Half-expanded anchor: enabled (or forced) only when sheet height > half the viewport
         let partially_available =
             !self.skip_partially_expanded.get() && sheet_height > full_height / 2.0;
         if partially_available {
-            let visible = full_height / 2.0; // 或 sheet_height 取小（防止 lift off 底部）
+            let visible = full_height / 2.0; // or the smaller of sheet_height (prevents lifting off the bottom)
             pairs.push((
                 SheetValue::PartiallyExpanded,
                 full_height - visible.min(sheet_height),
@@ -228,8 +228,8 @@ impl SheetState {
         let moved = Self::anchors_moved(&old_anchors[0], &new_anchors);
         let was_uninit = self.anchored.offset().is_nan();
         if was_uninit {
-            // 未初始化且已 show()（current != Hidden）：先 snap 到 Hidden(fullH)，再动画到 correct(Partial/Expanded)，
-            // 避免直接 animate_to 导致 Hidden→Expanded 去重不通知/动画不驱动的问题
+            // Uninitialised but already show() (current != Hidden): first snap to Hidden(fullH), then animate to correct(Partial/Expanded),
+            // avoiding problems where a direct animate_to makes the Hidden→Expanded dedup skip notification or the animation not drive
             let should_slide = self.anchored.current_value() != SheetValue::Hidden;
             if should_slide {
                 self.anchored.offset_state().set(full_height);
@@ -270,17 +270,17 @@ impl SheetState {
         }
     }
 
-    /// Scaffold 专用锚点（对标 Compose `BottomSheetScaffold` 的 `calculateAnchors`）。
-    /// `layout_height` = 宿主可用高（窗口高或 Scaffold 减 topBar），
-    /// `peek_height` = `sheetPeekHeight` 的 px 值（折叠时露头高度），
-    /// `sheet_height` = 板面实测高。
-    /// 锚点：
+    /// Scaffold-specific anchors (models Compose `BottomSheetScaffold`'s `calculateAnchors`).
+    /// `layout_height` = the host's available height (window height or Scaffold minus topBar),
+    /// `peek_height` = the px value of `sheetPeekHeight` (how much peeks when collapsed),
+    /// `sheet_height` = the measured sheet height.
+    /// Anchors:
     /// - `PartiallyExpanded/Collapsed at layoutH - peek`
     /// - `Expanded at layoutH - sheetH`
-    /// - `Hidden at layoutH`（可用于隐藏）
+    /// - `Hidden at layoutH` (usable for hiding)
     pub fn update_anchors_scaffold(&self, layout_height: f32, peek_height: f32, sheet_height: f32) {
         let mut pairs = vec![];
-        // Partial / Collapsed 始终由 peek 决定（与 sheet 高无关，对齐 compose）
+        // Partial / Collapsed are always decided by peek (independent of sheet height, aligned with Compose)
         if !self.skip_partially_expanded.get() && peek_height > 0.0 {
             pairs.push((SheetValue::PartiallyExpanded, layout_height - peek_height));
         }
@@ -314,14 +314,14 @@ impl SheetState {
                 .iter()
                 .any(|(v, _)| *v == SheetValue::PartiallyExpanded),
         );
-        // Expanded 在重合时仍视为可用（expand() 应可达），用 has_expanded_pos 而非 pairs 去重结果
+        // Expanded stays usable when positions coincide (expand() must be reachable); uses has_expanded_pos rather than the deduped pairs
         self.has_expanded.set(has_expanded_pos);
         let old_anchors = [self.positions()];
         let new_anchors = DraggableAnchors::new(pairs);
         let resolved = self.resolved_target(&new_anchors, Fallback::Scaffold);
         let moved = Self::anchors_moved(&old_anchors[0], &new_anchors);
-        // Scaffold 首帧直接 snap 到初始值（通常 Partial），不做 Hidden→Partial 的首次滑入
-        // 保留 Modal 的首次滑入逻辑，仅 Scaffold 走静默初始化
+        // The Scaffold's first frame snaps straight to the initial value (usually Partial), with no first Hidden→Partial slide-in
+        // The Modal keeps its first-slide-in logic; only the Scaffold uses silent initialisation
         let was_uninit = self.anchored.offset().is_nan();
         self.anchored.update_anchors(new_anchors);
         if was_uninit {
@@ -337,7 +337,7 @@ impl SheetState {
         }
     }
 
-    // ── 状态读取 ──
+    // ── State reads ──
 
     pub fn current_value(&self) -> SheetValue {
         self.anchored.current_value()
@@ -386,18 +386,18 @@ impl SheetState {
         self.anchored.target_value()
     }
 
-    /// 是否可见（target 不是 Hidden）
+    /// Whether visible (target is not Hidden)
     pub fn is_visible(&self) -> bool {
         self.target_value() != SheetValue::Hidden
     }
 
-    /// 当前 offset（拖拽/动画位移 px）
+    /// Current offset (drag/animation displacement in px)
     pub fn offset(&self) -> f32 {
         self.anchored.offset()
     }
 
-    /// offset 的 State 引用（供 `Modifier::offset_y(state)` 布局跟随——
-    /// 布局位置与渲染一致，hit_test 命中正确）
+    /// State reference to the offset (for `Modifier::offset_y(state)` layout following —
+    /// layout position matches rendering, so hit_test lands correctly)
     pub fn offset_state(&self) -> crate::runtime::state::State<f32> {
         self.anchored.offset_state()
     }
@@ -406,12 +406,12 @@ impl SheetState {
         self.anchored.require_offset()
     }
 
-    /// from→to 动画进度（0..1）
+    /// from→to animation progress (0..1)
     pub fn progress(&self, from: SheetValue, to: SheetValue) -> f32 {
         self.anchored.progress(&from, &to)
     }
 
-    /// 是否有半展开锚点
+    /// Whether a half-expanded anchor exists
     pub fn has_partially_expanded_state(&self) -> bool {
         self.has_partially_expanded.get()
     }
@@ -426,14 +426,14 @@ impl SheetState {
         self.has_expanded.get()
     }
 
-    /// 底层锚点拖拽状态（供拖拽事件使用）
+    /// Underlying anchored drag state (for drag events)
     pub fn anchored_draggable(&self) -> &AnchoredDraggableState<SheetValue> {
         &self.anchored
     }
 
-    // ── 程序化控制 ──
+    // ── Programmatic control ──
 
-    /// 显示（动画到 Expanded，或半展开若有）
+    /// Shows (animates to Expanded, or partially expanded if one exists)
     pub fn show(&self) {
         let target = if self.has_partially_expanded.get() {
             SheetValue::PartiallyExpanded
@@ -443,33 +443,33 @@ impl SheetState {
         self.anchored.animate_to(target);
     }
 
-    /// 隐藏（动画到 Hidden）
+    /// Hides (animates to Hidden)
     pub fn hide(&self) {
         self.anchored.animate_to(SheetValue::Hidden);
     }
 
-    /// 全展开
+    /// Fully expands
     pub fn expand(&self) {
         self.anchored.animate_to(SheetValue::Expanded);
     }
 
-    /// 半展开
+    /// Partially expands
     pub fn partial_expand(&self) {
         self.anchored.animate_to(SheetValue::PartiallyExpanded);
     }
 
-    /// 拖拽增量（on_drag 回调）
+    /// Drag delta (from the on_drag callback)
     pub fn drag_delta(&self, delta: f32) {
         self.anchored.drag_delta(delta);
     }
 
-    /// 拖拽结束吸附（按位置最近锚点）
+    /// Settles on drag end (to the positionally nearest anchor)
     pub fn settle(&self) -> SheetValue {
         // A release with (almost) no velocity still commits by the same positional threshold.
         self.settle_with_velocity(0.0)
     }
 
-    /// 拖拽结束带速度吸附
+    /// Settles on drag end with velocity
     /// The positional commit threshold is `BottomSheetDefaults.PositionalThreshold = 56.dp`
     /// (`SheetDefaults.kt:404`, applied at `:331` and `:349`), NOT the generic "half the distance between the
     /// anchors" that `AnchoredDraggable` defaults to (foundation `AnchoredDraggable.kt:1523-1524`): a sheet
@@ -480,12 +480,12 @@ impl SheetState {
             .settle_with_velocity(velocity, Some(SHEET_POSITIONAL_THRESHOLD_DP))
     }
 
-    /// 是否动画中
+    /// Whether an animation is running
     pub fn is_animation_running(&self) -> bool {
         self.anchored.is_animation_running()
     }
 
-    /// 末速度
+    /// Last velocity
     pub fn last_velocity(&self) -> f32 {
         self.anchored.last_velocity()
     }
@@ -509,7 +509,7 @@ mod tests {
 
     fn make_state() -> SheetState {
         let mut s = SheetState::new(SheetValue::Hidden);
-        s.update_anchors(800.0, 400.0); // 视口 800，内容 400
+        s.update_anchors(800.0, 400.0); // viewport 800, content 400
         s
     }
 
@@ -545,7 +545,7 @@ mod tests {
     #[test]
     fn anchors_computed_correctly() {
         let s = make_state();
-        // Hidden=800, Expanded=400 (800-400), Partial 不启用(400 不高过 400)
+        // Hidden=800, Expanded=400 (800-400), Partial not enabled (400 is not taller than 400)
         assert_eq!(s.anchored.position_of(&SheetValue::Hidden), 800.0);
         assert_eq!(s.anchored.position_of(&SheetValue::Expanded), 400.0);
         assert!(!s.has_partially_expanded_state());
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn partial_anchor_when_sheet_tall() {
         let mut s = SheetState::new(SheetValue::Hidden);
-        s.update_anchors(800.0, 600.0); // 内容 600 > 400 (半视口)
+        s.update_anchors(800.0, 600.0); // content 600 > 400 (half viewport)
         assert!(s.has_partially_expanded_state());
         assert_eq!(
             s.anchored.position_of(&SheetValue::PartiallyExpanded),
@@ -840,12 +840,12 @@ mod tests {
     fn drag_and_settle() {
         let mut s = make_state();
         s.update_anchors(800.0, 400.0);
-        // 初始 offset = Hidden 位置 800
+        // Initial offset = Hidden position 800
         assert_eq!(s.require_offset(), 800.0);
-        // 拖拽向上（负 delta）到 700
+        // Drag up (negative delta) to 700
         s.drag_delta(-100.0);
         assert_eq!(s.require_offset(), 700.0);
-        // settle：700 最近 Expanded(400) 还是 Hidden(800)？距离各 300/100 → Hidden
+        // settle: is 700 nearest to Expanded(400) or Hidden(800)? Distances 300/100 → Hidden
         let t = s.settle();
         assert_eq!(t, SheetValue::Hidden);
     }
@@ -855,43 +855,43 @@ mod tests {
         let mut s = make_state();
         s.update_anchors(800.0, 400.0);
         s.drag_delta(-100.0); // 700
-        s.drag_delta(-200.0); // 500 — 最近 Expanded(400) 距离 100 vs Hidden(800) 300
+        s.drag_delta(-200.0); // 500 — nearest Expanded(400) at distance 100 vs Hidden(800) 300
         let t = s.settle();
         assert_eq!(t, SheetValue::Expanded);
     }
 
-    /// 拖拽到底部 → settle 到 Hidden（关闭语义）
+    /// Drag to the bottom → settles to Hidden (close semantics)
     #[test]
     fn drag_to_bottom_settles_hidden() {
         let mut s = make_state();
         s.update_anchors(800.0, 400.0);
-        // Expanded 后向下拖（正 dy = offset 增大 → 面板下移）
+        // After Expanded, drag down (positive dy = offset grows → the panel moves down)
         s.show();
         s.drag_delta(200.0); // 400 + 200 = 600
-        s.drag_delta(200.0); // 800 — 到底（Hidden 锚点）
+        s.drag_delta(200.0); // 800 — at the bottom (Hidden anchor)
         let t = s.settle();
         assert_eq!(t, SheetValue::Hidden);
         assert!(!s.is_visible());
     }
 
-    /// 高速度向上（负 velocity）→ 沿方向下一个锚点 = Expanded
+    /// High velocity upward (negative velocity) → the next anchor along the direction = Expanded
     #[test]
     fn settle_with_velocity_goes_expanded() {
         let mut s = make_state();
         s.update_anchors(800.0, 400.0);
-        s.drag_delta(-50.0); // 750，位置最近 Hidden(800)
-        // 高速向上甩（负速度，abs > 125 px/s 阈值）→ 方向下一个（向上=Expanded）
+        s.drag_delta(-50.0); // 750, positionally nearest Hidden(800)
+        // Fling up fast (negative velocity, abs > 125 px/s threshold) → next along the direction (upward = Expanded)
         let t = s.settle_with_velocity(-400.0);
         assert_eq!(t, SheetValue::Expanded);
     }
 
-    /// 低速度 → 按位置阈值（默认距离/2）
+    /// Low velocity → position threshold (default distance/2)
     #[test]
     fn settle_low_velocity_uses_positional_threshold() {
         let mut s = make_state();
         s.update_anchors(800.0, 400.0);
-        s.drag_delta(-50.0); // 750 — 距 Hidden(800) 50，距 Expanded(400) 350
-        // 低速度（<125）→ 位置阈值：仍近 Hidden → Hidden
+        s.drag_delta(-50.0); // 750 — 50 from Hidden(800), 350 from Expanded(400)
+        // Low velocity (<125) → position threshold: still nearer Hidden → Hidden
         let t = s.settle_with_velocity(50.0);
         assert_eq!(t, SheetValue::Hidden);
     }

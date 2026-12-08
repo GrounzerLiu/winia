@@ -219,7 +219,7 @@ fn rail_item_colors_follow_v0_11_0_tokens() {
 
 #[test]
 fn selected_item_geometry_matches_androidx_place_label_and_icon() {
-    // 无界宽度单测：containerW = max(iconW, 胶囊全宽 56) = 56
+    // Unbounded-width unit test: containerW = max(iconW, full pill width 56) = 56
     let composer = compose_layout(make_item(true, true));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
@@ -228,13 +228,13 @@ fn selected_item_geometry_matches_androidx_place_label_and_icon() {
     let label = child(nodes, root, 2);
     let ripple = child(nodes, root, 3);
 
-    // contentH = 24 + 4 + 4 + 16 = 48；vPad = ((56-48)/2).max(4) = 4
+    // contentH = 24 + 4 + 4 + 16 = 48; vPad = ((56-48)/2).max(4) = 4
     let v_pad = ((NAVIGATION_RAIL_ITEM_HEIGHT - 48.0) / 2.0).max(INDICATOR_V_PADDING_WITH_LABEL);
     assert_eq!(
         nodes[root].measured_size.height,
         NAVIGATION_RAIL_ITEM_HEIGHT
     );
-    // 指示器：56x32（progress=1 全宽），y = iconY - 4 = 0
+    // Indicator: 56x32 (progress=1 full width), y = iconY - 4 = 0
     assert_eq!(
         indicator.measured_size.width,
         NAVIGATION_RAIL_INDICATOR_WIDTH
@@ -244,15 +244,15 @@ fn selected_item_geometry_matches_androidx_place_label_and_icon() {
         NAVIGATION_RAIL_INDICATOR_HEIGHT
     );
     assert_eq!(indicator.position.y, v_pad - INDICATOR_V_PADDING_WITH_LABEL);
-    // 图标：y = vPad
+    // Icon: y = vPad
     assert_eq!(icon.position.y, v_pad);
     assert_eq!(icon.measured_size, Size::new(24.0, 24.0));
-    // label：y = iconY + iconH + 4 + 4
+    // label: y = iconY + iconH + 4 + 4
     assert_eq!(
         label.position.y,
         v_pad + NAVIGATION_RAIL_ICON_SIZE + INDICATOR_V_PADDING_WITH_LABEL + ITEM_ICON_LABEL_GAP
     );
-    // ripple：恒定全尺寸、选中态与胶囊重合、z 最后
+    // ripple: constant full size, coincides with the pill when selected, last in z-order
     assert_eq!(ripple.measured_size, indicator.measured_size);
     assert_eq!(ripple.position, indicator.position);
 }
@@ -266,7 +266,7 @@ fn unselected_item_without_always_label_centers_icon() {
     let icon = child(nodes, root, 1);
     let ripple = child(nodes, root, 3);
 
-    // progress=0：offset = ((56-24)/2 - 4)x1 = 12 → 图标居中 (56-24)/2 = 16
+    // progress=0: offset = ((56-24)/2 - 4)x1 = 12 → icon centered at (56-24)/2 = 16
     assert_eq!(
         icon.position.y,
         (NAVIGATION_RAIL_ITEM_HEIGHT - NAVIGATION_RAIL_ICON_SIZE) / 2.0
@@ -275,9 +275,9 @@ fn unselected_item_without_always_label_centers_icon() {
         indicator.position.y,
         icon.position.y - INDICATOR_V_PADDING_WITH_LABEL
     );
-    // 彩色胶囊收拢
+    // Colored pill collapses
     assert_eq!(indicator.measured_size.width, 0.0);
-    // ripple 恒定全尺寸且跟随动画位置
+    // ripple stays constant full size and follows the animated position
     assert_eq!(ripple.measured_size.width, NAVIGATION_RAIL_INDICATOR_WIDTH);
     assert_eq!(
         ripple.measured_size.height,
@@ -293,7 +293,7 @@ fn unselected_item_without_always_label_centers_icon() {
 
 #[test]
 fn no_label_item_gets_circular_full_size_pill() {
-    // 无标签：vPadNoLabel=16 → 指示器 56x56（CornerFull 即圆形）
+    // No label: vPadNoLabel=16 → indicator 56x56 (CornerFull, i.e. circular)
     let composer = compose_layout(
         NavigationRailItem::new(true, |ctx| icon_leaf(ctx, NAVIGATION_RAIL_ICON_SIZE))
             .on_click(|| {}),
@@ -301,7 +301,7 @@ fn no_label_item_gets_circular_full_size_pill() {
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
     let indicator = child(nodes, root, 0);
-    // placeIcon：全部居中；胶囊 56x56
+    // placeIcon: all centered; pill 56x56
     assert_eq!(
         nodes[root].measured_size.height,
         NAVIGATION_RAIL_ITEM_HEIGHT
@@ -315,7 +315,7 @@ fn no_label_item_gets_circular_full_size_pill() {
 
 #[test]
 fn bounded_item_hugs_content_instead_of_filling_width() {
-    // androidx：Box(widthIn(min=80)) 内容居中——item 不横向填满约束
+    // androidx: Box(widthIn(min=80)) centers the content — the item does not fill the constraint horizontally
     let mut composer = Composer::new();
     composer.compose(|ctx| make_item(true, true).build(ctx));
     composer.layout(Constraints::new(
@@ -386,9 +386,9 @@ fn unselected_item_hover_shows_state_layer_on_full_pill_rect() {
     surface.canvas().clear(skia_safe::Color::WHITE);
     crate::render::render(composer.arena_nodes(), root, surface.canvas());
 
-    // 布局：rail 宽 120、item 宽 80 居中（起点 x=20）、顶部 padding 4。
-    // 胶囊全局矩形 = x 32..88（item_x 20 + ripple_x 12），y 4..36；
-    // 取 (40, 12)（胶囊内、避开图标 48..72）
+    // Layout: rail width 120, item width 80 centered (starting at x=20), top padding 4.
+    // Pill global rect = x 32..88 (item_x 20 + ripple_x 12), y 4..36;
+    // Sample at (40, 12) (inside the pill, avoiding the icon 48..72)
     let px = pixel_at(&mut surface, 40, 12);
     assert_ne!(px, to_rgba(container), "悬浮未选中项应显示状态层");
 }
@@ -408,7 +408,7 @@ fn pixel_at(surface: &mut skia_safe::Surface, x: i32, y: i32) -> (u8, u8, u8, u8
 
 #[test]
 fn wide_rail_width_endpoints_match_tokens() {
-    // 收起：容器宽 96（CollapsedTokens.ContainerWidth）
+    // Collapsed: container width 96 (CollapsedTokens.ContainerWidth)
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         let state = WideNavigationRailState::new(ctx);
@@ -639,7 +639,7 @@ fn wide_rail_item_gap_and_floor_follow_the_expansion() {
 
 #[test]
 fn wide_rail_item_morphs_between_top_and_start_layouts() {
-    // p=0（收起）：Top 布局——胶囊 56x32 在图标后、图标标签垂直堆叠
+    // p=0 (collapsed): Top layout — the pill is 56x32 behind the icon, icon and label stacked vertically
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         WideNavigationRailItem::new(
@@ -674,15 +674,15 @@ fn wide_rail_item_morphs_between_top_and_start_layouts() {
     // item_topIconPosition_withLongLabel_automaticallyResizesHeight. The wide rail is NOT the
     // plain rail here: that one is 56.
     assert_eq!(root_size.1, WIDE_RAIL_ITEM_MIN_HEIGHT);
-    // 图标在标签上方（垂直堆叠）
+    // Icon above the label (stacked vertically)
     assert!(icon.position.y < label.position.y);
-    // 中心点对齐（居中排列——宽度不同 x 不同）
+    // Center points aligned (centered arrangement — different widths mean different x)
     assert_eq!(
         icon.position.x + icon.measured_size.width / 2.0,
         label.position.x + label.measured_size.width / 2.0
     );
 
-    // p=1（展开）：Start 布局——胶囊包裹 [icon+gap+label]，高 56，水平排列
+    // p=1 (expanded): Start layout — the pill wraps [icon+gap+label], 56 tall, arranged horizontally
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         WideNavigationRailItem::new(
@@ -705,7 +705,7 @@ fn wide_rail_item_morphs_between_top_and_start_layouts() {
     let indicator = child(nodes, root, 0);
     let icon = child(nodes, root, 1);
     let label = child(nodes, root, 2);
-    // 水平排列：label 在 icon 右侧、同垂直中心
+    // Horizontal arrangement: label to the right of the icon, same vertical center
     assert!(icon.position.x < label.position.x, "Start 布局图标在左");
     // The Start endpoint anchors at `WNRItemHorizontalPadding` (20) and puts the icon one
     // `FullWidthLeadingSpace` (16) further in, so the icon sits 36 from the leading edge
@@ -744,13 +744,13 @@ fn wide_rail_item_morphs_between_top_and_start_layouts() {
         ripple.measured_size.width,
         content_w + WIDE_INDICATOR_H_PADDING * 2.0,
     );
-    // 选中态彩色胶囊与 ripple 重合
+    // Selected: the colored pill coincides with the ripple
     assert_eq!(indicator.position, ripple.position);
 }
 
 #[test]
 fn wide_rail_item_target_width_expands_when_expanded() {
-    // 收起：拥抱内容 min 96；展开：填满轨宽（androidx item 为全宽命中目标）
+    // Collapsed: hugs content with min 96; expanded: fills the rail width (the androidx item is a full-width touch target)
     let cases: [(bool, f32); 2] = [(false, WIDE_RAIL_COLLAPSED_WIDTH), (true, 220.0)];
     for (expanded, expected_w) in cases {
         let mut composer = Composer::new();
@@ -784,9 +784,9 @@ fn wide_rail_item_target_width_expands_when_expanded() {
     }
 }
 
-/// icon_position 覆盖：progress=0（收起）但钉死 Start——布局应为横排位形
-/// （图标左 label 右、胶囊高 56 = HorizontalItem.ActiveIndicatorHeight），
-/// 不随容器变形进度插值
+/// icon_position override: progress=0 (collapsed) but pinned to Start — the layout must be the horizontal configuration
+/// (icon left, label right, pill height 56 = HorizontalItem.ActiveIndicatorHeight),
+/// and does not interpolate with the container morph progress
 #[test]
 fn wide_rail_item_icon_position_override_pins_start_layout() {
     let mut composer = Composer::new();
@@ -823,7 +823,7 @@ fn wide_rail_item_icon_position_override_pins_start_layout() {
     );
 }
 
-/// 三态语义：target 立即翻转 / current 跟随进度收敛侧 / is_animating 中段为真
+/// Three-state semantics: target flips immediately / current follows whichever side the progress settles on / is_animating is true mid-transition
 #[test]
 fn wide_rail_state_target_current_is_animating() {
     let mut composer = Composer::new();
@@ -843,7 +843,7 @@ fn wide_rail_state_target_current_is_animating() {
     assert!(state.current(), "进度未挂载时 current 退化为 target");
     assert!(!state.is_animating());
 
-    // 模拟组件挂载进度 + 动画中间帧
+    // Simulate the component's mount progress plus a mid-animation frame
     let progress = State::new(0.5);
     state.attach_progress(progress.clone());
     assert!(state.is_animating(), "进度 0.5 → 动画中");

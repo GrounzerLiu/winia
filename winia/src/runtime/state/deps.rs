@@ -1,12 +1,12 @@
 use super::*;
 
-// ── 依赖注册桥接 ──
+// ── Dependency registration bridge ──
 ///
-/// State::get() 没有显式 context，因此当前 recorder 仍通过 TLS 暴露。
-/// DependencyFrameGuard 在 compose/layout 入口保存外层 buffer、模式和 queue，
-/// 正常 commit 或 panic Drop 都恢复外层 frame，避免嵌套调用覆盖调用方状态。
+/// State::get() has no explicit context, so the current recorder is still exposed through TLS.
+/// DependencyFrameGuard saves the outer buffer, mode and queue at the compose/layout entry,
+/// and both a normal commit and a panic Drop restore the outer frame, preventing nested calls from overwriting the caller's state.
 
-// ── 依赖记录（两段式：组合依赖 -> slot_deps 重组；布局依赖 -> layout_deps 只重测）──
+// ── Dependency recording (two-stage: compose deps -> slot_deps recomposition; layout deps -> layout_deps re-measure only) ──
 //
 // The active buffers remain thread-local because State::get has no explicit context.
 // DependencyFrameStack snapshots them before every compose/layout entry, so nested
@@ -227,7 +227,7 @@ pub(crate) fn record_dep(
 
 // ── Event-loop wake bridge ──
 
-/// 全局唤醒回调（由 app::run_app 注入 EventLoopProxy，协程中 State 变更时唤醒事件循环）
+/// Global wake callback (injected into the EventLoopProxy by app::run_app; a State change inside a coroutine wakes the event loop)
 static WAKE_FN: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync + 'static>>> =
     std::sync::Mutex::new(None);
 
@@ -235,14 +235,14 @@ pub(crate) fn set_wake_fn(f: impl Fn() + Send + Sync + 'static) {
     *WAKE_FN.lock().unwrap() = Some(Box::new(f));
 }
 
-/// 唤醒事件循环一次（动画注册后调用）。
+/// Wake the event loop once (called after animation registration).
 pub(crate) fn wake_loop() {
     if let Some(ref f) = *WAKE_FN.lock().unwrap() {
         f();
     }
 }
 
-// ── 实例化依赖记录（替代全局 RECORDED_DEPS + DEP_REGISTRAR）──
+// ── Instance-scoped dependency recording (replaces the global RECORDED_DEPS + DEP_REGISTRAR) ──
 
 // ── Dependency capture for cached derivations ──
 //
@@ -285,13 +285,13 @@ pub(crate) fn capture_deps<T>(f: impl FnOnce() -> T) -> (T, Vec<(Arc<StateSignal
     }
 }
 
-/// State::get 中调用：若在 compose 上下文中，记录依赖
+/// Called from State::get: records the dependency when inside a compose context
 pub(crate) fn register_dependency(
     signal: Arc<StateSignal>,
 ) -> Option<(Arc<ComposerSubscription>, u64)> {
     note_capture(&signal);
-    // 依赖注册目标：scope 栈非空 → 最内层 scope（组合 scope 内、组件外的读取）；
-    // 否则 → 当前 slot key（组件内 build 的读取）
+// Dependency registration target: when the scope stack is non-empty → the innermost scope (reads inside a composition scope but outside a component);
+// otherwise → the current slot key (reads inside a component's build)
     let mut registration = None;
     crate::runtime::composer::with_active_scope(|key| {
         registration = record_dep(signal, key);

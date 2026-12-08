@@ -1,4 +1,4 @@
-//! 主题系统 — Material Design 3 完整色彩方案 + dark-light 自动检测。
+//! Theme system — complete Material Design 3 color scheme + automatic dark-light detection.
 //!
 //! ```ignore
 //! WiniaTheme::auto(ctx, |ctx| {

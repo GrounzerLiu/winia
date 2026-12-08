@@ -2,73 +2,73 @@ use super::*;
 
 // ── SlotTable ──
 
-/// 节点描述（组合产物——组合树持有，布局阶段物化为 LayoutNode）
+/// A node description (a composition product — held by the composition tree, materialized into a LayoutNode during the layout phase)
 pub(super) struct NodeDesc {
     pub(super) key: u64,
     pub(super) modifier: Modifier,
     pub(super) policy: Option<Box<dyn MeasurePolicy>>,
     pub(super) on_remove: Option<Box<dyn FnOnce() + Send>>,
-    /// 本帧是否需重测（start_slot 的 Dirty 状态——slot.dirty 在 start_slot
-    /// 被消费清 false，物化时须从 desc 携带）
+    /// Whether this frame needs re-measuring (the Dirty state from start_slot — slot.dirty is consumed and cleared to false in
+    /// start_slot, so it must be carried from the desc at materialization time)
     pub(super) dirty: bool,
-    /// 文本选择 registrar（组合期 set_current_node_registrar 写入——物化时应用）
+    /// Text-selection registrar (written by set_current_node_registrar during composition — applied at materialization)
     pub(super) registrar: Option<crate::text::selection::SelectionRegistrar>,
     pub(super) clear_registrar: bool,
-    /// 焦点环颜色（组合期 set_current_node_focus_color 写入——物化时应用；
-    /// 渲染期 CompositionLocal 已退出，必须组合期捕获）
+    /// Focus-ring color (written by set_current_node_focus_color during composition — applied at materialization;
+    /// the CompositionLocal has exited by render time, so it must be captured during composition)
     pub(super) focus_color: Option<crate::graphics::Color>,
-    /// 选区高亮色（组合期 set_current_node_selection_color 写入——同 focus_color 通道）
+    /// Selection highlight color (written by set_current_node_selection_color during composition — same channel as focus_color)
     pub(super) selection_color: Option<crate::graphics::Color>,
-    /// IME 组合下划线颜色（组合期 set_current_node_composing_color 写入——
-    /// 物化时应用；渲染期不能读 CompositionLocal（Phase 4.2），组合期捕获主题 primary）
+    /// IME composing-underline color (written by set_current_node_composing_color during composition —
+    /// applied at materialization; render time cannot read CompositionLocal (Phase 4.2), so the theme primary is captured during composition)
     pub(super) composing_color: Option<crate::graphics::Color>,
-    /// 光标（TextField）——组合期写入，物化时应用（node_stack 已废弃——
-    /// 组合期无 arena 节点，直接写节点会静默失效）
+    /// Cursor (TextField) — written during composition, applied at materialization (node_stack is retired —
+    /// there is no arena node during composition, so writing the node directly would silently do nothing)
     pub(super) cursor_index: Option<usize>,
     pub(super) cursor_visible: Option<bool>,
     pub(super) cursor_callback: Option<Box<dyn Fn(usize) + Send>>,
-    /// 显示聚焦标记（text-field-v2 容器化：焦点/交互在容器节点，输入
-    /// 子节点渲染光标/选区需组合期标记——渲染端优先用此，回退 node.focused）
+    /// Display-focused flag (text-field-v2 containerization: focus/interaction live on the container node, and the input
+    /// child node needs this composition-time flag to render the cursor/selection — the render side prefers it and falls back to node.focused)
     pub(super) display_focused: Option<bool>,
-    /// IME 预输入回调（TextField——app.rs 的 Ime::Preedit 直接调用）
+    /// IME preedit callback (TextField — called directly by app.rs's Ime::Preedit)
     pub(super) ime_callback: Option<Box<dyn Fn(&str, Option<(usize, usize)>) + Send>>,
-    /// IME 提交/删除回调（TextField——app.rs 的 Ime::Commit / DeleteSurrounding 调用）
+    /// IME commit/delete callback (TextField — called by app.rs's Ime::Commit / DeleteSurrounding)
     pub(super) ime_edit_callback: Option<Box<dyn Fn(crate::layout::node::ImeEdit) + Send>>,
-    /// IME 组合范围（渲染画下划线用）——外层 Option 区分"未设置"与"清空"
+    /// IME composing range (used to draw the underline at render time) — the outer Option distinguishes "unset" from "cleared"
     pub(super) composing_range: Option<Option<std::ops::Range<usize>>>,
-    /// 布局方向（组合期捕获——provides 作用域内读 CompositionLocal；
-    /// 物化在组合回调后执行——届时主题的 provider 已退出作用域，
-    /// 必须从 desc 携带，否则 RTL 下节点快照恒 Ltr → offset/padding 镜像失效）
+    /// Layout direction (captured during composition — CompositionLocal is read inside the provides scope;
+    /// materialization runs after the composition callback — by then the theme's provider has left the scope,
+    /// so it must be carried from the desc; otherwise in RTL a node snapshot is always Ltr → offset/padding mirroring breaks)
     pub(super) direction: crate::layout::LayoutDirection,
 }
 
-/// 组合节点的一个槽位。每个 composable 调用对应一个 Slot。
+/// One slot of a composed node. Each composable call corresponds to one Slot.
 pub(super) struct Slot {
     pub(super) key: u64,
     pub(super) remembered: HashMap<u64, Box<dyn Any>>,
     pub(super) children: Vec<Slot>,
-    /// 重组时是否需要执行（State 变化标记）
+    /// Whether execution is needed on recomposition (flagged by State changes)
     pub(super) dirty: bool,
-    /// 当前帧中此 slot 的子树总 slot 数（含自身；用于 skip 时重放）
+    /// Total slot count of this slot's subtree in the current frame (including itself; used to replay on skip)
     pub(super) children_count: usize,
-    /// 是否为组合 scope（无 LayoutNode 的作用域节点——依赖注册目标 + 失效传播单位）
+    /// Whether this is a composition scope (a scope node without a LayoutNode — dependency registration target + invalidation propagation unit)
     pub(super) is_scope: bool,
-    /// 上帧参数（`ComposeCtx::changed` 写入，按序比较——对标 Compose `$composer.changed`）
+    /// Previous frame's parameters (written by `ComposeCtx::changed`, compared in order — mirrors Compose's `$composer.changed`)
     pub(super) params: Vec<Box<dyn ParamValue>>,
-    /// 节点描述（组合产物）——is_scope 或纯组合 Slot 为 None（物化阶段消费）
+    /// Node description (composition product) — None for an is_scope or pure-composition Slot (consumed at the materialization phase)
     pub(super) desc: Option<NodeDesc>,
-    /// 本帧是否被访问（start_slot 置 true；reset 每帧清）——物化只收集活跃
-    /// slot：结构回退时（content 少建子节点）末尾残留的上帧 slot 不收集——
-    /// 其 desc 不物化，对应 arena 节点由 prev_node_by_key 回收（free）
+    /// Whether visited this frame (set true by start_slot; cleared by reset every frame) — materialization collects only active
+    /// slots: on a structural fallback (content builds fewer children) leftover slots from the previous frame at the tail are not collected —
+    /// their desc is not materialized, and the corresponding arena node is reclaimed by prev_node_by_key (free)
     pub(super) visited: bool,
-    /// Skip 子树时保留的组合产物 modifier（content 未执行——desc 为 None；
-    /// 但 build 的 modifier 参数可能变化（父层重跑传入的 offset/背景等视觉
-    /// 属性）——物化 Skip 恢复时应用，避免视觉卡旧值（动画中间值不渲染）
+    /// Composition-product modifier preserved when the subtree is skipped (content did not run — desc is None;
+    /// but the build modifier argument may change (visual properties such as the offset/background passed in by the parent's rerun)
+    /// — applied when materialization restores the Skip, so visuals do not stick to the old value (animated intermediate values do not render))
     pub(super) skip_modifier: Option<Modifier>,
-    /// 布局方向（组合期捕获——物化期读不到 CompositionLocal）
+    /// Layout direction (captured during composition — CompositionLocal is unreadable at materialization time)
     pub(super) direction: crate::layout::LayoutDirection,
-    /// Skip 时保存的容器 policy（外层传入——content 未执行但 policy 可用，
-    /// 物化降级/恢复时避免 policy 缺失导致测量 0 尺寸）
+    /// Container policy saved on Skip (passed in from outside — content did not run but the policy is available,
+    /// so materialization degrade/restore avoids a missing policy measuring 0 size)
     pub(super) skip_policy: Option<Box<dyn MeasurePolicy>>,
     /// This slot IS the storage root of movable content #id — Compose's `movableContentOf`.
     ///
@@ -116,12 +116,12 @@ impl Slot {
             key,
             remembered: HashMap::new(),
             children: Vec::new(),
-            dirty: true,       // 新创建的 slot 总是 dirty（首次必须执行）
-            children_count: 1, // 自身
+            dirty: true,       // a newly created slot is always dirty (it must execute on the first pass)
+            children_count: 1, // itself
             is_scope: false,
             params: Vec::new(),
             desc: None,
-            visited: true, // 新建即本帧活跃
+            visited: true, // created this frame, so active this frame
             skip_modifier: None,
             skip_policy: None,
             movable_store: None,
@@ -162,25 +162,25 @@ impl Slot {
     }
 }
 
-/// 可重启分组状态 — start_restartable_group() 返回
+/// Restartable-group status — returned by start_restartable_group()
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum GroupStatus {
-    /// 子树完全 clean → 跳过内容闭包，重放 slot 结构
+    /// The subtree is fully clean → skip the content closure, replay the slot structure
     Skip,
-    /// 子树有变化 → 正常执行闭包
+    /// The subtree has changes → run the closure normally
     Enter,
 }
 
-/// 槽位状态 — start_slot() 返回
+/// Slot status — returned by start_slot()
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(crate) enum SlotStatus {
-    /// slot 与上一帧相同，且未被标记为脏 → 可跳过子树重建
+    /// The slot is identical to the previous frame and not marked dirty → the subtree rebuild can be skipped
     Clean,
-    /// slot 与上一帧相同，但被标记为脏 → 需要重新测量
+    /// The slot is identical to the previous frame but marked dirty → needs re-measuring
     Dirty,
 }
 
-/// 槽位表 — 组合树的内部数据结构（树形嵌套）
+/// The slot table — the composition tree's internal data structure (nested tree)
 pub(crate) struct SlotTable {
     pub(super) path: Vec<usize>,
     pub(super) root_slot: Slot,
@@ -203,9 +203,9 @@ pub(crate) struct SlotTable {
     movable_frame: crate::layout::node::SlotKeyMap<u64>,
     /// The frame number `movable_frame` is compared against; `Composer::compose` sets it.
     pub(super) frame_no: u64,
-    /// 当前 compose 期间活跃的 slot key（用于 State→Slot 的脏标记）
+    /// The slot key active during the current compose (used for State→Slot dirty marking)
     pub(super) active_slot_key: u64,
-    /// 被 State 变化标记为 dirty 的 slot key 集合
+    /// The set of slot keys marked dirty by State changes
     dirty_keys: crate::layout::node::SlotKeySet,
     /// Cleanup callbacks whose slots went away during this pass. They run when the pass commits,
     /// not in the middle of it: a callback is user code, and a user write during composition would
@@ -312,11 +312,11 @@ impl SlotTable {
         slot
     }
 
-    /// 位置哈希（enter_stmt 的 seq 分量）：**完整 child_counters 链的 fnv**——
-    /// 行容器语句（循环内）链 = [...,父层, 迭代位置]；content 闭包内语句链 =
-    /// [...,行index, 行内位置]——不同行实例的链不同（父层 index 不同）→ seq
-    /// 区分。start_slot 每帧无条件执行（Skip 帧也执行）→ 链跨帧稳定（位置
-    /// 而非执行次数——替代旧 STMT_SEQ，滚动时 Skip/Enter 交替不再漂移）。
+    /// Position hash (the seq component of enter_stmt): **the fnv of the full child_counters chain** —
+    /// a row-container statement (inside a loop) has chain = [..., parent layer, iteration position]; a statement chain inside a content closure =
+    /// [..., row index, position within row] — different row instances have different chains (different parent index) → seq
+    /// distinguishes them. start_slot runs unconditionally every frame (Skip frames too) → the chain is stable across frames (position,
+    /// not execution count — replaces the old STMT_SEQ, so alternating Skip/Enter while scrolling no longer drifts).
     pub(crate) fn sibling_position(&self) -> u32 {
         let mut start = 0;
         if let Some(id) = self.movable_composing {
@@ -338,15 +338,15 @@ impl SlotTable {
         h as u32
     }
 
-    /// 当前活跃 slot 的 key（overlay 锚点用）
+    /// The key of the currently active slot (used for the overlay anchor)
     pub(super) fn active_slot_key(&self) -> u64 {
         self.active_slot_key
     }
 
-    /// 当前作用域内"前一个已组合兄弟"的 slot key（Popup 锚点用：对标 Compose
-    /// Popup 在父布局中的位置）。按本帧 child_counters 索引——不能取
-    /// children.last()：重组帧中上一帧的后缀兄弟尚未 truncate，会锚错节点。
-    /// 无前一个兄弟时返回 None（调用方回退窗口对齐）。
+    /// The slot key of the "previous already-composed sibling" in the current scope (used for the Popup anchor: mirrors where Compose's
+    /// Popup sits in the parent layout). Indexed by this frame's child_counters — children.last() must not be used:
+    /// in a recomposition frame the previous frame's trailing siblings have not been truncated yet, which would anchor the wrong node.
+    /// Returns None when there is no previous sibling (the caller falls back to window alignment).
     pub(super) fn prev_sibling_slot_key(&self) -> Option<u64> {
         let idx = *self.child_counters.last().unwrap_or(&0);
         if idx == 0 {
@@ -375,18 +375,18 @@ impl SlotTable {
         incoming
     }
 
-    /// 设置当前 slot 的节点描述（组合产物——物化阶段消费）
+    /// Set the current slot's node description (composition product — consumed at the materialization phase)
     pub(super) fn set_current_desc(&mut self, desc: Option<NodeDesc>) {
         self.current_slot().desc = desc;
     }
 
-    /// Skip 路径保留组合产物 modifier（content 未执行——desc=None；物化
-    /// Skip 恢复节点时应用新 modifier——视觉属性（offset/背景）随父层重跑更新）
+    /// The Skip path keeps the composition-product modifier (content did not run — desc=None; materialization
+    /// applies the new modifier when restoring a skipped node — visual properties (offset/background) update with the parent's rerun)
     pub(super) fn set_skip_modifier(&mut self, modifier: Modifier) {
         self.current_slot().skip_modifier = Some(modifier);
     }
 
-    /// Skip 分支组合期捕获布局方向（物化期读不到 CompositionLocal）
+    /// The Skip branch captures the layout direction during composition (CompositionLocal is unreadable at materialization time)
     pub(super) fn set_skip_direction(&mut self, direction: crate::layout::LayoutDirection) {
         self.current_slot().direction = direction;
     }
@@ -394,12 +394,12 @@ impl SlotTable {
         self.current_slot().skip_policy = policy;
     }
 
-    /// 收集物化描述树：Slot 树 → 纯节点树（scope 跳过——children 提升；
-    /// Skip 子树 slot 记 skip 标记——物化时从 prev_node_by_key 恢复）。
-    /// 消费 desc（take——policy/on_remove 移出）——物化阶段调用。
-    /// visited 语义：本帧活跃（start_slot 置 true；reset 每帧清）——结构回退的
-    /// 残留（visited false 且不在 Skip 子树内）不收集；Skip 子树（visited false
-    /// 但属于 Skip group）整体收集（skip 标记——物化恢复）
+    /// Collect the materialization description tree: Slot tree → pure node tree (scopes are skipped — children are hoisted;
+    /// slots in a skipped subtree carry a skip flag — restored from prev_node_by_key at materialization).
+    /// Consumes the desc (take — policy/on_remove are moved out) — called during the materialization phase.
+    /// visited semantics: active this frame (set true by start_slot; cleared by reset every frame) — leftovers from a
+    /// structural fallback (visited false and not inside a skipped subtree) are not collected; a skipped subtree (visited false
+    /// but belonging to a Skip group) is collected as a whole (skip flag — restored at materialization)
     ///
     /// A skipped subtree whose slots are all INERT (no desc left, no skip payload left) is claimed
     /// IN PLACE instead of being re-encoded: the walk verifies node-for-node that the arena already
@@ -451,7 +451,7 @@ impl SlotTable {
                     preserve_modifier: false,
                     policy: desc.policy,
                     on_remove: desc.on_remove,
-                    dirty: desc.dirty, // start_slot 的 Dirty 状态（slot.dirty 已消费）
+                    dirty: desc.dirty, // the Dirty state from start_slot (slot.dirty already consumed)
                     registrar: desc.registrar,
                     clear_registrar: desc.clear_registrar,
                     focus_color: desc.focus_color,
@@ -473,9 +473,9 @@ impl SlotTable {
                 }
                 out.push(node);
             } else if !slot.is_scope {
-                // Skip 子树 slot（content 未执行——desc 空但非 scope）：
-                // 整棵子树按 key 结构恢复（物化时从 prev_node_by_key 恢复——
-                // 不物化上帧 desc——子树整体保留，children 重新挂接）
+                // Slots of a skipped subtree (content did not run — desc empty but not a scope):
+                // the whole subtree is restored by key structure (restored from prev_node_by_key at materialization —
+                // the previous frame's desc is not materialized — the subtree is kept as a whole, children re-attached)
                 let claimed = SlotTable::try_claim_skipped_subtree(slot, ctx);
                 let sm = slot.skip_modifier.take();
                 let sp = slot.skip_policy.take();
@@ -484,8 +484,8 @@ impl SlotTable {
                     skip: true,
                     claimed,
                     modifier: sm.clone().unwrap_or_default(),
-                    // 容器自身 build 被调（set_skip_modifier 写入）→ 应用新 modifier；
-                    // 后代（Skip 子树内未执行）→ 保留缓存节点 modifier（不清空视觉）
+                    // The container's own build ran (written by set_skip_modifier) → apply the new modifier;
+                    // descendants (not executed inside the skipped subtree) → keep the cached node modifier (visuals not cleared)
                     preserve_modifier: sm.is_none(),
                     policy: sp,
                     on_remove: None,
@@ -507,7 +507,7 @@ impl SlotTable {
                 };
                 if claimed.is_none() {
                     for child in &mut slot.children {
-                        rec(child, &mut node.children, true, depth + 1, ctx, store); // Skip 子树内：子也按同一规则（收集）
+                        rec(child, &mut node.children, true, depth + 1, ctx, store); // inside the skipped subtree: children follow the same rule (collected)
                     }
                 }
                 #[cfg(debug_assertions)]
@@ -521,7 +521,7 @@ impl SlotTable {
                 }
                 out.push(node);
             } else {
-                // scope：不物化——children 提升到最近物化父（保持 in_skip 状态）
+                // scope: not materialized — children hoisted to the nearest materialized parent (in_skip state preserved)
                 for child in &mut slot.children {
                     rec(child, out, in_skip, depth + 1, ctx, store);
                 }
@@ -704,9 +704,9 @@ impl SlotTable {
             }
         }
 
-        // key 匹配，或"同位置"（key 高位 = slot 路径哈希相同）——Enter/Skip 的
-        // counter 漂移不改位置，按索引复用（更新 key 保持同步），避免 truncate
-        // 重建 slot 导致 remember 的 State 丢失
+        // key match, or "same position" (high bits of key = same slot path hash) — Enter/Skip
+        // counter drift does not change the position, so reuse by index (updating the key to stay in sync), avoiding a truncate
+        // rebuild that would lose the slot's remembered State
         let same_position =
             idx < parent.children.len() && parent.children[idx].key >> 32 == key >> 32;
         // A key that sits LATER among the siblings is a reorder — an explicit `ctx.key` list that
@@ -726,8 +726,8 @@ impl SlotTable {
             parent.children.insert(idx, moved);
         }
         if idx < parent.children.len() && (parent.children[idx].key == key || same_position) {
-            parent.children[idx].key = key; // 同步最新 key（counter 可能漂移）
-            parent.children[idx].visited = true; // 本帧活跃（物化收集依据）
+            parent.children[idx].key = key; // sync the latest key (the counter may drift)
+            parent.children[idx].visited = true; // active this frame (the basis for materialization collection)
             // An ordinary scope/node can reuse a former reference position. Only begin_movable may
             // mark this visit as a reference; stale roles would replay an already removed payload.
             parent.children[idx].movable_ref = None;
@@ -753,8 +753,8 @@ impl SlotTable {
             // structural change so a callback that composes nothing sees a consistent tree.
             orphaned = SlotTable::truncate_children(&mut parent.children, idx);
             parent.children.push(Slot::new(key));
-            // 新建 slot：本帧返回 Dirty 即已执行；立即消费 dirty 标记，
-            // 否则残留 true 会让下一帧本应 clean 的 slot 误判为 Dirty
+            // Newly created slot: returning Dirty this frame means it already executed; consume the dirty flag immediately,
+            // otherwise a leftover true would make a should-be-clean slot misjudge as Dirty next frame
             parent.children.last_mut().unwrap().dirty = false;
             self.path.push(idx);
         }
@@ -769,7 +769,7 @@ impl SlotTable {
     }
 
     pub(super) fn end_slot(&mut self) {
-        // 计算子树 slot 总数（自身 + 所有子 slot 的 children_count 之和）
+        // Compute the total number of slots in the subtree (itself + the sum of all child slots' children_count)
         let count = 1 + self
             .current_slot()
             .children
@@ -861,13 +861,13 @@ impl SlotTable {
         self.path.clear();
         self.child_counters = vec![0];
         self.active_slot_key = 0;
-        // 每帧清 visited——物化只收集本帧活跃 slot（结构回退的残留不收集）
-        // 同时清空未消费的 desc（panic 残留帧产物），避免下一帧 Clean 复用
-        // slot 时 collect_desc_tree 误收集旧 desc 物化错误节点。
-        // 正常成功帧的 desc 已被 collect_desc_tree take（=None），此操作无副作用。
+        // Clear visited every frame — materialization collects only slots active this frame (fallback leftovers are not collected)
+        // Also clear unconsumed descs (frame products left over from a panic) so that next frame, when a Clean slot is reused,
+        // collect_desc_tree does not mistakenly collect an old desc and materialize the wrong node.
+        // Descs of normal successful frames were already taken by collect_desc_tree (=None), so this has no effect.
         fn clear_visited(slot: &mut Slot) {
             slot.visited = false;
-            let _ = slot.desc.take(); // 丢弃 panic 残留的帧产物 desc
+            let _ = slot.desc.take(); // discard the desc left over from a panicked frame
             for child in &mut slot.children {
                 clear_visited(child);
             }
@@ -932,8 +932,8 @@ impl SlotTable {
         self.movable_frame.retain(|id, _| live.contains(id));
     }
 
-    /// 外部标记 slot key 为 dirty（由 State 变化触发）。
-    /// 同时递归标记所有祖先 slot，确保父级 start_restartable_group 返回 Enter。
+    /// Mark a slot key dirty from outside (triggered by a State change).
+    /// Also recursively marks all ancestor slots, ensuring the parent start_restartable_group returns Enter.
     pub(crate) fn mark_dirty(&mut self, key: u64) {
         self.dirty_keys.insert(key);
         SlotTable::mark_dirty_path_scope(&mut self.root_slot, key);
@@ -993,7 +993,7 @@ impl SlotTable {
         false
     }
 
-    /// 标记 slot 及其所有后代 dirty（scope 失效传播）
+    /// Mark a slot and all its descendants dirty (scope invalidation propagation)
     pub(super) fn mark_dirty_subtree(slot: &mut Slot) {
         slot.dirty = true;
         for child in &mut slot.children {
@@ -1001,10 +1001,10 @@ impl SlotTable {
         }
     }
 
-    /// 开始一个组合 scope（无 LayoutNode 的作用域节点——依赖注册目标 + 失效传播单位）
+    /// Begin a composition scope (a scope node without a LayoutNode — dependency registration target + invalidation propagation unit)
     pub(super) fn start_scope(&mut self, key: u64) -> SlotStatus {
         let status = self.start_slot(key);
-        // 标记当前（刚进入的）slot 为 scope
+        // Mark the current (just-entered) slot as a scope
         self.current_slot().is_scope = true;
         status
     }
@@ -1105,7 +1105,7 @@ impl SlotTable {
         self.child_counters = std::mem::take(&mut self.movable_saved_counters);
     }
 
-    /// 结束组合 scope
+    /// Ends the composition scope
     pub(super) fn end_scope(&mut self) {
         if self.movable_composing.is_some() {
             // Compiler-only scopes have no restartable container to prune their removed children.
@@ -1115,14 +1115,14 @@ impl SlotTable {
         self.end_slot();
     }
 
-    /// 设置当前（栈顶）slot 是否为 scope（start_node 复用 scope slot 时重置为普通节点）
+    /// Sets whether the current (top-of-stack) slot is a scope (reset to a plain node when start_node reuses a scope slot)
     pub(super) fn set_current_scope(&mut self, is_scope: bool) {
         self.current_slot().is_scope = is_scope;
     }
 
-    /// 在 slot 树中查找 key 对应的节点，并将其及所有祖先标记 dirty。
-    /// 返回 true 表示找到了目标。
-    /// 返回当前 slot 在树中的路径（用于 LayoutNode 复用时的 measured_size 查找）
+    /// Finds the node for `key` in the slot tree and marks it and all its ancestors dirty.
+    /// Returns true when the target was found.
+    /// Returns the slot's path in the tree (used for measured_size lookup when reusing LayoutNodes)
     pub(super) fn current_path(&self) -> &[usize] {
         &self.path
     }

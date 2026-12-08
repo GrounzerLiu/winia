@@ -192,7 +192,7 @@ fn closed_subscription_cannot_readd_signal() {
     );
 }
 
-/// State 创建无 owner；两个 Composer 读取同一 State 后都订阅，重复读取去重。
+/// Creating a State has no owner; when two Composers read the same State, both subscribe and repeated reads are deduplicated.
 #[test]
 fn drain_non_compose_preserves_mixed_compose_pending() {
     let queue = ComposerSubscription::new();

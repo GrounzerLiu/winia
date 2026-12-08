@@ -183,7 +183,7 @@ pub fn bottom_sheet_scaffold_colors_with_styles(
     colors
 }
 
-/// 常驻式底部面板宿主（对标 `BottomSheetScaffold`）
+/// Persistent bottom sheet host (models `BottomSheetScaffold`)
 pub struct BottomSheetScaffold {
     sheet_state: Option<SheetState>,
     sheet_peek_height: Dp,
@@ -208,7 +208,7 @@ pub struct BottomSheetScaffold {
 }
 
 impl BottomSheetScaffold {
-    /// 新建（需提供片高度，内容与主内容在 `build` 时传入）
+    /// Creates a new scaffold (the sheet height must be given; content and main content are passed at `build` time)
     pub fn new() -> Self {
         Self {
             sheet_state: None,
@@ -287,7 +287,7 @@ impl BottomSheetScaffold {
         self
     }
 
-    /// 整体背景色（对齐 Compose `BottomSheetScaffold(containerColor)`——覆盖主内容底）。
+    /// Overall background color (aligns with Compose `BottomSheetScaffold(containerColor)` — sits under the main content).
     pub fn container_color(mut self, c: Color) -> Self {
         self.container_color = Some(c);
         self
@@ -327,7 +327,7 @@ impl BottomSheetScaffold {
         self
     }
 
-    /// #[composable] 宿主：主内容 + 可拖动底部片
+    /// #[composable] host: main content + a draggable bottom sheet
     #[composable]
     pub fn build(
         self,
@@ -335,7 +335,7 @@ impl BottomSheetScaffold {
         sheet_content: impl Fn(&mut ComposeCtx) + 'static,
         content: impl FnOnce(&mut ComposeCtx) + 'static,
     ) {
-        // SheetState：外部传入或内部 remember（初始 Partial 露头，对齐 Scaffold 默认）
+        // SheetState: caller-supplied or internally remembered (starts partially peeking, aligned with the Scaffold default)
         let sheet_state = match self.sheet_state {
             Some(s) => s,
             None => ctx
@@ -368,8 +368,8 @@ impl BottomSheetScaffold {
         let sheet_tonal_elevation = self.sheet_tonal_elevation.0;
         let swipe = self.sheet_swipe_enabled;
         let drag_handle = self.sheet_drag_handle;
-        // sheet_max_width：对齐 Compose 640.dp 居中（与 Modal 同语义——手机 480 铺满、
-        // 平板按 max 宽居中）。Dp(f32::INFINITY) 表 Unspecified 铺满。
+        // sheet_max_width: aligns with Compose 640.dp centring (same semantics as Modal — a 480-wide phone fills,
+        // a tablet centres at the max width). Dp(f32::INFINITY) means Unspecified, i.e. fill.
         // Same geometry as the modal sheet (and the same unit rule — see the helper).
         // Only the width: the box's centring supplies the inset now, so the padding the geometry
         // hands back is not used here (the modal sheet still applies it itself).
@@ -430,10 +430,10 @@ impl BottomSheetScaffold {
 
         let top_bar = self.top_bar;
         let snackbar = self.snackbar;
-        // 外层 Stack：主内容底层，片上层
+        // Outer Stack: main content at the bottom layer, sheet on top
         let mut root_mod = Modifier::new().fill_max_size();
         if let Some(cc) = container_color {
-            // 整体背景（对齐 Compose BottomSheetScaffold containerColor）
+            // Overall background (aligns with Compose BottomSheetScaffold containerColor)
             root_mod = root_mod.background(cc, Shape::Rectangle);
         }
         // The scaffold's own box: a `Stack`'s placement rules (the sheet is a CENTRED panel — naming the centre
@@ -488,7 +488,7 @@ impl BottomSheetScaffold {
                         });
                 });
 
-            // 片：offset_y 驱动，高度由内容决定，锚点在 on_size_changed 中更新
+            // Sheet: driven by offset_y, height determined by content, anchors updated in on_size_changed
             // The anchors themselves are computed in `ScaffoldStackPolicy`, from the height this
             // scaffold's own layout was handed (Compose's `layoutHeight`, `BottomSheetScaffold.kt:275-276`)
             // — that is what makes a scaffold in a box that is not the window anchor from its own box
@@ -623,7 +623,7 @@ impl BottomSheetScaffold {
                         _consumed: crate::nested_scroll::ScrollVelocity,
                         available: crate::nested_scroll::ScrollVelocity,
                     ) -> crate::nested_scroll::ScrollVelocity {
-                        // 向下滑松手：available.y = -vy（向下→负）。折叠需正 velocity，故取反。
+                        // Fling down then release: available.y = -vy (downward → negative). Collapsing needs a positive velocity, hence the negation.
                         self.st.settle_with_velocity(-available.y);
                         crate::nested_scroll::ScrollVelocity::default()
                     }
@@ -631,8 +631,8 @@ impl BottomSheetScaffold {
                         &self,
                         available: crate::nested_scroll::ScrollVelocity,
                     ) -> crate::nested_scroll::ScrollVelocity {
-                        // 方向约定：dispatch 传 available.y = -vy（手指向上→正）。
-                        // sheet 展开需 velocity<0，故取反。向上拖且未到 Expanded → 吸附展开并消费。
+                        // Direction convention: dispatch passes available.y = -vy (finger up → positive).
+                        // Expanding the sheet needs velocity<0, hence the negation. Drag up while not yet Expanded → settle to expanded and consume.
                         if available.y <= 0.0 {
                             return crate::nested_scroll::ScrollVelocity::default();
                         }
@@ -655,9 +655,9 @@ impl BottomSheetScaffold {
                 };
                 sheet_mod_with_nested = sheet_mod_with_nested.nested_scroll(sheet_conn);
             }
-            // 面板任意位置可拖（对齐 Compose BottomSheetScaffold——整面板 Surface 可拖，
-            // 不只把手）。背景/文字/空白区拖拽也驱动 sheet；列表区由内层 scroll 优先
-            //（overlay_down 命中滚动优先，见 app.rs），此处 on_drag 作为非滚动区 fallback。
+            // The whole panel is draggable (aligns with Compose BottomSheetScaffold — the entire panel Surface drags,
+            // not just the handle). Background/text/blank-area drags also drive the sheet; the list area goes through the inner scroll first
+            // (overlay_down hit-scroll priority, see `app.rs`); on_drag here is the fallback for non-scrolling areas.
             let s_d = sheet_state.clone();
             let s_e = sheet_state.clone();
             let sheet_mod_with_panel_drag = sheet_mod_with_nested

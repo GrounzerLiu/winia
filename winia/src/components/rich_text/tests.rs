@@ -421,7 +421,7 @@ fn test_image_consecutive() {
 fn test_image_with_style() {
     let mut ctx = TestCtx::new();
     ctx.text("B", Style::b());
-    ctx.image(); // pos 1 (bold 应覆盖)
+    ctx.image(); // pos 1 (bold should cover)
     // image() pushes no annotation, but the bold before it was already committed by text().
     // The span at the image keeps the properties of the text before it.
     // The check: the image produces no text span while the text either side is right.
@@ -473,9 +473,9 @@ fn test_placeholder_with_style() {
 fn test_image_and_placeholder_mixed() {
     let mut ctx = TestCtx::new();
     ctx.text("S", Style::default());
-    ctx.image(); // pos 1, content 加 FFFC
-    ctx.placeholder("mid", Style::default()); // pos 2, content 加 "mid"
-    ctx.image(); // pos 5, content 加 FFFC
+    ctx.image(); // pos 1, content adds FFFC
+    ctx.placeholder("mid", Style::default()); // pos 2, content adds "mid"
+    ctx.image(); // pos 5, content adds FFFC
     ctx.text("E", Style::default());
     assert_eq!(ctx.content, "S\u{FFFC}mid\u{FFFC}E");
     assert_eq!(ctx.drawable_ranges, vec![1..2, 2..5, 5..6]);
@@ -501,7 +501,7 @@ fn test_placeholder_preserves_surrounding_text() {
 #[test]
 fn test_placeholder_empty_text() {
     let mut ctx = TestCtx::new();
-    ctx.placeholder("", Style::b()); // 空文本不应产生 drawable
+    ctx.placeholder("", Style::b()); // empty text should not produce a drawable
     ctx.text("A", Style::default());
     assert_eq!(
         ctx.drawable_ranges.len(),
@@ -596,8 +596,8 @@ fn test_placeholder_all_style() {
 #[test]
 fn test_placeholder_unicode() {
     let mut ctx = TestCtx::new();
-    ctx.text("你好", Style::default()); // 2 个中文字符，content length 2
-    ctx.placeholder("✨🔥", Style::default()); // 2 个 emoji，content length 4
+    ctx.text("你好", Style::default()); // 2 Chinese chars, content length 2
+    ctx.placeholder("✨🔥", Style::default()); // 2 emoji, content length 4
     ctx.text("!", Style::default());
     // Each emoji counts as one in chars().count(): a Rust char is a Unicode scalar value.
     // ✨ and 🔥 are one char each, so the drawable range is 2 long.

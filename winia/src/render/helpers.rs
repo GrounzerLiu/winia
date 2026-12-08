@@ -1,7 +1,7 @@
 use super::paint::*;
 use super::*;
 
-// ── 辅助函数 ──
+// ── Helper functions ──
 
 impl From<&crate::graphics::Color> for Color4f {
     fn from(c: &crate::graphics::Color) -> Self {
@@ -14,8 +14,8 @@ impl From<&crate::graphics::Color> for Color4f {
     }
 }
 
-/// 开放绘制节点用的背景绘制入口（exp/modifier-node 试点：第三方 DrawNode
-/// 无需复刻背景绘制逻辑，直接调此函数；与枚举 Background 同实现）。
+/// Background drawing entry point exposed to draw nodes (exp/modifier-node pilot: third-party `DrawNode`s
+/// need not replicate background drawing but call this directly; same implementation as the `Background` enum).
 pub fn draw_background_for_node(
     canvas: &Canvas,
     rect: Rect,

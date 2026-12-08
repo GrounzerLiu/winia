@@ -4,10 +4,10 @@ use super::*;
 // LinearWavyProgressIndicator
 // ═══════════════════════════════════════════════════════
 
-/// 线性 wavy 进度指示器（对标 Compose `LinearWavyProgressIndicator`）。
+/// Linear wavy progress indicator (modeled after Compose `LinearWavyProgressIndicator`).
 ///
-/// determinate：`LinearWavyProgressIndicator::new(progress)`；
-/// indeterminate：`LinearWavyProgressIndicator::indeterminate()`。
+/// determinate: `LinearWavyProgressIndicator::new(progress)`;
+/// indeterminate: `LinearWavyProgressIndicator::indeterminate()`.
 #[derive(Clone)]
 pub struct LinearWavyProgressIndicator {
     pub(crate) progress: f32,
@@ -25,7 +25,7 @@ pub struct LinearWavyProgressIndicator {
 }
 
 impl LinearWavyProgressIndicator {
-    /// determinate 构造（progress 0..1，越界 clamp）
+    /// Determinate constructor (progress 0..1, out-of-range values clamped)
     pub fn new(progress: f32) -> Self {
         Self {
             progress,
@@ -43,7 +43,7 @@ impl LinearWavyProgressIndicator {
         }
     }
 
-    /// indeterminate 构造：无限 wave + 4 条 head/tail 动画
+    /// Indeterminate constructor: infinite wave + 4 head/tail animations
     pub fn indeterminate() -> Self {
         Self::new(0.0).indeterminate_mode()
     }
@@ -61,61 +61,61 @@ impl LinearWavyProgressIndicator {
         self
     }
 
-    /// 指示器颜色（默认 Primary）
+    /// Indicator color (default Primary)
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// 轨道颜色（默认 SecondaryContainer）
+    /// Track color (default SecondaryContainer)
     pub fn track_color(mut self, color: Color) -> Self {
         self.track_color = Some(color);
         self
     }
 
-    /// active 描边宽度（dp，默认 4）
+    /// Active stroke width (dp, default 4)
     pub fn stroke_width(mut self, width: f32) -> Self {
         self.stroke_width = width.max(0.0);
         self
     }
 
-    /// track 描边宽度（dp，默认 4）
+    /// Track stroke width (dp, default 4)
     pub fn track_stroke_width(mut self, width: f32) -> Self {
         self.track_stroke_width = width.max(0.0);
         self
     }
 
-    /// 指示器与轨道间隙（dp，默认 4）
+    /// Gap between the indicator and the track (dp, default 4)
     pub fn gap_size(mut self, gap: f32) -> Self {
         self.gap_size = gap.max(0.0);
         self
     }
 
-    /// stop indicator 尺寸（dp，默认 4）
+    /// Stop indicator size (dp, default 4)
     pub fn stop_size(mut self, size: f32) -> Self {
         self.stop_size = size.max(0.0);
         self
     }
 
-    /// 自定义振幅函数（determinate；对标 Compose `amplitude` lambda）
+    /// Custom amplitude function (determinate; modeled after Compose `amplitude` lambda)
     pub fn amplitude_fn(mut self, f: impl Fn(f32) -> f32 + Send + Sync + 'static) -> Self {
         self.amplitude = WavyAmplitude::Custom(Arc::new(f));
         self
     }
 
-    /// 固定振幅（indeterminate；对标 Compose `amplitude: Float`）
+    /// Fixed amplitude (indeterminate; modeled after Compose `amplitude: Float`)
     pub fn amplitude(mut self, value: f32) -> Self {
         self.amplitude = WavyAmplitude::Fixed(value);
         self
     }
 
-    /// 波长（dp，默认 determinate 40 / indeterminate 20）
+    /// Wavelength (dp, default determinate 40 / indeterminate 20)
     pub fn wavelength(mut self, value: f32) -> Self {
         self.wavelength = value.max(0.0);
         self
     }
 
-    /// 波速（dp/s，默认 = wavelength，即每秒移动一个波长）
+    /// Wave speed (dp/s, default = wavelength, i.e. moves one wavelength per second)
     pub fn wave_speed(mut self, value: f32) -> Self {
         self.wave_speed = value.max(0.0);
         self
@@ -230,8 +230,8 @@ impl LinearWavyProgressIndicator {
                 1.0,
                 wave_animation_spec(wavelength, wave_speed),
             );
-            // Compose 仅在真正画波时运行 wave offset 动画：motion 关闭或振幅为 0 时
-            // 立即移除刚注册的无限动画（保留 State，绘制时读到 0）。
+            // Compose only runs the wave offset animation while the wave is actually drawn:
+            // with motion off or amplitude 0, remove the just-registered infinite animation immediately (State kept, drawing reads 0).
             let wave_active = enable_motion && (target > 0.0 || current > 0.0);
             if !wave_active {
                 crate::animation::remove_animation_by_state(wave_offset.state_id());
@@ -239,8 +239,8 @@ impl LinearWavyProgressIndicator {
 
             let wave_for_draw = wave_offset.clone();
             if target == 0.0 && current != 0.0 {
-                // 振幅从 >0 过渡到 0：动画结束后移除 wave offset 动画，避免持续空转。
-                // 注：done 回调仅作兜底；振幅到达 0 后的重组分支也会显式移除。
+                // Amplitude transitioning from >0 to 0: remove the wave offset animation when the
+                // animation ends, to avoid it idling forever. Note: the done callback is only a fallback; the recomposition branch after the amplitude reaches 0 removes it explicitly too.
                 let wave_for_stop = wave_offset.clone();
                 crate::animation::push_animatable_with_done(
                     amplitude_state.clone(),
@@ -295,15 +295,15 @@ impl LinearWavyProgressIndicator {
     }
 }
 
-/// Wavy 绘制节点（exp/wavy-node 迁移：原 `.draw` 匿名闭包 ×4 + loading ×1）。
+/// Wavy draw node (exp/wavy-node migration: originally `.draw` anonymous closures ×4 + loading ×1).
 ///
-/// 照抄 `SliderTrackNode` 形状：具名 struct + `DrawNode`，`draw` 内复用原
-/// 绘制函数。静态视觉参数全进 `node_key`；无限动画值（fh/ft/sh/st/wave_offset/
-/// global/additional/progress_anim）与振幅过渡值（amplitude_state）渲染期
-/// `peek` 直读，不进 key（重绘由动画引擎每帧 `request_redraw` 驱动）。
-/// 路径缓存（`Arc<Mutex<ShapesCache>>`）为性能设施，不影响绘制语义，不进 key；
-/// cache 含 `skia_safe::Path` 不宜 Debug，故手写 `impl Debug`（只打静态参数）。
-/// `amplitude_token`（WavyAmplitude 身份，fn 指针/固定值）进 key——fn 换了即 Enter。
+/// Mirrors the `SliderTrackNode` shape: named struct + `DrawNode`, reusing the original
+/// draw functions inside `draw`. All static visual parameters go into `node_key`; the infinite
+/// animation values (fh/ft/sh/st/wave_offset/global/additional/progress_anim) and the amplitude
+/// transition value (amplitude_state) are read directly via `peek` at render time, not into the key (redraws are driven by the animation engine's per-frame `request_redraw`).
+/// The path cache (`Arc<Mutex<ShapesCache>>`) is a performance facility that does not affect draw semantics, so it is not in the key;
+/// the cache contains `skia_safe::Path` which is unsuitable for Debug, so `impl Debug` is hand-written (printing only static parameters).
+/// `amplitude_token` (WavyAmplitude identity: fn pointer/fixed value) goes into the key — a changed fn means Enter.
 pub(crate) struct LinearWavyIndeterminateNode {
     pub(crate) color: Color,
     pub(crate) track_color: Color,
@@ -376,7 +376,7 @@ impl crate::modifier::DrawNode for LinearWavyIndeterminateNode {
     }
 }
 
-/// Linear determinate wavy 节点（振幅过渡值 peek，不进 key；fn 身份 token 进 key）。
+/// Linear determinate wavy node (amplitude transition value is peek-read, not in the key; the fn identity token is in the key).
 pub(crate) struct LinearWavyDeterminateNode {
     pub(crate) color: Color,
     pub(crate) track_color: Color,
@@ -451,7 +451,7 @@ impl crate::modifier::DrawNode for LinearWavyDeterminateNode {
     }
 }
 
-/// Linear determinate wavy 绘制。
+/// Linear determinate wavy drawing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_linear_wavy_determinate(
     canvas: &skia_safe::Canvas,
@@ -518,7 +518,7 @@ pub(crate) fn draw_linear_wavy_determinate(
     canvas.restore();
 }
 
-/// Linear indeterminate wavy 绘制（4 条 head/tail 段）。
+/// Linear indeterminate wavy drawing (4 head/tail segments).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_linear_wavy_indeterminate(
     canvas: &skia_safe::Canvas,
@@ -573,8 +573,8 @@ pub(crate) fn draw_linear_wavy_indeterminate(
     canvas.restore();
 }
 
-/// Linear 波路径缓存：按 size/wavelength/stroke/cap/振幅是否为零 重建满幅波路径。
-/// 避免每帧重新构造二次贝塞尔波和 PathMeasure（对标 Compose `LinearProgressDrawingCache`）。
+/// Linear wave path cache: rebuilds the full-width wave path based on size/wavelength/stroke/cap/whether the amplitude is zero.
+/// Avoids rebuilding the quadratic Bezier wave and PathMeasure every frame (modeled after Compose `LinearProgressDrawingCache`).
 #[derive(Default)]
 pub(crate) struct LinearShapesCache {
     pub(crate) key: Option<(f32, f32, f32, f32, f32, ProgressIndicatorStrokeCap, bool)>,
@@ -638,7 +638,7 @@ impl LinearShapesCache {
     }
 }
 
-/// 构造 Linear wavy 的 track 路径与各 progress 段路径。
+/// Builds the track path and the per-progress-segment paths of Linear wavy.
 pub(crate) fn build_linear_wavy_paths(
     cache: &mut LinearShapesCache,
     rect: skia_safe::Rect,
@@ -664,7 +664,7 @@ pub(crate) fn build_linear_wavy_paths(
         stroke_width.max(track_stroke_width) / 2.0
     };
 
-    // 满幅波路径（按 size/wavelength/stroke/振幅是否为零 缓存，避免每帧重建）
+    // Full-width wave path (cached by size/wavelength/stroke/whether amplitude is zero to avoid per-frame rebuilds)
     cache.update(
         width,
         height,
@@ -779,7 +779,7 @@ pub(crate) fn draw_linear_wavy_paths(
     }
 }
 
-/// Linear stop indicator（对标 Compose `drawStopIndicator`）。
+/// Linear stop indicator (modeled after Compose `drawStopIndicator`).
 pub(crate) fn draw_linear_stop_indicator(
     canvas: &skia_safe::Canvas,
     rect: skia_safe::Rect,

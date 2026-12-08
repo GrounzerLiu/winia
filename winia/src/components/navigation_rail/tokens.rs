@@ -1,38 +1,38 @@
 use super::*;
 
-// ── Token 常量（androidx-main tokens/NavigationRail*.kt）──
+// ── Token constants (androidx-main tokens/NavigationRail*.kt) ──
 
-/// rail 最小宽 = NavigationRailCollapsedTokens.NarrowContainerWidth，
-/// 同时是 item 的最小宽（NavigationRailItemWidth）
+/// rail minimum width = NavigationRailCollapsedTokens.NarrowContainerWidth,
+/// which is also the item's minimum width (NavigationRailItemWidth)
 pub const NAVIGATION_RAIL_WIDTH: f32 = 80.0;
-/// item 高基准 = NavigationRailItemHeight（= VerticalItemTokens.ActiveIndicatorWidth）
+/// item height baseline = NavigationRailItemHeight (= VerticalItemTokens.ActiveIndicatorWidth)
 pub const NAVIGATION_RAIL_ITEM_HEIGHT: f32 = 56.0;
-/// 指示器胶囊宽 = NavigationRailVerticalItemTokens.ActiveIndicatorWidth
+/// indicator pill width = NavigationRailVerticalItemTokens.ActiveIndicatorWidth
 pub const NAVIGATION_RAIL_INDICATOR_WIDTH: f32 = 56.0;
-/// 指示器胶囊高（有标签）= NavigationRailVerticalItemTokens.ActiveIndicatorHeight
+/// indicator pill height (with label) = NavigationRailVerticalItemTokens.ActiveIndicatorHeight
 pub const NAVIGATION_RAIL_INDICATOR_HEIGHT: f32 = 32.0;
-/// 图标尺寸 = NavigationRailBaselineItemTokens.IconSize
+/// icon size = NavigationRailBaselineItemTokens.IconSize
 pub const NAVIGATION_RAIL_ICON_SIZE: f32 = 24.0;
-/// 指示器横向内边距 = (ActiveIndicatorWidth - IconSize) / 2
+/// indicator horizontal padding = (ActiveIndicatorWidth - IconSize) / 2
 pub(crate) const INDICATOR_H_PADDING: f32 =
     (NAVIGATION_RAIL_INDICATOR_WIDTH - NAVIGATION_RAIL_ICON_SIZE) / 2.0;
-/// 有标签时指示器纵向内边距 = (ActiveIndicatorHeight - IconSize) / 2
+/// indicator vertical padding with label = (ActiveIndicatorHeight - IconSize) / 2
 pub(crate) const INDICATOR_V_PADDING_WITH_LABEL: f32 =
     (NAVIGATION_RAIL_INDICATOR_HEIGHT - NAVIGATION_RAIL_ICON_SIZE) / 2.0;
-/// 无标签时指示器纵向内边距 = (ActiveIndicatorWidth - IconSize) / 2
-/// → 无标签胶囊为 56×56 圆形（CornerFull）
+/// indicator vertical padding without label = (ActiveIndicatorWidth - IconSize) / 2
+/// → the unlabeled pill is a 56×56 circle (CornerFull)
 pub(crate) const INDICATOR_V_PADDING_NO_LABEL: f32 =
     (NAVIGATION_RAIL_INDICATOR_WIDTH - NAVIGATION_RAIL_ICON_SIZE) / 2.0;
-/// 图标-标签间距 = NavigationRailItemVerticalPadding
+/// icon-label gap = NavigationRailItemVerticalPadding
 pub(crate) const ITEM_ICON_LABEL_GAP: f32 = 4.0;
-/// rail 内容垂直 padding 与 item 间距 = NavigationRailVerticalPadding
+/// rail content vertical padding and item spacing = NavigationRailVerticalPadding
 pub(crate) const RAIL_VERTICAL_PADDING: f32 = 4.0;
-/// header 之后的间距 = NavigationRailHeaderPadding
+/// gap after the header = NavigationRailHeaderPadding
 pub(crate) const HEADER_SPACER: f32 = 8.0;
 /// Material DisabledAlpha
 #[allow(dead_code)] // the tests in this file call it
 pub(crate) const DISABLED_ALPHA: f32 = 0.38;
-/// 宽轨 Start 态指示器横向内边距（leading/trailing 各 16，与导航栏水平 item 一致）
+/// wide rail Start-state indicator horizontal padding (leading/trailing 16 each, matching the navigation bar's horizontal item)
 pub(crate) const WIDE_INDICATOR_H_PADDING: f32 = 16.0;
 /// The gap after the wide rail's header = `NavigationRailBaselineItemTokens.HeaderSpaceMinimum`.
 /// androidx computes `headerOffset = headerPlaceable.height + WNRHeaderPadding`
@@ -86,23 +86,23 @@ pub(crate) const WIDE_START_ICON_LABEL_GAP: f32 = 8.0;
 /// this comment cited it until a review checked the range.)
 pub(crate) const WIDE_START_INDICATOR_V_PADDING: f32 = 16.0;
 
-/// 窗口避让尺寸（对标 androidx WindowInsets 的桌面简化版）。
+/// Window-avoidance sizes (a desktop-simplified counterpart of androidx WindowInsets).
 ///
-/// 桌面平台默认全零（无系统栏叠加）。自定义窗口装饰（自绘标题栏模拟状态栏）或平台后端填充
-/// 真实系统栏尺寸后传入 [NavigationRail::window_insets]；insets padding 在最外层，rail 自身
-/// 垂直 padding 在其内。The foundation type is [`crate::window::insets::Insets`].
+/// Desktop platforms default to all zeros (no system-bar overlays). Custom window decorations (a
+/// custom-drawn title bar emulating a status bar) or platform backends fill in real system-bar sizes and pass them to [NavigationRail::window_insets];
+/// the insets padding sits outermost, the rail's own vertical padding inside it. The foundation type is [`crate::window::insets::Insets`].
 pub use crate::window::insets::Insets as WindowInsets;
 
-// ── 颜色 ──
+// ── Colors ──
 
-/// NavigationRailItemColors：androidx 中与 NavigationBarItemColors 同构
-/// （7 个色槽 + 相同 token 映射）——直接复用导航栏类型，零重复。
+/// NavigationRailItemColors: in androidx it is isomorphic to NavigationBarItemColors
+/// (7 color slots + identical token mapping) — reuse the navigation bar type directly, zero duplication.
 pub type NavigationRailItemColors = crate::components::navigation_bar::NavigationBarItemColors;
 
-/// NavigationRailItemDefaults.colors() 对齐：颜色 token 映射与导航栏完全一致
-/// （ItemActiveIcon=OnSecondaryContainer / ItemActiveLabelText=Secondary /
+/// Aligned with NavigationRailItemDefaults.colors(): the color token mapping is identical to the navigation bar's
+/// (ItemActiveIcon=OnSecondaryContainer / ItemActiveLabelText=Secondary /
 /// ItemActiveIndicator=SecondaryContainer / Inactive=OnSurfaceVariant /
-/// Disabled=@38%）。
+/// Disabled=@38%).
 pub fn rail_item_colors(theme: &crate::theme::ThemeColors) -> NavigationRailItemColors {
     crate::components::navigation_bar::NavigationBarItemColors::from_theme(theme)
 }

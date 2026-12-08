@@ -1,24 +1,24 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// NavEntryDecorator — entry 包装/生命周期（对标 Nav3 的 NavEntryDecorator）
+// NavEntryDecorator — entry wrapping/lifecycle (counterpart of Nav3's NavEntryDecorator)
 // ═══════════════════════════════════════════════════════════
 
-/// 导航条目装饰器——包装 entry 内容 + 生命周期回调。
+/// Navigation entry decorator — wraps entry content + lifecycle callbacks.
 ///
-/// 对标 Nav3 `NavEntryDecorator(onPop, decorate)`：
-/// - `on_pop`：entry 从 back stack 移除时回调（对标 Nav3 onPop——如状态清理）。
-///   广播语义：列表内全部装饰器依次收到回调。参数为 **contentKey**（对标 Nav3
-///   onPop(contentKey)——按内容身份清理）。
-/// - `wrap`：包装 entry 内容（对标 Nav3 decorate）。**链式语义**：列表按顺序
-///   依次包裹（首个装饰器最外层），内层是后续装饰器与 entry 内容的组合——
-///   每个装饰器的 wrap 都会生效，而非只有最后一个。
+/// Counterpart of Nav3 `NavEntryDecorator(onPop, decorate)`:
+/// - `on_pop`: called when an entry is removed from the back stack (counterpart of Nav3 onPop — e.g. state cleanup).
+///   Broadcast semantics: every decorator in the list receives the callback in turn. The argument is **contentKey** (counterpart of Nav3
+///   onPop(contentKey) — cleanup by content identity).
+/// - `wrap`: wraps entry content (counterpart of Nav3 decorate). **Chained semantics**: the list
+///   wraps in order (first decorator outermost); the inner layer is the remaining decorators combined with the entry content —
+///   every decorator's wrap takes effect, not just the last one.
 pub trait NavEntryDecorator<K: NavKey>: Send + Sync + 'static {
-    /// entry 从 back stack 移除时（对标 Nav3 onPop(contentKey)）
+    /// Called when an entry is removed from the back stack (counterpart of Nav3 onPop(contentKey))
     fn on_pop(&self, _content_key: u64) {}
 
-    /// 包装 entry 内容（对标 Nav3 decorate）——在自身作用域内调用 `inner`
-    /// （inner 渲染后续装饰器包裹的 entry 内容）。默认原样渲染。
+    /// Wraps entry content (counterpart of Nav3 decorate) — calls `inner` within its own scope
+    /// (inner renders the entry content wrapped by the remaining decorators). By default renders as-is.
     fn wrap(&self, ctx: &mut ComposeCtx, _entry: &NavEntry<K>, inner: &dyn Fn(&mut ComposeCtx)) {
         inner(ctx);
     }
@@ -34,7 +34,7 @@ pub trait NavEntryDecorator<K: NavKey>: Send + Sync + 'static {
     }
 }
 
-/// 按列表顺序链式应用装饰器的 wrap（首个最外层），末层渲染 entry 内容。
+/// Applies the decorators' wraps in list order (first decorator outermost); the innermost layer renders the entry content.
 pub(super) fn wrap_entry<K: NavKey>(
     ctx: &mut ComposeCtx,
     entry: &NavEntry<K>,
@@ -72,19 +72,19 @@ pub(super) fn wrap_entry<K: NavKey>(
     rec(ctx, entry, decorators, draining, 0);
 }
 
-/// 状态保持装饰器——用**固定组合 key** 包裹 entry 内容。
+/// State-preserving decorator — wraps entry content with a **fixed composition key**.
 ///
-/// 对标 Nav3 `SaveableStateHolderNavEntryDecorator`（SaveableStateProvider(contentKey)）：
-/// 同一 contentKey 的 entry 每次渲染都在相同组合 key 位置——组合 key 与
-/// `remember_entry_state` 状态池槽都按 contentKey 关联，跨 pop/push 保持。
-/// 默认随 NavDisplay 启用（对标 Nav3 的默认
-/// rememberSaveableStateHolderNavEntryDecorator）。
+/// Counterpart of Nav3 `SaveableStateHolderNavEntryDecorator` (SaveableStateProvider(contentKey)):
+/// An entry with the same contentKey always renders at the same composition-key position — the composition key and
+/// the `remember_entry_state` state pool slots are both keyed by contentKey and persist across pop/push.
+/// Enabled by default with NavDisplay (counterpart of Nav3's default
+/// rememberSaveableStateHolderNavEntryDecorator).
 ///
-/// ⚠ 保持范围仅限 `remember_entry_state`：entry 内容里的普通 `ctx.remember`
-/// 存放在组合槽中，而槽位身份按**组合位置**分配（winia 槽表无 movableContent
-/// 级跨位置身份——对标 Nav3 SceneSetupNavEntryDecorator）——双层过渡渲染时
-/// 两层内容共享调用序基，pop/push 边界会触发槽 truncate 重建，普通 remember
-/// 不保证存活。
+/// ⚠ The preserved scope covers only `remember_entry_state`: ordinary `ctx.remember` calls inside
+/// entry content live in composition slots, and slot identity is assigned by **composition position** (winia's slot table has no
+/// movableContent-level cross-position identity — counterpart of Nav3 SceneSetupNavEntryDecorator) — during a two-layer transition render,
+/// both layers share the call-order base, and the pop/push boundary triggers slot truncation and rebuild, so ordinary remember
+/// calls are not guaranteed to survive.
 pub struct RememberStateDecorator;
 
 impl<K: NavKey> NavEntryDecorator<K> for RememberStateDecorator {

@@ -1,99 +1,99 @@
-//! Tooltip — 提示框（对齐 Jetpack Compose material3 TooltipBox + PlainTooltip/RichTooltip）
+//! Tooltip — a tooltip popup (aligned with Jetpack Compose material3 TooltipBox + PlainTooltip/RichTooltip)
 //!
-//! 结构（对齐 Compose TooltipBox）：锚点 content + tooltip 浮层——锚点挂
-//! hover 交互（进入显示、离开隐藏），浮层经 overlay 机制定位在锚点上方。
+//! Structure (aligned with Compose TooltipBox): anchor content + a tooltip float — the anchor carries
+//! the hover interaction (enter shows, leave hides), and the float is positioned above the anchor via the overlay mechanism.
 //!
-//! 两种内容模式：
-//! - `Tooltip::new(text)`：Plain 样式（inverse_surface 容器 + inverse_on_surface
-//!   文字 + 8dp 圆角 + 8dp padding + 180dp 最大宽折行）——M3 plain tooltip
-//! - `.content(|ctx| ...)`：自定义内容（Rich tooltip 等）——M3 rich tooltip
-//!   样式（surface_container 容器 + on_surface_variant）由调用方构造
+//! Two content modes:
+//! - `Tooltip::new(text)`: Plain style (an inverse_surface container + inverse_on_surface
+//!   text + 8dp corner radius + 8dp padding + 180dp max-width wrapping) — the M3 plain tooltip
+//! - `.content(|ctx| ...)`: custom content (Rich tooltip etc.) — the M3 rich tooltip
+//!   style (surface_container container + on_surface_variant) is built by the caller
 //!
-//! 触发：
-//! - 默认 hover（锚点挂 hoverable，进入显示/离开隐藏）
-//! - `.visible(State<bool>)` 外部控制合并（hover 或外部 true 都显示）
+//! Triggering:
+//! - Hover by default (the anchor carries hoverable; enter shows / leave hides)
+//! - `.visible(State<bool>)` merges external control (shows on hover or an external true)
 
 use crate::composable;
 use crate::modifier::Modifier;
 use crate::runtime::composer::{ComposeCtx, GroupStatus};
 
-/// 提示框（对齐 Compose `TooltipBox`）。
+/// Tooltip popup (aligned with Compose `TooltipBox`).
 pub struct Tooltip {
-    /// 外部可见性控制（None = 仅 hover 触发）
+    /// External visibility control (None = hover-triggered only)
     external_visible: Option<crate::runtime::state::State<bool>>,
-    /// 内容：None = 文本 Plain 样式；Some = 自定义内容闭包
+    /// Content: None = Plain-style text; Some = a custom content closure
     text: Option<String>,
     content: Option<Box<dyn Fn(&mut ComposeCtx) + 'static>>,
     position: crate::overlay::PopupPosition,
     offset: (f32, f32),
-    /// 是否启用 hover 触发（默认 true）
+    /// Whether hover triggering is enabled (default true)
     hover_trigger: bool,
-    /// 点击外部是否关闭（默认 true——对齐 Compose RichTooltip 默认点击外部 dismiss）
+    /// Whether an outside click dismisses (default true — aligns with Compose RichTooltip's default outside-click dismiss)
     dismiss_on_outside: bool,
 }
 
 impl Tooltip {
-    /// Plain 提示框（text 显示在锚点上方）
+    /// Plain tooltip (text shown above the anchor)
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             external_visible: None,
             text: Some(text.into()),
             content: None,
             position: crate::overlay::PopupPosition::TopCenter,
-            // ⚠ offset y 必须为负（向上）：TopCenter 定位 = tooltip 底贴锚点顶，
-            // offset 是加在定位上的位移——(0, 8) 向下 8px → tooltip 压住锚点
-            // 顶部 8px（挡住按钮）。M3 间距 8dp = tooltip 在锚点上方留 8dp
+            // ⚠ offset y must be negative (upward): TopCenter positioning = the tooltip's bottom touches the anchor's top,
+            // offset is a displacement added on top of the positioning — (0, 8) moves down 8px → the tooltip covers the
+            // anchor's top 8px (blocking the button). The M3 spacing of 8dp = the tooltip sits 8dp above the anchor
             offset: (0.0, -8.0),
             hover_trigger: true,
             dismiss_on_outside: true,
         }
     }
 
-    /// 自定义内容（Rich tooltip——标题/正文/按钮由调用方构造）
+    /// Custom content (Rich tooltip — title/body/buttons are built by the caller)
     pub fn content(mut self, f: impl Fn(&mut ComposeCtx) + 'static) -> Self {
         self.text = None;
         self.content = Some(Box::new(f));
         self
     }
 
-    /// 外部可见性控制（与 hover 合并：任一 true 显示）
+    /// External visibility control (merged with hover: shows if either is true)
     pub fn visible(mut self, v: crate::runtime::state::State<bool>) -> Self {
         self.external_visible = Some(v);
         self
     }
 
-    /// 定位（默认 TopCenter——锚点上方居中）
+    /// Positioning (default TopCenter — centred above the anchor)
     pub fn position(mut self, p: crate::overlay::PopupPosition) -> Self {
         self.position = p;
         self
     }
 
-    /// 定位后偏移（默认 (0, -8)——锚点上方 8dp 间距；offset 加在定位上，
-    /// TopCenter 定位 tooltip 底贴锚点顶，y 负值向上留间距）
+    /// Post-positioning offset (default (0, -8) — an 8dp gap above the anchor; the offset is added on top of the positioning,
+    /// TopCenter puts the tooltip's bottom against the anchor's top, so a negative y leaves the gap upward)
     pub fn offset(mut self, x: f32, y: f32) -> Self {
         self.offset = (x, y);
         self
     }
 
-    /// 禁用 hover 触发（仅外部 visible 控制）
+    /// Disables hover triggering (external visible control only)
     pub fn no_hover(mut self) -> Self {
         self.hover_trigger = false;
         self
     }
 
-    /// 点击 tooltip 外部是否关闭（默认 true；设 false 则仅外部 visible 控制关闭）
+    /// Whether clicking outside the tooltip dismisses (default true; false means only the external visible control can dismiss)
     pub fn dismiss_on_outside(mut self, v: bool) -> Self {
         self.dismiss_on_outside = v;
         self
     }
 
-    /// 锚点 + 浮层组合（锚点 content 挂 hover 交互；浮层经 overlay 定位）
+    /// Combines anchor + float (the anchor content carries the hover interaction; the float is positioned via the overlay)
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx, anchor: impl FnOnce(&mut ComposeCtx)) {
-        // 锚点容器（普通组合——挂主树；tooltip 锚定其位置，对齐 DropdownMenu）
+        // Anchor container (ordinary composition — mounted on the main tree; the tooltip anchors to its position, aligned with DropdownMenu)
         let anchor_key = ctx.next_key();
         let id = ctx.remember(crate::overlay::next_overlay_id);
-        // hover 交互源：锚点挂 hoverable，进入/离开自动发射 hover 事件
+        // Hover interaction source: the anchor carries hoverable, which fires hover events automatically on enter/leave
         let interaction = ctx
             .remember(crate::input::interaction::MutableInteractionSource::new)
             .get();
@@ -114,7 +114,7 @@ impl Tooltip {
         let anchor_slot = ctx.composer_slot_key();
         ctx.end_restartable_group();
 
-        // 可见性：hover 状态（注册依赖——hover 进出触发重组）+ 外部控制合并
+        // Visibility: the hover state (registers a dependency — hover enter/leave triggers recompose) merged with external control
         let hovered = interaction.is_hovered();
         let external = self
             .external_visible
@@ -122,18 +122,18 @@ impl Tooltip {
             .map(|s| s.get())
             .unwrap_or(false);
         let show = self.hover_trigger && hovered || external;
-        // ⚠ 外部 dismiss 仅对**外部 visible 控制**的 tooltip（rich）生效——
-        // 纯 hover 触发的（无 external_visible）不参与：点击应完全穿透到
-        // 下层（tooltip 关闭 = 指针离开，无 dismiss 语义；否则点按钮第一次
-        // 被当"外部点击"消耗——需点两次）
+        // ⚠ External dismiss only applies to tooltips (rich) driven by **external visible control** —
+        // pure hover-triggered ones (no external_visible) do not take part: a click should pass fully through to
+        // the layer below (tooltip close = pointer leave, no dismiss semantics; otherwise the first click on the button
+        // would be consumed as an "outside click" — requiring two clicks)
         let dismiss_outside = if self.external_visible.is_some() {
             self.dismiss_on_outside
         } else {
             false
         };
 
-        // build 总执行（show 参数化）——记录 active 供 sync 删除（对齐
-        // Popup/Dialog：show=false 记录 false → 删除；true 注册 overlay）
+        // build always runs (show parameterized) — records active for sync removal (aligned
+        // with Popup/Dialog: show=false records false → removal; true registers the overlay)
         ctx.record_overlay_active(id.get(), show);
         if show {
             let content = if let Some(text) = self.text.as_ref() {
@@ -157,9 +157,9 @@ impl Tooltip {
                 dismiss_on_outside: dismiss_outside,
                 dismiss_on_back_press: true,
                 dismiss_defers_to_content: false,
-                // ⚠ Tooltip 浮层必须放行主树点击——浮层盖住锚点（锚点上方
-                // tooltip 与锚点重叠）时点击锚点仍生效（否则 tooltip 挡住
-                // 锚点按钮 → 外部 visible 控制关不了）
+                // ⚠ The tooltip float must let main-tree clicks through — when the float covers the anchor (the
+                // tooltip overlaps the anchor above it), clicking the anchor still works (otherwise the tooltip blocks
+                // the anchor button → the external visible control cannot close it)
                 click_passthrough: true,
                 // A tooltip keeps its historic placement (above/below the anchor as asked, no fitting).
                 fit_around_anchor: false,
@@ -169,8 +169,8 @@ impl Tooltip {
                     std::sync::Arc::new(move || s.set(false))
                         as std::sync::Arc<dyn Fn() + Send + Sync>
                 }),
-                enter_anim: None, // Tooltip 默认无进入动画
-                exit_anim: None,  // Tooltip 默认无退出动画
+                enter_anim: None, // no enter animation for Tooltip by default
+                exit_anim: None,  // no exit animation for Tooltip by default
                 content: content.into(),
                 local_snapshot: Vec::new(),
             });
@@ -178,13 +178,13 @@ impl Tooltip {
     }
 }
 
-/// Plain tooltip 内容（M3 plain tooltip specs）：
-/// - 容器：inverse_surface + 8dp 圆角 + 8dp padding + 180dp 最大宽折行
-/// - 文字：inverse_on_surface + 14sp + 4 行
+/// Plain tooltip content (M3 plain tooltip specs):
+/// - Container: inverse_surface + 8dp corner radius + 8dp padding + 180dp max-width wrapping
+/// - Text: inverse_on_surface + 14sp + 4 lines
 ///
-/// ⚠ overlay 内容在**独立 composer** 中组合，闭包不在 #[composable] 注入内——
-/// 用固定 `ctx.key` 包裹（不能用 next_key()：会 panic「无法获得稳定 key」；
-/// 每帧 recompose 重跑，固定 key 保证 slot 稳定复用）。
+/// ⚠ Overlay content is composed in an **independent composer**, and the closure is not inside a #[composable] injection —
+/// wrap it with a fixed `ctx.key` (next_key() cannot be used: it panics with "unable to obtain a stable key";
+/// recompose re-runs every frame; a fixed key keeps the slot stably reused).
 fn plain_tooltip_content(ctx: &mut ComposeCtx, text: &str) {
     ctx.key(0, |ctx| {
         let theme = crate::theme::WiniaTheme::colors();

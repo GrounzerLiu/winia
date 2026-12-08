@@ -2,13 +2,13 @@ use super::*;
 
 // ── ScrollableTabRow ──
 
-/// 可滚动 TabRow（对标 Compose PrimaryScrollableTabRow / SecondaryScrollableTabRow）。
+/// Scrollable TabRow (modeled after Compose PrimaryScrollableTabRow / SecondaryScrollableTabRow).
 ///
-/// 与固定 `TabRow` 不同：tabs 按内容自然宽（最小 `min_tab_width`）排列，
-/// 超出视口可横向滚动；选中 tab 变化时自动滚动使其居中（对齐 Compose
-/// `ScrollableTabData.calculateTabOffset`）。
+/// Unlike the fixed `TabRow`: tabs are laid out at their natural content width (minimum `min_tab_width`),
+/// horizontally scrollable when exceeding the viewport; when the selected tab changes, auto-scroll to center it (aligned with Compose
+/// `ScrollableTabData.calculateTabOffset`).
 ///
-/// 用法：
+/// Usage:
 /// ```ignore
 /// let state = ctx.remember(|| ScrollState::new()).get();
 /// ScrollableTabRow::new(selected_index, |ctx| {
@@ -34,15 +34,15 @@ pub struct ScrollableTabRow {
         Option<std::sync::Arc<dyn Fn(&mut ComposeCtx, TabIndicatorScope) + Send + Sync>>,
 }
 
-/// 可滚动 TabRow 默认值（对齐 Compose `TabRowDefaults`）。
+/// Scrollable TabRow defaults (aligned with Compose `TabRowDefaults`).
 pub struct ScrollableTabRowDefaults;
 
 impl ScrollableTabRowDefaults {
-    /// 最小 tab 宽（`ScrollableTabRowMinTabWidth = 90dp`）
+    /// Minimum tab width (`ScrollableTabRowMinTabWidth = 90dp`)
     pub fn min_tab_width() -> f32 {
         SCROLLABLE_TAB_ROW_MIN_TAB_WIDTH
     }
-    /// 起始边缘 padding（`ScrollableTabRowEdgeStartPadding = 52dp`）
+    /// Start edge padding (`ScrollableTabRowEdgeStartPadding = 52dp`)
     pub fn edge_start_padding() -> f32 {
         SCROLLABLE_TAB_ROW_EDGE_START_PADDING
     }
@@ -60,7 +60,7 @@ impl ScrollableTabRow {
             scroll_state: None,
             container_color: None,
             content_color: None,
-            follow_content_size: true, // 默认 Primary
+            follow_content_size: true, // Default Primary
             divider_color: None,
             indicator_color: None,
             indicator_shape: None,
@@ -82,26 +82,26 @@ impl ScrollableTabRow {
         self
     }
 
-    /// 设为 Secondary 风格（指示条全宽直角，内容色 OnSurface）。
+    /// Set to Secondary style (full-width rectangular indicator, content color OnSurface).
     pub fn secondary(mut self) -> Self {
         self.follow_content_size = false;
         self.indicator_shape = Some(Shape::Rectangle);
         self
     }
 
-    /// 滚动状态（缺省时内部 remember 创建）
+    /// Scroll state (created internally via remember when absent)
     pub fn scroll_state(mut self, state: crate::modifier::ScrollState) -> Self {
         self.scroll_state = Some(state);
         self
     }
 
-    /// 起始边缘 padding（默认 52dp）
+    /// Start edge padding (default 52dp)
     pub fn edge_padding(mut self, padding: f32) -> Self {
         self.edge_padding = padding;
         self
     }
 
-    /// 最小 tab 宽（默认 90dp）
+    /// Minimum tab width (default 90dp)
     pub fn min_tab_width(mut self, width: f32) -> Self {
         self.min_tab_width = width;
         self
@@ -186,18 +186,18 @@ impl ScrollableTabRow {
             }
         });
 
-        // 动画状态（同固定 TabRow）
+        // Animation state (same as the fixed TabRow)
         let offset_state = ctx.remember(|| 0.0f32);
         let width_state = ctx.remember(|| 0.0f32);
         let initialized = ctx
             .remember(|| std::sync::Arc::new(AtomicBool::new(false)))
             .get();
-        // ScrollableTabData：上次 selected（跨帧记住——动画触发依据）
+        // ScrollableTabData: last selected (remembered across frames — the animation trigger)
         let last_selected = ctx
             .remember(|| std::sync::Arc::new(AtomicI32::new(-1)))
             .get();
-        // 上次 direction（0=LTR 1=RTL）——direction 变化时 offset 语义镜像翻转，
-        // 必须重置 last_selected 强制下帧重新居中（用户实测：切方向后选中不居中）
+        // Last direction (0=LTR 1=RTL) — when direction changes, the offset semantics mirror-flip,
+        // so last_selected must be reset to force re-centering next frame (user-tested: selection not centered after direction switch)
         let last_dir = ctx
             .remember(|| std::sync::Arc::new(AtomicI32::new(-1)))
             .get();
@@ -206,7 +206,7 @@ impl ScrollableTabRow {
             last_dir.store(dir_code, Ordering::Relaxed);
             last_selected.store(-1, Ordering::Relaxed);
         }
-        // 首帧标记：fling_limit 首帧未回写——延迟到第二帧再触发居中滚动
+        // First-frame marker: fling_limit is not written back on the first frame — delay the centering scroll until the second frame
         let layout_seen = ctx.remember(|| false);
 
         let content = self.content;
@@ -225,10 +225,10 @@ impl ScrollableTabRow {
             indicator_slot: self.indicator_slot,
         };
 
-        // 根 modifier：横向滚动容器 + 背景色（background 覆盖视口——滚动内容
-        // 在其上平移，对齐 Compose Surface 包 ScrollableTabRow 语义）。
-        // ⚠ RTL：滚动容器标记 reverse（render 平移镜像——offset 0 显示内容
-        // 末端），tab 位置在 policy 内镜像（最右为第一个 tab）。
+        // Root modifier: horizontal scroll container + background color (background covers the viewport — the
+        // scrolling content translates above it, matching the Compose Surface wrapping ScrollableTabRow semantics).
+        // ⚠ RTL: the scroll container is marked reverse (render translation mirrors — offset 0 shows the
+        // content end), tab positions are mirrored inside the policy (rightmost is the first tab).
         let root_modifier = Modifier::new()
             .fill_max_width()
             .horizontal_scroll(scroll_state)
@@ -242,7 +242,7 @@ impl ScrollableTabRow {
                 WiniaTheme::with_content_color(content_color, ctx, |ctx| {
                     content(ctx);
                 });
-                // 分隔线 leaf（内容全宽——随滚动平移）
+                // Divider leaf (full content width — translates with scrolling)
                 let div_key = ctx.next_key();
                 ctx.start_leaf(
                     div_key,
@@ -252,7 +252,7 @@ impl ScrollableTabRow {
                         .background(divider_color, Shape::Rectangle),
                 );
                 ctx.end_node();
-                // 指示条 leaf（内容坐标系——随滚动平移）
+                // Indicator leaf (content coordinate system — translates with scrolling)
                 let ind_key = ctx.next_key();
                 ctx.start_leaf(
                     ind_key,
@@ -265,11 +265,11 @@ impl ScrollableTabRow {
     }
 }
 
-/// ScrollableTabRow 布局：children = [tab0, ..., tabN-1, divider, indicator]。
+/// ScrollableTabRow layout: children = [tab0, ..., tabN-1, divider, indicator].
 ///
-/// tabs 按内容自然宽（≥ min_tab_width）从左排列；layoutWidth =
-/// 2×edgePadding + ΣtabW；divider 全宽贴底；indicator 居中于选中 tab slot。
-/// ScrollableTabData 等价逻辑：selected 变化 → 计算居中 offset → 动画滚动。
+/// Tabs are laid out left-to-right at natural content width (≥ min_tab_width); layoutWidth =
+/// 2×edgePadding + ΣtabW; divider is full-width at the bottom; the indicator is centered on the selected tab slot.
+/// ScrollableTabData-equivalent logic: selected change → compute centered offset → animate scroll.
 struct ScrollableTabRowLayoutPolicy {
     pub(crate) selected_tab_index: usize,
     pub(crate) follow_content_size: bool,
@@ -280,11 +280,11 @@ struct ScrollableTabRowLayoutPolicy {
     pub(crate) edge_padding: f32,
     pub(crate) min_tab_width: f32,
     pub(crate) scroll_state: crate::modifier::ScrollState,
-    /// 上次选中的 tab 索引（-1 = 首帧）——选中变化触发居中滚动
+    /// Last selected tab index (-1 = first frame) — a selection change triggers the centering scroll
     pub(crate) last_selected: std::sync::Arc<AtomicI32>,
-    /// 首帧标记：policy.measure 内 fling_limit 尚未回写（滚动容器在 measure 后
-    /// 才写 fling_limit），首帧不应消费 last_selected。set(true) notify → 下帧
-    /// 重测 → fling_limit 就绪 → 正确居中滚动。
+    /// First-frame marker: within policy.measure, fling_limit has not been written back yet (the scroll container
+    /// writes fling_limit after measure), so the first frame must not consume last_selected. set(true) notify → next frame
+    /// re-measures → fling_limit ready → correct centering scroll.
     pub(crate) layout_seen: State<bool>,
     /// See [`ScrollableTabRow::indicator`]: composed at measure time with the positions.
     pub(crate) indicator_slot:
@@ -315,7 +315,7 @@ impl MeasurePolicy for ScrollableTabRowLayoutPolicy {
         children: &[usize],
         _constraints: Constraints,
     ) -> (Size, Vec<Placement>) {
-        // 两段式依赖：动画值 get() 注册到本节点（滚动容器）——动画帧重测本节点
+        // Two-stage dependency: animation value get() registers on this node (the scroll container) — animation frames re-measure this node
         self.offset_state.get();
         self.width_state.get();
 
@@ -357,8 +357,8 @@ impl MeasurePolicy for ScrollableTabRowLayoutPolicy {
             ));
         }
 
-        // 2nd pass：tight 高度（minHeight=maxHeight=layoutHeight）、自然宽 ≥ minTabWidth
-        // 先测量所有 tab 收集宽度（RTL 需要总宽才能镜像放置）
+        // 2nd pass: tight height (minHeight=maxHeight=layoutHeight), natural width ≥ minTabWidth;
+        // measure all tabs first to collect widths (RTL needs the total width to mirror placement)
         let mut tab_measurements: Vec<(f32, Size, f32)> = Vec::with_capacity(tab_count);
         for i in 0..tab_count {
             let c = Constraints::new(self.min_tab_width, f32::MAX, layout_height, layout_height);
@@ -375,7 +375,7 @@ impl MeasurePolicy for ScrollableTabRowLayoutPolicy {
         let layout_width =
             2.0 * self.edge_padding + tab_measurements.iter().map(|(w, _, _)| w).sum::<f32>();
 
-        // 放置 tab：LTR 从左往右（edge_padding 起），RTL 从右往左（镜像）
+        // Place tabs: LTR left-to-right (starting from edge_padding), RTL right-to-left (mirrored)
         let is_rtl = self.direction == LayoutDirection::Rtl;
         let mut placements = Vec::with_capacity(n);
         let mut positions = Vec::with_capacity(tab_count);
@@ -398,7 +398,7 @@ impl MeasurePolicy for ScrollableTabRowLayoutPolicy {
             });
         }
 
-        // 分隔线（内容全宽）
+        // Divider (full content width)
         let (div_size, _) = measure_node(
             nodes,
             policies,
@@ -410,7 +410,7 @@ impl MeasurePolicy for ScrollableTabRowLayoutPolicy {
             position: Offset::new(0.0, layout_height - div_size.height),
         });
 
-        // 指示条（与固定版同：居中于 slot，双 State 动画）
+        // Indicator (same as the fixed variant: centered on the slot, dual-State animation)
         let (target_offset, target_width) = if self.selected_tab_index < tab_count {
             let pos = &positions[self.selected_tab_index];
             let w = if self.follow_content_size {
@@ -553,7 +553,7 @@ impl ScrollableTabRowLayoutPolicy {
         2.0 * self.edge_padding + tabs
     }
 
-    /// ScrollableTabData：选中变化 → 居中滚动（对齐 Compose calculateTabOffset）。
+    /// ScrollableTabData: selection change → centering scroll (aligned with Compose calculateTabOffset).
     ///
     /// Extracted from `measure` because a caller-supplied indicator takes the same early-return path
     /// and must still get this: the selected tab is centred whether or not the caller draws the bar.
@@ -564,26 +564,26 @@ impl ScrollableTabRowLayoutPolicy {
         is_rtl: bool,
     ) {
         let sel = self.selected_tab_index as i32;
-        // ⚠ 首帧延迟：policy.measure 执行时滚动容器的 fling_limit 尚未回写
-        //（measure_node 在 policy.measure **之后** 才写 fling_limit，node.rs:1535-1551），
-        // 首帧 max_value=0 → available=0 → target 恒 0 → 不会居中。因此首帧只
-        // 标记 layout_seen（notify → 下帧重测）而不消费 last_selected，第二帧
-        // fling_limit 就绪后再触发居中滚动。
+        // ⚠ First-frame delay: when policy.measure runs, the scroll container's fling_limit has not been written back yet
+        // (measure_node writes fling_limit only AFTER policy.measure, node.rs:1535-1551),
+        // on the first frame max_value=0 → available=0 → target is always 0 → no centering. So the first frame only
+        // marks layout_seen (notify → next frame re-measure) without consuming last_selected; on the second frame,
+        // once fling_limit is ready, the centering scroll is triggered.
         if !self.layout_seen.get() {
             self.layout_seen.set(true);
         } else if self.last_selected.load(Ordering::Relaxed) != sel {
             self.last_selected.store(sel, Ordering::Relaxed);
             if let Some(pos) = positions.get(self.selected_tab_index) {
-                // 可见宽 = 内容总宽 - 最大滚动量（fling_limit 由滚动容器布局回写）
+                // Visible width = total content width - max scroll amount (fling_limit is written back by the scroll container's layout)
                 let total_w = layout_width;
                 let max_value = self.scroll_state.fling_limit.get().max(0.0);
                 let visible = (total_w - max_value).max(0.0);
-                // 居中：把 tab 中心对齐视口中心，clamp 到 [0, availableSpace]
+                // Centering: align the tab center with the viewport center, clamped to [0, availableSpace]
                 let scroller_center = visible / 2.0;
                 let centered = pos.left - (scroller_center - pos.width / 2.0);
                 let available = (total_w - visible).max(0.0);
-                // ⚠ RTL：容器标记 scroll_reverse——render 平移镜像（offset 0 = 内容末端），
-                // target 需绕 available 镜像：offset_rtl = available - offset_ltr
+                // ⚠ RTL: the container is marked scroll_reverse — the render translation mirrors (offset 0 = content end),
+                // so the target must mirror around available: offset_rtl = available - offset_ltr
                 let target = if is_rtl {
                     (available - centered).clamp(0.0, available)
                 } else {
@@ -596,4 +596,4 @@ impl ScrollableTabRowLayoutPolicy {
     }
 }
 
-// ── 测试 ──
+// ── Tests ──

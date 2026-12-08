@@ -1,33 +1,33 @@
 use super::*;
 
-// ── 背景模糊（BackdropBlur）──
+// ── Backdrop blur (BackdropBlur) ──
 
-/// 背景模糊采样区：blur sigma = radius（3σ 采样范围），快照扩展必须覆盖
-/// 3σ 才不触及 snapshot 边界（Clamp 重复像素产生边缘条纹）。
+/// Backdrop blur sampling region: blur sigma = radius (3σ sampling range); the snapshot expansion must cover
+/// 3σ so it does not touch the snapshot boundary (Clamp repeats pixels and creates edge streaks).
 const BACKDROP_BLUR_MARGIN: f32 = 3.0;
 
-/// 节点背景模糊——参考 v1 `item.rs` 实现，关键点：
-/// 1. **物理像素 snapshot**：节点四角经当前画布矩阵（含全局 HiDPI scale、
-///    祖先 scroll/overlay 平移）映射为屏幕物理坐标，取 AABB + margin 扩展，
-///    clamp 到 surface 边界（跨顶/左边缘时以相交原点锚定，防内容偏移；
-///    仅用裸逻辑坐标 ×sf 会在滚动容器/overlay 中错位）
-/// 2. **CropRect 限定滤镜输出** = 快照尺寸（防滤镜越界处理）
-/// 3. **clip 到节点矩形**：只显示节点内部，边缘带不参与合成（无白雾晕开）
-/// 4. **draw_image 画回**：逆矩阵把快照原点（物理像素）映射回画布逻辑坐标，
-///    scale(1/矩阵缩放) —— 快照像素与物理像素严格 1:1，无采样缩放，
-///    移动时边缘不闪烁
-/// 语义：在节点自身内容（背景/文本/子节点）绘制**之前**执行——snapshot
-/// 只含"位于其下"的已画内容（祖先 + 前面的兄弟），对齐 Compose。
-/// 已知限制（与 v1 一致）：blur 绘制在 graphicsLayer 变换/alpha 之前——
-/// 节点自身 alpha/scale/rotation 不作用于模糊层；旋转祖先下画回仅
-/// translate+scale 为近似。这些场景未在 demo 覆盖。
+/// Node backdrop blur — based on the v1 `item.rs` implementation. Key points:
+/// 1. **Physical-pixel snapshot**: map the node's four corners through the current canvas matrix (including the global HiDPI scale,
+///    ancestor scroll/overlay translations) to screen physical coordinates, take the AABB expanded by margin,
+///    and clamp to the surface bounds (when crossing the top/left edge, anchor at the intersection origin to prevent content offset;
+///    using bare logical coordinates ×sf alone misaligns inside scrolling containers/overlays)
+/// 2. **CropRect limits the filter output** to the snapshot size (prevents the filter from processing out-of-bounds regions)
+/// 3. **clip to the node rect**: show only the node interior; the margin band is excluded from composition (no white haze bleeding out)
+/// 4. **draw_image draws it back**: the inverse matrix maps the snapshot origin (physical pixels) back to canvas logical coordinates,
+///    scale(1/matrix scale) — snapshot pixels and physical pixels are strictly 1:1, no sampling rescale,
+///    so edges do not flicker while moving
+/// Semantics: runs **before** the node's own content (background/text/children) is drawn — the snapshot
+/// contains only already-drawn content "beneath it" (ancestors + earlier siblings), matching Compose.
+/// Known limitations (same as v1): the blur is drawn before graphicsLayer transforms/alpha —
+/// the node's own alpha/scale/rotation does not affect the blur layer; under a rotated ancestor, draw-back is only
+/// translate+scale, an approximation. These cases are not covered by the demo.
 pub(super) fn draw_backdrop_blur(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32, radius: f32) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
     let margin = radius * BACKDROP_BLUR_MARGIN;
 
-    // 节点屏幕物理位置：当前画布矩阵映射（含全局 sf 与祖先 scroll/gl/overlay）
+    // Node screen physical position: mapped by the current canvas matrix (including global sf and ancestor scroll/gl/overlay)
     let m = canvas.local_to_device_as_3x3();
     let corners = [
         m.map_point((x, y)),
@@ -44,11 +44,11 @@ pub(super) fn draw_backdrop_blur(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32
     if !sx1.is_finite() || !sy1.is_finite() {
         return;
     }
-    // 物理像素边界（floor/ceil——截断会丢边缘像素），并 clamp 到 surface：
-    // `image_snapshot_with_bounds` 会与 surface 相交——若节点（或其 3σ
-    // 采样区）跨出顶/左边缘，返回图像锚定在相交原点 (0,0)，画回若按未
-    // clamp 的 (left,top) 锚定会整体偏移 (-left,-top) 物理像素（回归：
-    // 旧两阶段实现有 `.max(0.0)`）。clamp 后以 clamp 原点锚定即对齐。
+    // Physical-pixel bounds (floor/ceil — truncation would drop edge pixels), clamped to the surface:
+    // `image_snapshot_with_bounds` intersects with the surface — if the node (or its 3σ
+    // sampling region) crosses the top/left edge, the returned image is anchored at the intersection origin (0,0); drawing back
+    // anchored at the un-clamped (left,top) offsets the whole image by (-left,-top) physical pixels (regression:
+    // the old two-phase implementation had `.max(0.0)`). After clamping, anchor at the clamped origin and it aligns.
     let Some(surface) = (unsafe { canvas.surface() }) else {
         return;
     };
@@ -69,7 +69,7 @@ pub(super) fn draw_backdrop_blur(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32
         return;
     }
 
-    // CropRect 限定模糊输出 = 快照范围（参考 v1：防滤镜对越界区域采样）
+    // CropRect limits the blur output to the snapshot extent (per v1: prevents the filter from sampling out-of-bounds regions)
     let mut paint = Paint::default();
     paint.set_image_filter(image_filters::blur(
         (radius, radius),
@@ -78,10 +78,10 @@ pub(super) fn draw_backdrop_blur(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32
         image_filters::CropRect::from(Rect::from_wh(sw as f32, sh as f32)),
     ));
 
-    // 画回：快照原点物理 (left,top) → 画布逻辑坐标（逆矩阵）
+    // Draw back: snapshot origin physical (left,top) → canvas logical coordinates (inverse matrix)
     let Some(inv) = m.invert() else { return };
     let origin = inv.map_point((left as f32, top as f32));
-    // 矩阵缩放（无旋转/斜切时直接取对角线；否则均匀 scale = 1/√|det| 近似）
+    // Matrix scale (use the diagonal directly when there is no rotation/skew; otherwise uniform scale = 1/√|det| as an approximation)
     let (rc00, rc01, rc10, rc11) = (m.rc(0, 0), m.rc(0, 1), m.rc(1, 0), m.rc(1, 1));
     let det = rc00 * rc11 - rc01 * rc10;
     if !det.is_finite() || det.abs() < 1e-9 {
@@ -96,7 +96,7 @@ pub(super) fn draw_backdrop_blur(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32
         };
 
     canvas.save();
-    // clip 到节点矩形（逻辑坐标——被画布矩阵自动变换）
+    // clip to the node rect (logical coordinates — transformed automatically by the canvas matrix)
     canvas.clip_rect(Rect::from_xywh(x, y, w, h), None, None);
     canvas.translate((origin.x, origin.y));
     canvas.scale((sc_x, sc_y));
@@ -104,8 +104,8 @@ pub(super) fn draw_backdrop_blur(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32
     canvas.restore();
 }
 
-/// 快照物理像素边界：AABB + margin 扩展，floor/ceil 取整后 clamp 到
-/// surface 范围。返回 None 表示与 surface 无交集（无需模糊）。
+/// Snapshot physical-pixel bounds: AABB expanded by margin, rounded with floor/ceil, then clamped to
+/// the surface extent. Returns None when there is no intersection with the surface (no blur needed).
 pub(super) fn backdrop_snapshot_irect(
     sx0: f32,
     sy0: f32,

@@ -1,4 +1,4 @@
-//! IconButton 组件 — 对标 material3 `IconButton` / `FilledIconButton` /
+//! IconButton component — mirrors material3 `IconButton` / `FilledIconButton` /
 //! `FilledTonalIconButton` / `OutlinedIconButton`
 
 use crate::components::button::ButtonBorder;
@@ -11,7 +11,7 @@ use crate::runtime::composer::{ComposeCtx, GroupStatus};
 use crate::theme::{ThemeColors, WiniaTheme};
 use std::sync::Arc;
 
-/// IconButton 变体（对标 material3 各独立 composable）
+/// IconButton variants (mirroring material3's individual composables)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconButtonStyle {
     Standard,
@@ -20,7 +20,7 @@ pub enum IconButtonStyle {
     Outlined,
 }
 
-/// IconButton 尺寸变体（对标 material3 IconButtonTokens 系列）
+/// IconButton size variants (mirroring the material3 IconButtonTokens family)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconButtonSize {
     XSmall,
@@ -44,7 +44,7 @@ impl IconButtonSize {
         }
     }
 
-    /// 建议图标尺寸（token IconSize：20/24/24/32/40）
+    /// Recommended icon size (token IconSize: 20/24/24/32/40)
     pub fn icon_size(self) -> f32 {
         match self {
             IconButtonSize::XSmall => 20.0,
@@ -54,7 +54,7 @@ impl IconButtonSize {
         }
     }
 
-    /// Outlined 边框宽度（token OutlinedOutlineWidth：1/1/1/2/3）
+    /// Outlined border width (token OutlinedOutlineWidth: 1/1/1/2/3)
     pub fn outline_width(self) -> f32 {
         match self {
             IconButtonSize::XSmall | IconButtonSize::Small | IconButtonSize::Medium => 1.0,
@@ -186,7 +186,7 @@ pub enum IconButtonWidthOption {
     Wide,
 }
 
-/// 图标按钮颜色集——容器/内容各含 enabled/disabled 变体
+/// Icon button colour sets — container/content each with enabled/disabled variants
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconButtonColors {
     pub container: Color,
@@ -226,11 +226,11 @@ impl IconButtonColors {
         }
     }
 
-    /// 从主题按变体生成默认色（对标 IconButtonDefaults.*Colors）
+    /// Builds the default colours per variant from the theme (mirrors IconButtonDefaults.*Colors)
     pub fn from_theme(theme: &ThemeColors, style: IconButtonStyle) -> Self {
         let transparent = Color::from_argb(0, 0, 0, 0);
-        // M3 token：disabled 容器 = OnSurface @ 0.10、disabled 内容 = OnSurface @ 0.38
-        // （不是容器色/内容色的 alpha——Filled 禁用是灰而非半透明紫）
+        // M3 token: disabled container = OnSurface @ 0.10, disabled content = OnSurface @ 0.38
+        // (not the container/content colours' alpha — disabled Filled is grey rather than translucent purple)
         let alpha = |c: Color, a: f32| Color::from_argb((c.a as f32 * a) as u8, c.r, c.g, c.b);
         let disabled_container = alpha(theme.on_surface, 0.10);
         let disabled_content = alpha(theme.on_surface, 0.38);
@@ -267,7 +267,7 @@ impl IconButtonColors {
     }
 }
 
-/// IconButton 默认值（对标 material3 `IconButtonDefaults`）
+/// IconButton defaults (mirrors material3 `IconButtonDefaults`)
 pub struct IconButtonDefaults;
 
 impl IconButtonDefaults {
@@ -277,7 +277,7 @@ impl IconButtonDefaults {
         IconButtonSize::Small.container_size()
     }
 
-    /// 默认形状：圆形（对标 ContainerShapeRound）
+    /// Default shape: a circle (mirrors ContainerShapeRound)
     pub fn shape() -> Shape {
         Shape::Circle
     }
@@ -298,8 +298,8 @@ impl IconButtonDefaults {
         IconButtonColors::from_theme(theme, IconButtonStyle::Outlined)
     }
 
-    /// Outlined 边框：OutlineVariant 色；disabled 为 38% alpha；
-    /// 宽度按尺寸变体（token OutlinedOutlineWidth）
+    /// Outlined border: the OutlineVariant colour; disabled at 38% alpha;
+    /// width follows the size variant (token OutlinedOutlineWidth)
     /// `IconButtonDefaults.outlinedIconButtonBorder` (`material3/IconButtonDefaults.kt:819-826`): the
     /// plain border takes `LocalContentColor`, NOT the token's `OutlineVariant` — that one belongs to
     /// the vibrant border, and using it here made the plain and vibrant outlines the same colour.
@@ -364,7 +364,7 @@ impl IconButtonDefaults {
     }
 }
 
-/// IconButton 组件 Builder
+/// IconButton component Builder
 pub struct IconButton {
     style: IconButtonStyle,
     on_click: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -380,7 +380,7 @@ pub struct IconButton {
 }
 
 impl IconButton {
-    /// 标准图标按钮（对标 material3 `IconButton`）
+    /// Standard icon button (mirrors material3 `IconButton`)
     pub fn new() -> Self {
         Self {
             style: IconButtonStyle::Standard,
@@ -397,17 +397,17 @@ impl IconButton {
         }
     }
 
-    /// 实心图标按钮（对标 `FilledIconButton`）
+    /// Filled icon button (mirrors `FilledIconButton`)
     pub fn filled() -> Self {
         Self::new().style(IconButtonStyle::Filled)
     }
 
-    /// 柔和图标按钮（对标 `FilledTonalIconButton`）
+    /// Filled tonal icon button (mirrors `FilledTonalIconButton`)
     pub fn filled_tonal() -> Self {
         Self::new().style(IconButtonStyle::FilledTonal)
     }
 
-    /// 轮廓图标按钮（对标 `OutlinedIconButton`）
+    /// Outlined icon button (mirrors `OutlinedIconButton`)
     pub fn outlined() -> Self {
         Self::new().style(IconButtonStyle::Outlined)
     }
@@ -453,7 +453,7 @@ impl IconButton {
         self
     }
 
-    /// 尺寸变体（XSmall/Small/Medium/Large/XLarge，默认 Small）
+    /// Size variants (XSmall/Small/Medium/Large/XLarge, default Small)
     pub fn size(mut self, size: IconButtonSize) -> Self {
         self.size_variant = size;
         self
@@ -471,8 +471,8 @@ impl IconButton {
         self
     }
 
-    /// 注册到组合树并执行子内容（内容通常是一个 `Icon`——tint Auto 会取
-    /// IconButton 提供的内容色）
+    /// Registers into the composition tree and runs the child content (the content is usually an `Icon` — an Auto tint takes
+    /// the content colour IconButton provides)
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx, content: impl FnOnce(&mut ComposeCtx)) {
         ctx.changed(&self.style);
@@ -543,7 +543,7 @@ impl IconButton {
             .size(width, height)
             .clip(shape)
             .background(container, shape);
-        // 边框：显式优先；Outlined 默认 OutlineVariant，宽度随尺寸变体
+        // Border: explicit takes precedence; Outlined defaults to OutlineVariant, width follows the size variant
         let border = self.border.or_else(|| {
             if self.style == IconButtonStyle::Outlined {
                 Some(IconButtonDefaults::outlined_border(
@@ -572,7 +572,7 @@ impl IconButton {
             let cb = on_click.clone();
             modifier = modifier
                 .clickable_with_source(&interaction, move || cb())
-                // 波纹裁剪到容器形状（圆形）
+                // Ripple clipped to the container shape (circle)
                 .ripple_with_shape(&interaction, content_color, true, shape);
         }
 
@@ -583,8 +583,8 @@ impl IconButton {
         ) {
             GroupStatus::Skip => {}
             GroupStatus::Enter => {
-                // 内容色下传：Icon tint Auto / Text 均取此色（对标 LocalContentColor）。
-                // 色和样式一次提供——它们总是一起走，一个站点即一个 slot 位置。
+                // Content colour passed down: both Icon tint Auto / Text take this colour (mirrors LocalContentColor).
+                // Colour and style provided at once — they always go together, and one site is one slot position.
                 crate::components::text::ProvideContentColorTextStyle(
                     content_color,
                     crate::text::TextStyle::new(),

@@ -1,9 +1,9 @@
-//! Image 组件 — 对齐 Compose foundation `Image`
+//! Image component — aligns with Compose foundation `Image`
 //!
-//! 布局按图片固有尺寸（位图像素尺寸 / SVG viewBox），`Modifier` 可覆盖
-//! （size / fillMaxWidth 等——与 Compose 语义一致：未指定维度以固有尺寸为基准）。
-//! 绘制支持 `ContentScale`（Fit 默认）缩放 + 9 向对齐 + alpha；
-//! 来源复用 `IconSource`（文件位图 png/jpg/webp/bmp + SVG 文档，统一解码缓存）。
+//! Layout follows the image's intrinsic size (bitmap pixel size / SVG viewBox); `Modifier` can override
+//! (size / fillMaxWidth etc. — same semantics as Compose: unspecified dimensions fall back to the intrinsic size).
+//! Drawing supports `ContentScale` (Fit by default) scaling + 9-way alignment + alpha;
+//! The source reuses `IconSource` (file bitmaps png/jpg/webp/bmp + SVG documents, one shared decode cache).
 //!
 //! Accessibility: `contentDescription` publishes an `Image` semantics node; an image without one stays
 //! out of the tree entirely, which is Compose's decorative case.
@@ -92,7 +92,7 @@ impl Default for ImageAlignment {
     }
 }
 
-/// 图片组件（对标 Compose foundation `Image`）。
+/// Image component (mirrors Compose foundation `Image`).
 ///
 /// ```ignore
 /// Image::file("assets/sample.png")
@@ -118,7 +118,7 @@ pub struct Image {
 }
 
 impl Image {
-    /// 从图标源创建（位图文件 / SVG 文档——复用 IconSource 解码缓存）
+    /// Creates from an icon source (bitmap file / SVG document — reuses the `IconSource` decode cache)
     pub fn new(source: IconSource) -> Self {
         Image {
             source,
@@ -133,12 +133,12 @@ impl Image {
         }
     }
 
-    /// 从图片文件创建（png/jpg/jpeg/webp/bmp/svg，按扩展名解码）
+    /// Creates from an image file (png/jpg/jpeg/webp/bmp/svg, decoded by file extension)
     pub fn file(path: impl Into<std::sync::Arc<str>>) -> Self {
         Self::new(IconSource::file(path))
     }
 
-    /// 从 SVG 文档字符串创建
+    /// Creates from an SVG document string
     pub fn svg(data: impl Into<std::sync::Arc<str>>) -> Self {
         Self::new(IconSource::svg(data))
     }
@@ -159,38 +159,38 @@ impl Image {
         image
     }
 
-    /// 修饰符链（尺寸/裁剪等——覆盖固有尺寸布局）
+    /// Modifier chain (size/clip etc. — overrides intrinsic-size layout)
     pub fn modifier(mut self, modifier: Modifier) -> Self {
         self.modifier = self.modifier.then(modifier);
         self
     }
 
-    /// 内容对齐（默认 Center——对标 Compose `alignment`）
+    /// Content alignment (Center by default — mirrors Compose `alignment`)
     pub fn alignment(mut self, alignment: ImageAlignment) -> Self {
         self.alignment = alignment;
         self
     }
 
-    /// 缩放模式（默认 Fit——对标 Compose `contentScale`）
+    /// Scale mode (Fit by default — mirrors Compose `contentScale`)
     pub fn content_scale(mut self, scale: ContentScale) -> Self {
         self.content_scale = scale;
         self
     }
 
-    /// 整体透明度（默认 1.0——对标 Compose `alpha`）
+    /// Overall alpha (1.0 by default — mirrors Compose `alpha`)
     pub fn alpha(mut self, alpha: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         self.alpha = alpha.into();
         self
     }
 
-    /// 颜色滤镜（默认无——对标 Compose `colorFilter`：Tint 染色/
-    /// Matrix 矩阵/Lighting 光照）
+    /// Color filter (none by default — mirrors Compose `colorFilter`: Tint/
+    /// Matrix/Lighting)
     pub fn color_filter(mut self, filter: impl Into<crate::graphics::Dyn<ColorFilter>>) -> Self {
         self.color_filter = Some(filter.into());
         self
     }
 
-    /// 位图采样质量（默认 Low 双线性——对标 Compose `filterQuality`）
+    /// Bitmap sampling quality (Low bilinear by default — mirrors Compose `filterQuality`)
     pub fn filter_quality(mut self, quality: FilterQuality) -> Self {
         self.filter_quality = quality;
         self
@@ -203,11 +203,11 @@ impl Image {
         self
     }
 
-    /// 构建图片节点（叶子——布局按固有尺寸，绘制经 ImageContent modifier）
+    /// Builds the image node (a leaf — layout by intrinsic size, drawing via the `ImageContent` modifier)
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
-        // 参数暂存（source 变化 → 重测；content_scale/alignment/alpha/color_filter/
-        // filter_quality 仅影响绘制——渲染每帧全量执行，无需声明 changed）
+        // Stash parameters (source change → re-measure; content_scale/alignment/alpha/color_filter/
+        // filter_quality only affect drawing — rendering runs fully every frame, no need to declare changed)
         // Resolve before anything reads the source: from here on this is an ordinary asset path, so the
         // decode cache, the painter and the intrinsic size need no notion of qualifiers.
         let mut source = self.source.clone();
@@ -245,7 +245,7 @@ impl Image {
         ctx.end_node();
     }
 
-    // ── Getters（测试用）──
+    // ── Getters (for tests) ──
     pub fn get_source(&self) -> &IconSource {
         &self.source
     }
@@ -270,7 +270,7 @@ impl Image {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 测试
+// Tests
 // ═══════════════════════════════════════════════════════════
 
 #[cfg(test)]

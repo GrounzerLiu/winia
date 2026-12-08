@@ -1,6 +1,6 @@
 use super::super::*;
 
-// ── Input Modifier 方法 ──
+// ── Input Modifier Methods ──
 
 impl Modifier {
     /// Compose's `dragAndDropSource`: a press that moves past the touch slop starts dragging the
@@ -36,7 +36,7 @@ impl Modifier {
         self.push(ModifierElement::DragTarget(std::sync::Arc::new(target)))
     }
 
-    /// 添加点击行为
+    /// Adds click behavior
     pub fn clickable(self, on_click: impl Fn() + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::Clickable {
             on_click: Arc::new(on_click),
@@ -44,8 +44,8 @@ impl Modifier {
         })
     }
 
-    /// 添加点击行为并绑定交互源——按下/释放/聚焦/悬停自动发射到 `source`
-    /// （对标 Compose `clickable(interactionSource)`：内部组合 focusable + hover）
+    /// Adds click behavior and binds an interaction source — press/release/focus/hover are automatically emitted to `source`
+    /// (mirrors Compose `clickable(interactionSource)`: internally combines focusable + hover)
     pub fn clickable_with_source(
         self,
         source: &MutableInteractionSource,
@@ -64,29 +64,29 @@ impl Modifier {
         })
     }
 
-    // ── 手势（对标 Compose detectTapGestures / detectDragGestures） ──
+    // ── Gestures (mirrors Compose detectTapGestures / detectDragGestures) ──
 
-    /// 点按回调（up 且未超过 touch slop）——参数为本地坐标
+    /// Tap callback (up without exceeding touch slop) — the parameter is the local position
     pub fn on_tap(self, cb: impl Fn((f32, f32)) + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::TapOnTap { cb: Arc::new(cb) })
     }
 
-    /// 双击回调（两次 tap 间隔 < 300ms 且位置差 < 50px）
+    /// Double-tap callback (two taps < 300ms apart and position difference < 50px)
     pub fn on_double_tap(self, cb: impl Fn((f32, f32)) + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::TapOnDoubleTap { cb: Arc::new(cb) })
     }
 
-    /// 长按回调（down 持续 > 500ms 且未移动）——当前在 up 时判定
+    /// Long-press callback (down held > 500ms without moving) — currently judged at up
     pub fn on_long_press(self, cb: impl Fn((f32, f32)) + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::TapOnLongPress { cb: Arc::new(cb) })
     }
 
-    /// 按下回调（down 立即触发——onPress 语义）
+    /// Press callback (fires immediately on down — onPress semantics)
     pub fn on_press(self, cb: impl Fn((f32, f32)) + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::TapOnPress { cb: Arc::new(cb) })
     }
 
-    /// 拖拽开始回调（首次超过 touch slop）
+    /// Drag-start callback (first time touch slop is exceeded)
     /// Make this node's drag win over a surrounding scroll container on EVERY axis.
     ///
     /// The default arbitration is by dominant axis, so a vertical drag inside a vertical list always
@@ -100,27 +100,27 @@ impl Modifier {
         self.push(ModifierElement::DragOnStart { cb: Arc::new(cb) })
     }
 
-    /// 拖拽移动回调（当前位置, 增量）
+    /// Drag-move callback (current position, delta)
     pub fn on_drag(self, cb: impl Fn((f32, f32), (f32, f32)) + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::DragOnMove { cb: Arc::new(cb) })
     }
 
-    /// 拖拽结束回调
+    /// Drag-end callback
     pub fn on_drag_end(self, cb: impl Fn() + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::DragOnEnd { cb: Arc::new(cb) })
     }
 
-    /// 拖拽取消回调（系统打断）
+    /// Drag-cancel callback (interrupted by the system)
     pub fn on_drag_cancel(self, cb: impl Fn() + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::DragOnCancel { cb: Arc::new(cb) })
     }
 
-    /// 标记为可获焦点
+    /// Marks the node as focusable
     pub fn focusable(self) -> Self {
         self.push(ModifierElement::Focusable { interaction: None })
     }
 
-    /// 标记为可获焦点并绑定交互源——焦点变化自动发射 Focus/Unfocus
+    /// Marks the node as focusable and binds an interaction source — focus changes automatically emit Focus/Unfocus
     pub fn focusable_with_source(self, source: &MutableInteractionSource) -> Self {
         self.push(ModifierElement::Focusable {
             interaction: Some(source.clone()),
@@ -149,16 +149,16 @@ impl Modifier {
         })
     }
 
-    /// 悬停——指针进入/离开自动发射 Hover Enter/Exit（对标 Compose hoverable）
+    /// Hover — pointer enter/leave automatically emits Hover Enter/Exit (mirrors Compose hoverable)
     pub fn hoverable(self, source: &MutableInteractionSource) -> Self {
         self.push(ModifierElement::Hoverable {
             interaction: source.clone(),
         })
     }
 
-    /// 水波纹指示（对标 Compose `indication` + Material ripple）。
-    /// `bounded=true` 时裁剪到节点形状（默认）；`color` 为波纹颜色
-    /// （Material 用 content 色——Button 已自动附加，通用 clickable 可手动加）。
+    /// Ripple indication (mirrors Compose `indication` + Material ripple).
+    /// With `bounded=true`, clips to the node shape (default); `color` is the ripple color
+    /// (Material uses the content color — Button attaches it automatically; a generic clickable can add it manually).
     pub fn ripple(
         self,
         source: &MutableInteractionSource,
@@ -195,9 +195,9 @@ impl Modifier {
         })
     }
 
-    /// 水波纹指示——显式指定裁剪形状（对标 Compose Surface indication：
-    /// 容器 shape 同时决定波纹裁剪；Outlined/Text 等无背景元素的按钮
-    /// 必须显式传 shape，否则裁剪回退为矩形）
+    /// Ripple indication — explicitly specifies the clipping shape (mirrors Compose Surface indication:
+    /// the container shape also determines ripple clipping; buttons on background-less elements
+    /// such as Outlined/Text must pass the shape explicitly, otherwise clipping falls back to a rectangle)
     pub fn ripple_with_shape(
         self,
         source: &MutableInteractionSource,
@@ -214,10 +214,10 @@ impl Modifier {
         })
     }
 
-    /// 绘制图标（Icon 组件内部使用）——tint/autoMirror/可变轴在渲染期求值
-    /// 自定义绘制：渲染期以节点 rect 调用闭包（Canvas 原语——轨道/刻度/
-    /// thumb 等动态绘制；对齐 Compose Canvas/drawWithCache 的轻量替代）。
-    /// 闭包在渲染期调用——读 State::peek() 不触发重组（值变化由外部 notify 驱动重绘）。
+    /// Draws an icon (used internally by the Icon component) — tint/autoMirror/variable axes are evaluated at render time
+    /// Custom drawing: the closure is called with the node rect at render time (Canvas primitives — track/ticks/
+    /// thumb and other dynamic drawing; a lightweight alternative to Compose Canvas/drawWithCache).
+    /// The closure is called at render time — reading State::peek() does not trigger recomposition (value changes drive redraws via external notify).
     pub fn draw(
         self,
         f: impl Fn(&skia_safe::Canvas, skia_safe::Rect) + Send + Sync + 'static,
@@ -225,8 +225,8 @@ impl Modifier {
         self.push(ModifierElement::CustomDraw { f: Arc::new(f) })
     }
 
-    /// 禁用框架自动焦点环（组件自绘焦点环时用——如 Slider 焦点环包围 thumb 胶囊，
-    /// 而非整个组件 rect）
+    /// Disables the framework's automatic focus ring (for components that draw their own focus ring — e.g. the Slider focus ring wraps the thumb capsule,
+    /// not the whole component rect)
     pub fn no_focus_ring(self) -> Self {
         self.push(ModifierElement::NoFocusRing)
     }
@@ -235,7 +235,7 @@ impl Modifier {
         self.push(ModifierElement::DrawIcon { spec })
     }
 
-    /// 图片内容元素（Image 组件用——绘制按 ContentScale/对齐/alpha）
+    /// Image content element (used by the Image component — drawn according to ContentScale/alignment/alpha)
     pub fn image_content(
         self,
         source: crate::graphics::IconSource,
@@ -255,7 +255,7 @@ impl Modifier {
         })
     }
 
-    /// 图片固有尺寸（位图像素尺寸 / SVG viewBox）——测量期调用
+    /// Image intrinsic size (bitmap pixel size / SVG viewBox) — called during measurement
     pub(crate) fn image_intrinsic_size(&self) -> Option<(f32, f32)> {
         for el in &self.elements {
             if let ModifierElement::ImageContent { source, .. } = el {
@@ -265,7 +265,7 @@ impl Modifier {
         None
     }
 
-    /// 关联 FocusRequester（不消耗所有权）
+    /// Attaches a FocusRequester (does not consume ownership)
     pub fn on_key_event(self, handler: impl Fn(&KbEvent) -> bool + Send + Sync + 'static) -> Self {
         self.push(ModifierElement::KbEvent {
             on_key: Some(Arc::new(handler)),
@@ -273,7 +273,7 @@ impl Modifier {
         })
     }
 
-    /// 预拦截按键事件
+    /// Pre-intercepts key events
     pub fn on_pre_key_event(
         self,
         handler: impl Fn(&KbEvent) -> bool + Send + Sync + 'static,
@@ -284,9 +284,9 @@ impl Modifier {
         })
     }
 
-    /// 关联 FocusRequester
+    /// Attaches a FocusRequester
 
-    /// 指针事件（inner→outer 冒泡）
+    /// Pointer events (bubbling inner→outer)
     pub fn on_pointer_event(
         self,
         handler: impl Fn(&PointerEvent) -> bool + Send + Sync + 'static,
@@ -297,7 +297,7 @@ impl Modifier {
         })
     }
 
-    /// 预拦截指针事件（outer→inner）
+    /// Pre-intercepts pointer events (outer→inner)
     pub fn on_pre_pointer_event(
         self,
         handler: impl Fn(&PointerEvent) -> bool + Send + Sync + 'static,
@@ -308,42 +308,42 @@ impl Modifier {
         })
     }
 
-    /// 关联 FocusRequester
+    /// Attaches a FocusRequester
     pub fn focus_requester(self, fr: impl Into<FocusRequester>) -> Self {
         let fr = fr.into();
         self.push(ModifierElement::FocusRequesterId { id: fr.id })
     }
 
-    /// 图形层变换（scale/alpha/rotation/translation）。
+    /// Graphics layer transforms (scale/alpha/rotation/translation).
     ///
-    /// 统一入口：静态参数与动画闭包自动适配（`impl Into<GraphicsLayerSpec>`）。
+    /// Unified entry point: static params and animation closures adapt automatically (`impl Into<GraphicsLayerSpec>`).
     ///
-    /// **静态用法**：
+    /// **Static usage**:
     /// ```
     /// # use winia::prelude::*;
     /// # use winia::graphics::GraphicsLayerParams;
     /// let _m = Modifier::new().graphics_layer(GraphicsLayerParams { alpha: 0.5, ..Default::default() });
     /// ```
     ///
-    /// **动画用法**（渲染时每帧求值，不触发重组）：
+    /// **Animated usage** (evaluated every frame at render time, no recomposition):
     /// ```ignore
     /// .graphics_layer(|| GraphicsLayerParams { alpha: pulse.peek(), ..Default::default() })
     /// ```
     ///
-    /// **原则**：与 `background` 相同——静态传值，动画传闭包（`peek()` 读取，
-    /// 配合 `Visual::set` 零重组）。仅影响绘制层，不触发布局。
+    /// **Principle**: same as `background` — pass a value for static, a closure for animation (read via `peek()`,
+    /// paired with `Visual::set` for zero recomposition). Only affects the drawing layer, does not trigger layout.
     pub fn graphics_layer(self, params: impl Into<GraphicsLayerSpec>) -> Self {
         self.push(ModifierElement::GraphicsLayer {
             params: params.into(),
         })
     }
 
-    /// `on_size_changed(f)`（对标 Compose `Modifier.onSizeChanged`）——节点
-    /// 测量完成后回调逻辑像素尺寸 `(width, height)`。**尺寸变化才回调**
-    /// （去重作用域 = 元素实例：modifier 链每次重组会重建元素并重置去重状态，
-    /// 跨帧防重由回调内 `State::set` 的 PartialEq 承担）。窗口 resize/内容变化
-    /// 触发重测时回调。回调内可写 State（如动画位移基准）——写相同值会被
-    /// 去重，不会引发重组循环。
+    /// `on_size_changed(f)` (mirrors Compose `Modifier.onSizeChanged`) — after the node
+    /// is measured, the callback receives the logical pixel size `(width, height)`. **Fires only on size change**
+    /// (dedup scope = element instance: the modifier chain rebuilds elements on each recomposition and resets dedup state,
+    /// while cross-frame dedup is handled by the PartialEq of `State::set` inside the callback). Fires again when window resize/content changes
+    /// trigger re-measurement. State can be written inside the callback (e.g. animation offset baselines) — writing identical values
+    /// is deduplicated and will not cause recomposition loops.
     pub fn on_size_changed(self, f: impl Fn(f32, f32) + Send + Sync + 'static) -> Self {
         let last: std::sync::Arc<std::sync::Mutex<Option<(f32, f32)>>> = Default::default();
         self.push(ModifierElement::OnSizeChanged {
@@ -358,7 +358,7 @@ impl Modifier {
         })
     }
 
-    /// 测量完成后调用链上全部 `on_size_changed` 回调（元素内各自去重）
+    /// After measurement, invokes every `on_size_changed` callback on the chain (each element dedups independently)
     pub(crate) fn report_measured_size(&self, width: f32, height: f32) {
         for el in &self.elements {
             if let ModifierElement::OnSizeChanged { callback } = el {
@@ -434,10 +434,10 @@ impl Modifier {
         })
     }
 
-    /// `alpha(a)`（对标 Compose `Modifier.alpha`）——透明度便捷包装：
-    /// `a != 1.0` 时应用 `graphicsLayer(alpha = a, clip = true)`（**alpha<1
-    /// 隐式裁剪到 bounds**——Compose 语义）。已存在 GraphicsLayer 元素时
-    /// **合并**（alpha 相乘 + 开 clip）而非叠加嵌套层。
+    /// `alpha(a)` (mirrors Compose `Modifier.alpha`) — opacity convenience wrapper:
+    /// applies `graphicsLayer(alpha = a, clip = true)` when `a != 1.0` (**alpha<1
+    /// implicitly clips to bounds** — Compose semantics). When a GraphicsLayer element already exists,
+    /// **merges** (alpha multiplied + clip enabled) instead of stacking nested layers.
     pub fn alpha(self, alpha: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         let alpha = alpha.into();
         if !alpha.is_dynamic() && alpha.eval() == 1.0 {
@@ -449,8 +449,8 @@ impl Modifier {
         })
     }
 
-    /// `rotate(degrees)`（对标 Compose `Modifier.rotate`）——绕**中心**
-    /// 顺时针旋转（默认 transformOrigin=Center）。`degrees != 0` 才应用。
+    /// `rotate(degrees)` (mirrors Compose `Modifier.rotate`) — rotates
+    /// clockwise around the **center** (default transformOrigin=Center). Applied only when `degrees != 0`.
     pub fn rotate(self, degrees: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         let degrees = degrees.into();
         if !degrees.is_dynamic() && degrees.eval() == 0.0 {
@@ -459,8 +459,8 @@ impl Modifier {
         self.merge_layer_f32(degrees, |p, d| p.rotation_z += d)
     }
 
-    /// `scale(sx, sy)`（对标 Compose `Modifier.scale`）——绕**中心**缩放。
-    /// 非 1 才应用。
+    /// `scale(sx, sy)` (mirrors Compose `Modifier.scale`) — scales around the **center**.
+    /// Applied only when not 1.
     pub fn scale(
         self,
         sx: impl Into<crate::graphics::Dyn<f32>>,
@@ -484,9 +484,9 @@ impl Modifier {
         }
     }
 
-    /// `rotationX(degrees)`（对标 Compose `Modifier.rotationX`）——绕 X 轴
-    /// 3D 旋转（带 cameraDistance 透视；绕 transformOrigin）。`degrees != 0`
-    /// 才应用。
+    /// `rotationX(degrees)` (mirrors Compose `Modifier.rotationX`) — 3D rotation
+    /// around the X axis (with cameraDistance perspective; around transformOrigin). Applied only
+    /// when `degrees != 0`.
     pub fn rotation_x(self, degrees: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         let degrees = degrees.into();
         if !degrees.is_dynamic() && degrees.eval() == 0.0 {
@@ -495,8 +495,8 @@ impl Modifier {
         self.merge_layer_f32(degrees, |p, d| p.rotation_x += d)
     }
 
-    /// `rotationY(degrees)`（对标 Compose `Modifier.rotationY`）——绕 Y 轴
-    /// 3D 旋转（带 cameraDistance 透视；绕 transformOrigin）。
+    /// `rotationY(degrees)` (mirrors Compose `Modifier.rotationY`) — 3D rotation around the
+    /// Y axis (with cameraDistance perspective; around transformOrigin).
     pub fn rotation_y(self, degrees: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         let degrees = degrees.into();
         if !degrees.is_dynamic() && degrees.eval() == 0.0 {
@@ -505,14 +505,14 @@ impl Modifier {
         self.merge_layer_f32(degrees, |p, d| p.rotation_y += d)
     }
 
-    /// `cameraDistance(distance)`（对标 Compose `Modifier.cameraDistance`）——
-    /// 3D 旋转的相机距离（逻辑 px；越大透视越平，Compose 默认 8.dp）。
+    /// `cameraDistance(distance)` (mirrors Compose `Modifier.cameraDistance`) —
+    /// camera distance for 3D rotation (logical px; larger values give flatter perspective, Compose default is 8.dp).
     pub fn camera_distance(self, distance: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         self.merge_layer_f32(distance.into(), |p, d| p.camera_distance = d)
     }
 
-    /// `shadowElevation(elevation)`（对标 Compose `graphicsLayer.shadowElevation`）——
-    /// 图层阴影高度（逻辑 px；>0 时在图层内容后画 ambient+spot 阴影）。
+    /// `shadowElevation(elevation)` (mirrors Compose `graphicsLayer.shadowElevation`) —
+    /// layer shadow elevation (logical px; when >0, draws ambient+spot shadows behind the layer content).
     pub fn shadow_elevation(self, elevation: impl Into<crate::graphics::Dyn<f32>>) -> Self {
         let elevation = elevation.into();
         if !elevation.is_dynamic() && elevation.eval() <= 0.0 {
@@ -521,7 +521,7 @@ impl Modifier {
         self.merge_layer_f32(elevation, |p, e| p.shadow_elevation = e)
     }
 
-    /// 图层阴影形状（对标 Compose `graphicsLayer.shape`——默认矩形）
+    /// Layer shadow shape (mirrors Compose `graphicsLayer.shape` — rectangle by default)
     pub fn shadow_shape(self, shape: impl Into<crate::graphics::Dyn<Shape>>) -> Self {
         let shape = shape.into();
         if shape.is_dynamic() {
@@ -532,17 +532,17 @@ impl Modifier {
         }
     }
 
-    /// 图层环境光阴影颜色（对标 Compose `ambientShadowColor`）。
+    /// Layer ambient shadow color (mirrors Compose `ambientShadowColor`).
     pub fn ambient_shadow_color(self, color: impl Into<crate::graphics::Dyn<Color>>) -> Self {
         self.merge_layer_color(color.into(), |p, c| p.ambient_shadow_color = c)
     }
 
-    /// 图层投射光阴影颜色（对标 Compose `spotShadowColor`）。
+    /// Layer spot shadow color (mirrors Compose `spotShadowColor`).
     pub fn spot_shadow_color(self, color: impl Into<crate::graphics::Dyn<Color>>) -> Self {
         self.merge_layer_color(color.into(), |p, c| p.spot_shadow_color = c)
     }
 
-    /// 便捷包装合并：已有 GraphicsLayer 元素 → 在其参数上叠加；否则 push 新元素。
+    /// Convenience wrapper merging: if a GraphicsLayer element already exists → layer onto its params; otherwise push a new element.
     ///
     /// A static parameter set stays static (the mutator is applied now, at build time); a dynamic one
     /// stays a closure (the mutator runs inside it, per paint). The mutators here only assign captured
@@ -552,8 +552,8 @@ impl Modifier {
         f: impl Fn(&mut GraphicsLayerParams) + Send + Sync + 'static,
     ) -> Self {
         let f = Arc::new(f);
-        // mem::take 取出 elements（空 Vec 占位）——局部修改后再放回，
-        // 完全避开 self 借用与 push 的冲突
+        // mem::take takes out elements (empty Vec placeholder) — modify locally and put it back,
+        // fully avoiding the conflict between the self borrow and push
         let mut elements = std::mem::take(&mut self.elements);
         if let Some(el) = elements
             .iter_mut()

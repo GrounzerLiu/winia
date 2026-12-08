@@ -461,7 +461,7 @@ fn extended_fab_collapsed_is_56_square_icon_centered() {
     composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
     let root = composer.layout_root_idx().unwrap();
     let nodes = composer.arena_nodes();
-    // 收起态：56×56（同普通 FAB），图标居中
+    // Collapsed: 56×56 (same as the regular FAB), icon centred
     assert_eq!(
         nodes[root].measured_size.width,
         EXTENDED_FAB_COLLAPSED_WIDTH
@@ -495,7 +495,7 @@ fn extended_fab_expanded_shows_icon_then_text_with_spec_paddings() {
     let nodes = composer.arena_nodes();
     let icon = child(&nodes, root, 0);
     let text_slot = child(&nodes, root, 1);
-    // 展开态：宽 = 16 + 24 + 12 + textW + 20（≥80）；高 56
+    // Expanded: width = 16 + 24 + 12 + textW + 20 (≥80); height 56
     let expected_w = EXT_START_ICON_PADDING
         + 24.0
         + EXT_END_ICON_PADDING
@@ -503,10 +503,10 @@ fn extended_fab_expanded_shows_icon_then_text_with_spec_paddings() {
         + EXT_TEXT_PADDING;
     assert_eq!(nodes[root].measured_size.height, EXTENDED_FAB_HEIGHT);
     assert_eq!(nodes[root].measured_size.width, expected_w);
-    // 图标 x=16（start padding）垂直居中
+    // Icon at x=16 (start padding), vertically centred
     assert_eq!(icon.position.x, EXT_START_ICON_PADDING);
     assert_eq!(icon.position.y, (EXTENDED_FAB_HEIGHT - 24.0) / 2.0);
-    // 文本槽紧跟 icon+12dp 间距，垂直居中
+    // Text slot follows icon + 12 dp gap, vertically centred
     assert_eq!(
         text_slot.position.x,
         EXT_START_ICON_PADDING + 24.0 + EXT_END_ICON_PADDING,
@@ -519,7 +519,7 @@ fn extended_fab_expanded_shows_icon_then_text_with_spec_paddings() {
 
 #[test]
 fn extended_fab_rtl_mirrors_icon_and_text_positions() {
-    // RTL 展开态：图标贴右缘（width-16-iconW），文本在图标左侧（gap 12）
+    // RTL expanded: icon flush to the right edge (width-16-iconW), text to the left of the icon (gap 12)
     let mut composer = Composer::new();
     composer.compose(|ctx| {
         ExtendedFloatingActionButton::new(
@@ -537,18 +537,18 @@ fn extended_fab_rtl_mirrors_icon_and_text_positions() {
     let width = nodes[root].measured_size.width;
     let icon = child(&nodes, root, 0);
     let text_slot = child(&nodes, root, 1);
-    // 图标右缘距容器右缘 16（LTR 时是左缘距左缘 16）
+    // The icon's right edge sits 16 from the container's right edge (in LTR it is the left edge 16 from the left edge)
     assert_eq!(
         icon.position.x + icon.measured_size.width,
         width - EXT_START_ICON_PADDING,
         "RTL 下图标应镜像到右侧"
     );
-    // 文本右缘 = 图标左缘 - 12dp 间距
+    // Text right edge = icon left edge - 12 dp gap
     assert_eq!(
         text_slot.position.x + text_slot.measured_size.width,
         icon.position.x - EXT_END_ICON_PADDING,
     );
-    // LTR 对照：同结构方向相反
+    // LTR counterpart: same structure, opposite direction
     let mut ltr = Composer::new();
     ltr.compose(|ctx| {
         ExtendedFloatingActionButton::new(

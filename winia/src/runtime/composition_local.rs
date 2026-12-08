@@ -155,13 +155,13 @@ thread_local! {
     static SLOTS: RefCell<Vec<(u64, Arc<Supplied>)>> = RefCell::new(Vec::new());
 }
 
-/// CompositionLocal 栈快照（`capture` 产物——可在 later 时刻 `with_snapshot`
-/// 重放，如 overlay 独立 Composer 继承主树主题/方向/排版等隐式上下文）
+/// CompositionLocal stack snapshot (the product of `capture` — can be replayed later with `with_snapshot`,
+/// e.g. an overlay's independent Composer inheriting the main tree's implicit theme/direction/typography context)
 pub type LocalSnapshot = Vec<(u64, Arc<Supplied>)>;
 
-/// 捕获当前 CompositionLocal 栈快照（Arc 引用共享——O(1) 浅拷贝）。
-/// 需在相关 provides 闭包**内**调用（如 open_overlay 组合期——主树 Theme
-/// provides 内）。
+/// Capture a snapshot of the current CompositionLocal stack (Arc-shared references — an O(1) shallow copy).
+/// Must be called INSIDE the relevant provides closure (e.g. during open_overlay composition — inside the main tree's Theme
+/// provides).
 pub fn capture() -> LocalSnapshot {
     SLOTS.with(|s| {
         let slots = s.borrow();
@@ -172,15 +172,15 @@ pub fn capture() -> LocalSnapshot {
     })
 }
 
-/// 在闭包执行期间重放快照（压栈全部 → 执行 → 弹栈）。用于独立组合单元
-/// （overlay 等）继承捕获时的隐式上下文。
-/// ⚠ 弹栈按**压栈前深度**恢复——若 f 内部又 provides 了新值（嵌套），它们
-/// 留在栈上不被误弹（只弹快照压入的条目）。
+/// Replay the snapshot for the duration of the closure (push all → run → pop). Used so independent composition units
+/// (overlays etc.) inherit the implicit context captured at snapshot time.
+/// ⚠ The pop restores to the pre-push depth — if f provides new values internally (nesting), they
+/// stay on the stack and are not popped by mistake (only the snapshot's own entries are popped).
 pub fn with_snapshot<R>(snapshot: &LocalSnapshot, f: impl FnOnce() -> R) -> R {
     if snapshot.is_empty() {
         return f();
     }
-    // 压栈前深度——重放后截断回此深度（f 内部新 provides 的值不被误弹）
+    // Depth before pushing — after the replay, truncate back to it (values f provides internally are not popped by mistake)
     let base_len = SLOTS.with(|s| s.borrow().len());
     SLOTS.with(|s| {
         let mut slots = s.borrow_mut();
@@ -193,7 +193,7 @@ pub fn with_snapshot<R>(snapshot: &LocalSnapshot, f: impl FnOnce() -> R) -> R {
         used: false,
     };
     let result = f();
-    // 正常弹栈（drop guard 兜底 panic 路径）
+    // Normal pop (the drop guard covers the panic path)
     SLOTS.with(|s| s.borrow_mut().truncate(base_len));
     guard.disarm();
     result
@@ -303,7 +303,7 @@ impl TruncateGuard {
 }
 impl Drop for TruncateGuard {
     fn drop(&mut self) {
-        // panic 安全：正常路径已弹（disarm）；若 f panic，此处兜底清理
+        // Panic safety: the normal path already popped (disarm); if f panics, this cleanup is the fallback
         if !self.used {
             SLOTS.with(|s| {
                 let mut slots = s.borrow_mut();
@@ -313,7 +313,7 @@ impl Drop for TruncateGuard {
     }
 }
 
-/// Panic 安全：即使闭包 panic，Drop 时也会从栈中移除对应条目。
+/// Panic safety: even if the closure panics, Drop removes the matching entry from the stack.
 struct PopGuard {
     id: u64,
     used: bool,
@@ -367,8 +367,8 @@ pub struct CompositionLocal<T: Clone + 'static> {
     notifies: bool,
 }
 
-/// Safety: 新建实例时分配唯一 ID。所有实例都应放在 `LazyLock` / `static` 中，
-/// 确保只初始化一次（否则多次 `new()` 会产生不同的 ID）。
+/// Safety: a unique ID is allocated when the instance is created. Every instance must live in a `LazyLock` / `static`,
+/// ensuring it is initialized exactly once (otherwise repeated `new()` calls would produce different IDs).
 impl<T: Clone + 'static> CompositionLocal<T> {
     /// A local whose value is compared with `==` — the ordinary case.
     pub fn new(default: fn() -> T) -> Self
@@ -446,9 +446,9 @@ impl<T: Clone + 'static> CompositionLocal<T> {
         }
     }
 
-    /// 读取栈顶匹配的当前值；无匹配时返回 `None`（不调用 default——
-    /// 用于区分"provides 内（有值）"与"provides 外（无值）"，如 Text 注册到
-    /// SelectionContainer 的判定：provides 外不应注册到 default 空 registrar）
+    /// Read the innermost matching current value; return `None` when nothing matches (the default is not called —
+    /// used to distinguish "inside a provides (a value exists)" from "outside a provides (no value)", e.g. for deciding whether Text registers
+    /// with a SelectionContainer: outside a provides it must not register with the default empty registrar)
     pub fn try_current(&self) -> Option<T> {
         let (value, signal) = self.find()?;
         Self::subscribe(signal);
@@ -490,8 +490,8 @@ impl<T: Clone + 'static> CompositionLocal<T> {
         }
     }
 
-    /// 在闭包执行期间提供新值，**不让任何读者失效**。嵌套 provides 通过 unique ID 正确隔离——
-    /// 即使是同一个 `CompositionLocal` 再次嵌套，`rposition` 也能弹出最内层。
+    /// Provide a new value for the duration of the closure, **invalidating no reader**. Nested provides are isolated correctly by unique ID —
+    /// even when the same `CompositionLocal` nests again, `rposition` pops the innermost one.
     ///
     /// Use this ONLY where invalidation is impossible or meaningless — the four providers that wrap a
     /// whole frame (`with_density`, `direction::provides`) or install a value once
@@ -505,7 +505,7 @@ impl<T: Clone + 'static> CompositionLocal<T> {
         });
         let mut guard = PopGuard::new(self.id);
         let result = f();
-        // 正常弹栈：找最后一个匹配 id（处理同实例嵌套）
+        // Normal pop: find the last entry with the matching id (handles same-instance nesting)
         SLOTS.with(|s| {
             let mut slots = s.borrow_mut();
             if let Some(pos) = slots.iter().rposition(|(sid, _)| *sid == self.id) {
@@ -574,7 +574,7 @@ mod tests {
             })
         });
         assert_eq!(result, 42);
-        assert_eq!(local.current(), 0); // 恢复默认
+        assert_eq!(local.current(), 0); // back to the default
     }
 
     #[test]
@@ -613,36 +613,36 @@ mod tests {
     #[test]
     fn test_try_current_scope_boundary() {
         let local = CompositionLocal::new(|| 0i32);
-        assert_eq!(local.try_current(), None); // provides 外无值
+        assert_eq!(local.try_current(), None); // no value outside a provides
         let result = local.provides(7, || {
-            assert_eq!(local.try_current(), Some(7)); // provides 内有值
+            assert_eq!(local.try_current(), Some(7)); // a value inside a provides
             local.current()
         });
         assert_eq!(result, 7);
-        assert_eq!(local.try_current(), None); // 退出后恢复无值
+        assert_eq!(local.try_current(), None); // value cleared again after leaving
     }
 
-    /// 快照：provides 内捕获 → 闭包外重放（模拟 overlay 继承主树上下文）
+    /// Snapshot: capture inside a provides → replay outside the closure (simulating an overlay inheriting the main tree's context)
     #[test]
     fn test_capture_and_with_snapshot() {
         let local = CompositionLocal::new(|| 0i32);
         let snap = local.provides(42, capture);
-        // 闭包外：current 恢复默认
+        // Outside the closure: current is back to the default
         assert_eq!(local.current(), 0);
-        // 重放：provides 生效
+        // Replay: the provides value is in effect
         let r = with_snapshot(&snap, || local.current());
         assert_eq!(r, 42);
-        // 重放后：恢复
+        // After the replay: restored
         assert_eq!(local.current(), 0);
     }
 
-    /// 快照嵌套重放不污染外部栈
+    /// Nested snapshot replay must not pollute the outer stack
     #[test]
     fn test_with_snapshot_restores_stack() {
         let a = CompositionLocal::new(|| "a0".to_string());
         let b = CompositionLocal::new(|| "b0".to_string());
         let snap_a = a.provides("A".to_string(), capture);
-        // 内部 b.provides + 重放 a；b 在 with_snapshot 期间仍生效（不被误弹）
+        // Inner b.provides + replay a; b stays in effect during with_snapshot (not popped by mistake)
         let r = b.provides("B".to_string(), || {
             let inner = with_snapshot(&snap_a, || {
                 assert_eq!(b.current(), "B", "快照重放期间外部 b 应仍生效");
@@ -652,7 +652,7 @@ mod tests {
             inner
         });
         assert_eq!(r, "A");
-        // b.provides 闭包结束 → b 弹栈回默认（与快照无关）
+        // b.provides closure ends → b pops off the stack, back to its default (unrelated to the snapshot)
         assert_eq!(b.current(), "b0");
         assert_eq!(a.current(), "a0");
     }

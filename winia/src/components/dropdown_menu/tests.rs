@@ -221,7 +221,7 @@ fn a_primary_anchor_is_a_dropdown_list_and_a_secondary_one_is_a_button() {
 /// The user-visible half of the intrinsic fix: a menu item whose label sits between a leading and a
 /// trailing icon must keep that label on ONE line inside the menu's own chain (`width(IntrinsicSize.Max)`
 /// on the column, the label weighted in the row). Before the fix the label was handed its fractional
-/// intrinsic width (28.2 for "复制") and wrapped into two stacked glyphs, which is exactly what the demo
+/// intrinsic width (28.2 for "Copy") and wrapped into two stacked glyphs, which is exactly what the demo
 /// screenshot showed.
 ///
 /// Teeth: removing the `ceil` from the text leaf's intrinsic answer (`layout/node.rs`, `leaf_intrinsic`)

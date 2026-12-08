@@ -3,13 +3,13 @@ use super::*;
 
 // ── Composer ──
 
-/// 组合引擎。
+/// The composition engine.
 ///
-/// 每个窗口/组合根拥有一个 Composer 实例。
-/// 负责:
-/// - 管理 SlotTable（组合节点的持久化存储）
-/// - 调度重组（状态变化 → 标记 dirty → 下一帧批量重组）
-/// - 持有全局 key 计数器
+/// Each window / composition root owns one Composer instance.
+/// Responsibilities:
+/// - Manages the SlotTable (persistent storage for composition nodes)
+/// - Schedules recomposition (state change → mark dirty → batched recomposition next frame)
+/// - Holds the global key counter
 static NEXT_COMPOSER_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub struct Composer {
@@ -23,11 +23,11 @@ pub struct Composer {
     pub(crate) saveable: Option<std::sync::Arc<crate::runtime::saveable::SaveableStateRegistry>>,
     pub(crate) current_group_key: u32,
     pub(super) compose_transaction: Option<ComposeRuntimeSnapshot>,
-    /// 每路径独立 counter（next_group_key 用）——同组合位置跨帧 counter 恒定，
-    /// key 不随 Skip/Enter 的 next_key 调用序变化（全局 counter 会因 Skip 的
-    /// content 不执行而平移 → key 漂移 → 节点复用错位 + 常量折叠冻结）
+    /// Per-path independent counter (used by `next_group_key`) — the same composition position keeps
+    /// a constant counter across frames, so keys do not shift with the Skip/Enter next_key call order
+    /// (a global counter would slide when Skip's content does not run → key drift → node reuse misalignment + constant-folding freeze)
     pub(super) path_counters: crate::layout::node::SlotKeyMap<u32>,
-    /// 每路径独立 counter（next_remember_key 用——同上，防 remember key 漂移）
+    /// Per-path independent counter (for `next_remember_key` — same as above, prevents remember key drift)
     pub(super) remember_path_counters: crate::layout::node::SlotKeyMap<u32>,
     /// Per-path counter for `next_provider_key`: lets a tracked `CompositionLocal` provider tell its
     /// several calls INSIDE one group apart. A table of its own is load-bearing — providers are
@@ -36,7 +36,7 @@ pub struct Composer {
     /// after it, so those states would change key and lose their value.
     pub(super) provider_path_counters: crate::layout::node::SlotKeyMap<u32>,
 
-    /// 组合 scope 的源码哈希栈（宏传——函数级 key 基）
+    /// Stack of source hashes for composition scopes (passed in by the macro — the basis for function-level keys)
     pub(super) scope_source_stack: Vec<Option<u64>>,
     /// Invocation context restored when a movable placement finishes, including explicit keys and
     /// dependency targets. Neither identities nor readers inside a placement belong to its caller.
@@ -52,16 +52,16 @@ pub struct Composer {
     pub(super) movable_saved_provider_counters: crate::layout::node::SlotKeyMap<u32>,
     pub(super) movable_saved_params: Vec<Box<dyn ParamValue>>,
     pub(super) movable_saved_pending_next: usize,
-    /// ctx.key() 显式 key 栈（最高优先级）
+    /// Stack of explicit `ctx.key()` keys (highest priority)
     pub(super) key_override_stack: Vec<u64>,
     pub(super) pending_recomposition: VecDeque<u64>,
     pub(super) needs_recomposition: bool,
     pub(crate) arena: crate::layout::node::NodeArena,
     pub(super) node_stack: Vec<usize>,
-    /// 记录每个 start_restartable_group 的 skip 状态（用于 end_restartable_group 判断）
+    /// Records each start_restartable_group's skip state (used by end_restartable_group to decide)
     pub(super) group_skip_stack: Vec<bool>,
-    /// 顶层弹出层（Popup/Dialog/DropdownMenu——组合期注册，compose 后取走；
-    /// 内容为独立组合单元——独立 Composer 物化/布局/渲染，不参与主树布局）
+    /// Top-level overlays (Popup/Dialog/DropdownMenu — registered during composition, taken away after compose;
+    /// their content is an independent composition unit — materialized/laid out/rendered by its own Composer, not part of the main tree's layout)
     pub(crate) overlays: Vec<crate::overlay::OverlayDesc>,
     /// Post-commit lifecycle phases. Compose runs all forgotten observers, then all remembered
     /// observers, then SideEffects; keeping three queues preserves that ordering across siblings.
@@ -69,14 +69,14 @@ pub struct Composer {
     pub(super) post_setup: Vec<Box<dyn FnOnce() + Send>>,
     /// Compose's `SideEffect`: publishing outside composition, with no cleanup and no rollback.
     pub(super) post_compose: Vec<Box<dyn FnOnce() + Send>>,
-    /// 本帧组合期各 overlay 的 active 状态（Popup/Dialog build 总执行时记录——
-    /// Skip 帧不记录 → sync 保留上帧；主动关闭 visible=false → 记录 false →
-    /// sync 删除）。区分"注册方 Skip"（保留）与"主动关闭"（删除）——
-    /// slot 层不可区分，需此组合期显式记录。
+    /// Each overlay's active state during this frame's composition (recorded whenever Popup/Dialog build actually runs —
+    /// a Skipped frame records nothing → sync keeps last frame's; an explicit close with visible=false → records false →
+    /// sync removes it). Distinguishes "registrar Skipped" (keep) from "explicitly closed" (remove) —
+    /// the slot layer cannot tell them apart, so this explicit composition-time record is required.
     pub(crate) overlay_active: HashMap<u64, bool>,
-    /// state_id -> slot_keys 依赖映射
+    /// state_id -> slot_keys dependency map
     pub(super) slot_deps: HashMap<StateId, HashSet<u64>>,
-    /// compose 期每个 slot 的完整读取集合；Enter 时替换，Skip 时保留。
+    /// The full per-slot read set during compose; replaced on Enter, kept on Skip.
     ///
     /// `SlotKeyMap` for the same reason as `entered_compose_keys` beside it: keyed by `slot_key`, and
     /// the convergence pass looks a key up here up to three times per ENTERING group — 800 groups in a
@@ -86,25 +86,25 @@ pub struct Composer {
     /// the control — the cost is proportional to the ENTERED set, which is what the idle frame does not
     /// have (`docs/benchmarks.md`).
     pub(super) compose_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
-    /// compose 依赖对应的 signal handle，用于移除 stale Composer 订阅。
+    /// Signal handles for compose dependencies, used to remove stale Composer subscriptions.
     pub(super) signal_handles: HashMap<StateId, Arc<StateSignal>>,
-    /// layout 依赖对应的 signal handle；compose 与 layout 共享一个队列但独立收敛。
+    /// Signal handles for layout dependencies; compose and layout share one queue but converge independently.
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
-    /// 帧内实际执行过的 compose slot；用于按 Enter/Skip 语义收敛读取集合。
+    /// Compose slots that actually executed within the frame; used to converge the read set by Enter/Skip semantics.
     ///
     /// `SlotKeySet` rather than a plain `HashSet`: this is keyed by `slot_key` and takes one insert per
     /// ENTERING group — 4000 of them on a cold frame, with the std hasher on keys the composer had
     /// already mixed (`docs/benchmarks.md`).
     pub(super) entered_compose_keys: crate::layout::node::SlotKeySet,
-    /// 布局期每个 slot 的读取集合；测量命中时替换，常量折叠时保留。
-    /// 与 `compose_slot_reads` 同一理由取 `SlotKeyMap`（见上）。
+    /// Per-slot read sets during layout; replaced when measurement hits, kept on constant folding.
+    /// Uses `SlotKeyMap` for the same reason as `compose_slot_reads` (see above).
     pub(super) layout_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
-    /// 布局依赖反向表（state_id → slot_key；由 layout_slot_reads 重建）
+    /// Reverse table of layout dependencies (state_id → slot_key; rebuilt from layout_slot_reads)
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
-    /// 本帧 pending 消费收集的布局失效 key（layout() 应用后清空）。
-    /// 协调器（shared_transition 的 flight writer）每帧往这里播种飞行端点的
-    /// slot_key：`layout()` 每帧先清全树 layout_dirty 再按此集合重标祖先，
-    /// 不播种则折叠的父级永不下探（逐帧重测就无从发生）。
+    /// Layout invalidation keys collected by this frame's pending consumption (cleared once `layout()` applies them).
+    /// The coordinator (shared_transition's flight writer) seeds the flight endpoints'
+    /// slot_keys here every frame: `layout()` clears layout_dirty across the whole tree first, then re-marks ancestors by this set;
+    /// without seeding, a folded parent would never be descended into (per-frame re-measurement could never happen).
     pub(crate) layout_dirty_keys: HashSet<u64>,
     /// Set by the shared-element writers when a flight attaches its layout override for the
     /// FIRST time (the node had none). The override can only be attached after layout —
@@ -114,11 +114,11 @@ pub struct Composer {
     /// consumes it once per frame and re-lays-out, so at most one extra pass per composer per
     /// frame happens, and only on frames where a flight starts.
     pub(crate) layout_override_fresh: bool,
-    /// 本帧确认移除的 slot_key（compose 末尾回收未复用节点时收集——layout_deps 死 key 清理用）
+    /// slot_keys confirmed removed this frame (collected at the end of compose when unreused nodes are reclaimed — for cleaning dead keys out of layout_deps)
     pub(super) removed_slot_keys: HashSet<u64>,
-    /// 本 Composer 实例的 pending state 通知队列
+    /// This Composer instance's queue of pending state notifications
     pub(super) pending_states: Arc<crate::runtime::state::ComposerSubscription>,
-    /// `ComposeCtx::changed` 暂存的参数（start_slot 时写入新 slot 的 params）
+    /// Parameters staged by `ComposeCtx::changed` (written into the new slot's params at start_slot)
     ///
     /// Doubles as a RECYCLING buffer: `commit_pending_params` swaps it with the slot's previous vector,
     /// so the boxes (and the `Vec`'s capacity) come back here to be overwritten next frame instead of
@@ -128,9 +128,9 @@ pub struct Composer {
     /// declarations made for the group being built. A cursor rather than `pending_params.len()`, because
     /// that vector now arrives carrying the previous frame's (longer or shorter) parameter list.
     pub(super) pending_next: usize,
-    /// 上帧布局树：slot_key → arena 节点索引（阶段D 节点复用——start_node 按 key 复用槽位）
+    /// Last frame's layout tree: slot_key → arena node index (Phase D node reuse — start_node reuses slots by key)
     pub(crate) prev_node_by_key: crate::layout::node::SlotKeyMap<usize>,
-    /// 本帧已复用的节点索引（free 时跳过——避免递归进本帧树形成环）
+    /// Node indices already reused this frame (skipped when freeing — avoids recursing into this frame's tree and forming a cycle)
     pub(crate) reused_nodes: crate::layout::node::NodeMarks,
     /// Subcompositions parked during the current layout pass, waiting for adoption
     /// (`layout::subcompose`). Cleared at the start of every `layout()`; emptied by the adoption pass.
@@ -153,7 +153,7 @@ pub struct Composer {
     /// so counting the same tree after a frame reports slots that were live all along.
     #[cfg(test)]
     pub(crate) live_residue: usize,
-    /// 当前选区注册表（SelectionContainer compose 时注入，供事件处理访问）
+    /// The current selection registrar (injected when SelectionContainer composes, for event handling to access)
     pub(crate) selection_registrar: Option<crate::text::selection::SelectionRegistrar>,
     /// The registrars THIS composer saw in its last walk. It is what makes both sweeps scoped:
     /// a lookup that went through a thread-wide list cleared the selection of every other window on
@@ -191,7 +191,7 @@ pub struct Composer {
     /// the probe a "no recomposition" test needs.
     #[cfg(test)]
     pub(crate) compose_entered_count: usize,
-    /// 重组总次数（vsync 研究——单次渲染内多次 compose 的观测）
+    /// Total recomposition count (vsync research — observing multiple composes within one render)
     pub(crate) compose_count: u64,
     /// Shared-element flights (Phase 2): active flights by id (Tier-0
     /// coordinator lives in components::shared_transition as `impl Composer`).
@@ -365,7 +365,7 @@ impl Composer {
         }
     }
 
-    /// 获取当前正在构建的节点 ID（node_stack 栈顶）
+    /// Gets the ID of the node currently being built (top of node_stack)
     pub fn current_node_id(&self) -> Option<u64> {
         self.node_stack.last().map(|&idx| self.arena.nodes[idx].id)
     }
@@ -451,16 +451,16 @@ impl Composer {
         crate::modifier::take_focus_commands()
     }
 
-    /// 分配下一个 group key。
+    /// Allocates the next group key.
     ///
-    /// 基于 slot 路径编码：结构稳定——Enter/Skip 的执行顺序不影响 key，
-    /// 保证同一组合位置跨重组得到相同 slot（否则 slot 树 truncate 重建，
-    /// 导致 remember 的 State 全部丢失重建）。
-    /// 能否获得稳定 key 的 base（新 key 系统核心判定）：
-    /// - 显式 ctx.key(id, f) 作用域内 → 稳定（用户保证唯一）
-    /// - STMT_STACK 有宏注入的语句（`#[composable]`/keyed_stmt! 展开）→ 稳定
-    ///   （base = fnv(scope_src, 语句id, 迭代seq)——编译期固定）
-    /// - 都不是 → None（调用方 panic 兜底——fail-fast，不静默降级）
+    /// Based on slot path encoding: structurally stable — Enter/Skip execution order does not affect keys,
+    /// so the same composition position gets the same slot across recompositions (otherwise the slot tree is truncated and rebuilt,
+    /// and all remembered State is lost and rebuilt).
+    /// Whether a stable key base is obtainable (the core decision of the new key system):
+    /// - Inside an explicit ctx.key(id, f) scope → stable (the user guarantees uniqueness)
+    /// - STMT_STACK holds a macro-injected statement (`#[composable]`/keyed_stmt! expansion) → stable
+    ///   (base = fnv(scope_src, statement id, iteration seq) — fixed at compile time)
+    /// - Neither → None (the caller's panic is the fallback — fail-fast, no silent degradation)
     /// Namespace compiler-derived and explicit identities by their movable placement.
     pub(super) fn namespace_key_base(&self, base: u64) -> u64 {
         match self.slot_table.movable_composing {
@@ -515,14 +515,14 @@ impl Composer {
 
     pub(crate) fn try_stable_base(&self) -> Option<u64> {
         if let Some(&k) = self.key_override_stack.last() {
-            // ctx.key(id) 语义：显式 id 替代位置——但**同一 id 跨调用点**（多
-            // 字段同 role：16 个 field 的 label 都是 TextFieldSlotRole::Label）
-            // 会碰撞——混合调用链隔离实例（同 id 不同调用点 → 不同 base）；
-            // 链空（非宏顶层）时退化纯 id（兼容旧行为）。
-            // ⚠ 只混合 scope_src+sid（不含迭代 seq）：ctx.key 是列表/重排的
-            // 显式兜底（Compose 语义）——若混入 seq，重排后同 id 位置变 →
-            // base 变 → key 漂移 → 兜底失效（P1-1，探针证实）。多实例区分
-            // 由 per-base counter（path_counters/remember_path_counters）完成。
+            // ctx.key(id) semantics: an explicit id replaces the positional one — but the same id across
+            // call sites (multiple fields sharing a role: all 16 fields' labels are TextFieldSlotRole::Label)
+            // would collide — mixing the call chain isolates instances (same id, different call site → different base);
+            // with an empty chain (not macro top level) it degrades to the bare id (backwards compatible).
+            // ⚠ Only scope_src+sid are mixed (no iteration seq): ctx.key is the explicit
+            // fallback for lists/reordering (Compose semantics) — mixing seq in would mean that after a reorder the same id's
+            // position change → base change → key drift → the fallback breaks (P1-1, confirmed by probes). Multi-instance
+            // distinction is handled by the per-base counters (path_counters/remember_path_counters).
             let chain = self.chain_hash_no_seq().unwrap_or(0);
             let mut h: u64 = 0xcbf29ce484222325;
             h ^= k;
@@ -542,9 +542,9 @@ impl Composer {
             })
     }
 
-    /// 调用链哈希（不含迭代 seq）：fnv(scope_src, STMT栈顶语句id)——编译期
-    /// 固定的组合位置身份。ctx.key(id) 混合用——同 id 跨位置（列表重排）base
-    /// 不变（兜底稳定），不同调用点（16 字段）靠 scope_src/sid 隔离。
+    /// Call-chain hash (without the iteration seq): fnv(scope_src, top-of-STMT_STACK statement id) — a
+    /// composition-position identity fixed at compile time. Mixed in by ctx.key(id) — the same id across positions
+    /// (list reorders) keeps its base (stable fallback), while different call sites (16 fields) are isolated by scope_src/sid.
     fn chain_hash_no_seq(&self) -> Option<u64> {
         STMT_STACK.with(|s| {
             let s = s.borrow();
@@ -560,8 +560,8 @@ impl Composer {
         })
     }
 
-    /// 调用链哈希：fnv(scope_src, STMT栈顶语句id, 迭代seq)——编译期固定
-    /// 的组合位置（`#[composable]`/keyed_stmt! 注入的语句）
+    /// Call-chain hash: fnv(scope_src, top-of-STMT_STACK statement id, iteration seq) — the composition position
+    /// fixed at compile time (the statement injected by `#[composable]`/keyed_stmt!)
     fn chain_hash(&self) -> Option<u64> {
         STMT_STACK.with(|s| {
             let s = s.borrow();
@@ -578,7 +578,7 @@ impl Composer {
         })
     }
 
-    /// 没有稳定 key 源时的 panic（fail-fast——不静默降级为路径哈希）
+    /// Panic when no stable key source exists (fail-fast — never silently degrades to a path hash)
     pub(crate) fn panic_no_stable_key(&self, api: &str) -> ! {
         panic!(
             "无法获得稳定 key（{}）：调用点不在 `#[composable]`/keyed_stmt! 注入内，\
@@ -590,15 +590,15 @@ impl Composer {
     }
 
     pub fn next_group_key(&mut self) -> u64 {
-        // key 基优先级：显式 ctx.key() > `#[composable]` 语句 id（源码位置）。
-        // 语句 id 由宏注入（编译期按源码结构固定编号）——结构变化（前面插入/移除兄弟
-        // 节点）不影响语句 id → key 不漂移 → remember/复用稳定（对标 Compose 编译器
-        // 的调用点 key）。无稳定源 → panic（fail-fast）。
+        // Key base priority: explicit ctx.key() > the `#[composable]` statement id (source position).
+        // Statement ids are injected by the macro (numbered at compile time from source structure) — structural changes
+        // (inserting/removing sibling nodes before) do not affect the statement id → keys do not drift → remember/reuse stays
+        // stable (mirrors the Compose compiler's call-site keys). No stable source → panic (fail-fast).
         let base = match self.try_stable_base() {
             Some(b) => b,
             None if cfg!(test) => {
-                // 测试路径：无语句级 key 时退化为路径哈希（测试自控结构——漂移由
-                // 测试自己负责；生产代码禁止——见下方 panic）
+                // Test path: without a statement-level key, fall back to a path hash (tests control their own structure —
+                // drift is the test's own responsibility; forbidden in production code — see the panic below)
                 let path = self.slot_table.current_path().to_vec();
                 let mut h: u64 = 0xcbf29ce484222325;
                 for &idx in &path {
@@ -609,23 +609,23 @@ impl Composer {
             }
             None => self.panic_no_stable_key("next_key"),
         };
-        // 每路径独立 counter：同 key 基第 N 次调用跨帧恒定（Skip 的 content 不执行
-        // 不平移——节点复用错位 + 常量折叠冻结的防护）
+        // Per-path independent counter: the Nth call on the same key base stays constant across frames (Skip's content
+        // not running does not shift it — protection against node reuse misalignment + constant-folding freeze)
         let counter = self.path_counters.entry(base).or_insert(1);
         let c = *counter;
         *counter += 1;
-        // key = fnv(base, 序号)——全 64 位混合，不丢身份熵（拼接方案把身份
-        // 截到 32 位，2^32 碰撞空间——dup-key 根因）
+        // key = fnv(base, ordinal) — full 64-bit mixing, no identity entropy lost (the concatenation scheme truncated
+        // the identity to 32 bits, a 2^32 collision space — the root cause of the dup-key bug)
         crate::runtime::composer::mix_key(base, c as u64)
     }
 
-    /// 开始一个组合 scope（无 LayoutNode 的作用域节点——组合代码重跑的失效单位）。
-    /// 返回 scope key；`State::get()` 在 scope 内（组件外）注册依赖到 scope。
+    /// Starts a composition scope (a scope node without a LayoutNode — the invalidation unit for rerunning composition code).
+    /// Returns the scope key; `State::get()` inside the scope (outside components) registers dependencies on it.
     ///
-    /// ⚠ 手动调用（无源码哈希）：scope_source_stack push None，与 start_scope_keyed
-    /// 的 Some 区分——end_scope 严格配对，不破坏外层宏注入的 source。
-    /// ⚠ release 下宏外调用会触发稳定 key panic（next_group_key 快速失败）——
-    /// 生产代码应使用 `#[composable]`/`app_root!` 注入的 start_scope_keyed。
+    /// ⚠ Manual call (no source hash): scope_source_stack pushes None, distinguished from start_scope_keyed's
+    /// Some — end_scope pairs strictly and does not disturb the outer macro-injected source.
+    /// ⚠ In release, calling from outside the macro triggers the stable-key panic (next_group_key fails fast) —
+    /// production code should use the start_scope_keyed injected by `#[composable]`/`app_root!`.
     /// Attach (or clear) the window's lifecycle owner for the next composition.
     pub fn set_lifecycle_owner(
         &mut self,
@@ -648,10 +648,10 @@ impl Composer {
         key
     }
 
-    /// 结束组合 scope
+    /// Ends the composition scope
     pub fn end_scope(&mut self) {
         self.slot_table.end_scope();
-        // 防御性配对：非空才 pop（start_scope/end_scope 不配对时避免 panic/污染其他 scope）
+        // Defensive pairing: pop only when non-empty (avoids panics/polluting other scopes when start_scope/end_scope are unpaired)
         GROUP_STACK.with(|s| {
             let mut s = s.borrow_mut();
             if !s.is_empty() {
@@ -663,8 +663,8 @@ impl Composer {
         }
     }
 
-    /// 物化：组合树（Slot desc）→ 布局树（arena LayoutNode）——完整分离的核心。
-    /// 由 compose 末尾调用（layout 只测量）。实现拆到 core/materialize.rs（SRP）。
+    /// Materialization: composition tree (Slot desc) → layout tree (arena LayoutNode) — the core of the full separation.
+    /// Called at the end of compose (layout only measures). Implementation split out into core/materialize.rs (SRP).
     pub fn materialize(&mut self) {
         crate::runtime::materialize::materialize(self);
     }
@@ -694,7 +694,7 @@ impl Composer {
         self.pending_next = 0;
     }
 
-    /// 在组合树中开始一个节点（由组件的 build 方法调用）
+    /// Starts a node in the composition tree (called from a component's build method)
     pub fn start_node(
         &mut self,
         key: u64,
@@ -705,12 +705,12 @@ impl Composer {
         self.current_group_key = key as u32;
         self.entered_compose_keys.insert(key);
         let slot_status = self.slot_table.start_slot(key);
-        // 普通节点：复用 scope slot 时重置为普通（同路径类型切换场景）
+        // Ordinary node: reset to ordinary when a scope slot is reused (same-path type-switch scenario)
         self.slot_table.set_current_scope(false);
-        // 写入 `ComposeCtx::changed` 暂存的参数（供下帧比较）——
-        // 仅当本帧有 changed 声明；否则保留上帧 params：
-        // replay 的 stub start_node（pending 空）不清空子 slot params，
-        // 避免父 Skip 后子组件参数未变也被强制 Enter
+        // Writes the parameters staged by `ComposeCtx::changed` (for next-frame comparison) —
+        // only when this frame declared changed params; otherwise last frame's params are kept:
+        // a replayed stub start_node (empty pending) does not clear child slot params,
+        // so children are not forced to Enter after a parent Skip even when their params did not change
         self.commit_pending_params();
         #[cfg(test)]
         {
@@ -720,9 +720,9 @@ impl Composer {
             }
         }
 
-        // 组合产物写入 Slot（物化阶段消费——完整分离：arena 建节点移出组合阶段）
-        // ⚠ direction 必须在此捕获（组合期 provides 作用域内）——物化期
-        // 主题的 provider 已退出作用域读不到（RTL 全局切换失效根因）
+        // Composition output is written into the Slot (consumed by the materialization phase — full separation: arena node building moved out of the composition phase)
+        // ⚠ direction must be captured here (inside the composition-time provides scope) — by the
+        // materialization phase the theme provider has left scope and is unreadable (root cause of the RTL global-switch failure)
         let direction = modifier
             .get_layout_direction()
             .unwrap_or(crate::layout::direction::current());
@@ -736,7 +736,7 @@ impl Composer {
             modifier,
             policy,
             on_remove,
-            dirty, // 重测标记（slot.dirty 已消费）
+            dirty, // re-measure flag (slot.dirty already consumed)
             registrar: None,
             clear_registrar: false,
             focus_color: None,
@@ -751,20 +751,20 @@ impl Composer {
             composing_range: None,
             direction,
         }));
-        // 统一依赖栈：节点 push（组件 build 期间 State 读取注册到最内层 Group——
-        // 组件内读取失效目标 = 本节点（对标 Compose 最内层 Group 语义））
+        // Unified dependency stack: the node pushes (State reads during a component's build register to the innermost Group —
+        // reads inside the component target this node as the invalidation target (mirrors Compose's innermost Group semantics))
         GROUP_STACK.with(|s| s.borrow_mut().push(key));
     }
 
-    /// 结束当前节点：组合侧出栈（物化建树由 materialize 统一处理）
+    /// Ends the current node: pops the composition side (tree building during materialization is handled uniformly by materialize)
     pub fn end_node(&mut self) {
         self.slot_table.end_slot();
         GROUP_STACK.with(|s| {
             s.borrow_mut().pop();
-        }); // 与 start_node 的 push 配对
+        }); // pairs with start_node's push
     }
 
-    /// 开始可重启分组（内部调用 start_node + 返回 skip/enter 状态）
+    /// Starts a restartable group (calls start_node internally + returns the skip/enter status)
     pub(super) fn start_restartable_group(
         &mut self,
         key: u64,
@@ -773,11 +773,11 @@ impl Composer {
         on_remove: Option<Box<dyn FnOnce() + Send>>,
     ) -> GroupStatus {
         self.current_group_key = key as u32;
-        // 容器 build 期间维护（scope 栈由 start_restartable_group 管理）
+        // Maintained while the container builds (the scope stack is managed by start_restartable_group)
         let slot_status = self.slot_table.start_slot(key);
         self.slot_table.set_current_scope(false);
-        // 容器组件 = scope（对标 Compose RestartGroup）：push 组件 scope——
-        // 组件内/ content 闭包内读取注册到本组件（最内层 scope）
+        // Container component = scope (mirrors Compose's RestartGroup): push the component scope —
+        // reads inside the component / content closure register to this component (the innermost scope)
         GROUP_STACK.with(|s| s.borrow_mut().push(key));
         #[cfg(test)]
         {
@@ -787,12 +787,12 @@ impl Composer {
             }
         }
 
-        // Clean slot：从缓存恢复（阶段5：加参数相等条件——slot clean 且参数
-        // 全相等才 Skip；参数变化（changed 比较）时即使 slot clean 也 Enter）
+        // Clean slot: restore from cache (Phase 5: added the parameter-equality condition — Skip only when the slot is
+        // clean AND all parameters are equal; on parameter change (changed comparison) the slot Enters even when clean)
         let is_skip = if slot_status == SlotStatus::Clean {
-            // 与上帧 slot.params 比较（pending_params 前 pending_next 项 = 本帧 changed 暂存；
-            // slot.params 此刻仍是上帧的——本帧写入在其后。只比前 pending_next 项：那个 vector 现在
-            // 承载着上一帧的（可能更长/更短的）参数表，是复用缓冲而不是本帧声明）
+            // Compared against last frame's slot.params (the first pending_next entries of pending_params = this frame's changed staging;
+            // slot.params still holds last frame's values at this point — this frame's write comes after. Only the first pending_next entries are compared:
+            // that vector now carries last frame's (longer or shorter) parameter list — it is the recycling buffer, not this frame's declarations)
             let params_unchanged = params_equal(
                 &self.pending_params[..self.pending_next],
                 &self.slot_table.current_slot().params,
@@ -817,7 +817,7 @@ impl Composer {
         } else {
             false
         };
-        // Enter 重新执行 content；Skip 保留上帧子树的读取集合。
+        // Enter re-runs the content; Skip keeps last frame's subtree read set.
         if !is_skip {
             self.entered_compose_keys.insert(key);
             #[cfg(test)]
@@ -825,27 +825,27 @@ impl Composer {
                 self.compose_entered_count += 1;
             }
         }
-        // 写入本帧参数（在 is_skip 比较之后——比较用上帧 slot.params）
-        // 仅当 pending 非空（有 changed 声明）；空则保留上帧 params（replay stub 场景）
+        // Writes this frame's parameters (after the is_skip comparison — the comparison uses last frame's slot.params)
+        // only when pending is non-empty (changed declarations were made); when empty, last frame's params are kept (replay stub scenario)
         self.commit_pending_params();
 
-        // 组合产物写入 Slot：Enter 写完整描述（物化消费）；Skip 写 None——
-        // content 不执行（无新描述），物化时按 key 恢复缓存节点（skip 标记）
+        // Composition output written into the Slot: Enter writes the full descriptor (consumed by materialization); Skip writes None —
+        // the content did not run (no new descriptor), so materialization restores the cached node by key (the skip marker)
         if is_skip {
-            // 方向先算（modifier 随后 move 进 set_skip_modifier）
+            // Compute the direction first (the modifier is then moved into set_skip_modifier)
             let direction = modifier
                 .get_layout_direction()
                 .unwrap_or(crate::layout::direction::current());
             self.slot_table.set_current_desc(None);
-            // 保留本帧组合产物 modifier（父层重跑传入的新 offset/背景——物化应用）
+            // Keep this frame's composed modifier (the new offset/background passed in by the re-run parent — applied by materialization)
             self.slot_table.set_skip_modifier(modifier);
-            // 保留 policy（外层传入——Skip 时 content 未执行但 policy 可用；
-            // 物化恢复失败降级时避免 policy 缺失测量 0 尺寸）
+            // Keep the policy (passed in from outside — on Skip the content did not run but the policy is available;
+            // avoids measuring 0 size from a missing policy when materialization's restore degrades)
             self.slot_table.set_skip_policy(policy);
-            // Skip 容器方向也须组合期捕获（同 Enter——物化期读不到 theme）
+            // A Skip container's direction must also be captured at composition time (same as Enter — the theme is unreadable at materialization time)
             self.slot_table.set_skip_direction(direction);
         } else {
-            // Enter：组合期捕获方向（provides 作用域内）——先算再 move
+            // Enter: capture the direction at composition time (inside the provides scope) — compute first, then move
             let direction = modifier
                 .get_layout_direction()
                 .unwrap_or(crate::layout::direction::current());
@@ -854,7 +854,7 @@ impl Composer {
                 modifier,
                 policy,
                 on_remove,
-                dirty: true, // Enter 即重测（content 重跑——参数/内容可能变；Skip 恢复不受影响）
+                dirty: true, // re-measure right away on Enter (the content re-ran — params/content may have changed; Skip restore is unaffected)
                 registrar: None,
                 clear_registrar: false,
                 focus_color: None,
@@ -879,15 +879,15 @@ impl Composer {
         }
     }
 
-    /// 结束可重启分组：
-    /// - Skip 模式：重放子 slot 结构并创建 stub LayoutNode
-    /// - Enter 模式：等同于 end_node()
+    /// Ends a restartable group:
+    /// - Skip mode: replays the child slot structure and creates a stub LayoutNode
+    /// - Enter mode: equivalent to end_node()
     pub(super) fn end_restartable_group(&mut self) {
         let was_skip = self.group_skip_stack.pop().unwrap_or(false);
-        // Enter（content 重跑）：清理未访问子槽——内容结构变化后残留的旧槽
-        // （如 AnimatedContent B(3 文本) → A(2 文本) 的第 3 槽）若保留，下帧
-        // Skip 收集时结构签名（desc children vs 缓存 children）不等 → 物化
-        // 降级 0x0 → 子树塌缩。Skip 槽保留（content 未执行——结构需保留供恢复）。
+        // Enter (content re-ran): clean up unvisited child slots — stale slots left over after the content structure changed
+        // (e.g. AnimatedContent B(3 texts) → A(2 texts)'s third slot); if kept, the structural signature
+        // (desc children vs cached children) will not match at next frame's Skip collection → materialization
+        // degrades to 0x0 → the subtree collapses. Skip slots are kept (their content did not run — the structure must survive for restore).
         //
         // The same pruning applies inside a movable placement. Moving a surviving subtree preserves
         // its state; omitting a conditional/list child removes it, and reinsertion initializes anew.
@@ -909,11 +909,11 @@ impl Composer {
             slot.children = kept;
             self.slot_table.push_forgets(orphaned);
         }
-        // Skip：content 未执行——slot 树保留（上帧 children 结构）——物化时
-        // 整棵子树按 key 从 prev_node_by_key 恢复（stub 机制已由物化替代）
-        // GROUP_STACK pop 由 end_node 统一处理（与 start_restartable_group 的
-        // push 配对——此前此处额外 pop 导致容器组件两次 pop 一次 push →
-        // 栈错乱 → 后续依赖注册到错误 Group → State 变化不标记容器 dirty）
+        // Skip: the content did not run — the slot tree is kept (last frame's children structure); at materialization
+        // the whole subtree is restored by key from prev_node_by_key (the stub mechanism has been superseded by materialization)
+        // The GROUP_STACK pop is handled uniformly by end_node (paired with start_restartable_group's
+        // push — an extra pop here used to give container components two pops for one push →
+        // stack disorder → later dependencies registered to the wrong Group → State changes did not mark the container dirty)
         self.end_node();
     }
 
@@ -1184,7 +1184,7 @@ impl Composer {
         self.reused_nodes = snapshot.reused_nodes;
     }
 
-    /// 执行组合：运行 content 闭包，构建/更新组合树和布局树。
+    /// Runs a composition: executes the content closure, building/updating the composition tree and layout tree.
     pub fn compose(&mut self, content: impl FnOnce(&mut ComposeCtx)) {
         // The window's saveable registry is provided for EVERY pass, not just the first: a slot that
         // is re-entered has to be able to register again.
@@ -1232,7 +1232,7 @@ impl Composer {
         // composition this is.
         self.slot_table.frame_no = self.compose_count;
         self.slot_table.reset();
-        self.overlay_active.clear(); // 每帧组合期重记录（Skip 帧不记录）
+        self.overlay_active.clear(); // re-recorded during each frame's composition (Skipped frames record nothing)
         // A pass that panicked before its drain leaves its callbacks behind; they belong to a
         // composition that never committed, so they must not run in this one.
         self.post_cleanup.clear();
@@ -1250,14 +1250,14 @@ impl Composer {
         ACTIVE_SLOT_KEY.with(|c| c.set(0));
         self.scope_source_stack.clear();
         self.key_override_stack.clear();
-        // 注意：不在 compose 开头清 arena.root——materialize 管理 root
-        // （开头清 + 末尾设）。此处若清，同帧第二次 compose 的 materialize
-        // 守卫（prev 空 + root 有）失效 → 空 prev 重建 → 树塌缩。
+        // Note: arena.root is NOT cleared at the start of compose — materialize owns root
+        // (clears at the start, sets at the end). Clearing it here would break the materialize guard of
+        // a second compose in the same frame (empty prev + root present) → rebuild from empty prev → tree collapse.
         // Reset only this Composer's Window lifecycle state before old node
         // cleanup; its on_remove callbacks may set a pending close request.
-        // 阶段D：保留上帧树（prev_node_by_key 由上帧 layout 构建）——
-        // start_node 按 slot_key 复用节点槽位；本帧未复用的旧节点在
-        // compose 末尾统一 free（见下方 drain）
+        // Phase D: keep last frame's tree (prev_node_by_key was built by last frame's layout) —
+        // start_node reuses node slots by slot_key; old nodes not reused this frame are
+        // freed uniformly at the end of compose (see the drain below)
         self.node_stack.clear();
         self.group_skip_stack.clear();
         // The parameter buffer is NOT cleared: it arrives holding a slot's previous parameters, which is
@@ -1278,7 +1278,7 @@ impl Composer {
         );
         #[cfg(debug_assertions)]
         if std::env::var("WINIA_RECOMPOSE_TRACE").is_ok() {
-            // 触发本次重组的 State id 列表（对应 State::set/update 调用）
+            // The list of State ids that triggered this recomposition (the corresponding State::set/update calls)
             eprintln!("[recompose] 触发 State: {:?}", pending_batch.ids());
         }
         for state_id in pending_batch.ids() {
@@ -1287,7 +1287,7 @@ impl Composer {
                     self.slot_table.mark_dirty(k);
                 }
             }
-            // 两段式依赖：布局期注册的依赖 → 只标布局失效（重测不重组）
+            // Two-phase dependencies: dependencies registered during the layout phase → mark layout invalidation only (re-measure without recomposing)
             if let Some(keys) = self.layout_deps.get(state_id) {
                 for &k in keys {
                     self.layout_dirty_keys.insert(k);
@@ -1325,12 +1325,12 @@ impl Composer {
             content(ctx);
         }
 
-        // modifier 依赖注册（scroll 等）移到 layout 的 materialize 之后——
-        // 完整分离：compose 阶段不建 arena（此处 arena 为空）
+        // Modifier dependency registration (scroll etc.) moved to after layout's materialize —
+        // full separation: the compose phase builds no arena (the arena is empty here)
 
-        // 注意：recording target 不在此处清除——layout()（measure 阶段）的
-        // SizeDynamic 闭包内 State::get() 也要记录依赖（kf/dp 尺寸动画），
-        // 由 layout() 末尾统一 clear + drain（见 layout()）。
+        // Note: the recording target is NOT cleared here — State::get() inside layout()'s (measure phase)
+        // SizeDynamic closures must also record dependencies (kf/dp size animations);
+        // layout()'s end does the unified clear + drain (see layout()).
         self.slot_table.truncate();
         // Skipped hosts still place their referenced content. Sweep only after composition is done,
         // allowing a subtree removed from an earlier host to be claimed by a later host in this pass.
@@ -1343,8 +1343,8 @@ impl Composer {
         }
         let _ = skipped_slots;
         live_compose_keys.insert(0);
-        // 防御：scope 配对完整性（漏配 end_scope 会导致 SCOPE_STACK 残留跨帧，
-        // 使下帧组件外读取注册到失效 scope → 失效静默丢失）
+        // Defense: scope pairing integrity (a missing end_scope would leave SCOPE_STACK residue across frames,
+        // making next frame's outside-component reads register to a stale scope → invalidations silently lost)
         debug_assert_eq!(
             GROUP_STACK.with(|s| s.borrow().len()),
             0,
@@ -1352,7 +1352,7 @@ impl Composer {
         );
         GROUP_STACK.with(|s| s.borrow_mut().clear());
 
-        // 完整分离：组合完成后物化布局树（测试/调用方可直接 layout_root_idx）
+        // Full separation: materialize the layout tree once composition completes (tests/callers can use layout_root_idx directly)
         self.materialize();
         // A subcomposing node the composition touched has to be re-measured, and the LAYOUT path is
         // what does that: `layout()` clears every node's `dirty`/`layout_dirty` and re-derives them
@@ -1403,21 +1403,21 @@ impl Composer {
         // above (a flight ghost is a legitimate root and must keep its subtree) and before the
         // prev drain below (a stale listing's node still has to be reclaimed by it).
         crate::runtime::materialize::prune_stale_child_links(self);
-        // 物化后：注册 modifier 中引用的 State 依赖（scroll 等——组合期 arena 空）。
-        // 必须在 take_deps() 之前执行——其中 State::get() 依赖 DEP_MODE=Compose
-        //（begin_compose_deps 后未复位）；先复位则 scroll 依赖被静默丢弃（滚动不刷新）
+        // After materialization: register State dependencies referenced in modifiers (scroll etc. — the arena is empty during composition).
+        // Must run before take_deps() — the State::get() in there records with DEP_MODE=Compose
+        // (not yet reset after begin_compose_deps); resetting first would silently drop scroll dependencies (scrolling would not refresh)
         if let Some(root_idx) = self.arena.root {
             register_modifier_deps_recursive(&self.arena, root_idx);
         }
-        // 依赖注册（组合期 + modifier 期收集的 State 依赖 → 按 slot 收敛）。
+        // Dependency registration (State dependencies collected during composition + the modifier phase → converged per slot).
         let recorded = crate::runtime::state::take_deps();
         self.reconcile_compose_deps(recorded, &live_compose_keys);
         // Commit only after the read graph is reconciled. If content/materialize
         // panics first, the guard restores the outer dependency frame and rolls
         // back subscriptions learned by this failed compose.
         dependency_frame.commit();
-        // 回收本帧未复用的上帧节点（结构变化移除的子树——on_remove 触发）；
-        // 跳过已复用节点（已挂入本帧树，free 会递归进本帧树形成环）
+        // Reclaim last frame's nodes not reused this frame (subtrees removed by structural change — triggers on_remove);
+        // skip nodes already reused (they are attached to this frame's tree; freeing would recurse into it and form a cycle)
         let mut visited = crate::layout::node::NodeMarks::default();
         for (key, idx) in self.prev_node_by_key.drain() {
             // A node marked reused is part of THIS frame's tree — either claimed in place
@@ -1428,7 +1428,7 @@ impl Composer {
             if self.reused_nodes.contains(idx) {
                 continue;
             }
-            // 收集移除的 slot_key（layout_deps 死 key 清理）
+            // Collect removed slot_keys (for cleaning dead keys out of layout_deps)
             self.removed_slot_keys.insert(key);
             self.arena
                 .free_node_skip(idx, &self.reused_nodes, &mut visited);
@@ -1465,7 +1465,7 @@ impl Composer {
         }
     }
 
-    /// 返回 LayoutNode 树的根节点引用
+    /// Returns a reference to the root of the LayoutNode tree
     /// How many times this composer has composed. A subcomposing policy compares it to tell "the same
     /// frame measured me twice" (report the first result) from "a later frame measured me again"
     /// (compose the content again, because its parameters may have changed).
@@ -1532,32 +1532,32 @@ impl Composer {
         self.arena.root()
     }
 
-    /// 返回 LayoutNode 树的根节点可变引用
+    /// Returns a mutable reference to the root of the LayoutNode tree
     pub fn layout_root_mut(&mut self) -> Option<&mut LayoutNode> {
         self.arena.root_mut()
     }
 
-    /// arena 节点池只读访问（arena 化遍历用）
+    /// Read-only access to the arena node pool (for arena-based traversal)
     pub fn arena_nodes(&self) -> &[LayoutNode] {
         &self.arena.nodes
     }
 
-    /// arena 节点池可变访问（arena 化遍历用）
+    /// Mutable access to the arena node pool (for arena-based traversal)
     pub fn arena_nodes_mut(&mut self) -> &mut Vec<LayoutNode> {
         &mut self.arena.nodes
     }
 
-    /// 根节点 arena 索引
+    /// The root node's arena index
     pub fn layout_root_idx(&self) -> Option<usize> {
         self.arena.root
     }
 
-    /// 测量策略池只读访问（measure_node 用）
+    /// Read-only access to the measure policy pool (used by measure_node)
     pub fn arena_policies(&self) -> &[Box<dyn MeasurePolicy>] {
         &self.arena.policies
     }
 
-    /// 执行整棵布局树的 measure + place，并缓存测量结果供下帧复用
+    /// Runs measure + place over the whole layout tree, caching the measurements for reuse next frame
     pub fn layout(&mut self, root_constraints: Constraints) {
         // Measure callbacks can read State and invoke another Composer. Keep
         // their active slot/group/statement context isolated as well.
@@ -1567,11 +1567,11 @@ impl Composer {
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
         self.consume_layout_pending();
-        // 应用布局失效：清全树旧标记 → 按 layout_dirty_keys 标节点 + 祖先传播
-        // （保守超集：祖先全链标脏——布局动画场景父必然依赖子尺寸，Compose 精确传播留待优化）
+        // Apply layout invalidation: clear old marks across the tree → mark nodes by layout_dirty_keys + propagate to ancestors
+        // (a conservative superset: the whole ancestor chain is marked dirty — in layout animations the parent necessarily depends on the child's size; Compose-style precise propagation is left as a future optimization)
         if let Some(root_idx) = self.arena.root {
             let nodes = &mut self.arena.nodes;
-            // 清全树旧标记（每帧重新标记）
+            // Clear old marks across the whole tree (re-marked every frame)
             for n in nodes.iter_mut() {
                 n.layout_dirty = false;
             }
@@ -1582,9 +1582,9 @@ impl Composer {
         } else {
             self.layout_dirty_keys.clear();
         }
-        // 物化只在 compose 末尾（完整分离：组合完成即建树）——layout 只测量。
-        // 单独调 layout（无 compose）时树为空——measure 无操作（无害）
-        // 开始布局期依赖记录（measure 中 State::get → 两段式分流）
+        // Materialization happens only at the end of compose (full separation: the tree is built as soon as composition completes) — layout only measures.
+        // Calling layout alone (no compose) leaves the tree empty — measure is a no-op (harmless)
+        // Begin layout-phase dependency recording (State::get in measure → two-phase routing)
         let mut dependency_frame = crate::runtime::state::begin_layout_deps_with_queue(
             Arc::downgrade(&self.pending_states),
         );
@@ -1611,7 +1611,7 @@ impl Composer {
                 parked,
                 self.uid,
             );
-            // 阶段D：重建 slot_key → 节点索引映射（供下帧 start_node 复用）+ dirty 冒泡
+            // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) + dirty bubbling
             self.prev_node_by_key.clear();
             crate::runtime::materialize::collect_layout_index(
                 &mut self.arena,
@@ -1871,7 +1871,7 @@ impl Composer {
             .position(|node| node.modifier.layout_id_value() == Some(id))
     }
 
-    /// 请求重组（由 State 变化触发）。
+    /// Requests recomposition (triggered by a State change).
     pub fn request_recomposition(&mut self, _key: u64) {
         self.needs_recomposition = true;
     }
@@ -1933,33 +1933,33 @@ impl Composer {
         }
     }
 
-    /// 是否有待处理的 state 变化
+    /// Whether there are pending state changes
     pub fn has_pending_states(&self) -> bool {
         !self.pending_states.is_empty()
     }
 
-    /// 取走本帧注册的顶层弹出层（compose 后调用——清空收集）
+    /// Takes the top-level overlays registered this frame (call after compose — clears the collection)
     pub fn take_overlays(&mut self) -> Vec<crate::overlay::OverlayDesc> {
         std::mem::take(&mut self.overlays)
     }
 
-    /// 当前组合节点的 slot_key（overlay 锚点用）
+    /// The current composition node's slot_key (used for overlay anchors)
     pub fn active_slot_key(&self) -> u64 {
         self.slot_table.active_slot_key()
     }
 
-    /// 重组次数（vsync 研究——单次渲染内的 compose 次数）
+    /// Recomposition count (vsync research — compose calls within a single render)
     pub fn compose_count(&self) -> u64 {
         self.compose_count
     }
 
-    /// 待消费 State 数（vsync 研究——渲染时刻的 pending 积压）
+    /// Number of States awaiting consumption (vsync research — the pending backlog at render time)
     pub fn pending_state_count(&self) -> usize {
         self.pending_states.len()
     }
 
-    /// 执行待处理的重组。返回 true 表示实际执行了 compose。
-    /// 若无待处理则跳过，保留上一帧的布局树。
+    /// Runs the pending recomposition. Returns true when a compose actually ran.
+    /// Skips when nothing is pending, keeping the previous frame's layout tree.
     pub fn recompose(&mut self, content: impl FnOnce(&mut ComposeCtx)) -> bool {
         // Resolve layout-only notifications before deciding whether composition
         // is needed. This prevents the app frame loop from spinning on a pending
@@ -1970,7 +1970,7 @@ impl Composer {
             self.needs_recomposition || has_pending || !self.pending_recomposition.is_empty();
         #[cfg(debug_assertions)]
         if std::env::var("WINIA_RECOMPOSE_TRACE").is_ok() {
-            // 重组触发诊断：何时执行/跳过 + 触发原因（pending=State 变化数）
+            // Recomposition trigger diagnostics: when it runs/skips + the trigger reason (pending = number of State changes)
             eprintln!(
                 "[recompose] pending={} needs={} q={} → {}",
                 has_pending,
@@ -1988,7 +1988,7 @@ impl Composer {
             return false;
         }
 
-        // 处理队列中的待重组节点（当前简化：全量重组）
+        // Process the pending-recomposition queue (currently simplified: full recomposition)
         self.pending_recomposition.clear();
         self.needs_recomposition = false;
         self.compose(content);
@@ -2025,8 +2025,8 @@ impl Composer {
     }
 }
 
-/// Compose 末尾：递归遍历 LayoutNode 树（arena），为所有 modifier 注册 State 依赖。
-/// 模块级函数（impl 外）——impl 内直接调用。
+/// End of Compose: recursively walks the LayoutNode tree (arena), registering State dependencies for every modifier.
+/// A module-level function (outside the impl) — called directly from within the impl.
 fn register_modifier_deps_recursive(arena: &crate::layout::node::NodeArena, idx: usize) {
     // Modifier reads happen after GROUP_STACK is cleared; restore the node target
     // explicitly so scroll State dependencies do not all attach to the last node.

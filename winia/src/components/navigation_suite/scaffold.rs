@@ -27,11 +27,11 @@ use super::types::{
     NavigationSuiteScaffoldState, NavigationSuiteType, navigation_suite_type,
 };
 
-/// 自适应导航套件脚手架：items + content，按窗口尺寸类选择导航形态。
+/// Adaptive navigation suite scaffold: items + content; picks the navigation shape by window size class.
 pub struct NavigationSuiteScaffold {
     items: Vec<NavigationSuiteItem>,
     content: Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>,
-    /// None = 按窗口尺寸自动推算
+    /// None = inferred automatically from the window size class
     layout_type: Option<NavigationSuiteType>,
     /// `state`: hide/show the whole suite (upstream `NavigationSuiteScaffoldState`).
     state: Option<NavigationSuiteScaffoldState>,
@@ -46,21 +46,21 @@ pub struct NavigationSuiteScaffold {
     primary_action: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
     /// `primaryActionContentHorizontalAlignment` (default `Alignment::End`).
     primary_action_alignment: Alignment,
-    /// 形态切换过渡（收拢→换形→展开）；默认开启
+    /// Shape-switch transition (collapse → shape swap → expand); on by default
     transition: bool,
     modifier: Modifier,
 }
 
-/// 过渡阶段（私有状态机）
+/// Transition phase (private state machine)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SuitePhase {
-    /// 稳定（progress 目标 1.0——含换形后的展开期）
+    /// Stable (progress target 1.0 — includes the expansion phase after a shape swap)
     Idle,
-    /// 收拢中（progress 目标 0.0——到 0 换形态）
+    /// Collapsing (progress target 0.0 — the shape swaps when it reaches 0)
     Collapsing,
 }
 
-/// morph 轴（rail 收宽度 / bar 收高度）
+/// morph axis (the rail shrinks in width / the bar shrinks in height)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MorphAxis {
     Width,
@@ -120,7 +120,7 @@ impl NavigationSuiteScaffold {
         self
     }
 
-    /// 覆盖自动推算（对齐 androidx layoutType 参数）
+    /// Override the automatic inference (aligns with androidx's layoutType parameter)
     pub fn layout_type(mut self, layout_type: NavigationSuiteType) -> Self {
         self.layout_type = Some(layout_type);
         self
@@ -145,7 +145,7 @@ impl NavigationSuiteScaffold {
         self
     }
 
-    /// 导航容器底色（content 区背景 = theme.background）
+    /// Navigation container base color (content-area background = theme.background)
     pub fn container_color(mut self, c: Color) -> Self {
         self.container_color = Some(c);
         self
@@ -233,14 +233,14 @@ impl NavigationSuiteScaffold {
         if hidden {
             // Nothing to swap: the progress below is what hides the navigation.
         } else if self.transition && form_kind(cur) != form_kind(target_type) {
-            // 异形切换（bar↔rail）——morph 过渡
+            // Cross-shape switch (bar↔rail) — morph transition
             next.set(Some(target_type));
             if ph == SuitePhase::Idle {
                 phase.set(SuitePhase::Collapsing);
             }
         } else {
-            // 同形切换（rail Expanded↔Collapsed）——容器宽度动画是组件内部的，
-            // 静默换目标即可；过渡中目标变同形 = 取消收拢原地展开
+            // Same-shape switch (rail Expanded↔Collapsed) — the container-width animation lives inside
+            // the component, so a silent target swap suffices; a same-shape target mid-transition = cancel the collapse and expand in place
             if cur != target_type {
                 current.as_raw().set_backchannel(target_type);
             }
@@ -249,9 +249,9 @@ impl NavigationSuiteScaffold {
             }
         }
 
-        // ⚠ 动画目标必须用翻转后的 phase 新鲜读取：若用上方翻转前的旧值，
-        // 检测帧 target 仍为 1.0（peek==target 不推送动画）→ is_animating=false
-        // → 自驱帧链断裂，morph 冻结到下一个外部事件才走一帧（表现为卡顿）
+        // ⚠ The animation target must be read fresh from the phase after the flip: with the old
+        // pre-flip value from above, the detection-frame target is still 1.0 (peek==target does not
+        // push the animation) → is_animating=false → the self-driven frame chain breaks and the morph only advances one frame at the next external event (seen as jank)
         let progress = ctx.animate_float_as_state(
             if hidden || phase.get() == SuitePhase::Collapsing {
                 0.0
@@ -270,7 +270,7 @@ impl NavigationSuiteScaffold {
             state.attach_progress(progress.clone());
         }
 
-        // 收拢完成：换形态 + 展开（set 通知 → 下帧以新形态渲染）
+        // Collapse finished: swap the shape + expand (set notifies → the next frame renders in the new shape)
         if !hidden && ph == SuitePhase::Collapsing && scale <= 0.01 {
             if let Some(t) = next.peek() {
                 current.set(t);
@@ -279,15 +279,15 @@ impl NavigationSuiteScaffold {
             phase.set(SuitePhase::Idle);
         }
 
-        // ── items 作为 movable content（每个 item 两个句柄：icon / label）──
+        // ── items as movable content (two handles per item: icon / label) ──
         //
-        // Compose 让两个分支调用同一个内容（`NavigationSuiteScaffold.kt:577-578`），搬过去的是组合
-        // 状态。winia 的粒度放在单个 item 的**载荷**上：两种形态的 item 子树结构不同，一个"整块
-        // items"的 movable 内容帮不上忙；把载荷本身做成 movable 内容，形态只决定外面套什么，载荷里
-        // remember 的东西就不会因为换形态而重建。
+        // Compose makes both branches call the same content (`NavigationSuiteScaffold.kt:577-578`); what
+        // gets carried over is composition state. winia puts the granularity on each item's **payload**:
+        // the item subtree differs between shapes, so a movable content holding “the whole items” cannot
+        // help; make the payload itself movable and the shape only picks the wrapper — what the payload remembers is not rebuilt on a shape switch.
         //
-        // 载荷每帧都是新闭包，句柄却必须跨帧稳定 —— 所以句柄在**循环位置**上 remember（同序同位置
-        // = 同一个句柄），内容闭包通过 backchannel 读当帧载荷。
+        // The payload is a fresh closure every frame, but the handles must stay stable across frames — so
+        // the handles are remembered at their **loop position** (same order, same position = the same handle), and the content closure reads the current-frame payload through the backchannel.
         let payloads = ctx.remember_backchannel(Vec::<NavigationSuiteItem>::new);
         payloads.set(self.items.clone());
         // This build receives fresh callbacks; their values cannot be compared through Arc<dyn Fn>.
@@ -351,7 +351,7 @@ impl NavigationSuiteScaffold {
         // only reaches the next build).
         let suite_type = if self.transition { cur } else { target_type };
 
-        // 内容区背景（对标 scaffold containerColor = background）
+        // Content-area background (mirrors scaffold containerColor = background)
         let content_modifier = Modifier::new()
             .fill_max_width()
             .fill_max_height()
@@ -414,7 +414,7 @@ impl NavigationSuiteScaffold {
                 }
                 ctx.end_restartable_group();
             }
-            // 底栏形态：Column { content(weight 1), bar }
+            // Bottom-bar shape: Column { content(weight 1), bar }
             NavigationSuiteType::ShortNavigationBarCompact
             | NavigationSuiteType::ShortNavigationBarMedium
             | NavigationSuiteType::NavigationBar => {
@@ -471,9 +471,9 @@ impl NavigationSuiteScaffold {
                                 }
                                 ctx.end_restartable_group();
                                 let mk = ctx.next_key();
-                                // morph 包裹（bar：高度轴）。clip 常驻——收拢期裁剪溢出内容，
-                                // scale=1 时裁剪到全界无视觉差异（避免 modifier 翻转导致
-                                // 槽位重进 → FnOnce items 重复消费）
+                                // morph wrapper (bar: height axis). The clip is permanent — during the collapse it
+                                // clips overflowing content, and at scale=1 clipping to the full bounds shows no
+                                // visual difference (avoids a modifier flip causing slot re-entry → FnOnce items consumed twice)
                                 let morph_modifier = if self.transition {
                                     Modifier::new().clip(Shape::Rectangle)
                                 } else {
@@ -548,7 +548,7 @@ impl NavigationSuiteScaffold {
                         }
                     });
             }
-            // 宽轨形态：Row { rail, content(fill) }
+            // Wide-rail shape: Row { rail, content(fill) }
             NavigationSuiteType::WideNavigationRailCollapsed
             | NavigationSuiteType::WideNavigationRailExpanded => {
                 let expanded = suite_type == NavigationSuiteType::WideNavigationRailExpanded;
@@ -576,7 +576,7 @@ impl NavigationSuiteScaffold {
                             .then(self.modifier),
                     )
                     .build(ctx, |ctx| {
-                        // morph 包裹（rail：宽度轴）——clip 常驻理由同 bar 分支
+                        // morph wrapper (rail: width axis) — the clip stays for the same reason as the bar branch
                         let mk = ctx.next_key();
                         let morph_modifier = if self.transition {
                             Modifier::new().clip(Shape::Rectangle)
@@ -624,8 +624,8 @@ impl NavigationSuiteScaffold {
     }
 }
 
-/// 形态大类（morph 只在异形间触发；rail Expanded↔Collapsed 同形——
-/// 容器宽度动画由 WideNavigationRail 内部进度承担）
+/// Shape families (morph only triggers between different shapes; rail Expanded↔Collapsed is one
+/// family — the container-width animation is carried by WideNavigationRail's internal progress)
 fn form_kind(t: NavigationSuiteType) -> u8 {
     match t {
         NavigationSuiteType::ShortNavigationBarCompact
@@ -642,9 +642,9 @@ fn form_kind(t: NavigationSuiteType) -> u8 {
 /// `PrimaryActionContentPadding` (`NavigationSuiteScaffoldLayout.kt:1591`).
 pub(super) const PRIMARY_ACTION_PADDING: f32 = 16.0;
 
-/// morph 容器：子项按全尺寸松约束测量、原点放置，容器报告按 progress 缩放
-/// 的尺寸——溢出内容由节点 clip 裁剪。progress 读取注册 layout_deps——
-/// 过渡帧只重测不重组。
+/// morph container: children are measured with loose full-size constraints and placed at the origin,
+/// while the container reports a size scaled by progress — overflowing content is clipped by the node
+/// clip. Reading progress registers layout_deps — transition frames only re-measure, never recompose.
 #[derive(Debug)]
 pub(super) struct SuiteMorphPolicy {
     pub(super) progress: State<f32>,

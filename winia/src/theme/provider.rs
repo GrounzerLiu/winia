@@ -1,7 +1,7 @@
 use super::*;
 
 // ═══════════════════════════════════════════════════════════
-// 主题入口
+// Theme entry points
 // ═══════════════════════════════════════════════════════════
 
 /// How a window resolves its theme — the INTENT, captured where the window is created, as opposed to the
@@ -202,7 +202,7 @@ impl Drop for SpecGuard {
 pub struct WiniaTheme;
 
 impl WiniaTheme {
-    /// 自动检测系统暗色模式并在子树中提供对应主题。
+    /// Auto-detect the system dark mode and provide the matching theme in a subtree.
     pub fn auto(ctx: &mut ComposeCtx, content: impl FnOnce(&mut ComposeCtx)) {
         // A TRACKED read: this scope becomes a dependent of the mode, so `set_system_dark_mode` (or the
         // platform's ThemeChanged) invalidates exactly the compositions that resolved a theme.
@@ -216,17 +216,17 @@ impl WiniaTheme {
         );
     }
 
-    /// 在子树中提供亮色主题。
+    /// Provide the light theme in a subtree.
     pub fn light(ctx: &mut ComposeCtx, content: impl FnOnce(&mut ComposeCtx)) {
         Self::with_theme(ThemeColors::default_light(), ctx, content);
     }
 
-    /// 在子树中提供暗色主题。
+    /// Provide the dark theme in a subtree.
     pub fn dark(ctx: &mut ComposeCtx, content: impl FnOnce(&mut ComposeCtx)) {
         Self::with_theme(ThemeColors::default_dark(), ctx, content);
     }
 
-    /// 在子树中提供自定义颜色方案 + LTR 方向。
+    /// Provide a custom color scheme + LTR direction in a subtree.
     pub fn with_theme(
         colors: ThemeColors,
         ctx: &mut ComposeCtx,
@@ -241,7 +241,7 @@ impl WiniaTheme {
         );
     }
 
-    /// 在子树中提供自定义颜色方案、Typography 和 LTR 方向。
+    /// Provide a custom color scheme, Typography and LTR direction in a subtree.
     pub fn with_theme_and_typography(
         colors: ThemeColors,
         typography: Typography,
@@ -257,7 +257,7 @@ impl WiniaTheme {
         );
     }
 
-    /// 在子树中提供自定义颜色方案和布局方向。
+    /// Provide a custom color scheme and layout direction in a subtree.
     pub fn with_theme_and_direction(
         colors: ThemeColors,
         direction: LayoutDirection,
@@ -273,7 +273,7 @@ impl WiniaTheme {
         );
     }
 
-    /// 在子树中提供完整的颜色、Typography 与布局方向主题。
+    /// Provide a complete theme of colors, Typography and layout direction in a subtree.
     pub fn with_theme_typography_and_direction(
         colors: ThemeColors,
         typography: Typography,
@@ -385,7 +385,7 @@ impl WiniaTheme {
         LOCAL_MOTION_SCHEME.provide(scheme, ctx, content);
     }
 
-    /// 在子树中覆盖 Material Typography token，不改变颜色或布局方向。
+    /// Override the Material Typography token in a subtree, without changing colors or layout direction.
     pub fn with_typography(
         typography: Typography,
         ctx: &mut ComposeCtx,
@@ -394,7 +394,7 @@ impl WiniaTheme {
         LOCAL_TYPOGRAPHY.provide(typography, ctx, content);
     }
 
-    /// 在子树中覆盖内容色（对标 Compose `CompositionLocalProvider(LocalContentColor)`）
+    /// Override the content colour in a subtree (mirrors Compose `CompositionLocalProvider(LocalContentColor)`)
     ///
     /// Uses [`CompositionLocal::provide`], so a caller whose colour comes from state does not
     /// have to remember to dirty the subtree itself — a label that composed with the previous colour
@@ -407,8 +407,8 @@ impl WiniaTheme {
         LOCAL_CONTENT_COLOR.provide(color, ctx, content);
     }
 
-    /// 在子树中开关 tonal overlay（对标 Compose `LocalTonalElevationEnabled`）。关闭后子树内所有
-    /// `Surface` 的 `tonal_elevation` 都不再上色（Compose `ColorScheme.kt:1556`）。
+    /// Turn the tonal overlay in a subtree on or off (mirrors Compose `LocalTonalElevationEnabled`). When off, every
+    /// `Surface` in the subtree stops tinting its `tonal_elevation` (Compose `ColorScheme.kt:1556`).
     pub fn with_tonal_elevation_enabled(
         enabled: bool,
         ctx: &mut ComposeCtx,
@@ -417,14 +417,14 @@ impl WiniaTheme {
         LOCAL_TONAL_ELEVATION_ENABLED.provide(enabled, ctx, content);
     }
 
-    /// 当前子树是否启用 tonal overlay（默认开——对标 Compose `LocalTonalElevationEnabled`）。
+    /// Whether the current subtree has the tonal overlay enabled (on by default — mirrors Compose `LocalTonalElevationEnabled`).
     pub(crate) fn tonal_elevation_enabled() -> bool {
         LOCAL_TONAL_ELEVATION_ENABLED.current()
     }
 
-    /// 在子树中提供绝对 tonal elevation（对标 Compose `LocalAbsoluteTonalElevation provides
-    /// absoluteElevation`，`Surface.kt:109`）。只有 `Surface` 自己会调——它提供的是"自己那份加上
-    /// 父层已经提供的和"。
+    /// Provide the absolute tonal elevation in a subtree (mirrors Compose `LocalAbsoluteTonalElevation provides
+    /// absoluteElevation`, `Surface.kt:109`). Only `Surface` calls this itself — what it provides is "its own
+    /// share plus what the parent already provided".
     pub(crate) fn with_absolute_tonal_elevation(
         elevation: f32,
         ctx: &mut ComposeCtx,
@@ -433,21 +433,21 @@ impl WiniaTheme {
         LOCAL_ABSOLUTE_TONAL_ELEVATION.provide(elevation, ctx, content);
     }
 
-    /// 父层累积下来的 tonal elevation（对标 Compose `LocalAbsoluteTonalElevation.current`）。
+    /// The tonal elevation accumulated from the parent layers (mirrors Compose `LocalAbsoluteTonalElevation.current`).
     pub(crate) fn absolute_tonal_elevation() -> f32 {
         LOCAL_ABSOLUTE_TONAL_ELEVATION.current()
     }
 
-    /// 读取当前子树主题色。
+    /// Reads the current subtree's theme colours.
     pub fn colors() -> ThemeColors {
         LOCAL_COLORS.current()
     }
-    /// 读取当前 Material Typography token。
+    /// Reads the current Material Typography token.
     pub fn typography() -> Typography {
         LOCAL_TYPOGRAPHY.current()
     }
 
-    /// 读取当前子树内容色（默认主题 on_surface）
+    /// Reads the content colour of the current subtree (default theme on_surface)
     pub fn content_color() -> Color {
         LOCAL_CONTENT_COLOR.current()
     }

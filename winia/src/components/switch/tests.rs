@@ -14,12 +14,12 @@ fn the_thumb_runs_on_m3s_fast_spatial_spring() {
 fn color_state_resolution() {
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let colors = SwitchDefaults::switch_colors(&theme);
-    // checked：OnPrimary 拇指 / Primary 轨道 / 透明边框
+    // checked: OnPrimary thumb / Primary track / transparent border
     assert_eq!(colors.thumb_color(true, true), theme.on_primary);
     assert_eq!(colors.track_color(true, true), theme.primary);
     assert_eq!(colors.border_color(true, true).a, 0);
     assert_eq!(colors.icon_color(true, true), theme.on_primary_container);
-    // unchecked：Outline 拇指 / SurfaceContainerHighest 轨道 / Outline 边框
+    // unchecked: Outline thumb / SurfaceContainerHighest track / Outline border
     assert_eq!(colors.thumb_color(true, false), theme.outline);
     assert_eq!(
         colors.track_color(true, false),
@@ -30,7 +30,7 @@ fn color_state_resolution() {
         colors.icon_color(true, false),
         theme.surface_container_highest
     );
-    // disabled 优先：token alpha compositeOver(surface)
+    // disabled takes precedence: token alpha compositeOver(surface)
     let over = |c: Color, a: f32| theme.surface.overlay(c, a);
     assert_eq!(
         colors.track_color(false, true),
@@ -109,7 +109,7 @@ fn disabled_switch_has_no_interaction_elements() {
 
 #[test]
 fn ripple_on_handle_container_unbounded() {
-    // 波纹在 Handle 容器（28×28）上、unbounded；与 clickable（轨道）不同节点
+    // ripple sits on the Handle container (28×28), unbounded; a different node from clickable (the track)
     use crate::modifier::ModifierElement;
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| {
@@ -175,7 +175,7 @@ fn drag_gesture_attached_when_interactable() {
 
 #[test]
 fn drag_keeps_circle_at_pressed_size() {
-    // 关闭状态下按下 → 圆 28；拖动期间 drag_active 覆盖 → 仍 28
+    // press while unchecked → circle 28; during drag the drag_active override applies → still 28
     use crate::modifier::ModifierElement;
     use std::sync::Arc;
     let mut composer = crate::runtime::composer::Composer::new();
@@ -212,7 +212,7 @@ fn drag_keeps_circle_at_pressed_size() {
     let mv = mv.expect("drag move 回调");
     start((30.0, 16.0));
     mv((45.0, 16.0), (15.0, 0.0));
-    // 模拟一帧：compose 消费 pending（标记布局失效）→ layout 重测
+    // simulate one frame: compose consumes pending (marks layout dirty) → layout re-measures
     composer.compose(|ctx| {
         Switch::new(false)
             .on_checked_change(|_| {})
@@ -228,7 +228,7 @@ fn drag_keeps_circle_at_pressed_size() {
 
 #[test]
 fn rapid_toggle_text_matches_final_state() {
-    // 快速连续更新（多次 set 后才 compose）：文本内容必须等于最终状态
+    // rapid consecutive updates (several sets before a compose): text content must equal the final state
     use crate::modifier::ModifierElement;
     let mut composer = crate::runtime::composer::Composer::new();
     let checked = crate::runtime::state::State::new(true);
@@ -245,13 +245,13 @@ fn rapid_toggle_text_matches_final_state() {
         .build(ctx);
     };
     composer.compose(scene);
-    // 快速三次翻转（中间不 compose）：true → false → true → false
+    // three rapid toggles (no compose in between): true → false → true → false
     checked.update(|s| *s = false);
     checked.update(|s| *s = true);
     checked.update(|s| *s = false);
     composer.compose(scene);
     composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 200.0));
-    // 找 TextContent：应只有“已关闭”
+    // find TextContent: should only be “已关闭”
     let mut texts = Vec::new();
     for node in composer.arena_nodes() {
         for el in node.modifier.elements() {
@@ -269,13 +269,13 @@ fn rapid_toggle_text_matches_final_state() {
 
 #[test]
 fn skip_text_content_change_force_remeasure() {
-    // 回归：依赖注册在父容器时，Text 槽 Clean/Skip 但内容已变——
-    // 必须强制重测（否则 cached_paragraph 旧内容 → 渲染画旧文本，
-    // 即 demo“当前 已开启/已关闭”不同步问题）
+    // regression: when the dependency is registered on the parent container, the Text slot is Clean/Skip but the content changed —
+    // must force re-measure (otherwise stale cached_paragraph content → renders the old text,
+    // i.e. the demo “当前 已开启/已关闭” out-of-sync issue)
     use crate::modifier::ModifierElement;
     let mut composer = crate::runtime::composer::Composer::new();
-    // 用 ctx.remember 创建（带 owner 队列）——外部 State 的 set 不通知
-    // composer（notify pushed=false），测不到真实重组路径
+    // created via ctx.remember (with owner queue) — a set on the external State does not notify
+    // the composer (notify pushed=false), so the real recompose path cannot be tested
     let holder = std::cell::RefCell::new(None::<crate::runtime::state::State<bool>>);
     let scene = |ctx: &mut ComposeCtx| {
         let c = ctx.remember(|| true);
@@ -315,9 +315,9 @@ fn skip_text_content_change_force_remeasure() {
 
 #[test]
 fn rendered_text_pixels_change_with_state() {
-    // 进程内复刻 demo 的“共享 State + Column 内 Switch/Text”：
-    // 渲染“已关闭”与“已开启”两次，文字区域像素必须显著不同。
-    // 若此测试失败 = cached_paragraph 未重建（渲染仍画旧文本）。
+    // replicate the demo in-process (“shared State + Switch/Text inside a Column”):
+    // renders “已关闭” and “已开启” twice; the text area pixels must differ significantly.
+    // if this test fails = cached_paragraph was not rebuilt (rendering still draws the old text).
     use crate::modifier::ModifierElement;
     use skia_safe::{Color, surfaces};
     use std::time::Duration;
@@ -343,8 +343,8 @@ fn rendered_text_pixels_change_with_state() {
     let mut render_text_region =
         |composer: &mut crate::runtime::composer::Composer| -> (Vec<u8>, f32, f32, f32, f32) {
             composer.compose(build_scene);
-            // 模拟真实 recompose_layout_render 的循环：动画注册会产生 pending state，
-            // 同帧会再 compose 一次（第二次物化可能覆盖第一次设置的 dirty）
+            // simulate the real recompose_layout_render loop: animation registration produces pending state,
+            // and the same frame composes once more (the second materialization may overwrite the dirty set by the first)
             composer.compose(build_scene);
             composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 100.0));
             let mut surface = surfaces::raster_n32_premul((300, 100)).unwrap();
@@ -391,7 +391,7 @@ fn rendered_text_pixels_change_with_state() {
     c.update(|s| *s = true);
     let (region_true, tx2, ty2, tw2, th2) = render_text_region(&mut composer);
     let dark_true = region_true.iter().filter(|&&v| v < 200).count();
-    // 动画推完（确保后续无状态再覆盖文字）
+    // animation fully advanced (ensures no later state overwrites the text)
     for _ in 0..400 {
         if !crate::animation::update_animations() {
             break;
@@ -423,8 +423,8 @@ fn rendered_text_pixels_change_with_state() {
 
 #[test]
 fn rapid_toggle_settles_at_final_state() {
-    // 端到端（真实帧循环）：快速点击 → 每帧 compose+动画步进+layout
-    // → 动画静止后容器位置/圆尺寸必须等于最终状态
+    // end-to-end (real frame loop): rapid clicks → each frame compose + animation step + layout
+    // → after the animation settles, container position / circle size must equal the final state
     use crate::modifier::ModifierElement;
     use std::time::Duration;
     let _g = crate::animation::tests::TEST_SERIAL
@@ -447,7 +447,7 @@ fn rapid_toggle_settles_at_final_state() {
         }
     };
     frame(&mut composer);
-    // 快速点击 3 次（真实 on_click 回调 → c 翻转；每帧推进动画）
+    // 3 rapid clicks (real on_click callback → c flips; animation advanced each frame)
     for i in 0..3 {
         let mut clicked = false;
         for node in composer.arena_nodes() {
@@ -461,7 +461,7 @@ fn rapid_toggle_settles_at_final_state() {
         assert!(clicked, "点击回调存在");
         frame(&mut composer);
     }
-    // 推进动画直到静止（最多 300 帧）
+    // advance the animation until it settles (at most 300 frames)
     for _ in 0..300 {
         if !crate::animation::update_animations() {
             break;
@@ -470,7 +470,7 @@ fn rapid_toggle_settles_at_final_state() {
     }
     composer.compose(scene);
     composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 200.0));
-    // 最终状态 false：容器 x=2、圆 16
+    // final state false: container x=2, circle 16
     assert!(!c.get(), "3 次点击后状态应为 false");
     let mut container_x = f32::NAN;
     let mut circle_size = f32::NAN;
@@ -504,8 +504,8 @@ fn rapid_toggle_settles_at_final_state() {
 
 #[test]
 fn rapid_triple_click_text_and_visual_sync() {
-    // 快速三连击（真实 notify + 每击 1-2 帧 + 中间一击带抖动触发拖拽）：
-    // 动画静止后 文字 / 容器位置 / 圆尺寸 必须全部等于最终状态
+    // rapid triple click (real notify + 1-2 frames per click + one middle click with jitter to trigger drag):
+    // after the animation settles, text / container position / circle size must all equal the final state
     use crate::modifier::ModifierElement;
     use std::sync::Arc;
     use std::time::Duration;
@@ -534,7 +534,7 @@ fn rapid_triple_click_text_and_visual_sync() {
         }
     };
     let click = |composer: &mut crate::runtime::composer::Composer| {
-        // 与运行时 up 顺序一致：先 detect_click（on_click），后 gesture_up（drag_end）
+        // consistent with the runtime's up order: detect_click (on_click) first, then gesture_up (drag_end)
         let mut on_click: Option<Arc<dyn Fn() + Send + Sync>> = None;
         let mut drag_start: Option<Arc<dyn Fn((f32, f32)) + Send + Sync>> = None;
         let mut drag_move: Option<Arc<dyn Fn((f32, f32), (f32, f32)) + Send + Sync>> = None;
@@ -554,19 +554,19 @@ fn rapid_triple_click_text_and_visual_sync() {
         let drag_start = drag_start.expect("drag start");
         let drag_move = drag_move.expect("drag move");
         let drag_end = drag_end.expect("drag end");
-        // 模拟按下后带 10px 抖动再抬起（触发 drag 但仍在 CLICK_SLOP 内）
+        // simulate press with 10px jitter then release (triggers drag but stays within CLICK_SLOP)
         drag_start((30.0, 16.0));
         drag_move((40.0, 16.0), (10.0, 0.0));
         on_click();
         drag_end();
     };
     frame(&mut composer, 2);
-    // 三连击，每击之间只跑 1 帧
+    // triple click, only 1 frame runs between clicks
     for _ in 0..3 {
         click(&mut composer);
         frame(&mut composer, 1);
     }
-    // 动画推完
+    // animation fully advanced
     for _ in 0..400 {
         if !crate::animation::update_animations() {
             break;
@@ -577,9 +577,9 @@ fn rapid_triple_click_text_and_visual_sync() {
     composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 200.0));
     let c = holder.borrow().clone().unwrap();
     let expect_checked = c.get();
-    // 文字
+    // text
     let mut text = String::new();
-    // 容器/圆
+    // container/circle
     let mut container_x = f32::NAN;
     let mut circle_size = f32::NAN;
     for node in composer.arena_nodes() {
@@ -616,8 +616,8 @@ fn rapid_triple_click_text_and_visual_sync() {
 
 #[test]
 fn rapid_triple_click_rendered_pixels_match_state() {
-    // 渲染级验证：快速三连击 + 动画静止后，位图上的轨道色/圆色/文字
-    // 必须与最终状态一致（覆盖动画重定向冲突的视觉残留）
+    // render-level check: after rapid triple click + animation settle, the track color / circle color / text on the bitmap
+    // must match the final state (covers visual residue from animation retarget conflicts)
     use crate::modifier::ModifierElement;
     use std::sync::Arc;
     use std::time::Duration;
@@ -646,7 +646,7 @@ fn rapid_triple_click_rendered_pixels_match_state() {
         });
     };
     let frame = |composer: &mut crate::runtime::composer::Composer| {
-        // 与真实帧循环一致：先推进动画，再 compose，再 layout
+        // same as the real frame loop: advance the animation first, then compose, then layout
         crate::animation::update_animations();
         composer.compose(scene);
         composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 200.0));
@@ -691,7 +691,7 @@ fn rapid_triple_click_rendered_pixels_match_state() {
     composer.layout(crate::layout::Constraints::new(0.0, 300.0, 0.0, 200.0));
     let c = holder.borrow().clone().unwrap();
     let checked = c.get();
-    // 渲染
+    // render
     use skia_safe::{Color, surfaces};
     let mut surface = surfaces::raster_n32_premul((300, 200)).unwrap();
     let canvas = surface.canvas();
@@ -702,7 +702,7 @@ fn rapid_triple_click_rendered_pixels_match_state() {
     let pm = surface.peek_pixels().expect("pixmap");
     let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
     let at = |x: usize, y: usize| -> [u8; 4] { px[y * 300 + x] };
-    // 节点绝对位置（沿父链累加）
+    // node absolute position (accumulated along the parent chain)
     let abs_pos = |target_id: u64| -> (f32, f32) {
         fn walk(
             nodes: &[crate::layout::node::LayoutNode],
@@ -750,7 +750,7 @@ fn rapid_triple_click_rendered_pixels_match_state() {
         cy + circle.measured_size.height / 2.0,
     );
     let (tx, ty) = abs_pos(track_id);
-    // 轨道采样点：左侧 x=5（避开两种状态的圆）
+    // track sample point: left side x=5 (avoids the circle in both states)
     let track_px = at((tx + 5.0) as usize, (ty + 16.0) as usize);
     let circle_px = at(ccx as usize, ccy as usize);
     let expect_track = if checked {
@@ -764,7 +764,7 @@ fn rapid_triple_click_rendered_pixels_match_state() {
         theme.outline
     };
     let near = |a: &[u8; 4], c: &crate::graphics::Color| -> bool {
-        // raster_n32_premul = BGRA 字节序
+        // raster_n32_premul = BGRA byte order
         (a[2] as i32 - c.r as i32).abs() <= 6
             && (a[1] as i32 - c.g as i32).abs() <= 6
             && (a[0] as i32 - c.b as i32).abs() <= 6
@@ -781,7 +781,7 @@ fn rapid_triple_click_rendered_pixels_match_state() {
         (expect_circle.r, expect_circle.g, expect_circle.b),
         (&circle_px[0], &circle_px[1], &circle_px[2]),
     );
-    // 文字区域（开关下方）应有非背景像素
+    // text area (below the switch) should have non-background pixels
     let mut text_dark = 0;
     for y in 40..70usize {
         for x in 0..120usize {
@@ -796,8 +796,8 @@ fn rapid_triple_click_rendered_pixels_match_state() {
 
 #[test]
 fn full_demo_rapid_triple_click_all_sync() {
-    // 复刻 switch_demo：4 个共享状态的交互开关（默认/图标/自定义色/hoist）
-    // + 状态文字；对每个开关快速三连击后，渲染并校验所有开关与文字一致
+    // replicate switch_demo: 4 interactive switches sharing state (default / icon / custom colors / hoist)
+    // + state text; after rapid triple-clicking each switch, render and verify all switches and text match
     use crate::modifier::ModifierElement;
     use std::sync::Arc;
     use std::time::Duration;
@@ -821,13 +821,13 @@ fn full_demo_rapid_triple_click_all_sync() {
             let c = ctx.remember(|| false);
             holder.replace(Some(c.clone()));
             crate::layout::Column::new().build(ctx, |ctx| {
-                // 1) 默认开关（点击切换）
+                // 1) default switch (click to toggle)
                 let c1 = c.clone();
                 Switch::new(c.get())
                     .on_checked_change(move |v| c1.update(|s| *s = v))
                     .build(ctx, |_| {});
                 crate::components::Text::new(if c.get() { "已开启" } else { "已关闭" }).build(ctx);
-                // 2) 带图标
+                // 2) with icon
                 let c2 = c.clone();
                 Switch::new(c.get())
                     .on_checked_change(move |v| c2.update(|s| *s = v))
@@ -836,7 +836,7 @@ fn full_demo_rapid_triple_click_all_sync() {
                             .size(SWITCH_ICON_SIZE)
                             .build(ctx);
                     });
-                // 3) 自定义色
+                // 3) custom colors
                 let c3 = c.clone();
                 Switch::new(c.get())
                     .colors(scene_custom.clone())
@@ -893,7 +893,7 @@ fn full_demo_rapid_triple_click_all_sync() {
         src.emit_release();
     };
     frame(&mut composer);
-    // 对每个交互开关三连击（1..=4）
+    // triple-click every interactive switch (1..=4)
     for sw in 1..=4 {
         for _ in 0..3 {
             click(&mut composer, sw);
@@ -911,7 +911,7 @@ fn full_demo_rapid_triple_click_all_sync() {
     composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 300.0));
     let c = holder.borrow().clone().unwrap();
     let checked = c.get();
-    // 渲染并校验：4 个交互开关（各自独立的轨道/圆节点）颜色一致
+    // render and verify: the 4 interactive switches (each with its own track/circle nodes) have consistent colors
     use skia_safe::{Color, surfaces};
     let mut surface = surfaces::raster_n32_premul((400, 300)).unwrap();
     let canvas = surface.canvas();
@@ -971,8 +971,8 @@ fn full_demo_rapid_triple_click_all_sync() {
         let circle_node = nodes.iter().find(|n| n.id == *circle_id).unwrap();
         {
             let (nx, ny) = abs_pos(*circle_id);
-            // 圆心可能被 thumbContent 图标覆盖（未选中时图标 tint 接近轨道色），
-            // 采样点取圆心沿对角线外移 30%：仍在圆内，但避开 16dp 图标菱形。
+            // the circle center may be covered by the thumbContent icon (when unchecked the icon tint is close to the track color),
+            // sample point moved 30% outward along the diagonal from the center: still inside the circle but avoids the 16dp icon diamond.
             let cx = (nx + circle_node.measured_size.width * 0.8) as usize;
             let cy = (ny + circle_node.measured_size.height * 0.8) as usize;
             let p = at(cx, cy);
@@ -1002,7 +1002,7 @@ fn full_demo_rapid_triple_click_all_sync() {
             );
         }
         {
-            // 轨道左侧 x=5 采样
+            // sample at track left side x=5
             let (nx, ny) = abs_pos(*track_id);
             let p = at((nx + 5.0) as usize, (ny + 16.0) as usize);
             let expect = if idx == 2 {
@@ -1035,7 +1035,7 @@ fn full_demo_rapid_triple_click_all_sync() {
 
 #[test]
 fn thumb_content_icon_tint_resolves() {
-    // 集成：thumbContent 内 Icon（tint Auto）解析为 icon_color
+    // integration: Icon inside thumbContent (tint Auto) resolves to icon_color
     let theme = ThemeColors::light_from_seed(0x6750A4);
     let mut composer = crate::runtime::composer::Composer::new();
     composer.compose(|ctx| {

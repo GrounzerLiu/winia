@@ -115,7 +115,7 @@ impl<T: Clone> DerivedInner<T> {
     }
 }
 
-/// f32 派生值别名（算术运算符的返回类型）
+/// Alias for a derived f32 value (return type of the arithmetic operators)
 pub type DerivedFloat = DerivedValue<f32>;
 
 macro_rules! impl_derived_arith {
@@ -149,7 +149,7 @@ impl_derived_arith!(Sub, sub, -);
 impl_derived_arith!(Mul, mul, *);
 impl_derived_arith!(Div, div, /);
 
-/// 常数在左：`2.0 * alpha`
+/// Constant on the left: `2.0 * alpha`
 impl std::ops::Mul<&State<f32>> for f32 {
     type Output = DerivedFloat;
     fn mul(self, rhs: &State<f32>) -> DerivedFloat {

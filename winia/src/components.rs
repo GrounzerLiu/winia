@@ -1,7 +1,7 @@
-//! UI 组件 — composable 函数集合
+//! UI components — a collection of composable functions
 //!
-//! 每个组件都是一个 Builder 结构体 + `build(ctx)` 方法，
-//! 注册到 Composer 的组合树中。
+//! Each component is a Builder struct + a `build(ctx)` method,
+//! registered into the Composer's composition tree.
 
 pub mod alert_dialog;
 pub mod animated_content;

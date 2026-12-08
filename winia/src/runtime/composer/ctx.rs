@@ -2,13 +2,13 @@ use super::*;
 
 // ── ComposeCtx ──
 
-/// 组合上下文。
+/// The composition context.
 ///
-/// 传递给每个 composable 函数，用于:
-/// - `remember()`: 在组合中持久化状态
-/// - `next_key()`: 生成唯一的组合 key
+/// Passed to every composable function, used for:
+/// - `remember()`: persist state across the composition
+/// - `next_key()`: generate a unique composition key
 ///
-/// 注意: ComposeCtx 不实现 Clone —— 组合树是严格树形遍历。
+/// Note: ComposeCtx does not implement Clone — the composition tree is traversed strictly as a tree.
 pub struct ComposeCtx<'a> {
     composer: &'a mut Composer,
 }
@@ -183,7 +183,7 @@ impl<'a> ComposeCtx<'a> {
         self.composer.lifecycle.clone()
     }
 
-    /// 在组合中记住一个状态。初次调用时执行 init 创建 State，后续重组时返回上次的同一个 State 实例。
+    /// Remember a state in the composition. The first call runs `init` to create the State; subsequent recompositions return the same State instance as last time.
     pub fn remember<T: Clone + 'static>(&mut self, init: impl FnOnce() -> T) -> State<T> {
         let slot_key = self.next_remember_key();
         self.composer
@@ -355,20 +355,20 @@ impl<'a> ComposeCtx<'a> {
             .remember_handle(slot_key, || crate::runtime::state::Visual::new(init()))
     }
 
-    /// 注册顶层弹出层（Popup/Dialog/DropdownMenu 内部调用）——组合期收集，
-    /// compose 后由 app.rs 取走并独立物化/渲染
+    /// Register a top-level overlay (called internally by Popup/Dialog/DropdownMenu) — collected during composition,
+    /// after compose, app.rs picks it up and materializes/renders it independently
     pub fn open_overlay(&mut self, mut desc: crate::overlay::OverlayDesc) {
-        // ⚠ 捕获 CompositionLocal 快照（主树 provides 内——Theme 等）——
-        // overlay 独立 Composer 在 provides 弹栈后 recompose，读不到主树
-        // 隐式上下文；快照重放让 overlay 继承主树主题/方向/排版。
+        // ⚠ Capture a CompositionLocal snapshot (inside the main tree's provides — Theme etc.) —
+        // the overlay's independent Composer recomposes after the provides stack pops and cannot read the
+        // main tree's implicit context; replaying the snapshot lets the overlay inherit the main tree's theme/direction/typography.
         desc.local_snapshot = crate::runtime::composition_local::capture();
         self.composer.overlays.push(desc);
     }
 
-    /// 组合期记录 overlay 的 active 状态（Popup/Dialog build 总执行时调用——
-    /// 无论 visible 都记录；Skip 帧 build 不执行 → 本帧无记录 → sync 保留上帧）。
-    /// sync_overlays 用此区分"注册方 Skip"（保留）与"主动关闭 visible=false"
-    /// （记录 false → 删除）——slot 层无法区分，组合期显式记录是唯一正解。
+    /// Record the overlay's active state during composition (called whenever a Popup/Dialog build runs —
+    /// recorded regardless of visible; a Skip frame's build does not run → no record this frame → sync keeps the previous frame).
+    /// sync_overlays uses this to tell "the registering side was Skipped" (keep) apart from "actively closed with visible=false"
+    /// (recorded false → delete) — the slot layer cannot distinguish them, so recording explicitly during composition is the only correct solution.
     pub fn record_overlay_active(&mut self, id: u64, active: bool) {
         self.composer.overlay_active.insert(id, active);
     }
@@ -486,14 +486,14 @@ impl<'a> ComposeCtx<'a> {
         self.composer.next_provider_key()
     }
 
-    /// 当前组合节点的 slot_key（DropdownMenu 锚点用）
+    /// The current composition node's slot_key (used as the DropdownMenu anchor)
     pub fn composer_slot_key(&self) -> u64 {
         self.composer.slot_table.active_slot_key()
     }
 
-    /// 当前作用域内最后一个已组合兄弟的 slot_key（Popup 锚点用）——
-    /// 紧跟最后组合的兄弟之后，等价于 Compose Popup 零尺寸占位节点在父布局中的位置。
-    /// 无兄弟时返回 None（Popup 回退窗口对齐）。
+    /// The slot_key of the last composed sibling in the current scope (used as the Popup anchor) —
+    /// placed immediately after the last composed sibling; equivalent to where Compose's Popup zero-size placeholder node sits in the parent layout.
+    /// Returns None when there is no sibling (the Popup falls back to window alignment).
     pub fn prev_sibling_slot_key(&self) -> Option<u64> {
         self.composer.slot_table.prev_sibling_slot_key()
     }
@@ -554,7 +554,7 @@ impl<'a> ComposeCtx<'a> {
         self.composer.post_setup.push(Box::new(effect));
     }
 
-    /// 使用固定 key 记住一个状态（不受 remember_counter 影响，适合跨分支持久化的值）
+    /// Remember a state under a fixed key (unaffected by remember_counter; suitable for values that must persist across branches)
     pub fn remember_at_key<T: Clone + 'static>(
         &mut self,
         key: u64,
@@ -565,7 +565,7 @@ impl<'a> ComposeCtx<'a> {
             .remember(key, || State::new(init()))
     }
 
-    /// 生成下一个组合 key（公开 API，用于 start_node）
+    /// Generate the next composition key (public API, used by start_node)
     pub fn next_key(&mut self) -> u64 {
         self.composer.next_group_key()
     }
@@ -580,15 +580,15 @@ impl<'a> ComposeCtx<'a> {
         self.composer.start_scope()
     }
 
-    /// `#[composable]` 宏注入：以源码哈希为 scope key 开始（函数级 key 稳定——
-    /// 结构变化不漂移）。内部节点的 next_key 以 scope 源码哈希为 key 基。
-    /// ⚠ 不调用 start_scope（它也会 push None——双重 push 后栈顶是 None，
-    /// next_key 读 scope=0 → 跨函数同 stmt id 的 key 碰撞 → 节点复用串位）
+    /// Injected by the `#[composable]` macro: start a scope keyed by the source hash (the function-level key is stable —
+    /// it does not drift on structural changes). Inner nodes' next_key uses the scope source hash as the key base.
+    /// ⚠ Do not call start_scope (it also pushes None — after the double push the stack top is None,
+    /// next_key reads scope=0 → keys collide across functions for the same stmt id → node reuse misaligns)
     pub fn start_scope_keyed(&mut self, source_hash: u64) -> u64 {
         self.composer.scope_source_stack.push(Some(source_hash));
-        // scope key = 源码哈希本身（稳定唯一——不依赖 next_group_key：scope 是
-        // 组合第一条调用（STMT_STACK 空），走路径哈希在宏外（app_root!/根）会
-        // 触发稳定 key panic；且路径哈希在结构变化时漂移——hash 反而更稳）
+        // scope key = the source hash itself (stable and unique — does not depend on next_group_key: the scope is
+        // the composition's first call (STMT_STACK empty); path hashing outside the macro (app_root!/root) would
+        // trigger the stable key panic; and path hashing drifts on structural changes — the hash is the more stable option)
         let key = self.composer.namespace_key_base(source_hash);
         self.composer.slot_table.start_scope(key);
         self.composer.entered_compose_keys.insert(key);
@@ -596,12 +596,12 @@ impl<'a> ComposeCtx<'a> {
         key
     }
 
-    /// RAII 版 scope 开始（Drop 时自动 end_scope）——支持返回值函数与提前
-    /// return（显式 end_scope 在提前退出时泄漏 scope 栈——新 key 系统
-    /// `#[composable]` 宏展开使用此版本；guard 声明在函数开头、存活到函数
-    /// 返回——end_scope 在所有语句 guard pop 之后执行，配对正确）。
-    /// ⚠ guard 内持有 composer 裸指针——调用方必须保证 guard 生命周期内
-    /// composer 存活且无并发访问（组合单线程——成立）。
+    /// RAII form of starting a scope (end_scope runs automatically on Drop) — supports functions with return values and early
+    /// return (an explicit end_scope leaks the scope stack on early exits — the new key system's
+    /// `#[composable]` macro expansion uses this form; the guard is declared at the top of the function and lives until the
+    /// function returns — end_scope runs after all statement guards have popped, so the pairing is correct).
+    /// ⚠ The guard holds a raw composer pointer — the caller must guarantee that within the guard's lifetime the
+    /// composer stays alive and is never accessed concurrently (composition is single-threaded — holds).
     pub fn start_scope_guarded(&mut self, source_hash: u64) -> ScopeGuard {
         self.composer.scope_source_stack.push(Some(source_hash));
         let key = self.composer.namespace_key_base(source_hash);
@@ -613,11 +613,11 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// 调用链版 RAII scope 开始：scope key = 当前调用链哈希（try_stable_base）
-    /// 或 fallback 哈希（调用链空——测试/组合顶层）。组件方法宏化用——
-    /// 同一方法多次实例化（16 字段）靠调用点链隔离；独立组合函数多实例
-    /// （列表）同样隔离。⚠ scope 在函数开头创建——此刻 STMT_STACK 栈顶
-    /// 即调用点（父语句），函数内部语句注入在其后——链不含自身。
+    /// Call-chain form of RAII scope start: scope key = the current call-chain hash (try_stable_base)
+    /// or the fallback hash (empty call chain — tests/composition top level). Used for component-method macroization —
+    /// multiple instantiations of the same method (16 fields) are isolated by their call-site chains; multiple instances of
+    /// an independent composable function (lists) are isolated the same way. ⚠ The scope is created at the top of the function — at that moment the STMT_STACK top
+    /// is the call site (the parent statement), and the statements injected inside the function come after it — the chain does not include itself.
     pub fn start_scope_callchain(&mut self, fallback_hash: u64) -> ScopeGuard {
         let raw_placement = self.composer.slot_table.movable_composing.is_some()
             && self.composer.key_override_stack.is_empty()
@@ -653,25 +653,25 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// `#[composable]` 宏注入：进入一条语句（id 为编译期固定的源码位置序号）。
-    /// 返回 RAII guard——语句块结束时 drop 自动 pop_stmt：闭包体/循环体内的
-    /// `return`/`break`/`continue`/`panic!` 提前退出也不会泄漏 stmt 栈
-    /// （显式 push/pop 在提前退出时栈会永久错位——后续语句 key 静默漂移）。
+    /// Injected by the `#[composable]` macro: enter a statement (id is a compile-time-fixed source position ordinal).
+    /// Returns an RAII guard — when the statement block ends, drop automatically runs pop_stmt: an early
+    /// `return`/`break`/`continue`/`panic!` inside a closure body or loop body will not leak the stmt stack either
+    /// (an explicit push/pop would leave the stack permanently misaligned after an early exit — later statement keys would silently drift).
     ///
-    /// seq（迭代位置）解析：**max(自身执行计数, 栈顶外层语句的 seq)**——
-    /// ① for 体语句每次迭代都执行：自身计数 = 迭代位置（1..30）✓；② content
-    /// 闭包内的语句只在容器 Enter 时执行（行 Skip 时 content 不跑）——自身计数
-    /// 会漂移（首帧 seq=30，滚动后首次执行 seq=1）→ key 碰撞（text29 撞 text0）
-    /// → 槽树 truncate 重建 → 内容丢失——继承外层行语句的迭代位置（max 兜底）。
-    /// 已知限制：嵌套循环（for i { for j { … } }）内层语句取 max(内层次数, 外层
-    /// 位置)——内层迭代与外层位置可能混淆，需显式 key（文档化）。
+    /// seq (iteration position) resolution: **max(own execution count, the outer statement's seq on the stack top)** —
+    /// ① statements in a for body run on every iteration: own count = iteration position (1..30) ✓; ② statements inside a
+    /// content closure only run when the container Enters (on a Skipped row the content does not run) — their own count
+    /// would drift (first frame seq=30, first execution after scrolling seq=1) → key collision (text29 hits text0)
+    /// → the slot tree truncates and rebuilds → content is lost — so it inherits the outer row statement's iteration position (max as the fallback).
+    /// Known limitation: in nested loops (for i { for j { … } }) the inner statement takes max(inner count, outer
+    /// position) — inner iterations can be confused with the outer position; an explicit key is required (documented).
     pub fn enter_stmt(&mut self, id: u32) -> StmtGuard {
-        // seq = 完整 child_counters 链哈希（位置而非执行次数）——start_slot 每帧
-        // 无条件执行（Skip 帧也执行）→ 链跨帧稳定。替代旧 STMT_SEQ 执行计数
-        // （每 compose 清空 + Skip 帧不执行 → 滚动时计数漂移 → seq≠迭代位置
-        // → key 漂移 → dup-key panic——animation_demo 滚动卡死根因）。
-        // 链含父层 index：content 闭包内语句不同行实例链不同 → seq 区分
-        // （旧 last() 恒 0 + max(outer) 全继承行容器 seq → 行间冲突）。
+        // seq = a hash of the full child_counters chain (position, not execution count) — start_slot runs unconditionally
+        // every frame (Skip frames included) → the chain is stable across frames. Replaces the old STMT_SEQ execution count
+        // (cleared on every compose + not run on Skip frames → counts drifted while scrolling → seq ≠ iteration position
+        // → key drift → dup-key panic — the root cause of animation_demo freezing on scroll).
+        // The chain includes the parent-level index: statements inside a content closure get a different chain per row instance → seq distinguishes
+        // them (the old last() was always 0, and max(outer) inherited the row container's seq wholesale → conflicts between rows).
         let seq = self.composer.slot_table.sibling_position();
         #[cfg(debug_assertions)]
         if std::env::var("WINIA_STMT_TRACE").is_ok() {
@@ -684,32 +684,32 @@ impl<'a> ComposeCtx<'a> {
         StmtGuard
     }
 
-    /// `#[composable]` 宏注入：退出语句（与 push_stmt 配对）——保留兼容旧用法
+    /// Injected by the `#[composable]` macro: exit a statement (paired with push_stmt) — kept for compatibility with the old usage
     pub fn push_stmt(&mut self, id: u32) {
         let seq = self.composer.slot_table.sibling_position();
         STMT_STACK.with(|s| s.borrow_mut().push((id, seq)));
     }
 
-    /// `#[composable]` 宏注入：退出语句（与 push_stmt 配对）
+    /// Injected by the `#[composable]` macro: exit a statement (paired with push_stmt)
     pub fn pop_stmt(&mut self) {
         STMT_STACK.with(|s| {
             s.borrow_mut().pop();
         });
     }
 
-    /// 显式 key（对标 Compose `key(id)`）：包裹的子树用 id 哈希为 key 基——
-    /// 结构变化（列表重排/子树移动）时 remember/复用仍稳定。
-    /// 用法：`ctx.key("scroll_list", |ctx| { ... });`
+    /// Explicit key (the counterpart of Compose's `key(id)`): the wrapped subtree uses the id hash as its key base —
+    /// remember/reuse stays stable across structural changes (list reordering / subtree moves).
+    /// Usage: `ctx.key("scroll_list", |ctx| { ... });`
     ///
-    /// 重排这条直到 `start_slot` 加上按 key 的查找才真正成立：在那之前，一个 key 换了位置的子节点
-    /// 会被当成新节点、从该索引截断重建（`a_keyed_sibling_that_moves_keeps_its_slots` 是那条测量，
-    /// 去掉查找它就会数出 4 个槽而不是 2 个）。
-    /// 显式 key 作用域（对标 Compose `key(key1, content)`）：`id` 参与内部所有
-    /// 语句/组件的 key 基——`id` 变化 → 内部槽 key 变化 → 旧子树重建（结构切换）；
-    /// `id` 稳定 → 跨重组 key 稳定（remember State 保留）。
-    /// 支持任意 `Hash` 值：`key("section", ...)`、`key(i, ...)`（循环迭代变量——
-    /// 嵌套循环内层迭代位置的显式正解，语句级 seq 只携带外层位置）、
-    /// `key((row, col), ...)`。
+    /// Reordering only truly works once `start_slot` gains lookup by key: before that, a child whose key moved position
+    /// was treated as a new node and truncated/rebuilt from that index (`a_keyed_sibling_that_moves_keeps_its_slots` is that measurement,
+    /// without the lookup it would count 4 slots instead of 2).
+    /// Explicit key scope (the counterpart of Compose's `key(key1, content)`): `id` joins the key base of every
+    /// statement/component inside — `id` changes → inner slot keys change → the old subtree rebuilds (structural switch);
+    /// `id` stable → keys stay stable across recompositions (remembered State is preserved).
+    /// Any `Hash` value is supported: `key("section", ...)`, `key(i, ...)` (loop iteration variables —
+    /// the explicit fix for inner iteration positions in nested loops, since statement-level seq only carries the outer position),
+    /// `key((row, col), ...)`.
     pub fn key<R>(&mut self, id: impl std::hash::Hash, f: impl FnOnce(&mut Self) -> R) -> R {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut hasher);
@@ -759,13 +759,13 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// 参数比较（对标 Compose `$composer.changed(param)`）。
+    /// Parameter comparison (the counterpart of Compose's `$composer.changed(param)`).
     ///
-    /// 在 start 组件**前**调用（参数求值处）：与"即将 start 的 slot"上帧记录的参数
-    /// 按序比较——相等返回 `false`（参数未变），不等/首次返回 `true`。
-    /// 暂存本帧参数（start_node 时写入 slot.params，供下帧比较）。
+    /// Called **before** starting the component (at parameter evaluation): compares, in order, against the parameters
+    /// the "slot about to start" recorded last frame — equal returns `false` (parameters unchanged), different or first time returns `true`.
+    /// Stages this frame's parameters (written into slot.params at start_node, for next frame's comparison).
     ///
-    /// 用法（`#[composable]` 组件内——参数未变 + slot clean 时容器 Skip，content 不重跑）：
+    /// Usage (inside a `#[composable]` component — parameters unchanged + slot clean → the container Skips, content does not rerun):
     /// ```ignore
     /// `#[composable]`
     /// fn card(ctx: &mut ComposeCtx, title: &str) {
@@ -779,7 +779,7 @@ impl<'a> ComposeCtx<'a> {
     /// }
     /// ```
     pub fn changed<T: PartialEq + Clone + 'static>(&mut self, param: &T) -> bool {
-        // 与"即将 start 的 child slot"的上帧 params 按序比较
+        // compare in order against the previous frame's params of the "child slot about to start"
         let param_idx = self.composer.pending_next;
         let unchanged = {
             let idx = *self.composer.slot_table.child_counters.last().unwrap_or(&0);
@@ -813,12 +813,12 @@ impl<'a> ComposeCtx<'a> {
         !unchanged
     }
 
-    /// 结束组合 scope（与 start_scope 配对）
+    /// End the composition scope (paired with start_scope)
     pub fn end_scope(&mut self) {
         self.composer.end_scope();
     }
 
-    /// 获取当前正在构建的节点 ID（用于注册选中、焦点等外部状态）
+    /// Get the ID of the node currently being built (used to register selection, focus, and other external state)
     pub fn current_node_id(&self) -> Option<u64> {
         self.composer.current_node_id()
     }
@@ -827,7 +827,7 @@ impl<'a> ComposeCtx<'a> {
         self.composer.layout_root()
     }
 
-    /// 设置当前选区注册表（由 SelectionContainer::build 调用）
+    /// Set the current selection registrar (called by SelectionContainer::build)
     pub fn set_selection_registrar(&mut self, reg: crate::text::selection::SelectionRegistrar) {
         self.composer.selection_registrar = Some(reg);
     }
@@ -836,9 +836,9 @@ impl<'a> ComposeCtx<'a> {
         self.composer.selection_registrar = None;
     }
 
-    /// 给当前节点设 registrar 引用（供后续渲染/事件从中读取）。
-    /// 组合期（物化前）写入当前 slot 的 desc——物化时应用到 arena 节点
-    /// （组合/布局分离后 node_stack 在组合期为空，直接写节点会丢失）。
+    /// Attach a registrar reference to the current node (for later rendering/events to read from).
+    /// During composition (before materialization), written into the current slot's desc — applied to the arena node at materialization
+    /// (after the composition/layout split, node_stack is empty during composition, so writing the node directly would be lost).
     pub fn set_current_node_registrar(&mut self, reg: crate::text::selection::SelectionRegistrar) {
         if let Some(desc) = &mut self.composer.slot_table.current_slot().desc {
             desc.registrar = Some(reg);
@@ -854,9 +854,9 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// 设置当前节点的光标位置和可见性，同时设置光标回调。
-    /// ⚠ 组合/布局分离：组合期没有 arena 节点（node_stack 已废弃）——
-    /// 写入当前 slot 的 desc，物化时应用到节点（与 focus_color 同一通道）。
+    /// Set the current node's cursor position and visibility, and also set the cursor callback.
+    /// ⚠ Composition/layout split: there is no arena node during composition (node_stack is deprecated) —
+    /// write into the current slot's desc, applied to the node at materialization (same channel as focus_color).
     pub fn set_current_node_cursor_and_callback(
         &mut self,
         cursor_index: usize,
@@ -870,8 +870,8 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// 设置当前节点的焦点环颜色（组合期调用——主题色在此捕获；
-    /// 渲染期 CompositionLocal 已退出，不能读主题）
+    /// Set the current node's focus ring color (called during composition — theme colors are captured here;
+    /// at render time CompositionLocal is gone, so the theme cannot be read)
     /// Capture the selection highlight colour for the node being built (see
     /// `LayoutNode::selection_color` for why it cannot be read at render time).
     pub fn set_current_node_selection_color(&mut self, color: crate::graphics::Color) {
@@ -881,30 +881,30 @@ impl<'a> ComposeCtx<'a> {
     }
 
     pub fn set_current_node_focus_color(&mut self, color: crate::graphics::Color) {
-        // 组合/布局分离：组合期没有 arena 节点——写入当前 slot 的 desc，
-        // 物化时应用到节点（与 set_current_node_registrar 同一通道）
+        // Composition/layout split: there is no arena node during composition — write into the current slot's desc,
+        // applied to the node at materialization (same channel as set_current_node_registrar)
         if let Some(desc) = &mut self.composer.slot_table.current_slot().desc {
             desc.focus_color = Some(color);
         }
     }
 
-    /// 设置当前节点的 IME 组合下划线颜色（组合期调用——主题 primary 在此捕获；
-    /// 渲染期 CompositionLocal 已退出，不能读主题，Phase 4.2）
+    /// Set the current node's IME composing underline color (called during composition — theme primary is captured here;
+    /// at render time CompositionLocal is gone, so the theme cannot be read, Phase 4.2)
     pub fn set_current_node_composing_color(&mut self, color: crate::graphics::Color) {
         if let Some(desc) = &mut self.composer.slot_table.current_slot().desc {
             desc.composing_color = Some(color);
         }
     }
 
-    /// 设置当前节点的显示聚焦标记（text-field-v2 容器化：焦点在容器，
-    /// 输入子节点用此标记渲染光标/选区）
+    /// Set the current node's display-focused marker (text-field-v2 containerization: focus lives on the container,
+    /// and the input child renders the cursor/selection using this marker)
     pub fn set_current_node_display_focused(&mut self, focused: bool) {
         if let Some(desc) = &mut self.composer.slot_table.current_slot().desc {
             desc.display_focused = Some(focused);
         }
     }
 
-    /// animateFloatAsState — 动画浮点值到目标值
+    /// animateFloatAsState — animate a float value toward a target
     pub fn animate_float_as_state(
         &mut self,
         target: f32,
@@ -954,7 +954,7 @@ impl<'a> ComposeCtx<'a> {
         handle
     }
 
-    /// animateColorAsState — 动画颜色值到目标值（RGBA 插值，Tween 驱动）
+    /// animateColorAsState — animate a color value toward a target (RGBA interpolation, Tween-driven)
     pub fn animate_color_as_state(
         &mut self,
         target: crate::graphics::Color,
@@ -974,7 +974,7 @@ impl<'a> ComposeCtx<'a> {
         handle.into_state()
     }
 
-    /// animateDpAsState — 动画 Dp 值（对标 Compose animateDpAsState）
+    /// animateDpAsState — animate a Dp value (mirrors Compose animateDpAsState)
     pub fn animate_dp_as_state(
         &mut self,
         target: crate::unit::Dp,
@@ -983,7 +983,7 @@ impl<'a> ComposeCtx<'a> {
         self.animate_value_as_state(target, spec).into_state()
     }
 
-    /// animateOffsetAsState — 动画 Offset 值（对标 Compose animateOffsetAsState）
+    /// animateOffsetAsState — animate an Offset value (mirrors Compose animateOffsetAsState)
     pub fn animate_offset_as_state(
         &mut self,
         target: crate::unit::Offset,
@@ -992,7 +992,7 @@ impl<'a> ComposeCtx<'a> {
         self.animate_value_as_state(target, spec).into_state()
     }
 
-    /// animateSizeAsState — 动画 Size 值（对标 Compose animateSizeAsState）
+    /// animateSizeAsState — animate a Size value (mirrors Compose animateSizeAsState)
     pub fn animate_size_as_state(
         &mut self,
         target: crate::unit::Size,
@@ -1001,7 +1001,7 @@ impl<'a> ComposeCtx<'a> {
         self.animate_value_as_state(target, spec).into_state()
     }
 
-    /// animateIntAsState — 动画整数值（对标 Compose animateIntAsState）
+    /// animateIntAsState — animate an integer value (mirrors Compose animateIntAsState)
     pub fn animate_int_as_state(
         &mut self,
         target: i32,
@@ -1010,8 +1010,8 @@ impl<'a> ComposeCtx<'a> {
         self.animate_value_as_state(target, spec).into_state()
     }
 
-    /// animateValueAsState — 泛型值动画（对标 Compose animateValueAsState——
-    /// 任何实现 AnimatableValue 的类型：lerp/to_f32/from_f32）
+    /// animateValueAsState — generic value animation (mirrors Compose animateValueAsState —
+    /// any type implementing AnimatableValue: lerp/to_f32/from_f32)
     pub fn animate_value_as_state<T: crate::animation::AnimatableValue + Send + Sync + 'static>(
         &mut self,
         target: T,
@@ -1026,9 +1026,9 @@ impl<'a> ComposeCtx<'a> {
         handle
     }
 
-    /// 设置当前节点的 IME 预输入回调
-    /// 设置当前节点的 IME 预输入回调（app.rs 的 Ime::Preedit 直接调用）。
-    /// desc 通道（组合期无 arena 节点）
+    /// Set the current node's IME preedit callback
+    /// Set the current node's IME preedit callback (called directly by Ime::Preedit in app.rs).
+    /// desc channel (no arena node during composition)
     pub fn set_current_node_ime_callback(
         &mut self,
         callback: Box<dyn Fn(&str, Option<(usize, usize)>) + Send>,
@@ -1049,31 +1049,31 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// 同步 composing_range 到当前节点（渲染画下划线用）。desc 通道——
-    /// 外层 Option 区分"未设置"（非 TextField）与"清空"（组合结束）
+    /// Sync composing_range to the current node (used by rendering to draw the underline). desc channel —
+    /// the outer Option distinguishes "not set" (non-TextField) from "cleared" (composition ended)
     pub fn sync_composing_range(&mut self, range: Option<std::ops::Range<usize>>) {
         if let Some(desc) = &mut self.composer.slot_table.current_slot().desc {
             desc.composing_range = Some(range);
         }
     }
 
-    /// 获取选区注册表
+    /// Get the selection registrar
     pub fn selection_registrar(&self) -> Option<crate::text::selection::SelectionRegistrar> {
         self.composer.selection_registrar.clone()
     }
 
-    /// 为 remember 调用生成位置 key。
+    /// Generate a positional key for a remember call.
     ///
-    /// 位置 key 编码方式: 基于 slot 树路径（结构稳定——不随 Enter/Skip 的
-    /// next_key 序列漂移，保证同一组合位置跨重组复用同一 State）。
+    /// Positional key encoding: based on the slot tree path (structurally stable — does not drift with the
+    /// next_key sequence of Enter/Skip, so the same composition position reuses the same State across recompositions).
     fn next_remember_key(&mut self) -> u64 {
-        // key 基与 next_group_key 一致：显式 key() > 语句 id（源码位置）。
-        // remember 的 State 跨帧稳定依赖 key 稳定——结构变化时语句 id 不动 → State 保留。
-        // 无稳定源 → panic（fail-fast）。
+        // The key base matches next_group_key: explicit key() > statement id (source location).
+        // remember's cross-frame State stability depends on key stability — statement ids survive structural changes → State is retained.
+        // No stable source → panic (fail-fast).
         let base = match self.composer.try_stable_base() {
             Some(b) => b,
             None if cfg!(test) => {
-                // 测试路径：路径哈希 fallback（同 next_group_key——测试自控结构）
+                // Test path: path-hash fallback (same as next_group_key — tests control their own structure)
                 let path = self.composer.slot_table.current_path().to_vec();
                 let mut h: u64 = 0xcbf29ce484222325;
                 for &idx in &path {
@@ -1102,18 +1102,18 @@ impl<'a> ComposeCtx<'a> {
                 STMT_STACK.with(|s| s.borrow().last().copied())
             );
         }
-        // key = fnv(base, 序号)——全 64 位混合，不丢身份熵。⚠ 不能用
-        // (base << 32) | c（左移丢弃 base 高 32 位）或 base 高 32 位 | c
-        // （丢弃 base 低 32 位 → 身份只剩 2^32 空间——checkbox 循环子项碰撞）。
+        // key = fnv(base, counter) — full 64-bit mix, no identity entropy lost. ⚠ Do not use
+        // (base << 32) | c (shifting left drops the high 32 bits of base) or the high 32 bits of base | c
+        // (drops the low 32 bits of base → identity left with only a 2^32 space — checkbox loop children collide).
         crate::runtime::composer::mix_key(base, c as u64)
     }
 
-    /// 开始一个布局节点（叶子组件如 Text 使用）
+    /// Start a layout node (used by leaf components such as Text)
     pub fn start_leaf(&mut self, key: u64, modifier: Modifier) {
         self.composer.start_node(key, modifier, None, None);
     }
 
-    /// 开始一个容器节点（布局组件如 Button/Column 使用）
+    /// Start a container node (used by layout components such as Button/Column)
     pub fn start_container(
         &mut self,
         key: u64,
@@ -1146,13 +1146,13 @@ impl<'a> ComposeCtx<'a> {
             .start_node(key, modifier, None, Some(on_remove));
     }
 
-    /// 结束当前节点
+    /// End the current node
     pub fn end_node(&mut self) {
         self.composer.end_node();
     }
 
-    /// 开始一个可重启的组合分组（容器节点）。
-    /// 返回 Enter（正常执行闭包）或 Skip（跳过内容，从缓存重放子树）。
+    /// Start a restartable composition group (container node).
+    /// Returns Enter (execute the closure normally) or Skip (skip the content and replay the subtree from cache).
     pub fn start_restartable_group(
         &mut self,
         key: u64,
@@ -1163,9 +1163,9 @@ impl<'a> ComposeCtx<'a> {
             .start_restartable_group(key, modifier, Some(Box::new(policy)), None)
     }
 
-    /// 结束一个可重启分组。
-    /// 在 Enter 模式下等同于 end_node()；
-    /// 在 Skip 模式下重放子 slot 结构并创建 stub LayoutNode。
+    /// End a restartable group.
+    /// In Enter mode this is equivalent to end_node();
+    /// in Skip mode it replays the child slot structure and creates a stub LayoutNode.
     pub fn end_restartable_group(&mut self) {
         self.composer.end_restartable_group();
     }
