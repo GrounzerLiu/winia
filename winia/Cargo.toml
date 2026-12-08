@@ -28,8 +28,8 @@ anim-trace = []
 # Draws a per-second FPS counter in the top-left of every window. Purely a debug aid: it only
 # updates when the window repaints and never asks for a frame of its own.
 fps = []
-# Material Symbols 可变字体图标（默认不启用——Icon 默认不内置任何图标）。
-# 每个特性内嵌对应主题的字体文件（10~15MB）与 4200+ 码点常量表。
+# Material Symbols variable-font icons (off by default — `Icon` ships with no built-in icons).
+# Each feature embeds its theme's font file (10~15MB) and a constant table of 4200+ codepoints.
 material-symbols-outlined = ["dep:winia-material-symbols-outlined"]
 material-symbols-rounded = ["dep:winia-material-symbols-rounded"]
 material-symbols-sharp = ["dep:winia-material-symbols-sharp"]

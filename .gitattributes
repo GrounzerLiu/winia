@@ -1,7 +1,7 @@
-# 统一 LF 行尾（Windows 项目惯例差异——历史文件混有 CRLF，此文件强制 LF）
+# Normalize line endings to LF (Windows project conventions vary — historical files mix in CRLF, so this file enforces LF)
 * text=auto eol=lf
 
-# 二进制（不受行尾影响，显式排除防误判）
+# Binary files (unaffected by line endings; explicitly excluded to prevent misclassification)
 *.png binary
 *.jpg binary
 *.jpeg binary
