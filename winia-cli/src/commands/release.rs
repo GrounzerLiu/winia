@@ -903,7 +903,10 @@ fn write_release_checksums(dist: &Path, artifacts: &[PathBuf]) -> Result<Option<
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        text.push_str(&format!("{}  {name}\n", hex::encode(Sha256::digest(&bytes))));
+        text.push_str(&format!(
+            "{}  {name}\n",
+            hex::encode(Sha256::digest(&bytes))
+        ));
     }
     if text.is_empty() {
         return Ok(None);
