@@ -173,6 +173,11 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 - A tokio task polls every 100ms and **flips only while focused** (`is_focused()` check — an unfocused
   set would trigger a full recomposition of 17 fields); the timer resets after flipping (to prevent rapid flashing).
 - Click/keyboard actions call `blink_reset`: visible immediately + phase reset.
+- Navigation keys are consumed by the bidi-aware navigation path **before** the field's own key handler,
+  so they reset through the IME edit callback (`MoveVisual` / `SetSelection`) instead: arrows, Home/End,
+  PageUp/PageDown, accessibility caret moves and text-changing IME edits all snap the caret visible and
+  restart the 500ms phase (verified on the demo with `r` + `px`: the caret pixel is absent 700ms after
+  Home and present in the frame captured right after Right/Left).
 
 ### 3.7 Visual transformation (visual_transformation)
 

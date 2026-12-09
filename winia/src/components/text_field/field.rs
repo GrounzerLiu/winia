@@ -1760,6 +1760,7 @@ impl TextField {
                     let notify = on_change.clone();
                     let read_only = self.read_only;
                     let transform = self.input_transformation.clone();
+                    let blink_reset = blink_reset.clone();
                     ctx.set_current_node_ime_edit_callback(Box::new(move |edit| {
                         // Read-only keeps selection and caret movement and refuses every edit.
                         if read_only
@@ -1801,6 +1802,10 @@ impl TextField {
                         if val == original {
                             return;
                         }
+                        // An accepted change (caret move, selection extension, committed text) snaps
+                        // the caret visible and restarts its blink cycle, as Compose does. Navigation
+                        // keys arrive here through MoveVisual before the field's own key handler runs.
+                        blink_reset();
                         val.selection =
                             clamped_range(&val.text, val.selection.start, val.selection.end);
                         registrar.set_selection(
