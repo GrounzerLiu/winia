@@ -3755,7 +3755,10 @@ fn inside_label_position_does_not_cut_the_outline() {
         .unwrap();
     let _guard = rt.enter();
 
-    fn floated_geometry(position: TextFieldLabelPosition) -> (f32, f32, f32) {
+    fn floated_geometry(
+        position: TextFieldLabelPosition,
+        padding: Option<(f32, f32, f32, f32)>,
+    ) -> (f32, f32, f32) {
         let mut composer = Composer::new();
         let value = State::new(TextFieldValue::new(""));
         let focus = crate::input::interaction::MutableInteractionSource::new();
@@ -3763,7 +3766,7 @@ fn inside_label_position_does_not_cut_the_outline() {
             let value = value.clone();
             let focus = focus.clone();
             composer.compose(|ctx| {
-                TextField::new(value)
+                let mut field = TextField::new(value)
                     .outlined()
                     .label(|ctx| {
                         crate::components::Text::new("Amount").build(ctx);
@@ -3774,9 +3777,11 @@ fn inside_label_position_does_not_cut_the_outline() {
                             "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5C21.27,7.61 17,4.5 12,4.5z",
                         ))
                         .build(ctx);
-                    })
-                    .interaction_source(focus)
-                    .build(ctx);
+                    });
+                if let Some(padding) = padding {
+                    field = field.content_padding(padding);
+                }
+                field.interaction_source(focus).build(ctx);
             });
             composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
             let root = composer.layout_root_idx().unwrap();
@@ -3812,8 +3817,8 @@ fn inside_label_position_does_not_cut_the_outline() {
         geometry
     }
 
-    let (attached_x, attached_y, _) = floated_geometry(TextFieldLabelPosition::Attached);
-    let (inside_x, inside_y, input_x) = floated_geometry(TextFieldLabelPosition::Inside);
+    let (attached_x, attached_y, _) = floated_geometry(TextFieldLabelPosition::Attached, None);
+    let (inside_x, inside_y, input_x) = floated_geometry(TextFieldLabelPosition::Inside, None);
     assert!(
         attached_y < -0.5,
         "Attached floats the label above the container top (the cutout), got {attached_y}"
@@ -3829,6 +3834,17 @@ fn inside_label_position_does_not_cut_the_outline() {
     assert!(
         attached_x < inside_x - 1.0,
         "Attached slides to the content start: {attached_x} vs {inside_x}"
+    );
+
+    // The floating anchor is container-space: a custom top padding moves the text but must not
+    // push the cutout label below the border (the old 8/16 constants were the default pad_top).
+    let (_, padded_attached_y, _) = floated_geometry(
+        TextFieldLabelPosition::Attached,
+        Some((16.0, 30.0, 16.0, 16.0)),
+    );
+    assert!(
+        padded_attached_y < -0.5,
+        "with a 30px top content padding the attached label still straddles the border, got {padded_attached_y}"
     );
 }
 

@@ -330,21 +330,23 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         + self.pad_bottom)
                         .max(input_size.height + self.pad_top + self.pad_bottom);
                     let expanded_y = (container_h - s.height) / 2.0 - self.pad_top;
-                    // Inside puts the label's TOP on the container's top edge (one label height lower
-                    // than the cutout position), so the outline can stay continuous: the gap only
-                    // exists while the label rises past the container top.
-                    let float_gap = match self.variant {
-                        Some(TextFieldVariant::Filled) => 8.0,
+                    // The floating anchor is a CONTAINER-space constant in M3: the filled label's
+                    // centre sits 16 into the container, the attached outlined label's centre on the
+                    // border, and the Inside label's top on the border. The policy works in content
+                    // space (the padding step's coordinates), so subtract the content top (pad_top)
+                    // instead of baking the default 8/16 gaps in — those constants moved the label
+                    // down when content_padding changed the top inset.
+                    let float_y = match self.variant {
+                        Some(TextFieldVariant::Filled) => 16.0 - s.height / 2.0 - self.pad_top,
                         Some(TextFieldVariant::Outlined) => {
                             if self.label_position == TextFieldLabelPosition::Inside {
-                                8.0
+                                -self.pad_top
                             } else {
-                                16.0
+                                -(s.height / 2.0) - self.pad_top
                             }
                         }
-                        None => 0.0,
+                        None => -(s.height / 2.0),
                     };
-                    let float_y = -(s.height / 2.0) - float_gap;
                     let y = expanded_y + (float_y - expanded_y) * progress;
                     // Only the OUTLINED label moves sideways: M3 floats it into the border cutout at the
                     // container's content start, so a field with a leading icon slides it left while it

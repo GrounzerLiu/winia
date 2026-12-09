@@ -239,7 +239,9 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 - The content padding is the M3 per-variant inset (16 horizontal, 12 with icons; 24/8 filled with a
   label and 16/16 outlined; 8 all round for a bare field). `TextField::content_padding((start, top,
   end, bottom))` replaces it as a whole: the text, affixes, icons and the outlined label cutout all
-  move with it, and the field keeps the 56 minimum (a large vertical padding grows it).
+  move with it, and the field keeps the 56 minimum (a large vertical padding grows it). The
+  floating/cutout label keeps its container-space anchor, so a custom top inset moves the text
+  but not the label.
 - `label_position(TextFieldLabelPosition::Attached)` is the M3 default: the outlined minimized label
   straddles the border and cuts the gap. `Inside` puts the label's top on the container's top edge
   (one label height lower), so the outline is never cut, and keeps it at the input x instead of

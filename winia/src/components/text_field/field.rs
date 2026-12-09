@@ -254,9 +254,11 @@ impl TextField {
     /// Content padding `(start, top, end, bottom)` — Compose's `contentPadding`.
     ///
     /// Replaces the M3 per-variant values entirely: 16 horizontal (12 with icons), 24/8 top/bottom
-    /// for a filled field with a label, 16/16 for outlined, 8 on a bare field. The text, affixes,
-    /// icons and the outlined label's cutout all follow it. Each edge is a `Dimension`, so a
-    /// `State<f32>` animates the inset through a re-measure rather than a recompose.
+    /// for a filled field with a label, 16/16 for outlined, 8 on a bare field. The text, affixes
+    /// and icons follow it; the floating label's anchor is container-space, so a custom top padding
+    /// does not move it. Each edge is a `Dimension`, resolved to logical pixels when the field
+    /// builds (Compose's contentPadding is static; a `State` read here is a recomposition
+    /// dependency, not a re-measure).
     pub fn content_padding<
         A: Into<crate::layout::Dimension>,
         B: Into<crate::layout::Dimension>,
