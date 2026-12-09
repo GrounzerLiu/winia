@@ -39,6 +39,14 @@ pub struct TextField {
     pub(crate) colors: Option<TextFieldColors>,
     /// Container shape; `None` uses `TextFieldDefaults::shape()` (a 4 dp rounded rectangle).
     pub(crate) shape: Option<crate::graphics::Shape>,
+    /// Content padding `(start, top, end, bottom)` — Compose's `contentPadding`; `None` uses the M3
+    /// per-variant values. Resolved to logical pixels when the field builds.
+    pub(crate) content_padding: Option<(
+        crate::layout::Dimension,
+        crate::layout::Dimension,
+        crate::layout::Dimension,
+        crate::layout::Dimension,
+    )>,
     /// Floating label (floats to the container top when focused or non-empty; composable content closure — text-field-v2
     /// containerization: child nodes are positioned by TextFieldLayout, with the floating/expanded position animation controlled internally).
     /// The default text style is provided by TextField (LOCAL_TEXT_STYLE: expanded 16sp ↔ floating 12sp
@@ -92,6 +100,7 @@ impl TextField {
             variant: Some(TextFieldVariant::Filled),
             colors: None,
             shape: None,
+            content_padding: None,
             label: None,
             supporting_text: None,
             visual_transformation: None,
@@ -234,6 +243,30 @@ impl TextField {
     /// Container shape; defaults to M3's `TextFieldDefaults.shape()` (4 dp rounded).
     pub fn shape(mut self, shape: crate::graphics::Shape) -> Self {
         self.shape = Some(shape);
+        self
+    }
+
+    /// Content padding `(start, top, end, bottom)` — Compose's `contentPadding`.
+    ///
+    /// Replaces the M3 per-variant values entirely: 16 horizontal (12 with icons), 24/8 top/bottom
+    /// for a filled field with a label, 16/16 for outlined, 8 on a bare field. The text, affixes,
+    /// icons and the outlined label's cutout all follow it. Each edge is a `Dimension`, so a
+    /// `State<f32>` animates the inset through a re-measure rather than a recompose.
+    pub fn content_padding<
+        A: Into<crate::layout::Dimension>,
+        B: Into<crate::layout::Dimension>,
+        C: Into<crate::layout::Dimension>,
+        D: Into<crate::layout::Dimension>,
+    >(
+        mut self,
+        padding: (A, B, C, D),
+    ) -> Self {
+        self.content_padding = Some((
+            padding.0.into(),
+            padding.1.into(),
+            padding.2.into(),
+            padding.3.into(),
+        ));
         self
     }
 
@@ -1228,8 +1261,19 @@ impl TextField {
         let container_modifier = Modifier::new()
             .semantics(field_semantics)
             .then(self.modifier);
-        // M3 padding (TextFieldLayout uses pad_top/bottom to derive the icon container's centring anchor)
+        // M3 padding (TextFieldLayout uses pad_top/bottom to derive the icon container's centring anchor).
+        // A caller's content_padding replaces the defaults; `Dimension` is resolved once here so the
+        // layout policy sees the same logical pixels the padding step does.
         let (mut pad_top, mut pad_bottom) = (8.0, 8.0);
+        let (mut pad_start, mut pad_end) = (8.0, 8.0);
+        let custom_padding = self.content_padding.map(|(start, top, end, bottom)| {
+            (
+                start.to_logical_px(),
+                top.to_logical_px(),
+                end.to_logical_px(),
+                bottom.to_logical_px(),
+            )
+        });
         // The identity mapping is rebuilt every frame (a fresh `Arc` per `filter` call), so mounting it
         // would make the container chain unequal to itself on every pass and defeat Skip. The element
         // treats `None` as identity, and `offset_mapping_for_node` falls back the same way.
@@ -1246,11 +1290,18 @@ impl TextField {
             } else {
                 16.0
             };
+            (pad_start, pad_end) = (pad_h, pad_h);
             (pad_top, pad_bottom) = match variant {
                 TextFieldVariant::Filled if self.label.is_some() => (24.0, 8.0),
                 TextFieldVariant::Filled => (16.0, 8.0),
                 _ => (16.0, 16.0),
             };
+            if let Some((start, top, end, bottom)) = custom_padding {
+                pad_start = start;
+                pad_top = top;
+                pad_end = end;
+                pad_bottom = bottom;
+            }
             // The minimum is the INNER content box: the padding steps come after it and add their
             // own space around. Reserving the supporting strip here (before the padding) is what
             // makes the field 56 + strip tall instead of 56 + padding + strip.
@@ -1319,9 +1370,7 @@ impl TextField {
             container_modifier
                 .min_width(280.0)
                 .min_height(inner_min)
-                .padding_horizontal(pad_h)
-                .padding_top(pad_top)
-                .padding_bottom(pad_bottom)
+                .padding_sides(pad_start, pad_top, pad_end, pad_bottom)
                 .text_field_visual(
                     variant,
                     shape,
@@ -1344,9 +1393,14 @@ impl TextField {
             // mounts on the container (a TextFieldOffsetMapping element; offset_mapping_for_node walks
             // up the parent chain to find it), otherwise the visual_transformation display/edit
             // offset conversion cannot be found at click positioning / caret rendering (display offsets written straight into selection overflow)
+            let (start, top, end, bottom) = custom_padding.unwrap_or((8.0, 8.0, 8.0, 8.0));
+            // The policy centres the label/icons in the PAINTED box; it needs the same insets the
+            // padding step applies, otherwise a custom top padding moves the text but not the slots.
+            pad_top = top;
+            pad_bottom = bottom;
             let chain = container_modifier
-                .min_height(self.min_lines as f32 * input_line_height + 16.0)
-                .padding(8.0);
+                .min_height(self.min_lines as f32 * input_line_height + top + bottom)
+                .padding_sides(start, top, end, bottom);
             let chain = if visual_offset_mapping.is_some() {
                 chain.text_field_offset_mapping(offset_mapping.clone())
             } else {

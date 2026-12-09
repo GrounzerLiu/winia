@@ -836,6 +836,75 @@ fn wrapped_text_grows_height() {
 }
 
 #[test]
+fn content_padding_insets_the_content_area() {
+    let value = State::new(TextFieldValue::new("abc"));
+    let mut composer = Composer::new();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+
+    let mut measure = |padding: Option<(f32, f32, f32, f32)>| -> (f32, f32) {
+        composer.compose(|ctx| {
+            let mut field = TextField::new(value.clone())
+                .filled()
+                .modifier(Modifier::new().width(300.0));
+            if let Some(padding) = padding {
+                field = field.content_padding(padding);
+            }
+            field.build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 800.0));
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let input = nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(
+                        el,
+                        ModifierElement::TextFieldSlot {
+                            role: TextFieldSlotRole::Input
+                        }
+                    )
+                })
+            })
+            .expect("the input slot is a direct child");
+        (nodes[root].measured_size.height, nodes[input].position.x)
+    };
+
+    let (h0, x0) = measure(None);
+    assert!(
+        (h0 - 56.0).abs() < 0.5,
+        "a filled field keeps the M3 56 minimum by default, got {h0}"
+    );
+    assert!(
+        (x0 - 18.0).abs() < 0.5,
+        "the default input starts after 16 + the 2dp affix gap, got {x0}"
+    );
+
+    let (h1, x1) = measure(Some((100.0, 40.0, 100.0, 40.0)));
+    assert!(
+        (x1 - 102.0).abs() < 0.5,
+        "a custom start padding moves the input, got {x1}"
+    );
+    assert!(
+        h1 >= 90.0,
+        "40 + 40 vertical padding plus the line grows the field, got {h1}"
+    );
+
+    let (h2, x2) = measure(Some((0.0, 0.0, 0.0, 0.0)));
+    assert!(x2 < 3.0, "zero padding leaves only the affix gap, got {x2}");
+    assert!(
+        (h2 - 56.0).abs() < 0.5,
+        "zero padding still keeps the 56 minimum, got {h2}"
+    );
+}
+
+#[test]
 fn insert_replaces_selection() {
     // Typing with a selection: replaces the selection (legacy v1: Commit did Deleted then Inserted)
     // rather than keeping the selected text

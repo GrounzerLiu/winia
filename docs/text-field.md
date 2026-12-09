@@ -42,6 +42,7 @@ TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(
     .is_error(bool)                                 // error state (border/text/caret use the error colour)
     .filled() / .outlined() / .no_container()       // variants (default Filled)
     .colors(TextFieldColors)
+    .content_padding((start, top, end, bottom))     // overrides the M3 per-variant insets; each edge is a Dimension
     .label(|ctx| { ... })                           // floating/expanded label (position + font-size animation)
     .supporting_text("...")                         // supporting text outside the bottom of the container
     .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
@@ -234,6 +235,10 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   paragraph is available.
 - `TextFieldDefaults` carries the M3 shape (4 dp rounded) and the filled/outlined colour sets, and
   `TextField::shape(..)` overrides the container shape (the border/background follow it).
+- The content padding is the M3 per-variant inset (16 horizontal, 12 with icons; 24/8 filled with a
+  label and 16/16 outlined; 8 all round for a bare field). `TextField::content_padding((start, top,
+  end, bottom))` replaces it as a whole: the text, affixes, icons and the outlined label cutout all
+  move with it, and the field keeps the 56 minimum (a large vertical padding grows it).
 
 - UndoManager: dual stacks + same-text selection merging + a 100-entry cap + new edits clear redo.
 - Clipboard: arboard (opened temporarily, no long-lived handle).
@@ -267,7 +272,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | 9 | **imeAction / keyboard actions** | KeyboardOptions.imeAction + KeyboardActions(onDone/onNext/...) | `ImeAction` + `KeyboardActions` (on_done/go/next/previous/search/send) are wired to Enter; `keyboardType` is still missing (winia never opens a soft keyboard, so there is no consumer) |
 | 10 | **inputTransformation** | filters user input (keyboard/paste/drag), leaves programmatic setText alone | implemented: `InputTransformation` + `TextFieldBuffer` for keyboard edits, pasted text and committed IME edits; a preedit is not filtered; programmatic writes bypass it |
 | 11 | **scrollState** | internal scroll state (horizontal scrolling for long input) | single line already shifts horizontally by caret position (`render/pass.rs`'s `horizontal_window_offset`); no public scrollState |
-| 12 | **contentPadding / shape customization** | customizable | `shape` takes effect (Filled defaults to the top two corners only); padding is still hardcoded per variant, no contentPadding |
+| 12 | **contentPadding / shape customization** | customizable | `shape` takes effect (Filled defaults to the top two corners only); `content_padding((start, top, end, bottom))` overrides the per-variant insets (2026-12-09) |
 | 13 | **labelPosition** | Inside / Cutout | Outlined cutout style only |
 
 ### P2 (visual details)
@@ -363,7 +368,7 @@ the IME.
 
 | Area | Representative test |
 | --- | --- |
-| Layout geometry | `min_lines_height_grows_with_content`, `wrapped_text_grows_height` |
+| Layout geometry | `min_lines_height_grows_with_content`, `wrapped_text_grows_height`, `content_padding_insets_the_content_area` |
 | Caret and selection | `a_click_keeps_the_caret_after_the_release_fires`, `a_double_click_selects_the_word_in_a_text_field`, `shift_arrows_shrink_a_selection_in_a_text_field` |
 | Keyboard commands | `ltr_arrows_keep_their_logical_steps`, `home_lands_on_the_visual_line_start`, `word_boundaries_prev_next` |
 | Visual transformation | `a_password_field_steps_one_character_at_a_time`, `the_caret_of_a_long_single_line_stays_in_the_box` |
