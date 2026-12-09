@@ -289,7 +289,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | 16 | indicator animation | width spring (stiffness 1400), color spring | width follows `SpringSpec::spatial_fast()` (0.9/1400), colour follows the FastEffects spring (2026-12-09) |
 | 17 | placeholder alpha | FastEffects/SlowEffects both ways | present (150ms both ways) ✓ |
 | 18 | label line-height interpolation | lerp(24, 16, progress) | `interpolate_text_style` interpolates bodyLarge's 24 → bodySmall's 16 with the same progress as the font size |
-| 19 | drag auto-scroll | auto-scrolls when dragging past the boundary | none |
+| 19 | drag auto-scroll | auto-scrolls when dragging past the boundary | implemented at the selection layer: an edge-band drag sets `SelectionAutoScroll` (`pointer.rs`), the frame tick scrolls the nearest ancestor scroll container and re-applies the drag at the held pointer (`per_window/core.rs`); test `dragging_at_the_edge_scrolls_and_the_selection_follows` |
 
 ### Audit follow-ups (2026-12-03)
 
