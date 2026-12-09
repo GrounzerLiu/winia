@@ -506,13 +506,7 @@ impl TextField {
         let label_float = has_label && (focused || !content.is_empty());
         // State priority disabled > error > focused > unfocused
         let disabled = !self.enabled;
-        let color = if disabled {
-            colors.disabled_text
-        } else if self.is_error {
-            colors.text
-        } else {
-            colors.text
-        };
+        let color = colors.text_color(self.enabled, self.is_error, focused);
         // Compose takes the input text colour from `textStyle` unless the field's own colours
         // override it; an explicit `colors` set is the caller overriding that default.
         let color = if self.colors.is_none() && !disabled {
@@ -1460,6 +1454,7 @@ impl TextField {
                     variant,
                     shape,
                     colors.clone(),
+                    colors.container_color(self.enabled, self.is_error, focused),
                     self.enabled,
                     self.read_only,
                     if self.is_error {
@@ -1681,13 +1676,7 @@ impl TextField {
                         //   the group recomposes → the closure reruns → current() reads the new size (the size animation)
                         // - an explicit .font_size()/.color() on the Text inside the closure overrides it
                         let p = label_progress.get();
-                        let label_color = if !self.enabled {
-                            colors.label_disabled
-                        } else if self.is_error {
-                            colors.label_error
-                        } else {
-                            colors.label_unfocused
-                        };
+                        let label_color = colors.label_color(self.enabled, self.is_error, focused);
                         let label_style = interpolate_text_style(
                             &typography.body_large,
                             &typography.body_small,

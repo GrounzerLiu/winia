@@ -16,7 +16,7 @@ pub(super) fn draw_text_field_container(
     rect: Rect,
     variant: &crate::text::field::TextFieldVariant,
     shape: &crate::graphics::Shape,
-    colors: &crate::text::field::TextFieldColors,
+    container_color: &crate::graphics::Color,
     indicator: &crate::graphics::Color,
     focus_p: f32,
     cutout: Option<Rect>,
@@ -26,9 +26,9 @@ pub(super) fn draw_text_field_container(
         crate::text::field::TextFieldVariant::Filled => {
             // The container fill, following the component's shape (M3's default is 4 dp on the
             // TOP corners only: a filled field squares its bottom edge against the indicator).
-            if colors.container.a > 0 {
+            if container_color.a > 0 {
                 let mut bg = Paint::default();
-                bg.set_color4f(Color4f::from(&colors.container), None);
+                bg.set_color4f(Color4f::from(container_color), None);
                 bg.set_anti_alias(true);
                 paint_shape(canvas, rect, &bg, shape);
             }

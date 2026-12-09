@@ -11,13 +11,19 @@ pub(crate) fn alpha(c: crate::graphics::Color, a: f32) -> crate::graphics::Color
 
 impl TextFieldColors {
     /// M3 FilledTextField default colors (defaultTextFieldColors — 1.4.0 tokens):
-    /// text onSurface, container surfaceContainerHighest, indicator/label by state,
-    /// disabled all onSurface@38%, cursor primary (error → error)
+    /// text onSurface (error → error), container surfaceContainerHighest (disabled → onSurface
+    /// 12%, error → errorContainer), indicator/label by state, disabled text onSurface@38%,
+    /// cursor primary (error → error)
     pub fn filled_from_theme(theme: &crate::theme::ThemeColors) -> Self {
         Self {
             text: theme.on_surface,
+            focused_text: theme.on_surface,
             disabled_text: alpha(theme.on_surface, 0.38),
+            error_text: theme.error,
             container: theme.surface_container_highest,
+            focused_container: theme.surface_container_highest,
+            disabled_container: alpha(theme.on_surface, 0.12),
+            error_container: theme.error_container,
             cursor: theme.primary,
             error_cursor: theme.error,
             indicator_focused: theme.primary,
@@ -48,6 +54,9 @@ impl TextFieldColors {
     pub fn outlined_from_theme(theme: &crate::theme::ThemeColors) -> Self {
         let mut c = Self::filled_from_theme(theme);
         c.container = crate::graphics::Color::TRANSPARENT;
+        c.focused_container = crate::graphics::Color::TRANSPARENT;
+        c.disabled_container = crate::graphics::Color::TRANSPARENT;
+        c.error_container = crate::graphics::Color::TRANSPARENT;
         c.indicator_unfocused = theme.outline;
         c.indicator_disabled = alpha(theme.on_surface, 0.12);
         c
@@ -68,6 +77,42 @@ impl TextFieldColors {
             self.indicator_focused
         } else {
             self.indicator_unfocused
+        }
+    }
+
+    /// The input text colour for the state (disabled > error > focused > unfocused — M3's order).
+    pub fn text_color(
+        &self,
+        enabled: bool,
+        is_error: bool,
+        focused: bool,
+    ) -> crate::graphics::Color {
+        if !enabled {
+            self.disabled_text
+        } else if is_error {
+            self.error_text
+        } else if focused {
+            self.focused_text
+        } else {
+            self.text
+        }
+    }
+
+    /// The container fill for the state (disabled > error > focused > unfocused — M3's order).
+    pub fn container_color(
+        &self,
+        enabled: bool,
+        is_error: bool,
+        focused: bool,
+    ) -> crate::graphics::Color {
+        if !enabled {
+            self.disabled_container
+        } else if is_error {
+            self.error_container
+        } else if focused {
+            self.focused_container
+        } else {
+            self.container
         }
     }
 

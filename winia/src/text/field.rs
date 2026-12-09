@@ -70,14 +70,16 @@ pub struct TextFieldStylingScope {
 }
 
 impl TextFieldStylingScope {
-    /// The container fill (the Filled variant only; Outlined stays transparent).
+    /// The container fill, focused or not (the Filled variant only; Outlined stays transparent).
     pub fn container(&mut self, color: crate::graphics::Color) {
         self.colors.container = color;
+        self.colors.focused_container = color;
     }
 
-    /// The input text colour.
+    /// The input text colour, focused or not (both roles move together).
     pub fn text(&mut self, color: crate::graphics::Color) {
         self.colors.text = color;
+        self.colors.focused_text = color;
     }
 
     /// The caret colour (the error caret keeps its own token).
@@ -127,10 +129,21 @@ pub fn text_field_colors_with_styles(
 /// Precedence: disabled > error > focused > unfocused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextFieldColors {
+    /// The input text colour when unfocused (M3 `unfocusedTextColor`).
     pub text: crate::graphics::Color,
+    /// The input text colour when focused (M3 `focusedTextColor`).
+    pub focused_text: crate::graphics::Color,
     pub disabled_text: crate::graphics::Color,
-    /// Container fill (used by `Filled`; `Outlined` stays transparent).
+    /// The input text colour in the error state (M3 `errorTextColor`).
+    pub error_text: crate::graphics::Color,
+    /// Container fill when unfocused (used by `Filled`; `Outlined` stays transparent).
     pub container: crate::graphics::Color,
+    /// Container fill when focused (M3 `focusedContainerColor`).
+    pub focused_container: crate::graphics::Color,
+    /// Container fill when disabled (M3 `disabledContainerColor`).
+    pub disabled_container: crate::graphics::Color,
+    /// Container fill in the error state (M3 `errorContainerColor`).
+    pub error_container: crate::graphics::Color,
     /// The caret, when the field is not in error (see `error_cursor`).
     pub cursor: crate::graphics::Color,
     pub error_cursor: crate::graphics::Color,

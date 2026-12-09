@@ -713,7 +713,8 @@ pub(super) fn render_pass1(
             ModifierElement::TextFieldVisual {
                 variant,
                 shape,
-                colors,
+                colors: _,
+                container_color,
                 enabled: _,
                 read_only: _,
                 cursor_color: _,
@@ -765,7 +766,7 @@ pub(super) fn render_pass1(
                     container_rect,
                     variant,
                     &shape,
-                    colors,
+                    &container_color,
                     &indicator_color.peek(),
                     focus_p,
                     cutout,

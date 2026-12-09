@@ -3042,6 +3042,10 @@ fn a_text_field_styling_reaches_the_container() {
     );
     assert_eq!(styled.container, green, "the styling sets the container");
     assert_eq!(
+        styled.focused_container, green,
+        "the focused fill moves with it"
+    );
+    assert_eq!(
         styled.text, plain.text,
         "everything the styling did not set keeps the theme derivation"
     );
@@ -3663,6 +3667,88 @@ fn an_edit_still_reaches_the_painted_text() {
 /// `param_eq` the match fell through to `_ => false`, so a variant field's group could never Skip:
 /// every parent recomposition rebuilt all its slots, and the `ctx.changed` list had nothing to stop.
 #[test]
+fn per_state_colors_resolve_in_compose_priority() {
+    let theme = crate::theme::ThemeColors::light_from_seed(0x6750A4);
+    let colors = TextFieldColors::filled_from_theme(&theme);
+    assert_eq!(colors.text_color(true, false, false), colors.text);
+    assert_eq!(colors.text_color(true, false, true), colors.focused_text);
+    assert_eq!(colors.text_color(true, true, false), colors.error_text);
+    assert_eq!(
+        colors.text_color(true, true, true),
+        colors.error_text,
+        "error wins over focus"
+    );
+    assert_eq!(
+        colors.text_color(false, true, true),
+        colors.disabled_text,
+        "disabled wins over error"
+    );
+    assert_eq!(colors.container_color(true, false, false), colors.container);
+    assert_eq!(
+        colors.container_color(true, false, true),
+        colors.focused_container
+    );
+    assert_eq!(
+        colors.container_color(true, true, false),
+        colors.error_container
+    );
+    assert_eq!(
+        colors.container_color(false, false, false),
+        colors.disabled_container,
+        "disabled wins over the rest"
+    );
+    assert_eq!(colors.label_color(true, false, true), colors.label_focused);
+    assert_eq!(colors.error_text, theme.error);
+    assert_eq!(colors.error_container, theme.error_container);
+}
+
+#[test]
+fn the_container_fill_follows_the_error_and_disabled_state() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+
+    let capture = |field: fn(TextField) -> TextField| {
+        let mut composer = Composer::new();
+        let value = State::new(TextFieldValue::new("a"));
+        composer.compose(move |ctx| {
+            field(TextField::new(value).filled()).build(ctx);
+        });
+        let root = composer.layout_root_idx().unwrap();
+        composer.arena_nodes()[root]
+            .modifier
+            .elements()
+            .iter()
+            .find_map(|el| match el {
+                ModifierElement::TextFieldVisual {
+                    colors,
+                    container_color,
+                    ..
+                } => Some((
+                    colors.error_container,
+                    colors.disabled_container,
+                    *container_color,
+                )),
+                _ => None,
+            })
+            .expect("the container visual")
+    };
+
+    let (error_role, _, error_resolved) = capture(|field| field.is_error(true));
+    assert_eq!(
+        error_resolved, error_role,
+        "the error state paints the error container fill"
+    );
+    let (_, disabled_role, disabled_resolved) = capture(|field| field.enabled(false));
+    assert_eq!(
+        disabled_resolved, disabled_role,
+        "the disabled state paints the disabled container fill"
+    );
+}
+
+#[test]
 fn an_unchanged_container_chain_compares_equal() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -3682,6 +3768,7 @@ fn an_unchanged_container_chain_compares_equal() {
                 TextFieldVariant::Filled,
                 crate::graphics::Shape::Rectangle,
                 colors.clone(),
+                colors.container_color(true, false, false),
                 true,
                 false,
                 cursor,

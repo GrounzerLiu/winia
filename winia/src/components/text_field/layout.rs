@@ -127,9 +127,9 @@ pub(crate) struct TextFieldLayout {
 /// for the filled style, `:1068-1070` for the outlined one) instead of a 100 ms tween.
 ///
 /// Recorded deviation: Compose animates `colors.containerColor(enabled, isError, focused)` there —
-/// the CONTAINER. winia has no container-colour transition in this component and animates the
-/// indicator/border colour instead, so the spring matches while the animated object does not
-/// (`indicator_color` is not animated by M3). Named so the token is assertable.
+/// the CONTAINER. winia resolves the per-state fill statically (`TextFieldColors::container_color`)
+/// and animates the indicator/border colour instead, so the spring matches while the animated
+/// object does not (`indicator_color` is not animated by M3). Named so the token is assertable.
 pub(crate) fn text_field_colour_spec() -> crate::animation::SpringSpec {
     crate::animation::SpringSpec::effects_fast()
 }

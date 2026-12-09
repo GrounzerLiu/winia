@@ -832,6 +832,9 @@ pub(crate) enum ModifierElement {
         variant: crate::text::field::TextFieldVariant,
         shape: crate::graphics::Dyn<Shape>,
         colors: crate::text::field::TextFieldColors,
+        /// The resolved container fill (M3 `containerColor(enabled, isError, focused)`): static,
+        /// because winia has no container-colour transition (layout.rs records the deviation).
+        container_color: Color,
         enabled: bool,
         /// material3's `readOnly`, carried here because the RENDER needs it: material3 draws its caret as
         /// `showCursor = enabled && !readOnly && …` (`foundation/text/CoreTextField.kt`), so a read-only

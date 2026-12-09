@@ -614,6 +614,7 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
                 variant: av,
                 shape: ash,
                 colors: ac,
+                container_color: acc,
                 enabled: ae,
                 read_only: ar,
                 cursor_color: acu,
@@ -626,6 +627,7 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
                 variant: bv,
                 shape: bsh,
                 colors: bc,
+                container_color: bcc,
                 enabled: be,
                 read_only: br,
                 cursor_color: bcu,
@@ -638,6 +640,7 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
             av == bv
                 && ash.same_parameter(bsh)
                 && ac == bc
+                && acc == bcc
                 && ae == be
                 && ar == br
                 && acu == bcu

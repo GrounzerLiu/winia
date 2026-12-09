@@ -113,7 +113,7 @@ allows selection on a disabled TextField must be checked before changing this.
 | `contentPadding` (`TextFieldDefaults.contentPadding*`) and `decorationBox` | hard-coded padding; no decoration box | No dense layout, no custom container |
 | full `textStyle` | only `font_size` | Weight, letter spacing, line height, colour not settable |
 | `onTextLayout` | `on_text_layout` / `on_text_layout_shared` / `on_text_layout_with_layout` (2026-12-09) | The snapshot is the input paragraph's box; per-line queries come from the borrowed `TextLayout` |
-| `selectionColors`, per-state text/container colours | one value per role in `TextFieldColors` | No focused/unfocused/disabled/error container colour; `errorTextColor` role absent (`field.rs:348-354` has two identical branches) |
+| `selectionColors`, per-state text/container colours | per-state roles `text`/`focused_text`/`disabled_text`/`error_text` and `container`/`focused_container`/`disabled_container`/`error_container` (2026-12-09) | Resolved for text/container; `selectionColors` is the theme's `LOCAL_TEXT_SELECTION_COLORS`. The container fill is static, not animated (recorded deviation) |
 | `supportingText` | `String` | Compose takes composable content |
 | `TextFieldValue` offsets | UTF-8 bytes | Compose uses character indices; ported code needs conversion, and the docs should state it |
 | BasicTextField2 / M3 1.4 state surface | absent | `TextFieldState`, `lineLimits`, `outputTransformation`, `decorator` have no counterpart |
@@ -191,8 +191,8 @@ Corrections to the review, from implementing the fixes:
   because the channel was the only way to edit; the callback now refuses every edit, and
   `set_text_node_by_id` walks to the container's visual to refuse a programmatic SetText.
 
-Still open: the Compose API gaps in section 3 (keyboardOptions/actions, inputTransformation,
-contentPadding/decorationBox, full textStyle, onTextLayout, per-state colours, composable
+Still open: the Compose API gaps in section 3 (keyboardOptions/actions beyond `on_search`,
+decorationBox, full textStyle, the remaining per-state affix/icon roles, composable
 supportingText, BasicTextField2 surface, password semantics, cursorBrush), and the §4.2 point that
 `build` still derives its defaults rather than going through `TextFieldDefaults` (the styling helper
 now owns the derivation, so only the indirection is left). Everything else in section 4 is done.

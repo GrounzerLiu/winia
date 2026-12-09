@@ -238,6 +238,12 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   paragraph is available.
 - `TextFieldDefaults` carries the M3 shape (4 dp rounded) and the filled/outlined colour sets, and
   `TextField::shape(..)` overrides the container shape (the border/background follow it).
+- `TextFieldColors` resolves per state with M3's precedence disabled > error > focused > unfocused:
+  `text`/`focused_text`/`disabled_text`/`error_text` and
+  `container`/`focused_container`/`disabled_container`/`error_container` (the indicator and label
+  roles were already per state). The filled disabled fill is onSurface@12% and the error fill
+  errorContainer; outlined stays transparent in every state. The container fill is static — M3
+  animates it and winia animates only the indicator (the deviation is recorded in `layout.rs`).
 - The content padding is the M3 per-variant inset (16 horizontal, 12 with icons; 24/8 filled with a
   label and 16/16 outlined; 8 all round for a bare field). `TextField::content_padding((start, top,
   end, bottom))` replaces it as a whole: the text, affixes, icons and the outlined label cutout all
@@ -381,12 +387,13 @@ the IME.
 
 ## 6. Tests
 
-`cargo test -p winia --lib components::text_field` (110 cases). What the suite pins, by area:
+`cargo test -p winia --lib components::text_field` (112 cases). What the suite pins, by area:
 
 | Area | Representative test |
 | --- | --- |
 | Layout geometry | `min_lines_height_grows_with_content`, `wrapped_text_grows_height`, `content_padding_insets_the_content_area` |
 | onTextLayout | `on_text_layout_reports_the_input_layout`, `on_text_layout_with_layout_exposes_line_queries`, `on_text_layout_reports_the_max_lines_cut` |
+| Per-state colours | `per_state_colors_resolve_in_compose_priority`, `the_container_fill_follows_the_error_and_disabled_state` |
 | Caret and selection | `a_click_keeps_the_caret_after_the_release_fires`, `a_double_click_selects_the_word_in_a_text_field`, `shift_arrows_shrink_a_selection_in_a_text_field` |
 | Keyboard commands | `ltr_arrows_keep_their_logical_steps`, `home_lands_on_the_visual_line_start`, `word_boundaries_prev_next` |
 | Visual transformation | `a_password_field_steps_one_character_at_a_time`, `the_caret_of_a_long_single_line_stays_in_the_box` |
