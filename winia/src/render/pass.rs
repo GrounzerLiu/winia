@@ -1183,7 +1183,10 @@ pub(super) fn render_pass1(
                     cp.set_color(skia_safe::Color::from_argb(
                         255, cursor.r, cursor.g, cursor.b,
                     ));
-                    cp.set_stroke_width(1.5);
+                    // M3's `TextFieldDefaults.CursorWidth` is 2 dp. Skia's anti-aliased stroke does
+                    // the pixel alignment; Compose additionally snaps odd pixel widths to half pixels,
+                    // which is a rasterization detail this renderer leaves to the AA coverage.
+                    cp.set_stroke_width(2.0);
                     // Empty text has no glyph to locate, so the caret sits at the paragraph's origin
                     // — which is the RIGHT edge for a right-aligned (RTL) field. M3's caret height is
                     // approximated by the line height; the empty special case inside TextLayout exists

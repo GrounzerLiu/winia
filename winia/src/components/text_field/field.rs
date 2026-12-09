@@ -1373,12 +1373,14 @@ impl TextField {
                 colors.indicator_color(self.enabled, self.is_error, focused),
                 crate::animation::AnimationSpec::Spring(text_field_colour_spec()),
             );
+            // The indicator width (1 → 2 dp) follows M3's small-move spatial spring
+            // (`fastSpatial`, damping 0.9 / stiffness 1400), not a tween: the border and filled
+            // indicator grow with the slight overshoot the token specifies.
             let focus_progress = ctx.animate_float_as_state(
                 if focused { 1.0 } else { 0.0 },
-                crate::animation::AnimationSpec::Tween(crate::animation::TweenSpec::new(
-                    std::time::Duration::from_millis(150),
-                    crate::animation::interpolator::EaseInOutCubic::new(),
-                )),
+                crate::animation::AnimationSpec::Spring(
+                    crate::animation::SpringSpec::spatial_fast(),
+                ),
             );
             // The M3 minimum (280x56) is the FIELD's box, so it sits OUTSIDE the padding: padding is
             // a chain step (`SizeStep::Padding`), and a minimum inside it would be deflated by the

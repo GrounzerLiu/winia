@@ -284,11 +284,11 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 
 | # | Gap | Compose | winia |
 |---|---|---|---|
-| 14 | caret thickness | 2dp (floored to px, odd half-pixels centered) | 1.5px vertical line |
-| 15 | selection color | handle 0xFF4286F4 + bg alpha 0.4 | primary alpha 60 (hardcoded) |
-| 16 | indicator animation | width spring (stiffness 1400), color spring | Tween (100ms/150ms) |
+| 14 | caret thickness | 2dp (floored to px, odd half-pixels centered) | 2 px logical line (`render/pass.rs`); Compose's half-pixel snapping is left to Skia's AA (2026-12-09) |
+| 15 | selection color | handle 0xFF4286F4 + bg alpha 0.4 | already Compose's default (`TextSelectionColors::default` = 0xFF4286F4 @40%); the theme can override `LOCAL_TEXT_SELECTION_COLORS` |
+| 16 | indicator animation | width spring (stiffness 1400), color spring | width follows `SpringSpec::spatial_fast()` (0.9/1400), colour follows the FastEffects spring (2026-12-09) |
 | 17 | placeholder alpha | FastEffects/SlowEffects both ways | present (150ms both ways) ✓ |
-| 18 | label line-height interpolation | lerp(24, 16, progress) | font-size animation implemented, line height not interpolated separately |
+| 18 | label line-height interpolation | lerp(24, 16, progress) | `interpolate_text_style` interpolates bodyLarge's 24 → bodySmall's 16 with the same progress as the font size |
 | 19 | drag auto-scroll | auto-scrolls when dragging past the boundary | none |
 
 ### Audit follow-ups (2026-12-03)
