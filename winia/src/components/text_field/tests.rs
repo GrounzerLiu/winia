@@ -2529,6 +2529,63 @@ fn text_field_nav_key(
 }
 
 #[test]
+fn arrow_up_and_down_round_trip_on_a_wrapped_line() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let text = "a".repeat(120);
+    let up = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: text.clone(),
+            selection: 60..60,
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowUp)],
+        false,
+        false,
+    );
+    assert!(
+        up.start > 0 && up.start < 60,
+        "Up lands on the previous VISUAL line at the same column, got {up:?}"
+    );
+    let down = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text,
+            selection: up.clone(),
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowDown)],
+        false,
+        false,
+    );
+    assert_eq!(down.start, 60, "Down returns to the remembered column");
+}
+
+#[test]
+fn arrow_down_from_a_wrap_boundary_moves_one_line() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    // 28 'a' fill one line at the harness width (measured on the 400px field).
+    let text = "a".repeat(120);
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text,
+            selection: 28..28,
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowDown)],
+        false,
+        false,
+    );
+    assert_eq!(
+        selection.start, 56,
+        "the next visual line's end, not two lines down"
+    );
+}
+
+#[test]
 fn arrow_up_from_the_text_end_moves_to_the_previous_line() {
     use crate::layout::LayoutDirection;
     use winit::keyboard::{Key, NamedKey};

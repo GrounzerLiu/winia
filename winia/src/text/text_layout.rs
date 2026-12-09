@@ -231,6 +231,35 @@ impl<'a> TextLayout<'a> {
         Some(start..end.max(start))
     }
 
+    /// The line the CARET is drawn on.
+    ///
+    /// At a soft wrap the next line's start offset is also the previous line's end, and Skia
+    /// draws the caret there at the END of the previous line. Vertical movement starts from that
+    /// rect (Compose does the same), so Down from a wrapped line's end must not skip a line.
+    pub fn visual_line_for_offset(&self, offset: usize) -> usize {
+        let line = self.get_line_for_offset(offset);
+        if line == 0 || self.get_line_range(line).map(|range| range.start) != Some(offset) {
+            return line;
+        }
+        match self.get_line_range(line - 1) {
+            Some(previous) if previous.end == offset && previous.start < previous.end => line - 1,
+            _ => line,
+        }
+    }
+
+    /// The vertical CENTER of a laid-out line, in paragraph coordinates.
+    ///
+    /// Arrow and page movement aim here instead of at the target line's start offset: Skia
+    /// reports a soft-wrapped line's start at the END of the previous line (measured: line 1's
+    /// start answered the caret y of line 0), so anchoring on it hit-tested one line up and the
+    /// clamp then dropped the wanted column.
+    pub fn line_center_y(&self, line: usize) -> Option<f32> {
+        let metrics = self.paragraph.get_line_metrics_at(line)?;
+        // `LineMetrics::ascent` is the POSITIVE rise above the baseline (Skia paragraph API),
+        // so the line top is baseline - ascent.
+        Some((metrics.baseline - metrics.ascent + metrics.height / 2.0) as f32)
+    }
+
     /// How many laid-out lines the paragraph has (Compose's `lineCount`).
     ///
     /// The paragraph exposes no count, so this walks the metrics until one is missing; page
@@ -383,6 +412,30 @@ mod tests {
             layout.get_line_range(1),
             Some(9..11),
             "line 1 starts after the newline"
+        );
+    }
+
+    #[test]
+    fn a_soft_wrap_boundary_belongs_to_the_previous_line() {
+        use skia_safe::textlayout::ParagraphStyle;
+        let style = ParagraphStyle::new();
+        let fc = crate::text::font::get_font_collection();
+        let mut b = crate::text::ParagraphBuilder::new(&style, &fc);
+        let text = "a".repeat(120);
+        b.add_text(&text);
+        let mut p = b.build();
+        p.layout(200.0);
+        let layout = TextLayout::new(&p);
+        let boundary = layout.get_line_range(1).expect("a second line").start;
+        assert_eq!(
+            layout.visual_line_for_offset(boundary),
+            0,
+            "the wrap caret is drawn at the end of the previous line"
+        );
+        assert_eq!(
+            layout.visual_line_for_offset(boundary + 1),
+            1,
+            "one byte into the line is line 1"
         );
     }
 

@@ -124,10 +124,10 @@ fn handle_text_navigation(
                 })
             }
             Nav::Up | Nav::Down => {
-                let Some((x, _, height)) = layout.get_cursor_position(offset) else {
+                let Some((x, _, _)) = layout.get_cursor_position(offset) else {
                     return false;
                 };
-                let line = layout.get_line_for_offset(offset);
+                let line = layout.visual_line_for_offset(offset);
                 let adjacent = if matches!(nav, Nav::Up) {
                     line.checked_sub(1)
                 } else {
@@ -146,13 +146,15 @@ fn handle_text_navigation(
                     Some((at, column)) if at == edit_offset => column,
                     _ => x,
                 };
-                let (top, line_height) = layout
-                    .get_cursor_position(range.start)
-                    .map(|(_, y, height)| (y, height))
-                    .unwrap_or((0.0, height));
+                // Aim at the line's vertical CENTER: a soft-wrapped line's start offset answers the
+                // END of the previous line, so anchoring there hit-tests one line up and the clamp
+                // drops the wanted column. The line metrics give the true band.
+                let Some(target_y) = layout.line_center_y(adjacent) else {
+                    return true;
+                };
                 let target = to_original(
                     layout
-                        .get_offset_for_position((column, top + line_height / 2.0))
+                        .get_offset_for_position((column, target_y))
                         .clamp(range.start, range.end),
                 );
                 input.caret_column.set(Some((target, column)));
@@ -162,7 +164,7 @@ fn handle_text_navigation(
                 let Some((x, _, height)) = layout.get_cursor_position(offset) else {
                     return false;
                 };
-                let line = layout.get_line_for_offset(offset);
+                let line = layout.visual_line_for_offset(offset);
                 // A page is the visible height in lines, at least one: when the whole text fits,
                 // the target line clamps and the caret keeps its column (Compose's y-based jump).
                 let lines = (visible_height / height.max(1.0)).round().max(1.0) as usize;
@@ -179,13 +181,13 @@ fn handle_text_navigation(
                     Some((at, column)) if at == edit_offset => column,
                     _ => x,
                 };
-                let (top, line_height) = layout
-                    .get_cursor_position(range.start)
-                    .map(|(_, y, height)| (y, height))
-                    .unwrap_or((0.0, height));
+                // Same target as Up/Down: the line's vertical center, not its start offset.
+                let Some(target_y) = layout.line_center_y(target_line) else {
+                    return true;
+                };
                 let target = to_original(
                     layout
-                        .get_offset_for_position((column, top + line_height / 2.0))
+                        .get_offset_for_position((column, target_y))
                         .clamp(range.start, range.end),
                 );
                 input.caret_column.set(Some((target, column)));
