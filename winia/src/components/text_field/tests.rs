@@ -2529,6 +2529,48 @@ fn text_field_nav_key(
 }
 
 #[test]
+fn arrow_up_from_the_text_end_moves_to_the_previous_line() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let text = "aa\nbb\ncc";
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: text.to_owned(),
+            selection: text.len()..text.len(),
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowUp)],
+        false,
+        false,
+    );
+    assert_eq!(selection.start, 5, "the end of the second line");
+}
+
+#[test]
+fn arrow_down_at_the_text_end_stays_on_the_last_line() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let text = "aa\nbb\ncc";
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text: text.to_owned(),
+            selection: text.len()..text.len(),
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowDown)],
+        false,
+        false,
+    );
+    assert_eq!(
+        selection.start,
+        text.len(),
+        "there is no line below the last"
+    );
+}
+
+#[test]
 fn rtl_arrows_move_the_caret_visually() {
     use crate::layout::LayoutDirection;
     // "مرحبا": every character is two bytes, so the first logical boundary after 0 is 2.

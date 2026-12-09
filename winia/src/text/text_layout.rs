@@ -205,10 +205,14 @@ impl<'a> TextLayout<'a> {
         let display = self
             .paragraph
             .display_offset(offset.min(self.paragraph.content_len()));
-        self.paragraph
+        let line = self
+            .paragraph
             .inner_paragraph()
-            .get_line_number_at(self.paragraph.paragraph_byte_for_real_index(display))
-            .unwrap_or(0)
+            .get_line_number_at(self.paragraph.paragraph_byte_for_real_index(display));
+        // Skia has no line AT the paragraph's end offset, and answering line 0 there made
+        // ArrowDown at the end of the text jump up a line while ArrowUp did nothing. The
+        // end-of-text caret sits on the LAST line (Compose's `getLineForOffset(length)`).
+        line.unwrap_or_else(|| self.line_count().saturating_sub(1))
     }
 
     /// The CONTENT offsets a line starts and ends at (Compose's `getLineStart` / `getLineEnd`).
