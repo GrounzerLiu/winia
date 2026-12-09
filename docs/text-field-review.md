@@ -112,7 +112,7 @@ allows selection on a disabled TextField must be checked before changing this.
 | `scrollState` / caret-follow scrolling | absent | See H1 |
 | `contentPadding` (`TextFieldDefaults.contentPadding*`) and `decorationBox` | hard-coded padding; no decoration box | No dense layout, no custom container |
 | full `textStyle` | only `font_size` | Weight, letter spacing, line height, colour not settable |
-| `onTextLayout` | not exposed | `Text` already has the element; TextField never wires it |
+| `onTextLayout` | `on_text_layout` / `on_text_layout_shared` / `on_text_layout_with_layout` (2026-12-09) | The snapshot is the input paragraph's box; per-line queries come from the borrowed `TextLayout` |
 | `selectionColors`, per-state text/container colours | one value per role in `TextFieldColors` | No focused/unfocused/disabled/error container colour; `errorTextColor` role absent (`field.rs:348-354` has two identical branches) |
 | `supportingText` | `String` | Compose takes composable content |
 | `TextFieldValue` offsets | UTF-8 bytes | Compose uses character indices; ported code needs conversion, and the docs should state it |

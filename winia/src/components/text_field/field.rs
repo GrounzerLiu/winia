@@ -56,6 +56,18 @@ pub struct TextField {
     /// the outlined label into the border cutout; `Inside` keeps it inside the container, so the
     /// outline stays continuous. A filled field is unchanged (its label is inside either way).
     pub(crate) label_position: TextFieldLabelPosition,
+    /// Compose's `onTextLayout` for the input paragraph: line count, size, overflow and the
+    /// baselines, fired after every measure of the input text (not of the decorated container).
+    /// Runs inside the measure pass, as Compose's callback does: do not recompose from it.
+    pub(crate) on_text_layout:
+        Option<std::sync::Arc<dyn Fn(&crate::text::TextLayoutResult) + Send + Sync>>,
+    /// The richer `onTextLayout`: the snapshot plus the borrowed paragraph for the per-line
+    /// queries (`getLineForOffset`, `getCursorRect`, `getBoundingBox`, …).
+    pub(crate) on_text_layout_layout: Option<
+        std::sync::Arc<
+            dyn Fn(&crate::text::TextLayoutResult, &crate::text::TextLayout<'_>) + Send + Sync,
+        >,
+    >,
     /// Supporting text (12sp, outside the container bottom)
     pub(crate) supporting_text: Option<String>,
     /// Visual transformation (password masking / formatted input — matches Compose visualTransformation;
@@ -107,6 +119,8 @@ impl TextField {
             content_padding: None,
             label: None,
             label_position: TextFieldLabelPosition::Attached,
+            on_text_layout: None,
+            on_text_layout_layout: None,
             supporting_text: None,
             visual_transformation: None,
             input_transformation: None,
@@ -297,6 +311,47 @@ impl TextField {
     /// outline stays continuous. A filled field is unchanged (its label is inside either way).
     pub fn label_position(mut self, position: TextFieldLabelPosition) -> Self {
         self.label_position = position;
+        self
+    }
+
+    /// Compose's `onTextLayout`: called after every measure of the input text with what it laid
+    /// out to. The result is the INPUT paragraph's box, not the decorated container's: line count,
+    /// `did_exceed_max_lines`, the overflow flags and the first/last baselines.
+    ///
+    /// It runs inside the measure pass (where Compose's does), so a callback that writes a `State`
+    /// this field reads would recompose during measure; read data out instead. A closure built
+    /// inline is a new parameter on every rebuild; use [`Self::on_text_layout_shared`] when the
+    /// field rebuilds often.
+    pub fn on_text_layout(
+        mut self,
+        callback: impl Fn(&crate::text::TextLayoutResult) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_text_layout = Some(std::sync::Arc::new(callback));
+        self
+    }
+
+    /// The same sink, shared: build the `Arc` once (e.g. with `ctx.remember`) and the parameter
+    /// stays equal across rebuilds.
+    pub fn on_text_layout_shared(
+        mut self,
+        callback: std::sync::Arc<dyn Fn(&crate::text::TextLayoutResult) + Send + Sync>,
+    ) -> Self {
+        self.on_text_layout = Some(callback);
+        self
+    }
+
+    /// Compose's richer `onTextLayout`: the same snapshot plus a [`crate::text::TextLayout`] for
+    /// the per-line queries Compose exposes on `TextLayoutResult` (`getLineForOffset`,
+    /// `getLineRange`, `getCursorRect`, `getBoundingBox`, …). Fires at the same point as
+    /// [`Self::on_text_layout`] and does not replace it.
+    pub fn on_text_layout_with_layout(
+        mut self,
+        callback: impl Fn(&crate::text::TextLayoutResult, &crate::text::TextLayout<'_>)
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.on_text_layout_layout = Some(std::sync::Arc::new(callback));
         self
     }
 
@@ -1253,6 +1308,16 @@ impl TextField {
             // Not part of the modifier chain: a dynamic label position must still restart the
             // container group, or the label would keep its old float offset.
             self.label_position.hash(&mut hasher);
+            // Same for the layout sinks: a changed callback is a changed parameter (the Text leaf
+            // re-measures); without this the container group would keep the old closure.
+            self.on_text_layout
+                .as_ref()
+                .map(|callback| std::sync::Arc::as_ptr(callback) as *const () as usize)
+                .hash(&mut hasher);
+            self.on_text_layout_layout
+                .as_ref()
+                .map(|callback| std::sync::Arc::as_ptr(callback) as *const () as usize)
+                .hash(&mut hasher);
             show_placeholder.hash(&mut hasher);
             hasher.finish()
         };
@@ -1473,6 +1538,8 @@ impl TextField {
                 // decoration, shadow, brush. Every one defaults to "nothing", so an unset
                 // `text_style` composes exactly what it did before.
                 crate::modifier::TextExtras {
+                    on_text_layout: self.on_text_layout.clone(),
+                    on_text_layout_layout: self.on_text_layout_layout.clone(),
                     font_family: input_style.font_family.clone(),
                     underline: input_style
                         .decoration

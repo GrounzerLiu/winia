@@ -905,6 +905,117 @@ fn content_padding_insets_the_content_area() {
 }
 
 #[test]
+fn on_text_layout_reports_the_input_layout() {
+    let value = State::new(TextFieldValue::new("1".repeat(60)));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sink = seen.clone();
+    let callback: std::sync::Arc<dyn Fn(&crate::text::TextLayoutResult) + Send + Sync> =
+        std::sync::Arc::new(move |result| {
+            *sink.lock().unwrap() = Some(*result);
+        });
+    let mut composer = Composer::new();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    composer.compose(move |ctx| {
+        TextField::new(value)
+            .modifier(Modifier::new().width(100.0))
+            .on_text_layout_shared(callback)
+            .build(ctx);
+    });
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let result = seen
+        .lock()
+        .unwrap()
+        .expect("onTextLayout must fire during measure");
+    assert!(
+        result.line_count > 1,
+        "60 digits at a narrow content width wrap, got {} lines",
+        result.line_count
+    );
+    assert!(result.size.height > 0.0, "the input box has a height");
+    assert!(!result.did_exceed_max_lines);
+}
+
+#[test]
+fn on_text_layout_with_layout_exposes_line_queries() {
+    let value = State::new(TextFieldValue::new("1".repeat(60)));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sink = seen.clone();
+    let mut composer = Composer::new();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    composer.compose(move |ctx| {
+        TextField::new(value)
+            .modifier(Modifier::new().width(100.0))
+            .on_text_layout_with_layout(move |result, layout| {
+                *sink.lock().unwrap() = Some((
+                    result.line_count,
+                    layout.line_count(),
+                    layout.get_line_range(0),
+                    layout.get_cursor_rect(0).is_some(),
+                ));
+            })
+            .build(ctx);
+    });
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let captured = seen.lock().unwrap();
+    let (snapshot_lines, layout_lines, first_range, has_cursor) = captured
+        .as_ref()
+        .expect("onTextLayout(with_layout) must fire during measure")
+        .clone();
+    assert_eq!(
+        snapshot_lines, layout_lines,
+        "the snapshot and the borrowed layout agree on the line count"
+    );
+    assert_eq!(
+        first_range.map(|range| range.start),
+        Some(0),
+        "the first line starts at content offset 0"
+    );
+    assert!(has_cursor, "a cursor rect exists at offset 0");
+}
+
+#[test]
+fn on_text_layout_reports_the_max_lines_cut() {
+    let value = State::new(TextFieldValue::new("1".repeat(60)));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sink = seen.clone();
+    let callback: std::sync::Arc<dyn Fn(&crate::text::TextLayoutResult) + Send + Sync> =
+        std::sync::Arc::new(move |result| {
+            *sink.lock().unwrap() = Some(*result);
+        });
+    let mut composer = Composer::new();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    composer.compose(move |ctx| {
+        TextField::new(value)
+            .max_lines(1)
+            .modifier(Modifier::new().width(100.0))
+            .on_text_layout_shared(callback)
+            .build(ctx);
+    });
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+    let result = seen
+        .lock()
+        .unwrap()
+        .expect("onTextLayout must fire during measure");
+    assert_eq!(result.line_count, 1, "max_lines(1) keeps one line");
+    assert!(
+        result.did_exceed_max_lines,
+        "the cut past max_lines is reported"
+    );
+}
+
+#[test]
 fn insert_replaces_selection() {
     // Typing with a selection: replaces the selection (legacy v1: Commit did Deleted then Inserted)
     // rather than keeping the selected text

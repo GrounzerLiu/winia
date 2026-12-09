@@ -45,6 +45,8 @@ TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(
     .content_padding((start, top, end, bottom))     // overrides the M3 per-variant insets; each edge is a Dimension
     .label(|ctx| { ... })                           // floating/expanded label (position + font-size animation)
     .label_position(TextFieldLabelPosition::Inside) // Attached (default, cutout) or Inside (no border gap)
+    .on_text_layout(|result| { ... })               // after every input measure (line count/size/overflow)
+    .on_text_layout_with_layout(|result, layout| { ... }) // + TextLayout for per-line queries
     .supporting_text("...")                         // supporting text outside the bottom of the container
     .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
     .leading_icon(|ctx| { ... }) / .trailing_icon(|ctx| { ... })
@@ -246,6 +248,13 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   straddles the border and cuts the gap. `Inside` puts the label's top on the container's top edge
   (one label height lower), so the outline is never cut, and keeps it at the input x instead of
   sliding to the content start. A filled field looks the same in either position.
+- `on_text_layout` is Compose's callback after the input paragraph is measured: the INPUT box
+  (`size`), `line_count`, `did_exceed_max_lines`, the overflow flags and the baselines.
+  `on_text_layout_with_layout` additionally borrows the `TextLayout` for the per-line queries
+  (`getLineForOffset`, `getLineRange`, `getCursorRect`, `getBoundingBox`); both fire at the same
+  point and can coexist. The callback runs inside the measure pass, so do not write a `State` the
+  field reads from it. A closure built inline is a changed parameter on every rebuild; build the
+  `Arc` once and use `on_text_layout_shared` for a stable parameter.
 
 - UndoManager: dual stacks + same-text selection merging + a 100-entry cap + new edits clear redo.
 - Clipboard: arboard (opened temporarily, no long-lived handle).
@@ -361,8 +370,9 @@ the IME.
    `get_word_boundary`/paragraph boundaries.
 2. **P0-2 Shift+click extension**: `handle_pointer_down` already records shift → the anchor exists;
    after the click, `selection = min(anchor, idx)..max`.
-3. **P0-3 ↑/↓ column alignment**: needs a layout query API (an `onTextLayout` equivalent) —
-   cross-component design (exposing a cached text layout result); a large change, scheduled later.
+3. **P0-3 ↑/↓ column alignment**: resolved — Up/Down resolve the column against the laid-out
+   paragraph (`line_center_y`/`visual_line_for_offset`), and the public `on_text_layout` now
+   exposes the same layout to callers.
 4. **P0-4~8 key mapping completion**: fill in the KeyCommand branches directly against the §3.3 table (low risk).
    P0-4 deletion: Backspace/Delete previous is code point-or-emoji; next is grapheme break.
 5. **P1-9 imeAction**: kb_handler exposes the Enter/action callback + a `keyboard_actions`
@@ -371,11 +381,12 @@ the IME.
 
 ## 6. Tests
 
-`cargo test -p winia --lib components::text_field` (73 cases). What the suite pins, by area:
+`cargo test -p winia --lib components::text_field` (110 cases). What the suite pins, by area:
 
 | Area | Representative test |
 | --- | --- |
 | Layout geometry | `min_lines_height_grows_with_content`, `wrapped_text_grows_height`, `content_padding_insets_the_content_area` |
+| onTextLayout | `on_text_layout_reports_the_input_layout`, `on_text_layout_with_layout_exposes_line_queries`, `on_text_layout_reports_the_max_lines_cut` |
 | Caret and selection | `a_click_keeps_the_caret_after_the_release_fires`, `a_double_click_selects_the_word_in_a_text_field`, `shift_arrows_shrink_a_selection_in_a_text_field` |
 | Keyboard commands | `ltr_arrows_keep_their_logical_steps`, `home_lands_on_the_visual_line_start`, `word_boundaries_prev_next` |
 | Visual transformation | `a_password_field_steps_one_character_at_a_time`, `the_caret_of_a_long_single_line_stays_in_the_box` |
