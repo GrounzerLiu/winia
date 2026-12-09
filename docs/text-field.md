@@ -44,6 +44,7 @@ TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(
     .colors(TextFieldColors)
     .content_padding((start, top, end, bottom))     // overrides the M3 per-variant insets; each edge is a Dimension
     .label(|ctx| { ... })                           // floating/expanded label (position + font-size animation)
+    .label_position(TextFieldLabelPosition::Inside) // Attached (default, cutout) or Inside (no border gap)
     .supporting_text("...")                         // supporting text outside the bottom of the container
     .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
     .leading_icon(|ctx| { ... }) / .trailing_icon(|ctx| { ... })
@@ -239,6 +240,10 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   label and 16/16 outlined; 8 all round for a bare field). `TextField::content_padding((start, top,
   end, bottom))` replaces it as a whole: the text, affixes, icons and the outlined label cutout all
   move with it, and the field keeps the 56 minimum (a large vertical padding grows it).
+- `label_position(TextFieldLabelPosition::Attached)` is the M3 default: the outlined minimized label
+  straddles the border and cuts the gap. `Inside` puts the label's top on the container's top edge
+  (one label height lower), so the outline is never cut, and keeps it at the input x instead of
+  sliding to the content start. A filled field looks the same in either position.
 
 - UndoManager: dual stacks + same-text selection merging + a 100-entry cap + new edits clear redo.
 - Clipboard: arboard (opened temporarily, no long-lived handle).
@@ -273,7 +278,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | 10 | **inputTransformation** | filters user input (keyboard/paste/drag), leaves programmatic setText alone | implemented: `InputTransformation` + `TextFieldBuffer` for keyboard edits, pasted text and committed IME edits; a preedit is not filtered; programmatic writes bypass it |
 | 11 | **scrollState** | internal scroll state (horizontal scrolling for long input) | single line already shifts horizontally by caret position (`render/pass.rs`'s `horizontal_window_offset`); no public scrollState |
 | 12 | **contentPadding / shape customization** | customizable | `shape` takes effect (Filled defaults to the top two corners only); `content_padding((start, top, end, bottom))` overrides the per-variant insets (2026-12-09) |
-| 13 | **labelPosition** | Inside / Cutout | Outlined cutout style only |
+| 13 | **labelPosition** | Attached / Inside | both: `label_position(TextFieldLabelPosition::Attached)` (M3 default, outlined cutout) and `::Inside` (label inside, continuous outline); `alwaysMinimize`/alignment parameters are not exposed |
 
 ### P2 (visual details)
 

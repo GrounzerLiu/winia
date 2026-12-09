@@ -14,6 +14,17 @@ pub enum TextFieldVariant {
     Outlined,
 }
 
+/// Compose material3's `TextFieldLabelPosition`: where the minimized label sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum TextFieldLabelPosition {
+    /// The outlined label rides the border and cuts a gap in it when minimized (the M3 default).
+    #[default]
+    Attached,
+    /// The label stays inside the container; the outline stays continuous. A filled field looks the
+    /// same in both positions because its label is already inside the container.
+    Inside,
+}
+
 /// M3 `TextFieldDefaults`: the shape and colour sets a field starts from.
 pub struct TextFieldDefaults;
 

@@ -86,6 +86,8 @@ pub(crate) struct TextFieldLayout {
     /// - Filled: the label top sits 8dp into the container (floating band 8..24, centre 16)
     /// - Outlined: the label centre straddles the border line (container top 0)
     pub(crate) variant: Option<TextFieldVariant>,
+    /// `Inside` keeps the minimized label in the container's top band instead of the border cutout.
+    pub(crate) label_position: TextFieldLabelPosition,
     /// Container padding (M3 specs: icons are vertically centred in the **container** (56dp) — the content
     /// area top is pad_top — the icon anchor = the container centre)
     pub(crate) pad_top: f32,
@@ -144,6 +146,7 @@ impl TextFieldLayout {
     pub(crate) fn new(
         label_progress: crate::runtime::state::State<f32>,
         variant: Option<TextFieldVariant>,
+        label_position: TextFieldLabelPosition,
         pad_top: f32,
         pad_bottom: f32,
         supporting_h: f32,
@@ -153,6 +156,7 @@ impl TextFieldLayout {
         Self {
             label_progress,
             variant,
+            label_position,
             pad_top,
             pad_bottom,
             supporting_h,
@@ -326,12 +330,21 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         + self.pad_bottom)
                         .max(input_size.height + self.pad_top + self.pad_bottom);
                     let expanded_y = (container_h - s.height) / 2.0 - self.pad_top;
-                    let float_y = -(s.height / 2.0)
-                        - match self.variant {
-                            Some(TextFieldVariant::Filled) => 8.0,
-                            Some(TextFieldVariant::Outlined) => 16.0,
-                            None => 0.0,
-                        };
+                    // Inside puts the label's TOP on the container's top edge (one label height lower
+                    // than the cutout position), so the outline can stay continuous: the gap only
+                    // exists while the label rises past the container top.
+                    let float_gap = match self.variant {
+                        Some(TextFieldVariant::Filled) => 8.0,
+                        Some(TextFieldVariant::Outlined) => {
+                            if self.label_position == TextFieldLabelPosition::Inside {
+                                8.0
+                            } else {
+                                16.0
+                            }
+                        }
+                        None => 0.0,
+                    };
+                    let float_y = -(s.height / 2.0) - float_gap;
                     let y = expanded_y + (float_y - expanded_y) * progress;
                     // Only the OUTLINED label moves sideways: M3 floats it into the border cutout at the
                     // container's content start, so a field with a leading icon slides it left while it
@@ -339,11 +352,12 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     // to the content start would drop it on top of the leading icon (the floating band is
                     // 8..24 while the icon is centred at 16..40). The x interpolates on the same curve as
                     // y, otherwise the label rises in place and jumps sideways at the end.
-                    let floated_x = if self.variant == Some(TextFieldVariant::Outlined) {
-                        0.0
-                    } else {
-                        input_pos_x
-                    };
+                    // Only the ATTACHED outlined label aims at the content start: it has a cutout to
+                    // sit in. An Inside label has no gap, so it keeps the input x (like a filled
+                    // label) and avoids sliding onto a leading icon.
+                    let outlined_cutout = self.variant == Some(TextFieldVariant::Outlined)
+                        && self.label_position == TextFieldLabelPosition::Attached;
+                    let floated_x = if outlined_cutout { 0.0 } else { input_pos_x };
                     let label_x = input_pos_x + (floated_x - input_pos_x) * progress;
                     placements[i] = crate::layout::Placement {
                         size: s,

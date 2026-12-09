@@ -261,8 +261,8 @@ pub mod prelude {
     };
     pub use crate::runtime::state_list::{ListSnapshot, MapSnapshot, StateList, StateMap};
     pub use crate::text::field::{
-        TextFieldColors, TextFieldDefaults, TextFieldStyling, TextFieldStylingScope,
-        TextFieldVariant,
+        TextFieldColors, TextFieldDefaults, TextFieldLabelPosition, TextFieldStyling,
+        TextFieldStylingScope, TextFieldVariant,
     };
     pub use crate::text::{DecoMode, DecoStyle, FontEdge, FontHint};
     pub use crate::text::{

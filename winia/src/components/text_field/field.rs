@@ -52,6 +52,10 @@ pub struct TextField {
     /// The default text style is provided by TextField (LOCAL_TEXT_STYLE: expanded 16sp ↔ floating 12sp
     /// animated font size + on_surface_variant color) — the Text inside the closure needs no explicit size
     pub(crate) label: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
+    /// Where the minimized label sits (Compose's `labelPosition`). `Attached` (the default) floats
+    /// the outlined label into the border cutout; `Inside` keeps it inside the container, so the
+    /// outline stays continuous. A filled field is unchanged (its label is inside either way).
+    pub(crate) label_position: TextFieldLabelPosition,
     /// Supporting text (12sp, outside the container bottom)
     pub(crate) supporting_text: Option<String>,
     /// Visual transformation (password masking / formatted input — matches Compose visualTransformation;
@@ -102,6 +106,7 @@ impl TextField {
             shape: None,
             content_padding: None,
             label: None,
+            label_position: TextFieldLabelPosition::Attached,
             supporting_text: None,
             visual_transformation: None,
             input_transformation: None,
@@ -282,6 +287,14 @@ impl TextField {
     /// 12sp animated font size + state colors) — the Text inside the closure needs no explicit size
     pub fn label(mut self, label: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static) -> Self {
         self.label = Some(Box::new(label));
+        self
+    }
+
+    /// Where the minimized label sits (Compose's `labelPosition`). `Attached` (the default) floats
+    /// the outlined label into the border cutout; `Inside` keeps it inside the container, so the
+    /// outline stays continuous. A filled field is unchanged (its label is inside either way).
+    pub fn label_position(mut self, position: TextFieldLabelPosition) -> Self {
+        self.label_position = position;
         self
     }
 
@@ -1235,6 +1248,9 @@ impl TextField {
             }
             cursor_visible_now.hash(&mut hasher);
             focused.hash(&mut hasher);
+            // Not part of the modifier chain: a dynamic label position must still restart the
+            // container group, or the label would keep its old float offset.
+            self.label_position.hash(&mut hasher);
             show_placeholder.hash(&mut hasher);
             hasher.finish()
         };
@@ -1498,6 +1514,7 @@ impl TextField {
             TextFieldLayout::new(
                 label_progress.clone(),
                 visual,
+                self.label_position,
                 pad_top,
                 pad_bottom,
                 supporting_h,

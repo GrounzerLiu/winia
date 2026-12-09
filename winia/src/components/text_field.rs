@@ -9,7 +9,9 @@ use crate::modifier::Modifier;
 use crate::runtime::composer::ComposeCtx;
 use crate::runtime::state::State;
 use crate::text::TextStyle;
-use crate::text::field::{TextFieldColors, TextFieldSlotRole, TextFieldVariant};
+use crate::text::field::{
+    TextFieldColors, TextFieldLabelPosition, TextFieldSlotRole, TextFieldVariant,
+};
 use crate::theme::WiniaTheme;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;

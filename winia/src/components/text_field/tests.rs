@@ -3741,6 +3741,97 @@ fn the_floating_label_slides_to_the_container_start() {
     );
 }
 
+/// `label_position(Inside)` keeps the minimized outline label below the container's top edge: the
+/// pass only cuts the border while the label's y is above it, so the outline stays continuous.
+/// Attached (the default) still straddles the border and slides to the content start.
+#[test]
+fn inside_label_position_does_not_cut_the_outline() {
+    let _g = crate::animation::tests::TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+
+    fn floated_geometry(position: TextFieldLabelPosition) -> (f32, f32, f32) {
+        let mut composer = Composer::new();
+        let value = State::new(TextFieldValue::new(""));
+        let focus = crate::input::interaction::MutableInteractionSource::new();
+        let read = |composer: &mut Composer| {
+            let value = value.clone();
+            let focus = focus.clone();
+            composer.compose(|ctx| {
+                TextField::new(value)
+                    .outlined()
+                    .label(|ctx| {
+                        crate::components::Text::new("Amount").build(ctx);
+                    })
+                    .label_position(position)
+                    .leading_icon(|ctx| {
+                        crate::components::Icon::new(crate::graphics::IconSource::svg_path(
+                            "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5C21.27,7.61 17,4.5 12,4.5z",
+                        ))
+                        .build(ctx);
+                    })
+                    .interaction_source(focus)
+                    .build(ctx);
+            });
+            composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+            let root = composer.layout_root_idx().unwrap();
+            let nodes = composer.arena_nodes();
+            let find = |role| {
+                nodes[root]
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&c| {
+                        nodes[c].modifier.elements().iter().any(|el| {
+                            matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role)
+                        })
+                    })
+                    .expect("slot is a direct child")
+            };
+            let label = find(TextFieldSlotRole::Label);
+            let input = find(TextFieldSlotRole::Input);
+            (
+                nodes[label].position.x,
+                nodes[label].position.y,
+                nodes[input].position.x,
+            )
+        };
+
+        let mut geometry = read(&mut composer);
+        focus.emit_focus();
+        for _ in 0..40 {
+            geometry = read(&mut composer);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            crate::animation::update_animations();
+        }
+        geometry
+    }
+
+    let (attached_x, attached_y, _) = floated_geometry(TextFieldLabelPosition::Attached);
+    let (inside_x, inside_y, input_x) = floated_geometry(TextFieldLabelPosition::Inside);
+    assert!(
+        attached_y < -0.5,
+        "Attached floats the label above the container top (the cutout), got {attached_y}"
+    );
+    assert!(
+        inside_y >= -0.01,
+        "Inside keeps the label top at/inside the container edge, got {inside_y}"
+    );
+    assert!(
+        (inside_x - input_x).abs() < 0.01,
+        "Inside does not slide to the cutout: label {inside_x}, input {input_x}"
+    );
+    assert!(
+        attached_x < inside_x - 1.0,
+        "Attached slides to the content start: {attached_x} vs {inside_x}"
+    );
+}
+
 /// M3 keeps prefix/suffix hidden while the label occupies the input position (`$Amount` before the
 /// fix); they appear once the label floats (non-empty content here).
 #[test]
