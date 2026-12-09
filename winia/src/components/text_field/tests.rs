@@ -2586,6 +2586,51 @@ fn arrow_down_from_a_wrap_boundary_moves_one_line() {
 }
 
 #[test]
+fn arrow_right_at_a_soft_wrap_end_moves_into_the_next_line() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    // 28 'a' fill one line at the harness width (measured on the 400px field).
+    let text = "a".repeat(120);
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text,
+            selection: 28..28,
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowRight)],
+        false,
+        false,
+    );
+    assert_eq!(
+        selection.start, 29,
+        "the boundary offset is drawn at the previous line's end; Right steps into line 2"
+    );
+}
+
+#[test]
+fn arrow_left_after_the_first_character_of_a_soft_wrap_start_reaches_it() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let text = "a".repeat(120);
+    let selection = text_field_nav_key(
+        LayoutDirection::Ltr,
+        TextFieldValue {
+            text,
+            selection: 29..29,
+            composing_range: None,
+        },
+        &[Key::Named(NamedKey::ArrowLeft)],
+        false,
+        false,
+    );
+    assert_eq!(
+        selection.start, 28,
+        "Left crosses back to the soft-wrap boundary, not the previous line's start"
+    );
+}
+
+#[test]
 fn arrow_up_from_the_text_end_moves_to_the_previous_line() {
     use crate::layout::LayoutDirection;
     use winit::keyboard::{Key, NamedKey};

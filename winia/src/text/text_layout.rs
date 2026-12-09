@@ -304,17 +304,35 @@ impl<'a> TextLayout<'a> {
                 }
             }
         }
-        // No visual neighbour on this line: wrap in reading order at the line's logical edge.
-        // A caret at a line's logical START is where "left" leaves the line; at its logical END is
-        // where "right" does — the other two edges are the visual ends of an RTL run, where the
-        // probe already found the neighbour or there is none at all.
+        // No visual neighbour on this line: cross the line's logical edge.
+        //
+        // A soft wrap breaks at an offset whose caret Skia draws at the END of the previous
+        // line (the same place as the offset before it). The strict caret-x test above cannot
+        // see that neighbour, so a caret just after the first cluster (or at the line start)
+        // would be stuck and the key consumed without moving. Step one cluster instead.
         let line = self.get_line_for_offset(offset);
         let range = self.get_line_range(line)?;
-        if left && offset == range.start && line > 0 {
-            return self.get_line_range(line - 1).map(|previous| previous.end);
-        }
-        if !left && offset == range.end {
-            return self.get_line_range(line + 1).map(|next| next.start);
+        if left {
+            if let Some(previous) = self.previous_cluster_start(offset)
+                && previous <= range.start
+            {
+                return Some(previous);
+            }
+            // A hard line break is not a cluster the caret can stand before: wrap to the
+            // previous line's end.
+            if offset == range.start && line > 0 {
+                return self.get_line_range(line - 1).map(|previous| previous.end);
+            }
+        } else if offset == range.end
+            && let Some(next) = self.get_line_range(line + 1).map(|next| next.start)
+        {
+            // A hard line break: the caret at the line end steps to the next line's start.
+            return Some(next);
+        } else if self.visual_line_for_offset(offset) + 1 == line {
+            // A soft wrap, seen from the next line's start offset: Skia draws that caret at
+            // the END of the previous line, so the probe finds no right neighbour and Right
+            // would be a no-op. Step into this line's first cluster.
+            return self.next_cluster_start(offset);
         }
         None
     }
@@ -327,6 +345,28 @@ impl<'a> TextLayout<'a> {
             skia_safe::textlayout::RectWidthStyle::Tight,
         );
         union_of(&rects)
+    }
+
+    /// The CONTENT offset where the cluster immediately before `offset` starts.
+    fn previous_cluster_start(&self, offset: usize) -> Option<usize> {
+        let index = offset.min(self.paragraph.content_len());
+        let display = self.paragraph.display_offset(index);
+        let paragraph_byte = self.paragraph.paragraph_byte_for_real_index(display);
+        let keys = self.paragraph.byte_to_glyph_indices.left_keys();
+        let index = keys.partition_point(|key| *key < paragraph_byte);
+        let byte = index.checked_sub(1).and_then(|index| keys.get(index))?;
+        Some(self.paragraph.content_offset(*byte))
+    }
+
+    /// The CONTENT offset where the cluster immediately after `offset` starts.
+    fn next_cluster_start(&self, offset: usize) -> Option<usize> {
+        let index = offset.min(self.paragraph.content_len());
+        let display = self.paragraph.display_offset(index);
+        let paragraph_byte = self.paragraph.paragraph_byte_for_real_index(display);
+        let keys = self.paragraph.byte_to_glyph_indices.left_keys();
+        let index = keys.partition_point(|key| *key <= paragraph_byte);
+        let byte = keys.get(index)?;
+        Some(self.paragraph.content_offset(*byte))
     }
 
     /// The caret box at a CONTENT offset (Compose's `getCursorRect`).
@@ -412,6 +452,29 @@ mod tests {
             layout.get_line_range(1),
             Some(9..11),
             "line 1 starts after the newline"
+        );
+    }
+
+    #[test]
+    fn arrow_steps_cross_a_cjk_soft_wrap() {
+        let text = "移动光标时要充值其闪烁计时器，让其立即显示".repeat(2);
+        let mut paragraph = crate::text::build_plain_paragraph(&text, 16.0, Color::BLACK, 200.0);
+        paragraph.layout(200.0);
+        let layout = TextLayout::new(&paragraph);
+        let boundary = layout.get_line_range(1).expect("a second line").start;
+        // One CJK character is three UTF-8 bytes: the position just after the line's first
+        // character. Before the fix the strict caret-x test rejected the boundary (its caret
+        // is drawn at the previous line's end), trapping the caret inside the line.
+        let after_first = boundary + 3;
+        assert_eq!(
+            layout.visual_step(after_first, true),
+            Some(boundary),
+            "Left after the first character reaches the soft-wrap start"
+        );
+        assert_eq!(
+            layout.visual_step(boundary, false),
+            Some(after_first),
+            "Right at the wrap start steps into the next line"
         );
     }
 
