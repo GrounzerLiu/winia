@@ -190,11 +190,18 @@ fn composable_supporting_text_reserves_its_strip_below_the_container() {
     let _guard = rt.enter();
 
     // (container height, supporting slot (x, y, height), input (x, y), string visual carried?)
-    fn measure(content: bool, string: bool) -> (f32, Option<(f32, f32, f32)>, (f32, f32), bool) {
+    fn measure(
+        content: bool,
+        string: bool,
+        bare: bool,
+    ) -> (f32, Option<(f32, f32, f32)>, (f32, f32), bool) {
         let value = State::new(TextFieldValue::new("ab"));
         let mut composer = Composer::new();
         composer.compose(move |ctx| {
             let mut field = TextField::new(value.clone()).filled();
+            if bare {
+                field = field.no_container();
+            }
             if string {
                 field = field.supporting_text("string hint");
             }
@@ -207,15 +214,15 @@ fn composable_supporting_text_reserves_its_strip_below_the_container() {
         });
         composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
         let nodes = composer.arena_nodes();
-        let mut container_h = 0.0;
+        let mut total_h = 0.0f32;
         let mut has_visual = false;
         let mut supporting = None;
         let mut input_pos = (0.0, 0.0);
         for n in nodes {
+            total_h = total_h.max(n.position.y + n.measured_size.height);
             for el in n.modifier.elements() {
                 match el {
                     ModifierElement::TextFieldVisual { supporting: s, .. } => {
-                        container_h = n.measured_size.height;
                         has_visual = s.is_some();
                     }
                     ModifierElement::TextFieldSlot { role }
@@ -232,12 +239,12 @@ fn composable_supporting_text_reserves_its_strip_below_the_container() {
                 }
             }
         }
-        (container_h, supporting, input_pos, has_visual)
+        (total_h, supporting, input_pos, has_visual)
     }
 
-    let (h_plain, sup_plain, ..) = measure(false, false);
-    let (h_content, sup_content, input_pos, has_visual) = measure(true, false);
-    let (_, sup_both, _, has_visual_both) = measure(true, true);
+    let (h_plain, sup_plain, ..) = measure(false, false, false);
+    let (h_content, sup_content, input_pos, has_visual) = measure(true, false, false);
+    let (_, sup_both, _, has_visual_both) = measure(true, true, false);
 
     assert!(sup_plain.is_none(), "no slot without supporting content");
     let (sup_x, sup_y, sup_h) = sup_content.expect("the supporting slot");
@@ -267,6 +274,34 @@ fn composable_supporting_text_reserves_its_strip_below_the_container() {
         "the strip adds 4 + content height ({} vs {})",
         h_content,
         h_plain
+    );
+
+    // Bare field: Compose's BasicTextField has no supportingText parameter, so the string
+    // form neither draws nor reserves strip height; composable content still measures and
+    // parks below the input (the decorationBox analogue).
+    let (h_bare_plain, _, ..) = measure(false, false, true);
+    let (h_bare_string, sup_bare_string, ..) = measure(false, true, true);
+    let (h_bare_content, sup_bare_content, bare_input_pos, _) = measure(true, false, true);
+    assert!(
+        sup_bare_string.is_none(),
+        "no supporting slot for the string form on a bare field"
+    );
+    assert!(
+        (h_bare_string - h_bare_plain).abs() < 1.0,
+        "bare string supporting reserves no strip ({} vs {})",
+        h_bare_string,
+        h_bare_plain
+    );
+    let (_, bare_sup_y, bare_sup_h) = sup_bare_content.expect("bare composable supporting slot");
+    assert!(
+        (h_bare_content - h_bare_plain - (4.0 + bare_sup_h)).abs() < 2.0,
+        "bare composable supporting reserves its measured strip ({} vs {})",
+        h_bare_content,
+        h_bare_plain
+    );
+    assert!(
+        bare_sup_y > bare_input_pos.1,
+        "bare composable supporting sits below the input"
     );
 }
 

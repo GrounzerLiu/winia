@@ -114,10 +114,9 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   content is built as the `Supporting` slot, the policy measures it and reserves 4 + its measured
   height (the build-time body_small value only seeds the chain minimum), and the pass carves the
   same measured amount out of the container rect.
-  With composable supporting content (`supporting_text_content`) there is no string visual: the
-  content is built as the `Supporting` slot, the policy measures it and reserves 4 + its measured
-  height (the build-time body_small value only seeds the chain minimum), and the pass carves the
-  same measured amount out of the container rect.
+  On a bare field (`no_container()`) the string form is ignored entirely — Compose's
+  BasicTextField has no supportingText parameter — while composable content still parks below
+  the input (the decorationBox analogue).
 - **Label/icon centering anchor**: when multi-line, `text_field_content_height` takes
   `max(min_h - supporting, input_h)` — after the container grows taller, the icons/expanded label follow the center downward.
 - Inside a scroll container the constraint height = f32::MAX → derive from min_height as a fallback.

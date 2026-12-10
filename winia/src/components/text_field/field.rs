@@ -1599,6 +1599,17 @@ impl TextField {
             container_modifier
         };
 
+        // Compose alignment: the string supportingText is M3 TextField decoration —
+        // BasicTextField has no such parameter — so on a bare field it neither draws (the
+        // visual only exists in the variant branch) nor reserves strip height here.
+        // Composable supporting content stays on bare fields (the decorationBox analogue):
+        // the policy measures the slot and parks it below the input either way.
+        let layout_supporting_h = if visual.is_none() && self.supporting_content.is_none() {
+            0.0
+        } else {
+            supporting_h
+        };
+
         // ═══ Container group: closure children + the input child ═══
         let container_status = ctx.start_restartable_group(
             key,
@@ -1609,7 +1620,7 @@ impl TextField {
                 self.label_position,
                 pad_top,
                 pad_bottom,
-                supporting_h,
+                layout_supporting_h,
                 input_line_height,
                 direction,
             ),
