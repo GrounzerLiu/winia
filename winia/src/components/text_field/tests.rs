@@ -512,6 +512,63 @@ fn a_default_action_still_inserts_a_newline() {
 
 /// A `text_style` reaches the input leaf: its size, weight, colour and spacing replace the
 /// typography token's, and everything it leaves unset keeps the token.
+/// M3's `textStyle.color.takeOrElse { colors.textColor(enabled, isError, focused) }`: a colour
+/// on the style wins in every state — over an explicit colours set, in the error state, and
+/// when disabled. Verified against androidx-main `TextField.kt` (2026-12-10).
+#[test]
+fn a_text_style_colour_wins_in_error_and_disabled_states() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let red = crate::graphics::Color::from_argb(255, 200, 0, 0);
+
+    fn leaf_colour(field: TextField) -> crate::graphics::Color {
+        let value = State::new(TextFieldValue::new("ab"));
+        let mut composer = Composer::new();
+        composer.compose(move |ctx| {
+            let _ = value;
+            field.build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+        composer
+            .arena_nodes()
+            .iter()
+            .find_map(|n| {
+                n.modifier.elements().iter().find_map(|el| match el {
+                    ModifierElement::TextContent { color, .. } => Some(*color),
+                    _ => None,
+                })
+            })
+            .expect("the input leaf")
+    }
+
+    let theme = crate::theme::ThemeColors::light_from_seed(0x6750A4);
+    let mut colours = crate::components::TextFieldDefaults::filled_colors(&theme);
+    colours.error_text = crate::graphics::Color::from_argb(255, 0, 128, 0);
+    let styled = || crate::text::TextStyle::new().color(red);
+
+    let error_field = TextField::new(State::new(TextFieldValue::new("ab")))
+        .colors(colours.clone())
+        .text_style(styled())
+        .is_error(true);
+    assert_eq!(
+        leaf_colour(error_field),
+        red,
+        "the style colour wins over the error text colour"
+    );
+
+    let disabled_field = TextField::new(State::new(TextFieldValue::new("ab")))
+        .text_style(styled())
+        .enabled(false);
+    assert_eq!(
+        leaf_colour(disabled_field),
+        red,
+        "the style colour wins over the disabled text colour"
+    );
+}
+
 #[test]
 fn a_text_style_reaches_the_input_leaf() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -556,8 +613,9 @@ fn a_text_style_reaches_the_input_leaf() {
     assert_eq!(color, red, "the style's colour wins over the theme's");
 }
 
-/// An explicit `colors` set still beats the style's colour, and an unset style leaves the field
-/// exactly as it was.
+/// A style that leaves the colour unset takes it from the colours set, and `font_size` beats
+/// the style's size. (A style colour that IS set wins over the colours — see
+/// `a_text_style_colour_wins_in_error_and_disabled_states`.)
 #[test]
 fn a_text_style_yields_to_explicit_colours_and_to_font_size() {
     let rt = tokio::runtime::Builder::new_current_thread()

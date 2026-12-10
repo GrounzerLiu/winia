@@ -166,7 +166,9 @@ impl TextField {
 
     /// Set the font size (accepts .sp() / .px() / f32, default 14.sp())
     /// The input's text style, merged over the typography default (Compose's `textStyle`). A field
-    /// it sets wins over `font_size`, which is the narrower convenience.
+    /// it sets wins over `font_size`, which is the narrower convenience. Its colour, when set,
+    /// wins over the per-state text colours in every state (M3's `textStyle.color.takeOrElse {
+    /// colors.textColor(...) }`); leave it unset to use `colors`.
     pub fn text_style(mut self, style: TextStyle) -> Self {
         self.text_style = Some(style);
         self
@@ -504,19 +506,18 @@ impl TextField {
         // Floating label: focused or text non-empty (aligned with M3: Focused / UnfocusedNotEmpty)
         let has_label = self.label.is_some();
         let label_float = has_label && (focused || !content.is_empty());
-        // State priority disabled > error > focused > unfocused
+        // State priority disabled > error > focused > unfocused (inside `text_color`).
         let disabled = !self.enabled;
-        let color = colors.text_color(self.enabled, self.is_error, focused);
-        // Compose takes the input text colour from `textStyle` unless the field's own colours
-        // override it; an explicit `colors` set is the caller overriding that default.
-        let color = if self.colors.is_none() && !disabled {
-            self.text_style
-                .as_ref()
-                .and_then(|style| style.color)
-                .unwrap_or(color)
-        } else {
-            color
-        };
+        // M3 (`TextField.kt`): `textStyle.color.takeOrElse { colors.textColor(enabled, isError,
+        // focused) }` — a colour specified on the caller's text style wins in every state
+        // (error and disabled included); the per-state colours only fill in when the style
+        // leaves the colour unspecified. Verified against androidx-main and the compose-
+        // multiplatform mirror (2026-12-10).
+        let color = self
+            .text_style
+            .as_ref()
+            .and_then(|style| style.color)
+            .unwrap_or_else(|| colors.text_color(self.enabled, self.is_error, focused));
 
         // Placeholder / expanded label (aligned with M3 TextFieldImpl placeholderAlpha semantics):
         // - focused + empty: the placeholder shows (label floating)

@@ -238,7 +238,10 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   paragraph is available.
 - `TextFieldDefaults` carries the M3 shape (4 dp rounded) and the filled/outlined colour sets, and
   `TextField::shape(..)` overrides the container shape (the border/background follow it).
-- `TextFieldColors` resolves per state with M3's precedence disabled > error > focused > unfocused:
+- `TextFieldColors` resolves per state with M3's precedence disabled > error > focused > unfocused,
+  but only fills in the text colour when `text_style` leaves it unspecified (M3's
+  `textStyle.color.takeOrElse { colors.textColor(...) }`, verified against androidx-main): a
+  colour set on the text style wins in every state, error and disabled included:
   `text`/`focused_text`/`disabled_text`/`error_text` and
   `container`/`focused_container`/`disabled_container`/`error_container` (the indicator and label
   roles were already per state). The filled disabled fill is onSurface@12% and the error fill
