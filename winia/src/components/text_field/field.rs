@@ -31,6 +31,9 @@ pub struct TextField {
     pub(crate) min_lines: usize,
     /// Interaction source (None = remembered internally at build — matches Compose TextField's optional injection)
     pub(crate) interaction_source: Option<crate::input::interaction::MutableInteractionSource>,
+    /// Hoisted scroll state (Compose's `scrollState`); `None` keeps the derived
+    /// caret window. Only `Horizontal` on a single-line field is wired.
+    pub(crate) scroll_state: Option<crate::components::text_field::TextFieldScrollState>,
     /// Error state (matches Compose isError — error colors for text/border, for state-based color lookup)
     pub(crate) is_error: bool,
     /// Container variant (None = no container visuals — bare input; Filled/Outlined align with M3)
@@ -113,6 +116,7 @@ impl TextField {
             max_lines: usize::MAX,
             min_lines: 1,
             interaction_source: None,
+            scroll_state: None,
             is_error: false,
             // Default M3 Filled container (aligned with the material3 TextField default variant) —
             // bare input (no container visuals) is chosen explicitly with .no_container()
@@ -234,6 +238,19 @@ impl TextField {
         source: crate::input::interaction::MutableInteractionSource,
     ) -> Self {
         self.interaction_source = Some(source);
+        self
+    }
+
+    /// Hoist the field's scroll state (Compose's `scrollState`): the caller observes
+    /// and drives the horizontal offset of a single-line field through this handle,
+    /// and the field reconciles it to keep the caret visible. Only a `Horizontal`
+    /// state on a single-line field is wired; other configurations ignore the state
+    /// (multiline overflow scrolls through the ancestor scroll container).
+    pub fn scroll_state(
+        mut self,
+        state: crate::components::text_field::TextFieldScrollState,
+    ) -> Self {
+        self.scroll_state = Some(state);
         self
     }
 
@@ -1333,6 +1350,15 @@ impl TextField {
                 .as_ref()
                 .map(|callback| std::sync::Arc::as_ptr(callback) as *const () as usize)
                 .hash(&mut hasher);
+            // The hoisted scroll state is not a visual parameter, but swapping the
+            // handle must restart the container group (the leaf's element changes).
+            match &self.scroll_state {
+                Some(state) => {
+                    1u8.hash(&mut hasher);
+                    state.offset.state_id().hash(&mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
             show_placeholder.hash(&mut hasher);
             hasher.finish()
         };
@@ -1576,6 +1602,16 @@ impl TextField {
                     ..Default::default()
                 },
             );
+        // Mount the hoisted scroll state on the input leaf (horizontal single-line
+        // only — the render pass and pointer hit-testing read it from there).
+        let input_modifier = if self.single_line
+            && let Some(state) = &self.scroll_state
+            && state.orientation == crate::scroll::overscroll::Orientation::Horizontal
+        {
+            input_modifier.text_field_scroll(state.clone())
+        } else {
+            input_modifier
+        };
         let input_modifier = if interaction.is_some() {
             let fr_click = fr.clone();
             input_modifier.on_press(move |_| {

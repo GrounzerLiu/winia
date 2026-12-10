@@ -873,6 +873,13 @@ pub(crate) enum ModifierElement {
     TextFieldContentSignature {
         hash: u64,
     },
+    /// A text field's hoisted scroll state (Compose's `TextFieldScrollState`), mounted on
+    /// the input leaf by `TextField::scroll_state`. The render pass reconciles its offset
+    /// so the caret stays visible and writes the measured max/viewport back; pointer
+    /// hit-testing reads the same stored offset. No layout effect.
+    TextFieldScroll {
+        state: crate::components::text_field::TextFieldScrollState,
+    },
 
     // ── Content ──
     /// Text content, set by the `Text` component and consumed at render time.

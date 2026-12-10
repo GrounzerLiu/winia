@@ -3145,6 +3145,90 @@ fn container_shape(composer: &mut Composer) -> Option<crate::graphics::Shape> {
         })
 }
 
+/// A hoisted scroll state is authoritative: rendering reconciles the stored offset so
+/// the caret stays in the window (and writes it back), while an unfocused field keeps
+/// its programmatic offset (clamped to the measured max).
+#[test]
+fn a_hoisted_scroll_state_offsets_the_render_and_reconciles_to_the_caret() {
+    let run = |initial: f32, caret_at_end: bool, focused: bool| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(2);
+        let mut composer = Composer::new();
+        let scroll = TextFieldScrollState::with_initial(
+            crate::scroll::overscroll::Orientation::Horizontal,
+            initial,
+        );
+        let scroll_in = scroll.clone();
+        {
+            let value = State::new(TextFieldValue::new(text.clone()));
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .single_line(true)
+                    .no_container()
+                    .scroll_state(scroll_in.clone())
+                    .modifier(Modifier::new().width(100.0).height(40.0))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 60.0));
+        let root = composer.layout_root_idx().expect("root");
+        let nodes = composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        assert!(
+            leaf.modifier.text_field_scroll_state().is_some(),
+            "the hoisted state rides the input leaf"
+        );
+        leaf.display_focused.set(focused);
+        leaf.cursor_visible.set(true);
+        leaf.cursor_index
+            .set(if caret_at_end { text.len() } else { 0 });
+        let mut surface = skia_safe::surfaces::raster_n32_premul((200, 60)).unwrap();
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::WHITE);
+        crate::render::render(composer.arena_nodes(), root, canvas);
+        (
+            scroll.offset.peek(),
+            scroll.max_offset(),
+            scroll.viewport_size(),
+        )
+    };
+
+    let (offset, max_off, viewport) = run(0.0, true, true);
+    assert!(
+        offset > 0.0,
+        "the caret at the end pulls the stored window forward: {offset}"
+    );
+    assert!(
+        max_off >= offset,
+        "the window sits at most at the measured max: {max_off}"
+    );
+    assert!(viewport > 0.0, "the viewport wrote back: {viewport}");
+
+    let (offset, _, _) = run(80.0, false, true);
+    assert!(
+        offset < 1.0,
+        "the caret at the start pulls the window back to the start: {offset}"
+    );
+
+    let (offset, max_off, _) = run(80.0, false, false);
+    assert_eq!(
+        offset,
+        80.0f32.min(max_off),
+        "unfocused keeps the programmatic offset (clamped)"
+    );
+}
 /// A single-line field is a NOWRAP line in a moving window: typing past the right edge has to keep
 /// the caret inside the box. Rendering used to paint the whole line at the box origin and clip it,
 /// so the caret sat past the edge and was never visible.

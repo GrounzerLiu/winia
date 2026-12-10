@@ -22,6 +22,7 @@ mod field;
 mod ime;
 mod input;
 mod layout;
+mod scroll_state;
 mod value;
 
 pub(crate) use edit::*;
@@ -37,6 +38,7 @@ pub use ime::{ImeAction, KeyboardActions};
 pub use input::{
     InputTransformation, TextFieldBuffer, all_caps, max_length_reject, max_length_trim,
 };
+pub use scroll_state::TextFieldScrollState;
 pub use value::{TextChange, TextFieldValue};
 
 #[cfg(test)]

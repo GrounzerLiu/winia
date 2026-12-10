@@ -5,7 +5,7 @@
 //! both and the readout. The captions name the methods exercised: `new` / `on_value_change` /
 //! `on_search` / `modifier` / `font_size` / `enabled` / `read_only` / `placeholder` / `single_line` /
 //! `max_lines` / `min_lines` / `interaction_source` / `is_error` / `filled` / `outlined` /
-//! `no_container` / `colors` / `label` / `supporting_text` / `text_style` / `supporting_text_content` / `visual_transformation` / `leading_icon` /
+//! `no_container` / `colors` / `label` / `supporting_text` / `text_style` / `supporting_text_content` / `scroll_state` / `visual_transformation` / `leading_icon` /
 //! `trailing_icon` / `prefix` / `suffix`.
 //!
 //! The top card shows what `on_value_change` receives: text and selection (selection-only changes are
@@ -70,6 +70,18 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
     let (tinted_filled, tinted_outlined) = pair_states(ctx, "");
     let (styled_filled, styled_outlined) = pair_states(ctx, "style colour in error");
     let (content_sup_filled, content_sup_outlined) = pair_states(ctx, "");
+    let (scroll_filled, scroll_outlined) = pair_states(
+        ctx,
+        "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz",
+    );
+    let scroll_state = ctx
+        .remember(|| {
+            winia::components::TextFieldScrollState::with_initial(
+                winia::scroll::overscroll::Orientation::Horizontal,
+                120.0,
+            )
+        })
+        .get();
     let plain_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let last_change = ctx.remember(|| State::new("nothing yet".to_owned())).get();
     let search_status = ctx
@@ -180,6 +192,30 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                                     .build(ctx);
                             })
                             .modifier(Modifier::new().test_tag("tf-content-supporting-outlined"))
+                            .build(ctx);
+                    },
+                );
+            });
+
+            // 1c. Hoisted scrollState: the initial offset (120px) shifts the line left
+            // at rest; focusing the field reconciles the window to the caret instead.
+            card(ctx, |ctx| {
+                caption(ctx, "scroll_state (initial offset 120)");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(scroll_filled.clone())
+                            .single_line(true)
+                            .scroll_state(scroll_state.clone())
+                            .modifier(Modifier::new().test_tag("tf-scroll-filled"))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(scroll_outlined.clone())
+                            .outlined()
+                            .single_line(true)
+                            .scroll_state(scroll_state.clone())
+                            .modifier(Modifier::new().test_tag("tf-scroll-outlined"))
                             .build(ctx);
                     },
                 );

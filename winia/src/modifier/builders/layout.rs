@@ -947,6 +947,15 @@ impl Modifier {
         self.push(ModifierElement::TextFieldSlot { role })
     }
 
+    /// Mount a text field's hoisted scroll state on its input leaf (internal to
+    /// `TextField::scroll_state`).
+    pub(crate) fn text_field_scroll(
+        self,
+        state: crate::components::text_field::TextFieldScrollState,
+    ) -> Self {
+        self.push(ModifierElement::TextFieldScroll { state })
+    }
+
     /// `shadow(elevation, shape, clip, color)` — Compose's `Modifier.shadow`, which is a graphics
     /// layer: `graphicsLayer { shadowElevation = …; shape = …; clip = … }`. Skia's `SkShadowUtils`
     /// then derives the blur and the offset from the elevation as a physical Z height (see

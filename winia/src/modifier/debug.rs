@@ -328,6 +328,7 @@ impl Debug for ModifierElement {
                 .finish(),
             Self::TextFieldOffsetMapping { .. } => f.write_str("TextFieldOffsetMapping"),
             Self::TextFieldContentSignature { .. } => f.write_str("TextFieldContentSignature"),
+            Self::TextFieldScroll { .. } => f.write_str("TextFieldScroll"),
             Self::SharedTransition {
                 scope_id,
                 key,

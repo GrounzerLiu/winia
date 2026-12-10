@@ -602,6 +602,10 @@ fn element_param_eq(a: &ModifierElement, b: &ModifierElement) -> bool {
         (TextFieldContentSignature { hash: ah }, TextFieldContentSignature { hash: bh }) => {
             ah == bh
         }
+        // The hoisted text-field scroll state: identity, like the scroll containers'.
+        (TextFieldScroll { state: as_ }, TextFieldScroll { state: bs }) => {
+            as_.offset.state_id() == bs.offset.state_id()
+        }
         // The text field's container visuals. Without this arm the match fell through to
         // `_ => false`, so ANY chain carrying a `TextFieldVisual` compared unequal to itself and the
         // field's group could never Skip: every parent recomposition recomposed all its slots, and the

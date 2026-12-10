@@ -442,6 +442,19 @@ impl Modifier {
         None
     }
 
+    /// The hoisted text-field scroll state, when a `TextFieldScroll` element is present
+    /// (mounted on the input leaf by `TextField::scroll_state`).
+    pub fn text_field_scroll_state(
+        &self,
+    ) -> Option<&crate::components::text_field::TextFieldScrollState> {
+        for el in &self.elements {
+            if let ModifierElement::TextFieldScroll { state } = el {
+                return Some(state);
+            }
+        }
+        None
+    }
+
     /// Whether horizontal scrolling is reversed (`None` = no horizontal container) - what the
     /// scrollbar's horizontal reverse mirroring reads (P2-3: the offset semantics are mirrored, so
     /// the bar has to travel with the content).

@@ -1081,14 +1081,44 @@ pub(super) fn render_pass1(
             // window, so typing past the edge keeps the caret visible instead of losing it off-box.
             // Everything below paints from `x_off`, so shifting it moves the glyphs, the selection
             // rectangles and the caret together.
-            let horizontal_window = if !soft_wrap && node.display_focused.get() {
-                let caret = crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
-                    .map(|m| m.original_to_transformed(node.cursor_index.get()))
-                    .unwrap_or_else(|| node.cursor_index.get());
-                crate::text::TextLayout::new(para)
-                    .get_cursor_position(caret)
-                    .map(|(cx, _, _)| horizontal_window_offset(cx, content_w))
-                    .unwrap_or(0.0)
+            let horizontal_window = if !soft_wrap {
+                match node.modifier.text_field_scroll_state() {
+                    // Hoisted state: the stored offset is authoritative, reconciled so
+                    // the caret stays in the window; limits write back for observers.
+                    Some(state) => {
+                        let max_off = (drawn_width - content_w).max(0.0);
+                        state.write_back_limits(max_off, content_w);
+                        let caret_x = if node.display_focused.get() {
+                            let caret =
+                                crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
+                                    .map(|m| m.original_to_transformed(node.cursor_index.get()))
+                                    .unwrap_or_else(|| node.cursor_index.get());
+                            crate::text::TextLayout::new(para)
+                                .get_cursor_position(caret)
+                                .map(|(cx, _, _)| cx)
+                        } else {
+                            None
+                        };
+                        let reconciled = state.reconcile_offset(caret_x, content_w, max_off);
+                        // Write the reconciled offset back so observers (and hit-testing)
+                        // read the same window; epsilon-guarded so a stable frame does not
+                        // schedule another recompose.
+                        if (reconciled - state.offset.peek()).abs() > 0.001 {
+                            state.offset.set(reconciled);
+                        }
+                        reconciled
+                    }
+                    None if node.display_focused.get() => {
+                        let caret = crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
+                            .map(|m| m.original_to_transformed(node.cursor_index.get()))
+                            .unwrap_or_else(|| node.cursor_index.get());
+                        crate::text::TextLayout::new(para)
+                            .get_cursor_position(caret)
+                            .map(|(cx, _, _)| horizontal_window_offset(cx, content_w))
+                            .unwrap_or(0.0)
+                    }
+                    None => 0.0,
+                }
             } else {
                 0.0
             };
