@@ -286,6 +286,11 @@ pub(crate) fn month_pages(
         .state(list_state)
         .fill_items(true)
         .snap_paging(true)
+        // One page of prefetch, not the framework default of four on each side: a month page is a
+        // full 6x7 grid (~380 nodes), so the default composed ~9 pages — 3789 nodes — for a
+        // single visible month, and every one of them was walked again on each recomposition.
+        // Compose's pager prefetches a page ahead; it does not hold four.
+        .beyond_bounds(1)
         .modifier(
             Modifier::new()
                 .fill_max_width()
