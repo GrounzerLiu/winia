@@ -8,14 +8,34 @@ use crate::layout::node::{LayoutNode, find_node_by_id, find_node_id_by_slot_key}
 use crate::text::TextLayout;
 use crate::text::selection::SelectionRegistrar;
 
-/// A handle's scene position: the point sits just BELOW the line, which is where the Compose handles
-/// hang (the circle is drawn centred there).
+/// A handle's scene position: the TIP of the handle, just below the line — Compose hangs
+/// its handles there too (the bulb hangs below the line, the tip touches the caret's x at
+/// the line's bottom edge, adjusted up 1px by `getAdjustedCoordinates`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct HandlePoint {
+    /// The caret x the tip points at (painted position, horizontal window included).
     pub x: f32,
+    /// The line bottom at that caret, minus Compose's 1px adjustment.
     pub y: f32,
-    /// The line height at that caret, so the caller can offset the circle by its radius.
+    /// The line height at that caret.
     pub line_height: f32,
+    /// Whether this is a LEFT (mirrored) handle: its box's top-right corner sits at (x, y)
+    /// and the bulb hangs to the left; otherwise the box's top-left sits there and the bulb
+    /// hangs to the right (Compose's `isLeftSelectionHandle`).
+    pub is_left: bool,
+}
+
+/// Compose's `isLeftSelectionHandle` + `isHandleLtrDirection`: the start handle is left iff
+/// the direction reads LTR (or the handles crossed in RTL); the end handle is its mirror.
+/// Winia's registrar normalizes selections, so `crossed` is always false here (the same
+/// direction-blindness recorded for Shift+click in docs/text-field.md).
+pub(crate) fn is_left_handle(is_start: bool, rtl: bool, crossed: bool) -> bool {
+    let ltr_direction = (!rtl && !crossed) || (rtl && crossed);
+    if is_start {
+        ltr_direction
+    } else {
+        !ltr_direction
+    }
 }
 
 /// Both handles of a selection, `[start, end]`, or None when there is no selection or its runs left
@@ -32,12 +52,17 @@ pub(crate) fn selection_handle_points(
     if start == end {
         return None;
     }
-    let start_point = point_for(nodes, root, start)?;
-    let end_point = point_for(nodes, root, end)?;
+    let start_point = point_for(nodes, root, start, true)?;
+    let end_point = point_for(nodes, root, end, false)?;
     Some([start_point, end_point])
 }
 
-fn point_for(nodes: &[LayoutNode], root: usize, end: (u64, usize)) -> Option<HandlePoint> {
+fn point_for(
+    nodes: &[LayoutNode],
+    root: usize,
+    end: (u64, usize),
+    is_start: bool,
+) -> Option<HandlePoint> {
     let (slot_key, offset) = end;
     let id = find_node_id_by_slot_key(nodes, root, slot_key)?;
     let idx = find_node_by_id(nodes, root, id)?;
@@ -104,7 +129,30 @@ fn point_for(nodes: &[LayoutNode], root: usize, end: (u64, usize)) -> Option<Han
     }
     Some(HandlePoint {
         x: abs_x + inset_x + align_shift + cx * scale_x - window,
-        y: abs_y + cy + ch,
+        // Compose's getAdjustedCoordinates: the tip sits 1px above the line bottom.
+        y: abs_y + cy + ch - 1.0,
         line_height: ch,
+        is_left: is_left_handle(
+            is_start,
+            node.layout_direction == crate::layout::LayoutDirection::Rtl,
+            false,
+        ),
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::is_left_handle;
+
+    #[test]
+    fn left_handle_mirroring_follows_compose() {
+        // LTR, not crossed: start is left (mirrored), end is right.
+        assert!(is_left_handle(true, false, false), "ltr start");
+        assert!(!is_left_handle(false, false, false), "ltr end");
+        // RTL, not crossed: start is right, end is left.
+        assert!(!is_left_handle(true, true, false), "rtl start");
+        assert!(is_left_handle(false, true, false), "rtl end");
+        // Crossed handles swap both directions.
+        assert!(!is_left_handle(true, false, true), "ltr crossed start");
+        assert!(is_left_handle(true, true, true), "rtl crossed start");
+    }
 }

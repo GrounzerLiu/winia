@@ -1465,7 +1465,8 @@ fn try_handle_drag(
     };
     let radius = crate::render::HANDLE_GRAB_RADIUS;
     let hit = |point: &crate::layout::selection_handles::HandlePoint| {
-        let centre = (point.x, point.y + 5.0);
+        let r = crate::render::HANDLE_GRAB_RADIUS;
+        let centre = (point.x + if point.is_left { -r } else { r }, point.y + r);
         let (dx, dy) = (scene_pos.0 - centre.0, scene_pos.1 - centre.1);
         (dx * dx + dy * dy).sqrt() <= radius
     };

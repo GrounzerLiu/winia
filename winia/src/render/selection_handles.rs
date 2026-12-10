@@ -9,8 +9,10 @@ use crate::layout::selection_handles::selection_handle_points;
 use crate::text::selection::SelectionRegistrar;
 use skia_safe::{Canvas, Paint};
 
-/// Radius of the round grab area.
-pub(crate) const HANDLE_RADIUS: f32 = 5.0;
+/// The handle box edge in logical pixels — Compose's `HandleWidth`/`HandleHeight` (25.dp).
+pub(crate) const HANDLE_SIZE: f32 = 25.0;
+/// The bulb radius (half the box) — also the grab radius around the bulb centre.
+pub(crate) const HANDLE_RADIUS: f32 = HANDLE_SIZE / 2.0;
 
 pub(crate) fn draw(nodes: &[LayoutNode], root: usize, canvas: &Canvas) {
     let mut seen: Vec<SelectionRegistrar> = Vec::new();
@@ -32,21 +34,23 @@ pub(crate) fn draw(nodes: &[LayoutNode], root: usize, canvas: &Canvas) {
         };
         let color = nodes[idx].selection_color.get();
         let skia_color = skia_safe::Color::from_argb(255, color.r, color.g, color.b);
+        // Compose's `createHandleImage`: a circle of radius `size.width / 2` centred in a
+        // square box, unioned with the square quadrant on the tip side — a bulb with a
+        // pointed top corner at the tip. The left handle is the mirror image (its box's
+        // top-right corner sits at the tip; the right handle's top-left does). Two fills
+        // with one paint give the same union silhouette.
         for point in points {
-            let centre = (point.x, point.y + HANDLE_RADIUS);
+            let r = HANDLE_RADIUS;
+            let (centre_x, rect_x) = if point.is_left {
+                (point.x - r, point.x - r)
+            } else {
+                (point.x + r, point.x)
+            };
             let mut fill = Paint::default();
             fill.set_anti_alias(true);
             fill.set_color(skia_color);
-            canvas.draw_circle(centre, HANDLE_RADIUS, &fill);
-            // A short stem ties the dot to the line it belongs to (a plain rect: a Path would need
-            // a builder here for two segments).
-            let mut stroke = Paint::default();
-            stroke.set_anti_alias(true);
-            stroke.set_color(skia_color);
-            canvas.draw_rect(
-                skia_safe::Rect::from_xywh(point.x - 1.0, point.y, 2.0, HANDLE_RADIUS + 1.0),
-                &stroke,
-            );
+            canvas.draw_rect(skia_safe::Rect::from_xywh(rect_x, point.y, r, r), &fill);
+            canvas.draw_circle((centre_x, point.y + r), r, &fill);
         }
     }
 }

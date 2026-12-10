@@ -3307,6 +3307,83 @@ fn selection_handles_follow_the_horizontal_window() {
     let (got, want) = run(false, 0.0);
     assert!((got - want).abs() < 0.5, "derived-window handle x: got {got}, want {want}");
 }
+/// The painted handle is Compose's shape — a bulb (circle) unioned with the square quadrant
+/// on the tip side, hanging below the line — not a dot on a stem. The bulb centre and the
+/// tip quadrant carry the handle colour; just outside the bulb the background shows.
+#[test]
+fn selection_handles_paint_the_compose_shape() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        let value = State::new(TextFieldValue::new("abcdefghij"));
+        composer.compose(move |ctx| {
+            TextField::new(value)
+                .single_line(true)
+                .no_container()
+                .modifier(Modifier::new().width(200.0).height(40.0))
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 240.0, 0.0, 80.0));
+    let root = composer.layout_root_idx().expect("root");
+    let nodes = composer.arena_nodes();
+    let leaf = nodes
+        .iter()
+        .find(|n| {
+            n.modifier
+                .elements()
+                .iter()
+                .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+        })
+        .expect("the input leaf");
+    let reg = leaf
+        .registrar
+        .borrow()
+        .clone()
+        .expect("the leaf registrar");
+    reg.set_selection(2, 5);
+    leaf.display_focused.set(true);
+    leaf.cursor_visible.set(true);
+    leaf.cursor_index.set(5);
+    let points = crate::layout::selection_handles::selection_handle_points(nodes, root, &reg)
+        .expect("two handles");
+    assert!(
+        points[0].is_left && !points[1].is_left,
+        "ltr handles mirror: {points:?}"
+    );
+    let mut surface = skia_safe::surfaces::raster_n32_premul((240, 80)).unwrap();
+    let canvas = surface.canvas();
+    canvas.clear(skia_safe::Color::WHITE);
+    crate::render::render(composer.arena_nodes(), root, canvas);
+    let pm = surface.peek_pixels().expect("pixmap");
+    let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+    let at = |x: f32, y: f32| px[(y as usize) * 240 + (x as usize)];
+    let white = [255u8, 255, 255, 255];
+    // End (right) handle: bulb centre and tip quadrant are handle-coloured; left of the bulb is not.
+    let end = points[1];
+    let bulb = at(end.x + 12.5, end.y + 12.5);
+    assert_ne!(bulb, white, "the end bulb is painted");
+    assert_eq!(
+        at(end.x + 3.0, end.y + 3.0),
+        bulb,
+        "the tip quadrant joins the bulb"
+    );
+    assert_eq!(
+        at(end.x - 6.0, end.y + 12.5),
+        white,
+        "left of the end bulb is background"
+    );
+    // Start (left, mirrored) handle: bulb hangs left of its tip; right of the bulb is background.
+    let start = points[0];
+    let bulb = at(start.x - 12.5, start.y + 12.5);
+    assert_ne!(bulb, white, "the start bulb is painted");
+    assert_eq!(at(start.x - 3.0, start.y + 3.0), bulb, "the mirrored tip quadrant joins the bulb");
+    assert_eq!(at(start.x + 6.0, start.y + 12.5), white, "right of the start bulb is background");
+}
 /// A single-line field is a NOWRAP line in a moving window: typing past the right edge has to keep
 /// the caret inside the box. Rendering used to paint the whole line at the box origin and clip it,
 /// so the caret sat past the edge and was never visible.

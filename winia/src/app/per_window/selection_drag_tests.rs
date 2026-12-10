@@ -1004,8 +1004,12 @@ fn a_handle_drag_adjusts_that_end() {
         "the end handle sits to the right: {points:?}"
     );
 
-    // Press exactly on the end handle and drag past the first word.
-    let grab = (points[1].x, points[1].y + 5.0);
+    // Press exactly on the end handle's bulb centre and drag past the first word.
+    let grab_r = crate::render::HANDLE_GRAB_RADIUS;
+    let grab = (
+        points[1].x + if points[1].is_left { -grab_r } else { grab_r },
+        points[1].y + grab_r,
+    );
     assert!(press(&mut pw, grab), "the press lands on the handle");
     assert!(drag(&mut pw, (200.0, 10.0)), "the move drags the end");
 

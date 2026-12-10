@@ -1109,9 +1109,10 @@ pub(super) fn render_pass1(
                         reconciled
                     }
                     None if node.display_focused.get() => {
-                        let caret = crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
-                            .map(|m| m.original_to_transformed(node.cursor_index.get()))
-                            .unwrap_or_else(|| node.cursor_index.get());
+                        let caret =
+                            crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
+                                .map(|m| m.original_to_transformed(node.cursor_index.get()))
+                                .unwrap_or_else(|| node.cursor_index.get());
                         crate::text::TextLayout::new(para)
                             .get_cursor_position(caret)
                             .map(|(cx, _, _)| horizontal_window_offset(cx, content_w))
