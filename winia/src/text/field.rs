@@ -195,6 +195,10 @@ pub enum TextFieldSlotRole {
     Suffix,
     /// The trailing icon (12 dp from the right, vertically centred).
     Trailing,
+    /// Composable supporting content below the container (Compose's `supportingText` when the
+    /// caller supplies content instead of a plain string). The layout policy parks it 4 dp
+    /// below the container bottom, aligned with the input text start.
+    Supporting,
 }
 
 /// Walk up from a text-field input leaf to its `OffsetMapping`.

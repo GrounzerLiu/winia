@@ -233,12 +233,41 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         position: crate::unit::Offset::new(0.0, 0.0),
                     });
                 }
+                TextFieldSlotRole::Supporting => {
+                    // Composable supporting content: any height (the strip is 4 + this).
+                    let (s, _) = measure_node(
+                        nodes,
+                        policies,
+                        c,
+                        crate::layout::Constraints::new(
+                            0.0,
+                            constraints.max_width.max(0.0),
+                            0.0,
+                            f32::INFINITY,
+                        ),
+                    );
+                    placements.push(crate::layout::Placement {
+                        size: s,
+                        position: crate::unit::Offset::new(0.0, 0.0),
+                    });
+                }
                 _ => placements.push(crate::layout::Placement {
                     size: crate::unit::Size::ZERO,
                     position: crate::unit::Offset::new(0.0, 0.0),
                 }),
             }
         }
+        // The strip height reserved below the container: composable supporting content
+        // contributes its MEASURED height + the 4 dp gap; the string form uses the build-time
+        // estimate carried in `self.supporting_h`.
+        let supporting_h = children
+            .iter()
+            .zip(roles.iter())
+            .zip(placements.iter())
+            .find_map(|((_, role), placement)| {
+                (*role == TextFieldSlotRole::Supporting).then_some(4.0 + placement.size.height)
+            })
+            .unwrap_or(self.supporting_h);
         // Round 2: input — remaining width = **the container's actual width** (constraints.max_width is
         // the available-space ceiling — the container's final width = the min_width floor (e.g. 280), not the max (e.g.
         // 380) — positioning right-aligned elements with the max would overflow (suffix/trailing drawn outside the container).
@@ -325,10 +354,9 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     // that area starts 24 dp down in a filled field with a label, which put the label
                     // 8 dp below the container's centre. The policy's constraints are deflated by the
                     // padding, so both are added back here: the box being centred is the whole 56 dp.
-                    let container_h = (constraints.min_height - self.supporting_h
-                        + self.pad_top
-                        + self.pad_bottom)
-                        .max(input_size.height + self.pad_top + self.pad_bottom);
+                    let container_h =
+                        (constraints.min_height - supporting_h + self.pad_top + self.pad_bottom)
+                            .max(input_size.height + self.pad_top + self.pad_bottom);
                     let expanded_y = (container_h - s.height) / 2.0 - self.pad_top;
                     // The floating anchor is a CONTAINER-space constant in M3: the filled label's
                     // centre sits 16 into the container, the attached outlined label's centre on the
@@ -395,8 +423,7 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     // line: filled puts the text lower, which dragged the icon down with it. The
                     // policy's constraints are deflated by the padding and still carry the supporting
                     // strip in their minimum, so both are removed before halving.
-                    let content_h =
-                        (constraints.min_height - self.supporting_h).max(input_size.height);
+                    let content_h = (constraints.min_height - supporting_h).max(input_size.height);
                     let container_center = (content_h + self.pad_bottom - self.pad_top) / 2.0;
                     placements[i].position = crate::unit::Offset::new(
                         0.0,
@@ -412,8 +439,7 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         );
                         continue;
                     }
-                    let content_h =
-                        (constraints.min_height - self.supporting_h).max(input_size.height);
+                    let content_h = (constraints.min_height - supporting_h).max(input_size.height);
                     let container_center = (content_h + self.pad_bottom - self.pad_top) / 2.0;
                     placements[i].position = crate::unit::Offset::new(
                         (width - placements[i].size.width).max(0.0),
@@ -458,6 +484,15 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         );
                     }
                 }
+                TextFieldSlotRole::Supporting => {
+                    // 4 dp below the container bottom, aligned with the input text start. In
+                    // content space the container bottom sits at content_h + pad_bottom (the
+                    // same geometry label/icon centring uses); omitting the pad term overlaps
+                    // the border by pad_bottom (found in the demo, 2026-12-10).
+                    let content_h = (constraints.min_height - supporting_h).max(input_size.height);
+                    placements[i].position =
+                        crate::unit::Offset::new(input_pos_x, content_h + self.pad_bottom + 4.0);
+                }
             }
         }
         let _ = progress;
@@ -469,7 +504,7 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
         // the node's total height is missing the 20px supporting strip → the indicator/border moves up → it crosses the last text line
         let width = constraints
             .constrain_width(input_size.width + left + prefix_w + AFFIX_GAP + suffix_w + right);
-        let height = constraints.constrain_height(input_size.height + self.supporting_h);
+        let height = constraints.constrain_height(input_size.height + supporting_h);
         // RTL: mirror every placement once against the final content width — the one place the
         // direction is applied, so the slots above stay written in start-space.
         if self.direction == crate::layout::LayoutDirection::Rtl {

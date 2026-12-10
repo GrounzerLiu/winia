@@ -48,6 +48,8 @@ TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(
     .on_text_layout(|result| { ... })               // after every input measure (line count/size/overflow)
     .on_text_layout_with_layout(|result, layout| { ... }) // + TextLayout for per-line queries
     .supporting_text("...")                         // supporting text outside the bottom of the container
+    .supporting_text_content(|ctx| { ... })         // Compose's composable supportingText (wins over the string form)
+    .supporting_text_content(|ctx| { ... })         // Compose's composable supportingText (wins over the string form)
     .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
     .leading_icon(|ctx| { ... }) / .trailing_icon(|ctx| { ... })
     .prefix(|ctx| { ... }) / .suffix(|ctx| { ... })
@@ -108,6 +110,14 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   `container_rect = node height - supporting_h` (supporting is drawn 4dp outside the container's bottom).
   `supporting_h` takes the fixed Typography `body_small` line height; measure must reserve that space,
   otherwise after multi-line wrapping the indicator line/border would move up through the last line of text.
+  With composable supporting content (`supporting_text_content`) there is no string visual: the
+  content is built as the `Supporting` slot, the policy measures it and reserves 4 + its measured
+  height (the build-time body_small value only seeds the chain minimum), and the pass carves the
+  same measured amount out of the container rect.
+  With composable supporting content (`supporting_text_content`) there is no string visual: the
+  content is built as the `Supporting` slot, the policy measures it and reserves 4 + its measured
+  height (the build-time body_small value only seeds the chain minimum), and the pass carves the
+  same measured amount out of the container rect.
 - **Label/icon centering anchor**: when multi-line, `text_field_content_height` takes
   `max(min_h - supporting, input_h)` — after the container grows taller, the icons/expanded label follow the center downward.
 - Inside a scroll container the constraint height = f32::MAX → derive from min_height as a fallback.
@@ -210,7 +220,8 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   its label names the box; prefix/suffix/placeholder text and the icons are removed with
   `clear_and_set_semantics` so they cannot leak into that name.
 - Its value is the displayed text (the MASK for a password field), with `readOnly`, `enabled`, and the
-  supporting text as `error` when the field is in error.
+  supporting text as `error` when the field is in error (string form only — composable supporting
+  content is cleared from semantics like the other decoration slots).
 - UIA: `UIA_EditControlTypeId` + the Value pattern. `SetValue` queues `UiAction::SetText`, which rides
   the node's IME edit channel (`ImeEdit::Replace`): it ends the composition, takes an undo snapshot and
   fires `on_value_change`. A read-only field registers no edit callback, so `SetValue` answers
@@ -390,7 +401,7 @@ the IME.
 
 ## 6. Tests
 
-`cargo test -p winia --lib components::text_field` (112 cases). What the suite pins, by area:
+`cargo test -p winia --lib components::text_field` (114 cases). What the suite pins, by area:
 
 | Area | Representative test |
 | --- | --- |

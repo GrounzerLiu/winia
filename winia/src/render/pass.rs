@@ -725,7 +725,23 @@ pub(super) fn render_pass1(
             } => {
                 // The container rect: supporting text is carved out of it (supporting text draws
                 // 4 dp below the container, so the node's height is container + 4 + 16).
-                let supporting_h = supporting.as_ref().map_or(0.0, |sv| sv.height());
+                let supporting_h = supporting.as_ref().map_or_else(
+                    || {
+                        // Composable supporting content: carved out by measured height + 4.
+                        node.children
+                            .iter()
+                            .find_map(|&ci| {
+                        let cn = &nodes[ci];
+                                let is_supporting = cn.modifier.elements().iter().any(|el| {
+                                    matches!(el, ModifierElement::TextFieldSlot { role }
+                                        if *role == crate::text::field::TextFieldSlotRole::Supporting)
+                                });
+                                is_supporting.then_some(4.0 + cn.measured_size.height)
+                            })
+                            .unwrap_or(0.0)
+                    },
+                    |sv| sv.height(),
+                );
                 let container_rect = Rect::new(x, y, x + w, y + h - supporting_h);
                 // The label, placeholder, icons and prefix/suffix are all CHILDREN (the container
                 // is laid out by the text field's own policy). For an Outlined field the label gap

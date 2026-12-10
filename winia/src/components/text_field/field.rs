@@ -70,6 +70,9 @@ pub struct TextField {
     >,
     /// Supporting text (12sp, outside the container bottom)
     pub(crate) supporting_text: Option<String>,
+    /// Compose's composable `supportingText` content, drawn below the container. When set it
+    /// wins over `supporting_text` (the string form stays a convenience for the common case).
+    pub(crate) supporting_content: Option<Box<dyn FnOnce(&mut ComposeCtx) + Send + Sync>>,
     /// Visual transformation (password masking / formatted input — matches Compose visualTransformation;
     /// None = identity)
     pub(crate) visual_transformation:
@@ -122,6 +125,7 @@ impl TextField {
             on_text_layout: None,
             on_text_layout_layout: None,
             supporting_text: None,
+            supporting_content: None,
             visual_transformation: None,
             input_transformation: None,
             leading_icon: None,
@@ -360,6 +364,20 @@ impl TextField {
     /// Supporting text (12sp outside the container bottom — aligned with M3 supportingText; error color when set)
     pub fn supporting_text(mut self, text: impl Into<String>) -> Self {
         self.supporting_text = Some(text.into());
+        self
+    }
+
+    /// Compose's `supportingText` as content: arbitrary composables below the container,
+    /// styled by default with the bodySmall token and the supporting colour for the state
+    /// (disabled > error > unfocused). When set, it wins over [`Self::supporting_text`]. Only
+    /// built on a filled/outlined field, like the string form. The content is cleared from
+    /// semantics (decoration for this control), so unlike the string form it does not become
+    /// the error description.
+    pub fn supporting_text_content(
+        mut self,
+        content: impl FnOnce(&mut ComposeCtx) + Send + Sync + 'static,
+    ) -> Self {
+        self.supporting_content = Some(Box::new(content));
         self
     }
 
@@ -1266,20 +1284,22 @@ impl TextField {
         let has_trailing_icon = self.trailing_icon.is_some();
         // The supporting strip's height (4 dp gap + one body_small line). It sits BELOW the
         // container, so the container's own minimum stays 56 and the strip is added once.
-        let supporting_h = self.supporting_text.as_ref().map_or(0.0, |_| {
-            4.0 + typography
-                .body_small
-                .line_height
-                .map(|height| height.to_logical_px(crate::runtime::density::current_density()))
-                .unwrap_or_else(|| {
-                    typography
-                        .body_small
-                        .font_size
-                        .unwrap_or(12.0.into())
-                        .to_logical_px(crate::runtime::density::current_density())
-                        * 1.4
-                })
-        });
+        let supporting_h = (self.supporting_text.is_some() || self.supporting_content.is_some())
+            .then(|| {
+                4.0 + typography
+                    .body_small
+                    .line_height
+                    .map(|height| height.to_logical_px(crate::runtime::density::current_density()))
+                    .unwrap_or_else(|| {
+                        typography
+                            .body_small
+                            .font_size
+                            .unwrap_or(12.0.into())
+                            .to_logical_px(crate::runtime::density::current_density())
+                            * 1.4
+                    })
+            })
+            .unwrap_or(0.0);
         // Everything the container body composes from state that is NOT a visual parameter. The
         // container group compares this (through the chain) instead of `ctx.changed`, because the
         // changed list lands on the component's own scope group; without it a Skip would freeze the
@@ -1401,7 +1421,11 @@ impl TextField {
                 _ => crate::components::TextFieldDefaults::filled_shape(),
             });
             // Supporting text: 12sp outside the container bottom (M3 supporting color)
-            let supporting_visual =
+            // Composable content wins over the string form (see `supporting_text_content`):
+            // the string is not also drawn by the pass.
+            let supporting_visual = if self.supporting_content.is_some() {
+                None
+            } else {
                 self.supporting_text
                     .as_ref()
                     .map(|s| crate::modifier::SupportingVisual {
@@ -1428,7 +1452,8 @@ impl TextField {
                         } else {
                             colors.supporting
                         },
-                    });
+                    })
+            };
             // The indicator colour follows M3's `FastEffects` spring — see `text_field_colour_spec`,
             // which also records where winia animates a different object than Compose does.
             let indicator_anim = ctx.animate_color_as_state(
@@ -1651,6 +1676,18 @@ impl TextField {
                                         ctx,
                                         |c| $content(c),
                                     );
+                                }
+                                TextFieldSlotRole::Supporting => {
+                                    let supporting_color = if !self.enabled {
+                                        colors.disabled_supporting
+                                    } else if self.is_error {
+                                        colors.error_supporting
+                                    } else {
+                                        colors.supporting
+                                    };
+                                    let mut style = typography.body_small.clone();
+                                    style.color = Some(supporting_color);
+                                    ProvideTextStyle(style, ctx, $content);
                                 }
                                 _ => $content(ctx),
                             }
@@ -2001,6 +2038,10 @@ impl TextField {
             }
             if let Some(icon) = self.trailing_icon {
                 slot_wrap!(TextFieldSlotRole::Trailing, icon);
+            }
+            // Composable supporting content (below the container; the policy parks it).
+            if let Some(content) = self.supporting_content {
+                slot_wrap!(TextFieldSlotRole::Supporting, content);
             }
         }
         // End of the container group

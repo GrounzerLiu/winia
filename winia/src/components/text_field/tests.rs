@@ -178,6 +178,98 @@ fn typography_tokens_reach_input_affix_and_supporting_text() {
     assert_eq!(supporting.line_height, Some(19.0));
 }
 
+/// Composable supportingText: content is built as the Supporting slot, measured, and its
+/// strip (4 dp + content height) is reserved below the container, aligned with the input
+/// text start. When both forms are set the content wins and no string visual is carried.
+#[test]
+fn composable_supporting_text_reserves_its_strip_below_the_container() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+
+    // (container height, supporting slot (x, y, height), input (x, y), string visual carried?)
+    fn measure(content: bool, string: bool) -> (f32, Option<(f32, f32, f32)>, (f32, f32), bool) {
+        let value = State::new(TextFieldValue::new("ab"));
+        let mut composer = Composer::new();
+        composer.compose(move |ctx| {
+            let mut field = TextField::new(value.clone()).filled();
+            if string {
+                field = field.supporting_text("string hint");
+            }
+            if content {
+                field = field.supporting_text_content(|ctx| {
+                    crate::components::Text::new("content hint").build(ctx);
+                });
+            }
+            field.build(ctx);
+        });
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+        let nodes = composer.arena_nodes();
+        let mut container_h = 0.0;
+        let mut has_visual = false;
+        let mut supporting = None;
+        let mut input_pos = (0.0, 0.0);
+        for n in nodes {
+            for el in n.modifier.elements() {
+                match el {
+                    ModifierElement::TextFieldVisual { supporting: s, .. } => {
+                        container_h = n.measured_size.height;
+                        has_visual = s.is_some();
+                    }
+                    ModifierElement::TextFieldSlot { role }
+                        if *role == TextFieldSlotRole::Supporting =>
+                    {
+                        supporting = Some((n.position.x, n.position.y, n.measured_size.height));
+                    }
+                    ModifierElement::TextFieldSlot { role }
+                        if *role == TextFieldSlotRole::Input =>
+                    {
+                        input_pos = (n.position.x, n.position.y);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (container_h, supporting, input_pos, has_visual)
+    }
+
+    let (h_plain, sup_plain, ..) = measure(false, false);
+    let (h_content, sup_content, input_pos, has_visual) = measure(true, false);
+    let (_, sup_both, _, has_visual_both) = measure(true, true);
+
+    assert!(sup_plain.is_none(), "no slot without supporting content");
+    let (sup_x, sup_y, sup_h) = sup_content.expect("the supporting slot");
+    assert!(sup_h > 0.0, "the supporting content was measured");
+    assert_eq!(
+        sup_x, input_pos.0,
+        "supporting aligns with the input text start"
+    );
+    // Below the container bottom: filled/no-label content height is 32 (56 - 16 - 8), so the
+    // strip starts 32 + 8 (bottom pad) + 4 (gap) below the input's y. A placement missing the
+    // pad term would sit at 36 instead of 44 (the demo caught that overlap, 2026-12-10).
+    assert!(
+        sup_y - input_pos.1 > 40.0,
+        "supporting starts below the container bottom (dy {})",
+        sup_y - input_pos.1
+    );
+    assert!(
+        !has_visual && !has_visual_both,
+        "composable content carries no string visual"
+    );
+    assert!(
+        sup_both.is_some(),
+        "composable content wins over the string form"
+    );
+    assert!(
+        (h_content - h_plain - (4.0 + sup_h)).abs() < 2.0,
+        "the strip adds 4 + content height ({} vs {})",
+        h_content,
+        h_plain
+    );
+}
+
 fn container_modifier_with_typography(
     typography: crate::theme::Typography,
     _role: TextFieldSlotRole,
