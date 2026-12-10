@@ -3337,6 +3337,93 @@ fn a_hoisted_scroll_state_offsets_the_render_and_reconciles_to_the_caret() {
         "unfocused keeps the programmatic offset (clamped)"
     );
 }
+/// A hoisted VERTICAL scroll state turns a bounded multiline field into a viewport: the
+/// container stops growing at the bound, limits write back, and a focused caret at the end
+/// reconciles the window so the caret stays inside.
+#[test]
+fn a_hoisted_vertical_scroll_state_windows_the_multiline_render() {
+    let text = format!("{}line", "line\n".repeat(19));
+    let run = |initial: f32, focused_caret_end: bool| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        let scroll = TextFieldScrollState::with_initial(
+            crate::scroll::overscroll::Orientation::Vertical,
+            initial,
+        );
+        let scroll_in = scroll.clone();
+        {
+            let value = State::new(TextFieldValue::new(text.clone()));
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .scroll_state(scroll_in.clone())
+                    .modifier(Modifier::new().width(200.0).height(100.0))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+        let root = composer.layout_root_idx().expect("root");
+        let nodes = composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        if focused_caret_end {
+            leaf.display_focused.set(true);
+            leaf.cursor_visible.set(true);
+            leaf.cursor_index.set(text.len());
+        }
+        let mut surface = skia_safe::surfaces::raster_n32_premul((400, 400)).unwrap();
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::WHITE);
+        crate::render::render(composer.arena_nodes(), root, canvas);
+        let para_h = {
+            let borrow = leaf.cached_paragraph.borrow();
+            borrow.as_ref().expect("the leaf paragraph").height()
+        };
+        let root_h = nodes[root].measured_size.height;
+        (
+            scroll.offset.peek(),
+            scroll.max_offset(),
+            scroll.viewport_size(),
+            para_h,
+            root_h,
+        )
+    };
+    let (off, max_off, viewport, para_h, root_h) = run(0.0, false);
+    assert!(max_off > 0.0, "overflow writes back a max offset: {max_off}");
+    assert!(
+        viewport > 40.0 && viewport < 140.0,
+        "viewport is the bounded content height: {viewport}"
+    );
+    assert!(
+        root_h <= 101.0,
+        "the container stops at the 100px bound instead of growing: {root_h} (para {para_h})"
+    );
+    assert!(
+        (para_h - viewport - max_off).abs() < 2.0,
+        "para height spans viewport + max: {para_h} vs {viewport} + {max_off}"
+    );
+    assert_eq!(off, 0.0, "unfocused keeps the initial offset");
+    let (off, max_off, viewport, para_h, _) = run(0.0, true);
+    // The caret bottom is the TRIMMED line box (para.height() includes the bottom trim,
+    // ~1.4px here), so the window reaching it lands a trim short of the raw para height.
+    assert!(
+        off + viewport >= para_h - 3.0,
+        "caret window reaches the last line: off {off} + viewport {viewport} vs para {para_h}"
+    );
+    assert!(off <= max_off + 0.01, "offset clamped to max: {off} vs {max_off}");
+    let (off, max_off, _, _, _) = run(99999.0, false);
+    assert_eq!(off, max_off, "an out-of-range initial offset clamps to max");
+}
 /// Selection handles are drawn (and grab-tested) from the same points the painter uses: on a
 /// horizontally windowed single-line field the points must sit at the PAINTED glyph positions,
 /// not in unshifted paragraph space. Covers both windows — a hoisted scroll state's stored
@@ -4623,8 +4710,8 @@ fn inside_label_position_does_not_cut_the_outline() {
         geometry
     }
 
-    let (attached_x, attached_y, _) = floated_geometry(TextFieldLabelPosition::Attached, None);
-    let (inside_x, inside_y, input_x) = floated_geometry(TextFieldLabelPosition::Inside, None);
+    let (attached_x, attached_y, _) = floated_geometry(TextFieldLabelPosition::attached(), None);
+    let (inside_x, inside_y, input_x) = floated_geometry(TextFieldLabelPosition::inside(), None);
     assert!(
         attached_y < -0.5,
         "Attached floats the label above the container top (the cutout), got {attached_y}"
@@ -4645,13 +4732,138 @@ fn inside_label_position_does_not_cut_the_outline() {
     // The floating anchor is container-space: a custom top padding moves the text but must not
     // push the cutout label below the border (the old 8/16 constants were the default pad_top).
     let (_, padded_attached_y, _) = floated_geometry(
-        TextFieldLabelPosition::Attached,
+        TextFieldLabelPosition::attached(),
         Some((16.0, 30.0, 16.0, 16.0)),
     );
     assert!(
         padded_attached_y < -0.5,
         "with a 30px top content padding the attached label still straddles the border, got {padded_attached_y}"
     );
+}
+/// `Inside { is_always_minimized: true }` keeps the label floated (and the placeholder shown
+/// alongside it) even unfocused-and-empty; the expanded/minimized alignments place the label
+/// in the text box (Compose `TextFieldLabelPosition.Inside` parameters).
+#[test]
+fn inside_always_minimized_and_alignments() {
+    let _g = crate::animation::tests::TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    fn geometry(
+        position: TextFieldLabelPosition,
+        with_placeholder: bool,
+        focused: bool,
+    ) -> (f32, f32, f32, bool, f32) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        let value = State::new(TextFieldValue::new(""));
+        let focus = crate::input::interaction::MutableInteractionSource::new();
+        fn read(
+            composer: &mut Composer,
+            value: &State<TextFieldValue>,
+            focus: &crate::input::interaction::MutableInteractionSource,
+            position: TextFieldLabelPosition,
+            with_placeholder: bool,
+        ) -> (f32, f32, f32, bool, f32) {
+            let value = value.clone();
+            let focus = focus.clone();
+            composer.compose(|ctx| {
+                let mut field = TextField::new(value)
+                    .outlined()
+                    .label_position(position)
+                    .label(|ctx| {
+                        crate::components::Text::new("Amount").build(ctx);
+                    })
+                    .interaction_source(focus);
+                if with_placeholder {
+                    field = field.placeholder(|ctx| {
+                        crate::components::Text::new("Hint").build(ctx);
+                    });
+                }
+                field.build(ctx);
+            });
+            composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+            let root = composer.layout_root_idx().unwrap();
+            let nodes = composer.arena_nodes();
+            let find = |role| {
+                nodes[root]
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&c| {
+                        nodes[c].modifier.elements().iter().any(|el| {
+                            matches!(el, ModifierElement::TextFieldSlot { role: r } if *r == role)
+                        })
+                    })
+            };
+            let label = find(TextFieldSlotRole::Label).expect("label slot");
+            let input = find(TextFieldSlotRole::Input).expect("input slot");
+            (
+                nodes[label].position.x,
+                nodes[label].position.y,
+                nodes[label].measured_size.width,
+                find(TextFieldSlotRole::Placeholder).is_some(),
+                nodes[input].position.x,
+            )
+        }
+        let mut out = read(&mut composer, &value, &focus, position, with_placeholder);
+        if focused {
+            focus.emit_focus();
+            for _ in 0..40 {
+                out = read(&mut composer, &value, &focus, position, with_placeholder);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                crate::animation::update_animations();
+            }
+        }
+        out
+    }
+
+    // Default inside, unfocused+empty: the label is expanded (centred) and hides the placeholder.
+    let (x, y, _w, ph, input_x) = geometry(TextFieldLabelPosition::inside(), true, false);
+    assert!(!ph, "an expanded label hides the placeholder");
+    assert!(y > 10.0, "the expanded label sits in the container middle, got y={y}");
+
+    // Always minimized: floated at the top band, start-aligned at the input x, placeholder shown.
+    let (ax, ay, _aw, aph, _) = geometry(
+        TextFieldLabelPosition::Inside {
+            is_always_minimized: true,
+            minimized_alignment: crate::layout::Alignment::Start,
+            expanded_alignment: crate::layout::Alignment::Start,
+        },
+        true,
+        false,
+    );
+    assert!(aph, "always-minimized shows the placeholder alongside the label");
+    assert!(ay < y - 5.0, "always-minimized floats to the top: {ay} vs expanded {y}");
+    assert!((ax - input_x).abs() < 0.01, "minimized start-aligned at the input x: {ax} vs {input_x}");
+
+    // Expanded alignment End: the label's right edge lands at the content end.
+    let (ex, _ey, ew, _ph2, _) = geometry(
+        TextFieldLabelPosition::Inside {
+            is_always_minimized: false,
+            minimized_alignment: crate::layout::Alignment::Start,
+            expanded_alignment: crate::layout::Alignment::End,
+        },
+        false,
+        false,
+    );
+    assert!(ex > x + 40.0, "End-aligned expanded label moves right: {ex} vs start {x}");
+    assert!(ex + ew > 340.0, "End-aligned label ends near the content end: {ex} + {ew}");
+
+    // Minimized alignment Center (focused): the floated label centers in the text box.
+    let (fx, _fy, _fw, _ph3, finput_x) = geometry(
+        TextFieldLabelPosition::Inside {
+            is_always_minimized: false,
+            minimized_alignment: crate::layout::Alignment::Center,
+            expanded_alignment: crate::layout::Alignment::Start,
+        },
+        false,
+        true,
+    );
+    assert!(fx > finput_x + 40.0, "centered minimized label leaves the input x: {fx} vs {finput_x}");
 }
 
 /// M3 keeps prefix/suffix hidden while the label occupies the input position (`$Amount` before the

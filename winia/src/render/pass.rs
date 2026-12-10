@@ -1123,6 +1123,56 @@ pub(super) fn render_pass1(
             } else {
                 0.0
             };
+            // Vertical mirror for wrapped leaves: a hoisted vertical scroll state (or a focused
+            // caret below the box) shifts the paint origin up by the same stored window the
+            // hit-testing adds back. The content-box clip above keeps the spill inside.
+            let vertical_window = if soft_wrap {
+                let max_off_y = (para.height() - content_h).max(0.0);
+                let caret_span = if node.display_focused.get() {
+                    let caret = crate::text::field::offset_mapping_for_node(nodes, root_idx, idx)
+                        .map(|m| m.original_to_transformed(node.cursor_index.get()))
+                        .unwrap_or_else(|| node.cursor_index.get());
+                    crate::text::TextLayout::new(para)
+                        .get_cursor_position(caret)
+                        .map(|(_, cy, ch)| (cy, cy + ch))
+                        // A caret at the very end (after a trailing newline) has no cluster to
+                        // locate; its span is the paragraph's bottom edge.
+                        .or_else(|| {
+                            (caret >= para.content_len())
+                                .then(|| (para.height(), para.height()))
+                        })
+                } else {
+                    None
+                };
+                match node
+                    .modifier
+                    .text_field_scroll_state()
+                    .filter(|s| {
+                        s.orientation == crate::scroll::overscroll::Orientation::Vertical
+                    })
+                {
+                    Some(state) => {
+                        state.write_back_limits(max_off_y, content_h);
+                        let reconciled = match caret_span {
+                            Some((top, bottom)) => {
+                                state.reconcile_vertical(top, bottom, content_h, max_off_y)
+                            }
+                            None => state.offset.peek().clamp(0.0, max_off_y),
+                        };
+                        if (reconciled - state.offset.peek()).abs() > 0.001 {
+                            state.offset.set(reconciled);
+                        }
+                        reconciled
+                    }
+                    None => match caret_span {
+                        Some((_, bottom)) => (bottom - content_h).max(0.0).min(max_off_y),
+                        None => 0.0,
+                    },
+                }
+            } else {
+                0.0
+            };
+            let text_y = text_y - vertical_window;
             let x_off = match align {
                 crate::text::TextAlign::Left
                 | crate::text::TextAlign::Justify

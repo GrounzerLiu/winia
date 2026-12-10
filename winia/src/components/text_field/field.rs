@@ -125,7 +125,7 @@ impl TextField {
             shape: None,
             content_padding: None,
             label: None,
-            label_position: TextFieldLabelPosition::Attached,
+            label_position: TextFieldLabelPosition::attached(),
             on_text_layout: None,
             on_text_layout_layout: None,
             supporting_text: None,
@@ -540,7 +540,8 @@ impl TextField {
             .unwrap_or(false);
         // Floating label: focused or text non-empty (aligned with M3: Focused / UnfocusedNotEmpty)
         let has_label = self.label.is_some();
-        let label_float = has_label && (focused || !content.is_empty());
+        let label_float = has_label
+            && (self.label_position.is_always_minimized() || focused || !content.is_empty());
         // State priority disabled > error > focused > unfocused (inside `text_color`).
         let disabled = !self.enabled;
         // M3 (`TextField.kt`): `textStyle.color.takeOrElse { colors.textColor(enabled, isError,
@@ -559,8 +560,9 @@ impl TextField {
         // - unfocused + empty + label present: the placeholder hides (the expanded label occupies the input slot)
         // - empty + no label: the placeholder shows
         // - non-empty: hidden
-        let show_placeholder =
-            content.is_empty() && self.placeholder.is_some() && (focused || self.label.is_none());
+        let show_placeholder = content.is_empty()
+            && self.placeholder.is_some()
+            && (focused || self.label.is_none() || self.label_position.is_always_minimized());
         // Visual transformation (password masking / formatted input — matches Compose visualTransformation):
         // display text = transform(raw text); the offset mapping converts across the boundary (caret/selection drawing uses
         // original→transformed; click/drag positioning uses transformed→original).
@@ -1658,11 +1660,13 @@ impl TextField {
                     ..Default::default()
                 },
             );
-        // Mount the hoisted scroll state on the input leaf (horizontal single-line
-        // only — the render pass and pointer hit-testing read it from there).
-        let input_modifier = if self.single_line
-            && let Some(state) = &self.scroll_state
-            && state.orientation == crate::scroll::overscroll::Orientation::Horizontal
+        // Mount the hoisted scroll state on the input leaf (horizontal for single-line,
+        // vertical for multiline — the render pass and pointer hit-testing read it there).
+        let input_modifier = if let Some(state) = &self.scroll_state
+            && ((self.single_line
+                && state.orientation == crate::scroll::overscroll::Orientation::Horizontal)
+                || (!self.single_line
+                    && state.orientation == crate::scroll::overscroll::Orientation::Vertical))
         {
             input_modifier.text_field_scroll(state.clone())
         } else {
@@ -1715,6 +1719,9 @@ impl TextField {
                 layout_supporting_h,
                 input_line_height,
                 direction,
+                self.scroll_state.clone().filter(|state| {
+                    state.orientation == crate::scroll::overscroll::Orientation::Vertical
+                }),
             ),
         );
         // Skip reuses last frame's children; the signature above decides when that is safe.

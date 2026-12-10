@@ -100,6 +100,10 @@ pub(crate) struct TextFieldLayout {
     /// the start edge) and mirrored once at the end, so every slot — icons, affixes, the input, the
     /// floating label — follows without a per-site branch.
     pub(crate) direction: crate::layout::LayoutDirection,
+    /// Hoisted vertical scroll state (multiline fields): when present and the height is bounded,
+    /// the input box clamps to the viewport instead of growing the container; paint and hit
+    /// testing window the full paragraph by the stored offset.
+    pub(crate) vertical_scroll: Option<super::scroll_state::TextFieldScrollState>,
 }
 
 /// Content area height derivation (for the centring anchors of label/icons):
@@ -152,6 +156,7 @@ impl TextFieldLayout {
         supporting_h: f32,
         line_height: f32,
         direction: crate::layout::LayoutDirection,
+        vertical_scroll: Option<super::scroll_state::TextFieldScrollState>,
     ) -> Self {
         Self {
             label_progress,
@@ -162,6 +167,7 @@ impl TextFieldLayout {
             supporting_h,
             line_height,
             direction,
+            vertical_scroll,
         }
     }
 }
@@ -291,11 +297,25 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
         let mut input_pos_x = 0.0f32;
         for (i, &c) in children.iter().enumerate() {
             if roles[i] == TextFieldSlotRole::Input {
+                // A hoisted vertical scroll state makes the field a viewport: measure into the
+                // bounded height (the paragraph stays full-height; paint/hit-testing window it).
+                // Unbounded height keeps the grow behavior.
+                let viewport_h =
+                    if self.vertical_scroll.is_some() && constraints.max_height.is_finite() {
+                        Some((constraints.max_height - self.supporting_h).max(self.line_height))
+                    } else {
+                        None
+                    };
                 let (s, _) = measure_node(
                     nodes,
                     policies,
                     c,
-                    crate::layout::Constraints::new(0.0, input_w, 0.0, constraints.max_height),
+                    crate::layout::Constraints::new(
+                        0.0,
+                        input_w,
+                        0.0,
+                        viewport_h.unwrap_or(constraints.max_height),
+                    ),
                 );
                 // ⚠ an empty-text paragraph measures 0×0 → the input node's size is 0 → render_pass1
                 // `w<=0 || h<=0 return` → the caret is not drawn (a focused empty field has no caret).
@@ -306,6 +326,10 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     if s.width < 1.0 { 1.0 } else { s.width },
                     if s.height < line_h { line_h } else { s.height },
                 );
+                let s = match viewport_h {
+                    Some(viewport) => crate::unit::Size::new(s.width, s.height.min(viewport)),
+                    None => s,
+                };
                 input_size = s;
                 // 2dp between prefix and input (PrefixSuffixTextPadding)
                 input_pos_x = left + prefix_w + AFFIX_GAP;
@@ -367,7 +391,7 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     let float_y = match self.variant {
                         Some(TextFieldVariant::Filled) => 16.0 - s.height / 2.0 - self.pad_top,
                         Some(TextFieldVariant::Outlined) => {
-                            if self.label_position == TextFieldLabelPosition::Inside {
+                            if self.label_position.is_inside() {
                                 -self.pad_top
                             } else {
                                 -(s.height / 2.0) - self.pad_top
@@ -386,9 +410,26 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     // sit in. An Inside label has no gap, so it keeps the input x (like a filled
                     // label) and avoids sliding onto a leading icon.
                     let outlined_cutout = self.variant == Some(TextFieldVariant::Outlined)
-                        && self.label_position == TextFieldLabelPosition::Attached;
-                    let floated_x = if outlined_cutout { 0.0 } else { input_pos_x };
-                    let label_x = input_pos_x + (floated_x - input_pos_x) * progress;
+                        && matches!(self.label_position, TextFieldLabelPosition::Attached { .. });
+                    // Start-space (mirrored once at the end for RTL): the text box runs from the
+                    // input start to the trailing edge; the expanded/minimized alignments place
+                    // the label in it. The cutout's minimized x stays the content start (its gap
+                    // is there), so minimized_alignment does not move an attached label.
+                    let box_end = constraints.max_width - right;
+                    let align_x = |align: crate::layout::Alignment| match align {
+                        crate::layout::Alignment::End => box_end - s.width,
+                        crate::layout::Alignment::Center => {
+                            input_pos_x + (box_end - input_pos_x - s.width) / 2.0
+                        }
+                        _ => input_pos_x,
+                    };
+                    let expanded_x = align_x(self.label_position.expanded_alignment());
+                    let floated_x = if outlined_cutout {
+                        0.0
+                    } else {
+                        align_x(self.label_position.minimized_alignment())
+                    };
+                    let label_x = expanded_x + (floated_x - expanded_x) * progress;
                     placements[i] = crate::layout::Placement {
                         size: s,
                         position: crate::unit::Offset::new(label_x, y),

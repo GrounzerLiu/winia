@@ -84,7 +84,7 @@ impl AbsoluteArrangement {
 // ── Alignment ──
 
 /// Cross-axis alignment (Compose's `Alignment.Horizontal` / `Alignment.Vertical`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Alignment {
     Start,
     End,

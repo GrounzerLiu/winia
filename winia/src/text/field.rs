@@ -14,15 +14,93 @@ pub enum TextFieldVariant {
     Outlined,
 }
 
-/// Compose material3's `TextFieldLabelPosition`: where the minimized label sits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+/// Compose material3's `TextFieldLabelPosition`: where the minimized label sits. `Attached` is
+/// the legacy position (deprecated upstream): it renders as the border cutout on an outlined
+/// field and as `Inside` on a filled one, so winia's default matches Compose's per-variant
+/// defaults (Filled → Inside, Outlined → Cutout) without a separate default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextFieldLabelPosition {
-    /// The outlined label rides the border and cuts a gap in it when minimized (the M3 default).
-    #[default]
-    Attached,
+    /// Legacy attached position: the minimized label rides the border and cuts a gap in it on
+    /// outlined fields. `always_minimize` keeps it minimized even unfocused-and-empty (the
+    /// placeholder can then show alongside); the alignments place the minimized/expanded label.
+    Attached {
+        always_minimize: bool,
+        minimized_alignment: crate::layout::Alignment,
+        expanded_alignment: crate::layout::Alignment,
+    },
     /// The label stays inside the container; the outline stays continuous. A filled field looks the
     /// same in both positions because its label is already inside the container.
-    Inside,
+    Inside {
+        is_always_minimized: bool,
+        minimized_alignment: crate::layout::Alignment,
+        expanded_alignment: crate::layout::Alignment,
+    },
+}
+
+impl Default for TextFieldLabelPosition {
+    fn default() -> Self {
+        Self::attached()
+    }
+}
+
+impl TextFieldLabelPosition {
+    /// The legacy attached position with Compose's defaults (minimize only on focus/text, labels
+    /// start-aligned).
+    pub fn attached() -> Self {
+        Self::Attached {
+            always_minimize: false,
+            minimized_alignment: crate::layout::Alignment::Start,
+            expanded_alignment: crate::layout::Alignment::Start,
+        }
+    }
+
+    /// The inside position with Compose's defaults.
+    pub fn inside() -> Self {
+        Self::Inside {
+            is_always_minimized: false,
+            minimized_alignment: crate::layout::Alignment::Start,
+            expanded_alignment: crate::layout::Alignment::Start,
+        }
+    }
+
+    /// Whether the label stays minimized even when the field is unfocused and empty.
+    pub fn is_always_minimized(&self) -> bool {
+        match self {
+            Self::Attached { always_minimize, .. } => *always_minimize,
+            Self::Inside {
+                is_always_minimized, ..
+            } => *is_always_minimized,
+        }
+    }
+
+    /// Horizontal alignment of the minimized label within the text box.
+    pub fn minimized_alignment(&self) -> crate::layout::Alignment {
+        match self {
+            Self::Attached {
+                minimized_alignment, ..
+            }
+            | Self::Inside {
+                minimized_alignment, ..
+            } => *minimized_alignment,
+        }
+    }
+
+    /// Horizontal alignment of the expanded (unfocused, empty) label within the text box.
+    pub fn expanded_alignment(&self) -> crate::layout::Alignment {
+        match self {
+            Self::Attached {
+                expanded_alignment, ..
+            }
+            | Self::Inside {
+                expanded_alignment, ..
+            } => *expanded_alignment,
+        }
+    }
+
+    /// Whether this is the inside position (no border cutout).
+    pub fn is_inside(&self) -> bool {
+        matches!(self, Self::Inside { .. })
+    }
 }
 
 /// M3 `TextFieldDefaults`: the shape and colour sets a field starts from.

@@ -82,9 +82,9 @@ fn point_for(
     let scale_x = crate::layout::node::text_transform(node)
         .map(|t| t.scale_x)
         .unwrap_or(1.0);
-    let (pad_s, _, pad_e, _) = node.resolved_padding;
-    let (inset_x, content_w) = match node.content_box_override {
-        Some((ix, _, w_inner, _)) => (ix, w_inner),
+    let (pad_s, pad_t, pad_e, pad_b) = node.resolved_padding;
+    let (inset_x, content_w, content_h) = match node.content_box_override {
+        Some((ix, _, w_inner, h_inner)) => (ix, w_inner, h_inner),
         None => (
             if node.layout_direction == crate::layout::LayoutDirection::Rtl {
                 pad_e
@@ -92,10 +92,12 @@ fn point_for(
                 pad_s
             },
             (node.content_box().width - pad_s - pad_e).max(0.0),
+            (node.content_box().height - pad_t - pad_b).max(0.0),
         ),
     };
     let mut align_shift = 0.0;
     let mut window = 0.0;
+    let mut vwindow = 0.0;
     let text_params = node.modifier.elements().iter().find_map(|el| match el {
         crate::modifier::ModifierElement::TextContent {
             soft_wrap, align, ..
@@ -127,10 +129,32 @@ fn point_for(
             0.0
         };
     }
+    // Vertical mirror: a wrapped leaf under a vertical window paints its lines shifted up by
+    // the same window the hit-testing adds back, so the handle tip follows the painted caret.
+    if text_params.map(|(soft_wrap, _)| soft_wrap).unwrap_or(false) {
+        let max_off_y = (para.height() - content_h).max(0.0);
+        vwindow = match node
+            .modifier
+            .text_field_scroll_state()
+            .filter(|s| s.orientation == crate::scroll::overscroll::Orientation::Vertical)
+        {
+            Some(state) => state.offset.peek().clamp(0.0, max_off_y),
+            None if node.display_focused.get() => {
+                let caret = crate::text::field::offset_mapping_for_node(nodes, root, idx)
+                    .map(|m| m.original_to_transformed(node.cursor_index.get()))
+                    .unwrap_or_else(|| node.cursor_index.get());
+                layout
+                    .get_cursor_position(caret)
+                    .map(|(_, cyy, chh)| ((cyy + chh) - content_h).max(0.0).min(max_off_y))
+                    .unwrap_or(0.0)
+            }
+            None => 0.0,
+        };
+    }
     Some(HandlePoint {
         x: abs_x + inset_x + align_shift + cx * scale_x - window,
         // Compose's getAdjustedCoordinates: the tip sits 1px above the line bottom.
-        y: abs_y + cy + ch - 1.0,
+        y: abs_y + cy + ch - 1.0 - vwindow,
         line_height: ch,
         is_left: is_left_handle(
             is_start,

@@ -542,18 +542,29 @@ pub(crate) fn handle_pointer_down(
             // test (`unmap_x` is the inverse of the paint matrix).
             // A hoisted field scroll state shifts the painted line by its stored
             // offset; hit-testing has to add the same window back.
-            let scroll_window = nodes[ai]
-                .modifier
-                .text_field_scroll_state()
+            let text_scroll = nodes[ai].modifier.text_field_scroll_state();
+            let scroll_window = text_scroll
+                .filter(|s| {
+                    s.orientation == crate::scroll::overscroll::Orientation::Horizontal
+                })
                 .map(|s| {
                     let max_off =
                         (para.max_intrinsic_width() - nodes[ai].content_box().width).max(0.0);
                     s.offset.peek().clamp(0.0, max_off)
                 })
                 .unwrap_or(0.0);
+            let vscroll_window = text_scroll
+                .filter(|s| {
+                    s.orientation == crate::scroll::overscroll::Orientation::Vertical
+                })
+                .map(|s| {
+                    let max_off = (para.height() - nodes[ai].content_box().height).max(0.0);
+                    s.offset.peek().clamp(0.0, max_off)
+                })
+                .unwrap_or(0.0);
             let local = (
                 scene_pos.0 - ax - pad_x + scroll_window,
-                scene_pos.1 - ay - pad_t,
+                scene_pos.1 - ay - pad_t + vscroll_window,
             );
             let local = match crate::layout::node::text_transform(&nodes[ai]) {
                 Some(t) => (t.unmap_x(local.0, local.1), local.1),
@@ -1310,18 +1321,32 @@ pub(crate) fn apply_text_selection_drag(pw: &mut PerWindow, scene_pos: (f32, f32
                         // update the selection (wrapped in `if let` rather than `else return`, because a
                         // return would skip `dispatch_ptr_event`/`request_redraw`).
                         if let Some(reg) = nodes[sel_node].registrar.borrow().as_ref().cloned() {
-                            let scroll_window = nodes[sel_node]
-                                .modifier
-                                .text_field_scroll_state()
+                            let text_scroll = nodes[sel_node].modifier.text_field_scroll_state();
+                            let scroll_window = text_scroll
+                                .filter(|s| {
+                                    s.orientation
+                                        == crate::scroll::overscroll::Orientation::Horizontal
+                                })
                                 .map(|s| {
                                     let max_off = (para.max_intrinsic_width() - node_w).max(0.0);
+                                    s.offset.peek().clamp(0.0, max_off)
+                                })
+                                .unwrap_or(0.0);
+                            let vscroll_window = text_scroll
+                                .filter(|s| {
+                                    s.orientation
+                                        == crate::scroll::overscroll::Orientation::Vertical
+                                })
+                                .map(|s| {
+                                    let max_off =
+                                        (para.height() - nodes[sel_node].content_box().height).max(0.0);
                                     s.offset.peek().clamp(0.0, max_off)
                                 })
                                 .unwrap_or(0.0);
                             let current_index =
                                 tl.get_closest_grapheme_cluster_at(skia_safe::Point::new(
                                     scene_pos.0 - x_off - pad_x + scroll_window,
-                                    scene_pos.1 - abs_y - pad_t,
+                                    scene_pos.1 - abs_y - pad_t + vscroll_window,
                                 ));
                             // A truncated paragraph answers in display bytes (see `DisplaySpan`).
                             let current_index = para.content_offset(current_index);

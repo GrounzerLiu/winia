@@ -134,6 +134,24 @@ impl TextFieldScrollState {
         }
         off.clamp(0.0, max_offset)
     }
+
+    /// Vertical mirror of `reconcile_offset`: keep the caret's `[top, bottom]` span inside
+    /// the window `[off, off + viewport_h]`, clamped to `[0, max_offset]`.
+    pub(crate) fn reconcile_vertical(
+        &self,
+        caret_top: f32,
+        caret_bottom: f32,
+        viewport_h: f32,
+        max_offset: f32,
+    ) -> f32 {
+        let mut off = self.offset.peek().clamp(0.0, max_offset);
+        if caret_bottom > off + viewport_h {
+            off = caret_bottom - viewport_h;
+        } else if caret_top < off {
+            off = caret_top;
+        }
+        off.clamp(0.0, max_offset)
+    }
 }
 
 #[cfg(test)]
