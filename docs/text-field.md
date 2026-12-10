@@ -292,8 +292,8 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 | # | Gap | Compose behavior | winia today |
 |---|---|---|---|
 | 1 | **double-click word / triple-click paragraph** | 1/2/3 clicks = None/Word/Paragraph (shared with mouse) | none (every click repositions the caret) |
-| 2 | **Shift+click selection extension** | extends from the anchor as soon as pressed | none (Shift extends only via keyboard) |
-| 3 | **↑/↓ caret column alignment** | keeps the horizontal offset via TextLayoutResult | `\n` approximation (jumps to line start), no layout info |
+| 2 | **Shift+click selection extension** | extends from the anchor as soon as pressed | implemented at the app layer (`per_window/pointer.rs`): Shift+press extends from the existing selection's end—or from the caret when collapsed—through the field edit channel (`ImeEdit::SetSelection`); test `shift_click_extends_the_selection_in_a_text_field`. Deviation: selection direction is not tracked (registrar ends are unordered; `TextFieldValue.selection` is a normalized range), so after a left-to-right drag the anchor is the range end rather than the drag start. Direction tracking is selection-core work (2026-12-10) |
+| 3 | **↑/↓ caret column alignment** | keeps the horizontal offset via TextLayoutResult | layout-based: Up/Down resolve the target line and column through the laid-out paragraph (visual line + hit test), keeping the column; the `\n` approximation remains only as the no-layout fallback |
 | 4 | **deletion by code point** | emoji/surrogate-pair boundaries | implemented for Backspace/Ctrl+H: one code point, extended over variation selectors, skin tones, keycaps, tags, regional-indicator pairs and ZWJ chains; forward Delete stays the grapheme break (Compose `findFollowingBreak`) |
 | 5 | **undo merging semantics** | staging merge (consecutive inserts/same-direction deletes/newlines do not merge/5s timeout) | staging merge for typing runs (same kind/direction, contiguous, no newline, 5 s window); a selection-replacing edit stays its own entry |
 | 6 | **Ctrl+H** | DELETE_PREV_CHAR | mapped (shared `delete_prev_char` with Backspace) |
