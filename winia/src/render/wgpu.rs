@@ -462,6 +462,20 @@ fn shared_gpu_adapter(
         ..Default::default()
     }))
     .map_err(|error| format!("request_adapter: {error}"))?;
+    // Which adapter this window actually runs on, printed once: a software fallback (WARP /
+    // lavapipe) turns every "why is a frame this expensive" question into a different one, and
+    // nothing else reports it.
+    {
+        let info = adapter.get_info();
+        debug_log!(
+            "[wgpu] adapter name={:?} backend={:?} device_type={:?} driver={:?} {}",
+            info.name,
+            info.backend,
+            info.device_type,
+            info.driver,
+            info.driver_info
+        );
+    }
     let gpu = GpuAdapter { adapter };
     let capabilities = surface.get_capabilities(&gpu.adapter);
     *GPU_ADAPTER

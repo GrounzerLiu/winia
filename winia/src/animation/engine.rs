@@ -327,6 +327,12 @@ pub fn set_animation_bounds(id: crate::runtime::state::StateId, bounds: Option<(
 /// spec (with its numbers), where the motion came from and what it targets, how long it has been running
 /// and its current velocity, so a stuck or unexpected animation can be identified from outside the
 /// process. Compose has no equivalent.
+/// How many animations are alive this frame (fps studies: a count that never reaches zero
+/// between frames is what keeps an idle window rendering).
+pub fn active_animation_count() -> usize {
+    ACTIVE_ANIMATIONS.lock().unwrap().len() + ACTIVE_COLOR_ANIMATIONS.lock().unwrap().len()
+}
+
 pub fn active_animations_report() -> Vec<String> {
     let mut lines: Vec<String> = ACTIVE_ANIMATIONS
         .lock()
