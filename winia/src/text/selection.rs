@@ -122,6 +122,15 @@ impl RegistrarInner {
         }
     }
 
+    /// Whether `active` sits at or after `anchor` in document order (a collapsed selection
+    /// reads forward).
+    fn is_forward(&self, anchor: Anchor, active: Anchor) -> bool {
+        match (self.slot_index(anchor.slot_key), self.slot_index(active.slot_key)) {
+            (Some(ia), Some(ib)) => (ia, anchor.offset) <= (ib, active.offset),
+            _ => true,
+        }
+    }
+
     /// Where an end sits in the CURRENT global space. The offsets move as runs come and go; the
     /// anchor does not.
     fn global_of(&self, anchor: Anchor) -> Option<usize> {
@@ -422,11 +431,14 @@ impl SelectionRegistrar {
         offset
     }
 
-    /// Select a range given in GLOBAL offsets, the way a drag reports it.
+    /// Select a range given in GLOBAL offsets, ORDERED: `start` is the anchor (the fixed
+    /// end), `end` the active end — Compose's `TextSelection` semantics, so a backward
+    /// selection (dragging right-to-left) keeps its direction in the slots. Readers that
+    /// need the covered span (`anchors()`, `selected_range`, `build_selection`) report
+    /// document order and are unaffected.
     pub fn set_selection(&self, start: usize, end: usize) {
         let mut inner = self.inner.lock();
-        let (lo, hi) = (start.min(end), start.max(end));
-        let (Some(a), Some(b)) = (inner.anchor_at(lo), inner.anchor_at(hi)) else {
+        let (Some(a), Some(b)) = (inner.anchor_at(start), inner.anchor_at(end)) else {
             // No runs to anchor to: there is nothing to select.
             inner.clear();
             return;
@@ -628,9 +640,17 @@ impl SelectionRegistrar {
     /// run, which is what Compose does (its `SelectionLayout` is container-wide).
     pub fn extend_selection_by_word(&self) -> bool {
         let mut inner = self.inner.lock();
-        let Some((start, end)) = inner.anchors() else {
+        let Some(anchor_slot) = inner.selection_start else {
             return false;
         };
+        let Some(active) = inner.selection_end else {
+            return false;
+        };
+        if !inner.is_forward(anchor_slot, active) {
+            return Self::extend_selection_by_word_backward(&mut inner, active);
+        }
+        let start = anchor_slot;
+        let end = active;
         let Some(last_index) = inner.slot_index(end.slot_key) else {
             return false;
         };
@@ -665,8 +685,46 @@ impl SelectionRegistrar {
         if new_end.slot_key == end.slot_key && new_end.offset <= end.offset {
             return false;
         }
-        inner.selection_start = Some(start);
+        let _ = start;
         inner.selection_end = Some(new_end);
+        true
+    }
+
+    /// Backward half of `extend_selection_by_word`: walk to the previous word start from
+    /// the active anchor (the selection's document-start end), crossing runs backward.
+    fn extend_selection_by_word_backward(inner: &mut RegistrarInner, active: Anchor) -> bool {
+        let Some(active_index) = inner.slot_index(active.slot_key) else {
+            return false;
+        };
+        let mut carried_whole = true;
+        let mut new_active = active;
+        for &slot_key in inner.order[..=active_index].iter().rev() {
+            let Some(seg) = inner.segments.get(&slot_key) else {
+                continue;
+            };
+            let from = if slot_key == active.slot_key {
+                active.offset
+            } else {
+                seg.text_len
+            };
+            if let Some(target) = previous_word_start(&seg.text, from) {
+                new_active = Anchor {
+                    slot_key,
+                    offset: target,
+                };
+                break;
+            }
+            if slot_key != active.slot_key {
+                carried_whole = false;
+            }
+        }
+        if carried_whole {
+            return false;
+        }
+        if new_active.slot_key == active.slot_key && new_active.offset >= active.offset {
+            return false;
+        }
+        inner.selection_end = Some(new_active);
         true
     }
 
@@ -812,10 +870,11 @@ impl SelectionRegistrar {
         })
     }
 
-    /// Move the stored end anchor with `step`, then rewrite the selection.
+    /// Move the ACTIVE end (the stored `selection_end` slot) with `step`. Stepping from the
+    /// document-order end instead would move the anchor of a backward selection.
     fn move_end(&self, step: impl FnOnce(&RegistrarInner, Anchor) -> Option<Anchor>) -> bool {
         let mut inner = self.inner.lock();
-        let Some((_, end)) = inner.anchors() else {
+        let Some(end) = inner.selection_end else {
             return false;
         };
         let Some(target) = step(&inner, end) else {
@@ -840,6 +899,34 @@ impl SelectionRegistrar {
             Some(((a.slot_key, a.offset), (b.slot_key, b.offset)))
         } else {
             Some(((b.slot_key, b.offset), (a.slot_key, a.offset)))
+        }
+    }
+
+    /// The selection's anchor (fixed) end as `(slot_key, local offset)` — the stored
+    /// `selection_start` slot, NOT document order. Shift+click extends from here.
+    pub fn selection_anchor(&self) -> Option<(u64, usize)> {
+        self.inner
+            .lock()
+            .selection_start
+            .map(|a| (a.slot_key, a.offset))
+    }
+
+    /// The selection's active (caret) end as `(slot_key, local offset)` — the stored
+    /// `selection_end` slot.
+    pub fn selection_active(&self) -> Option<(u64, usize)> {
+        self.inner
+            .lock()
+            .selection_end
+            .map(|a| (a.slot_key, a.offset))
+    }
+
+    /// Whether the selection reads forward (active end at or after the anchor in document
+    /// order). A backward selection's active end is its document-start end.
+    pub fn selection_is_forward(&self) -> bool {
+        let inner = self.inner.lock();
+        match (inner.selection_start, inner.selection_end) {
+            (Some(anchor), Some(active)) => inner.is_forward(anchor, active),
+            _ => true,
         }
     }
 

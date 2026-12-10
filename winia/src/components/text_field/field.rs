@@ -727,11 +727,7 @@ impl TextField {
                     if candidate == original {
                         return None;
                     }
-                    candidate.selection = clamped_range(
-                        &candidate.text,
-                        candidate.selection.start,
-                        candidate.selection.end,
-                    );
+                    candidate.selection = clamped_selection(&candidate.text, &candidate.selection);
                     // value (edit offsets) → reg (display offsets)
                     registrar.set_selection(
                         mapping.original_to_transformed(candidate.selection.start),
@@ -958,7 +954,7 @@ impl TextField {
                 // One clamp for the whole key: every edit below derives its range from the selection,
                 // so an out-of-range or mid-character selection (a controlled parent can rewrite the
                 // text at any time) degrades to a valid caret instead of panicking in replace_range.
-                val.selection = clamped_range(&val.text, val.selection.start, val.selection.end);
+                val.selection = clamped_selection(&val.text, &val.selection);
                 // Snapshot before every key handling (aligned with Compose forceNextSnapshot:
                 // both edits and moves record — identical text merges the selection). A plain
                 // insert / Backspace / Delete is a typing run and merges with the previous edit
@@ -998,9 +994,16 @@ impl TextField {
                 match key {
                     winit::keyboard::Key::Named(named) if ctrl => match named {
                         winit::keyboard::NamedKey::ArrowLeft => {
-                            let target = word_prev(&val.text, val.selection.start);
+                            let target = word_prev(
+                                &val.text,
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.min(val.selection.end)
+                                },
+                            );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, true);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1008,9 +1011,16 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowRight => {
-                            let target = word_next(&val.text, val.selection.start);
+                            let target = word_next(
+                                &val.text,
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.max(val.selection.end)
+                                },
+                            );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, false);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1021,10 +1031,14 @@ impl TextField {
                         winit::keyboard::NamedKey::ArrowUp => {
                             let target = paragraph_prev(
                                 &val.text,
-                                val.selection.start.min(val.selection.end),
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.min(val.selection.end)
+                                },
                             );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, true);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1034,10 +1048,14 @@ impl TextField {
                         winit::keyboard::NamedKey::ArrowDown => {
                             let target = paragraph_next(
                                 &val.text,
-                                val.selection.start.max(val.selection.end),
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.max(val.selection.end)
+                                },
                             );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, false);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1154,16 +1172,21 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowLeft => {
+                            let base = if shift {
+                                val.selection.end
+                            } else {
+                                val.selection.start.min(val.selection.end)
+                            };
                             let prev = val
                                 .text
                                 .as_str()
                                 .grapheme_indices(true)
                                 .map(|(i, _)| i)
                                 .rev()
-                                .find(|&pos| pos < val.selection.start);
+                                .find(|&pos| pos < base);
                             if let Some(prev) = prev {
                                 if shift {
-                                    val.selection = extend_toward(&val.selection, prev, true);
+                                    val.selection = extend_toward(&val.selection, prev);
                                 } else {
                                     val.selection = prev..prev;
                                 }
@@ -1172,17 +1195,22 @@ impl TextField {
                             return true;
                         }
                         winit::keyboard::NamedKey::ArrowRight => {
+                            let base = if shift {
+                                val.selection.end
+                            } else {
+                                val.selection.start.max(val.selection.end)
+                            };
                             let next = val
                                 .text
                                 .as_str()
                                 .grapheme_indices(true)
                                 .map(|(i, _)| i)
-                                .find(|&pos| pos > val.selection.start);
+                                .find(|&pos| pos > base);
                             if let Some(next) = next
                                 && next <= val.text.len()
                             {
                                 if shift {
-                                    val.selection = extend_toward(&val.selection, next, false);
+                                    val.selection = extend_toward(&val.selection, next);
                                 } else {
                                     val.selection = next..next;
                                 }
@@ -1192,9 +1220,16 @@ impl TextField {
                         }
                         winit::keyboard::NamedKey::Home => {
                             // Line start (aligned with Compose LINE_START — unmodified Home)
-                            let target = line_start(&val.text, val.selection.start);
+                            let target = line_start(
+                                &val.text,
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.min(val.selection.end)
+                                },
+                            );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, true);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1203,9 +1238,16 @@ impl TextField {
                         }
                         winit::keyboard::NamedKey::End => {
                             // Line end (aligned with Compose LINE_END)
-                            let target = line_end(&val.text, val.selection.start);
+                            let target = line_end(
+                                &val.text,
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.max(val.selection.end)
+                                },
+                            );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, false);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1219,9 +1261,16 @@ impl TextField {
                                 return false;
                             }
                             // Approximation without layout info: move to the previous line's start (\n-separated)
-                            let target = caret_prev_line(&val.text, val.selection.start);
+                            let target = caret_prev_line(
+                                &val.text,
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.min(val.selection.end)
+                                },
+                            );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, true);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1233,9 +1282,16 @@ impl TextField {
                                 return false;
                             }
                             // Approximation: move to the next line's start; on the last line, stay in place
-                            let target = caret_next_line(&val.text, val.selection.start);
+                            let target = caret_next_line(
+                                &val.text,
+                                if shift {
+                                    val.selection.end
+                                } else {
+                                    val.selection.start.min(val.selection.end)
+                                },
+                            );
                             if shift {
-                                val.selection = extend_toward(&val.selection, target, false);
+                                val.selection = extend_toward(&val.selection, target);
                             } else {
                                 val.selection = target..target;
                             }
@@ -1858,7 +1914,8 @@ impl TextField {
 
                 // Set the caret position and callbacks (desc channel — captured during composition, applied to the node at materialization)
                 ctx.set_current_node_cursor_and_callback(
-                    current.selection.start,
+                    // The caret sits at the ACTIVE end (selection.end in stored order).
+                    current.selection.end,
                     cursor_visible_now,
                     Box::new({
                         let v = value.clone();
@@ -2022,8 +2079,7 @@ impl TextField {
                         // the caret visible and restarts its blink cycle, as Compose does. Navigation
                         // keys arrive here through MoveVisual before the field's own key handler runs.
                         blink_reset();
-                        val.selection =
-                            clamped_range(&val.text, val.selection.start, val.selection.end);
+                        val.selection = clamped_selection(&val.text, &val.selection);
                         registrar.set_selection(
                             mapping.original_to_transformed(val.selection.start),
                             mapping.original_to_transformed(val.selection.end),
@@ -2044,10 +2100,7 @@ impl TextField {
                 // - otherwise (click/keyboard/external) value → reg (the registrar renders the highlight)
                 let reg_sel = registrar.selected_range(input_key);
                 let val_nonzero = current.selection.start != current.selection.end;
-                let (vs, ve) = (
-                    current.selection.start.min(current.selection.end),
-                    current.selection.start.max(current.selection.end),
-                );
+                let (vs, ve) = (current.selection.start, current.selection.end);
                 // reg space = display offsets — comparing/converting with value (edit offsets) must go through the mapping
                 let (vts, vte) = (
                     offset_mapping.original_to_transformed(vs),
@@ -2056,9 +2109,17 @@ impl TextField {
                 // reg leads when it holds a real selection (non-zero width) — including when value is still a single point (mid-drag,
                 // value not yet updated after click positioning): value must be pulled back then, or the `_` branch
                 // would overwrite the drag selection with the single point (the selection vanishes with every blink flip)
+                let reg_forward = registrar.selection_is_forward();
                 let reg_leads = match &reg_sel {
                     Some(r) if r.start < r.end => match val_nonzero {
-                        true => (r.start, r.end) != (vts, vte),
+                        true => {
+                            let (ras, rae) = if reg_forward {
+                                (r.start, r.end)
+                            } else {
+                                (r.end, r.start)
+                            };
+                            (ras, rae) != (vts, vte)
+                        }
                         false => true,
                     },
                     _ => false,
@@ -2070,7 +2131,7 @@ impl TextField {
                             let len = val.text.len();
                             let s = offset_mapping.transformed_to_original(s).min(len);
                             let e = offset_mapping.transformed_to_original(e).min(len);
-                            val.selection = s..e;
+                            val.selection = if reg_forward { s..e } else { e..s };
                         });
                     }
                 } else {

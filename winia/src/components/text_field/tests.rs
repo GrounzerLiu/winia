@@ -1448,11 +1448,23 @@ fn ctrl_shift_up_extends_the_selection_to_the_paragraph_edge() {
         false,
         true
     ));
+    // Stored ordered (anchor..active): extending up from a caret at 4 moves the active
+    // end to 3, so the range reads 4..3 (reversed) instead of being normalized to 3..4.
     assert_eq!(
         value.get().selection,
-        3..4,
-        "keeps the anchor, moves the other edge"
+        4..3,
+        "keeps the anchor, moves the active edge"
     );
+}
+
+/// `extend_toward` moves the ACTIVE end and keeps the anchor, in both stored orders.
+#[test]
+fn extend_toward_keeps_the_anchor_in_both_directions() {
+    use crate::components::text_field::value::extend_toward;
+    assert_eq!(extend_toward(&(2..8), 5), 2..5, "forward shrink keeps the anchor");
+    assert_eq!(extend_toward(&(8..2), 5), 8..5, "backward shrink keeps the anchor");
+    assert_eq!(extend_toward(&(8..2), 9), 8..9, "crossing the anchor flips forward");
+    assert_eq!(extend_toward(&(4..4), 1), 4..1, "a caret starts an extension either way");
 }
 
 // ── InputTransformation (Compose `inputTransformation`) ──

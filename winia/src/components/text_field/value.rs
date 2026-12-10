@@ -8,7 +8,10 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub struct TextFieldValue {
     pub text: String,
-    /// Cursor/selection range (start == end means no selection, caret only)
+    /// Cursor/selection range (start == end means no selection, caret only). The range is
+    /// stored ORDERED: `start` is the anchor, `end` is the active (caret) end — a reversed
+    /// selection (`end < start`, Compose `TextRange.reversed`) keeps its direction instead
+    /// of being normalized away. Readers that need the covered span normalize with min/max.
     pub selection: Range<usize>,
     /// IME composing range (byte range of the preedit text within `text`, None means no composition)
     pub composing_range: Option<Range<usize>>,
@@ -23,6 +26,22 @@ impl TextFieldValue {
             selection: len..len,
             composing_range: None,
         }
+    }
+
+    /// The selection's anchor (fixed) end — `selection.start` in stored order.
+    pub fn selection_anchor(&self) -> usize {
+        self.selection.start
+    }
+
+    /// The selection's active (caret) end — `selection.end` in stored order.
+    pub fn selection_active(&self) -> usize {
+        self.selection.end
+    }
+
+    /// Whether the selection reads forward (active end at or after the anchor). A collapsed
+    /// caret is forward by convention.
+    pub fn selection_is_forward(&self) -> bool {
+        self.selection.end >= self.selection.start
     }
 
     /// Apply a committed IME edit. The caller removes any active preedit first; this method only
@@ -60,9 +79,11 @@ impl TextFieldValue {
                 self.selection = end..end;
             }
             crate::layout::node::ImeEdit::SetSelection { start, end } => {
+                // Ordered: `start` is the anchor, `end` the active end (Compose's
+                // TextSelection), so a reversed selection keeps its direction.
                 let start = self.text.floor_char_boundary((*start).min(len));
                 let end = self.text.floor_char_boundary((*end).min(len));
-                self.selection = start.min(end)..start.max(end);
+                self.selection = start..end;
             }
             crate::layout::node::ImeEdit::MoveVisual {
                 target,
@@ -71,40 +92,28 @@ impl TextFieldValue {
             } => {
                 let target = self.text.floor_char_boundary((*target).min(len));
                 self.selection = if *extend {
-                    extend_toward(&self.selection, target, *backward)
+                    extend_toward(&self.selection, target)
                 } else {
                     target..target
                 };
+                let _ = backward;
             }
         }
         self.composing_range = None;
     }
 }
 
-/// Move one selection edge toward `target` and keep the opposite edge.
-///
-/// `backward` is the move's direction (Left/Up vs Right/Down), not a property of the range: a
-/// backward move carries the range's END and a forward move carries its START, so moving INWARD
-/// shrinks the selection instead of `min..max` leaving it unchanged. The two edges coincide for a
-/// collapsed caret, which is how a fresh Shift press starts an extension.
+/// Extend the selection by moving its ACTIVE end to `target`, keeping the anchor fixed.
+/// The stored range is ordered (start = anchor, end = active), so the result is simply
+/// `anchor..target` — reversed when the active end sits before the anchor. Moving inward
+/// shrinks the selection; a collapsed caret (anchor == active) starts an extension in
+/// whichever direction `target` lies. Callers compute `target` by stepping from the active
+/// end (`selection.end` in stored order).
 pub(crate) fn extend_toward(
     selection: &std::ops::Range<usize>,
     target: usize,
-    backward: bool,
 ) -> std::ops::Range<usize> {
-    let start = selection.start.min(selection.end);
-    let end = selection.start.max(selection.end);
-    if backward {
-        if target <= start {
-            target..end
-        } else {
-            start..target
-        }
-    } else if target >= end {
-        start..target
-    } else {
-        target..end
-    }
+    selection.start..target
 }
 
 /// Description of a text change
@@ -364,12 +373,13 @@ pub(crate) fn end_composition(val: &mut TextFieldValue) {
         let comp = clamped_range(&val.text, comp.start, comp.end);
         let len = comp.len();
         val.text.replace_range(comp.clone(), "");
-        let shift = len.min(val.selection.start.saturating_sub(comp.start));
+        let lo = val.selection.start.min(val.selection.end);
+        let shift = len.min(lo.saturating_sub(comp.start));
         val.selection =
             (val.selection.start - shift)..(val.selection.end - shift.min(val.selection.end));
         val.composing_range = None;
         let text_len = val.text.len();
-        val.selection = clamped_range(&val.text, val.selection.start, val.selection.end);
+        val.selection = clamped_selection(&val.text, &val.selection);
         debug_assert!(val.selection.end <= text_len);
     }
 }
@@ -388,6 +398,18 @@ pub(crate) fn clamped_range(text: &str, start: usize, end: usize) -> Range<usize
     let a = text.floor_char_boundary(start.min(len));
     let b = text.floor_char_boundary(end.min(len));
     a..b.max(a)
+}
+
+/// Like [`clamped_range`] but order-preserving: a reversed selection (anchor after active)
+/// stays reversed, so clamping a stored selection does not lose its direction. Mutation
+/// sites that operate on the covered span keep using `clamped_range`.
+pub(crate) fn clamped_selection(text: &str, selection: &Range<usize>) -> Range<usize> {
+    let clamped = clamped_range(text, selection.start, selection.end);
+    if selection.start > selection.end {
+        clamped.end..clamped.start
+    } else {
+        clamped
+    }
 }
 
 /// Delete the selection, or one code point or emoji sequence before the caret.

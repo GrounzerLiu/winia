@@ -510,7 +510,9 @@ pub(crate) fn compute_selection(
         let a = anchor_global?;
         let off = cur_global_off?;
         let current_global = off + cur_index;
-        let (s, e) = (a.min(current_global), a.max(current_global));
+        // Ordered (anchor, active): the caller writes it with set_selection, whose slots
+        // keep the drag direction (dragging left keeps the anchor at the right).
+        let (s, e) = (a, current_global);
         Some((cur_reg.clone(), s, e))
     } else if let (Some(anchor_reg), Some(a)) = (anchor_reg, anchor_global) {
         // Across containers: snap inside the anchor's container, clamping to its bounds.
@@ -522,8 +524,7 @@ pub(crate) fn compute_selection(
             dy > 0.0
         };
         let edge = if towards_end { total } else { 0 };
-        let s = a.min(edge);
-        let e = a.max(edge);
+        let (s, e) = (a, edge);
         Some((anchor_reg.clone(), s, e))
     } else {
         None
@@ -1374,9 +1375,10 @@ mod compute_selection_tests {
         let r = compute_selection(Some(&a), Some(40), &b, Some(0), 5, 100.0, 10.0, 208.0, 10.0);
         let (reg, s, e) = r.unwrap();
         assert!(reg.is_same(&a));
+        // Ordered (anchor, active): dragging left keeps the anchor at 40 and activates 0.
         assert_eq!(
             (s, e),
-            (0, 40),
+            (40, 0),
             "dragging left selects back to the start, not to the end"
         );
     }

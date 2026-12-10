@@ -372,15 +372,111 @@ fn shift_click_extends_the_selection_in_a_text_field() {
     assert!(press(&mut pw, (65.0, 25.0)));
     assert!(shift_press(&mut pw, (20.0, 25.0)), "shift+press extends");
     let selection = value.get().selection.clone();
+    // Stored ordered: the old caret (right) stays the anchor, the clicked offset (left)
+    // becomes the active end, so the range reads reversed (anchor..active).
     assert!(
-        selection.start <= 1,
-        "the selection reaches the clicked word: {selection:?}"
+        selection.start >= 5,
+        "keeps the old caret as the anchor: {selection:?}"
     );
     assert!(
-        selection.end >= 5,
-        "and keeps the old caret as the anchor: {selection:?}"
+        selection.end <= 1,
+        "and reaches the clicked word: {selection:?}"
     );
-    assert!(value.get().text[selection].starts_with("aaa"));
+    assert!(
+        selection.start > selection.end,
+        "stored reversed: {selection:?}"
+    );
+    assert!(value.get().text[selection.end..selection.start].starts_with("aaa"));
+}
+/// A right-to-left drag keeps its direction: the press point stays the anchor, and a later
+/// Shift+click extends from that anchor instead of the range end.
+#[test]
+fn backward_drag_then_shift_click_extends_from_the_press_anchor() {
+    let (mut pw, value) = text_field_with("aaaa bbbb cccc");
+    assert!(press(&mut pw, (95.0, 25.0)), "press near the end");
+    let anchor = value.get().selection.start;
+    assert!(drag(&mut pw, (45.0, 25.0)), "drag leftwards");
+    // The drag writes the registrar directly (the buffer catches up on recomposition):
+    // the press point must be its anchor and the selection must read backward.
+    let reg = {
+        let nodes = pw.composer.arena_nodes();
+        nodes
+            .iter()
+            .find_map(|n| n.registrar.borrow().as_ref().cloned())
+            .expect("the field registered a selection")
+    };
+    assert_eq!(
+        reg.selection_anchor().map(|(_, o)| o),
+        Some(anchor),
+        "the drag anchor is the press caret"
+    );
+    assert!(
+        !reg.selection_is_forward(),
+        "a leftward drag reads backward"
+    );
+    assert!(
+        shift_press(&mut pw, (15.0, 25.0)),
+        "shift+press further left extends"
+    );
+    let selection = value.get().selection.clone();
+    assert_eq!(
+        selection.start, anchor,
+        "the press anchor is kept: {selection:?}"
+    );
+    assert!(
+        selection.end < selection.start,
+        "stored reversed: {selection:?}"
+    );
+    assert!(
+        selection.end <= 3,
+        "the active end reached the click: {selection:?}"
+    );
+}
+
+/// The registrar stores anchor/active ordered: set_selection(anchor, active) keeps a
+/// backward selection's direction, range queries still answer in document order, and
+/// character extension moves the ACTIVE end only.
+#[test]
+fn registrar_keeps_anchor_and_active_ends() {
+    let (_pw, reg) = container_with_padding_below("aaaa bbbb");
+    let r = reg.lock().unwrap().clone().expect("registered");
+    r.set_selection(8, 2);
+    assert_eq!(
+        r.selection_anchor().map(|(_, o)| o),
+        Some(8),
+        "anchor is the first arg"
+    );
+    assert_eq!(
+        r.selection_active().map(|(_, o)| o),
+        Some(2),
+        "active is the second arg"
+    );
+    assert!(
+        !r.selection_is_forward(),
+        "active before anchor reads backward"
+    );
+    let slot = r.selection_anchor().expect("anchor").0;
+    assert_eq!(
+        r.selected_range(slot),
+        Some(2..8),
+        "the span stays document-ordered"
+    );
+    assert!(r.extend_selection_by_character(false), "extend backward");
+    assert_eq!(
+        r.selection_active().map(|(_, o)| o),
+        Some(1),
+        "the active end moved"
+    );
+    assert_eq!(
+        r.selection_anchor().map(|(_, o)| o),
+        Some(8),
+        "the anchor did not"
+    );
+    r.set_selection(2, 8);
+    assert!(
+        r.selection_is_forward(),
+        "the same span forward reads forward"
+    );
 }
 
 // ── H3: a visual transformation must not mix editing and display offsets ──

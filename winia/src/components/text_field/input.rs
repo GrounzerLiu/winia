@@ -45,9 +45,9 @@ impl TextFieldBuffer {
     }
 
     /// Set the candidate selection (an out-of-range or mid-character edge is clamped).
+    /// `start` is the anchor, `end` the active end (ordered, like Compose's TextSelection).
     pub fn set_selection(&mut self, start: usize, end: usize) {
-        let selection = clamped_range(&self.value.text, start, end);
-        self.value.selection = selection;
+        self.value.selection = clamped_selection(&self.value.text, &(start..end));
     }
 
     /// Replace `range` with `text`, keeping the selection right of the edit in step with the
@@ -69,7 +69,7 @@ impl TextFieldBuffer {
         };
         let start = adjust(self.value.selection.start);
         let end = adjust(self.value.selection.end);
-        self.value.selection = start.min(end)..start.max(end);
+        self.value.selection = start..end;
     }
 
     /// Insert `text` at `index`.

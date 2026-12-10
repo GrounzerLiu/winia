@@ -598,13 +598,18 @@ pub(crate) fn handle_pointer_down(
         let mapping = crate::text::field::offset_mapping_for_node(nodes, r, ai);
         let anchor_offset = own_reg
             .as_ref()
-            .and_then(|reg| reg.selected_range(nodes[ai].slot_key))
-            .map(|range| match mapping.as_ref() {
-                Some(m) => m.transformed_to_original(range.end),
-                None => range.end,
+            .and_then(|reg| {
+                reg.selection_anchor().and_then(|(slot, offset)| {
+                    (slot == nodes[ai].slot_key).then_some(offset)
+                })
+            })
+            .map(|offset| match mapping.as_ref() {
+                Some(m) => m.transformed_to_original(offset),
+                None => offset,
             })
             .unwrap_or_else(|| nodes[ai].cursor_index.get());
-        let (start, end) = (anchor_offset.min(clicked), anchor_offset.max(clicked));
+        // Ordered (anchor, clicked): the buffer keeps the extension's direction.
+        let (start, end) = (anchor_offset, clicked);
         if let Some(cb) = nodes[ai].ime_edit_callback.borrow().as_ref() {
             cb(crate::layout::node::ImeEdit::SetSelection { start, end });
         }
