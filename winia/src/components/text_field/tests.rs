@@ -3337,6 +3337,75 @@ fn a_hoisted_scroll_state_offsets_the_render_and_reconciles_to_the_caret() {
         "unfocused keeps the programmatic offset (clamped)"
     );
 }
+/// Under `max_lines` a vertical scroll state builds the FULL paragraph and caps the viewport
+/// at max_lines lines (Compose scrolls within maxLines): the container stays at the capped
+/// height while max_offset spans the whole text, and the caret window reconciles to the end.
+#[test]
+fn vertical_scroll_state_windows_a_full_paragraph_under_max_lines() {
+    let text = format!("{}line", "line\n".repeat(19));
+    let run = |focused_caret_end: bool| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        let scroll = TextFieldScrollState::with_initial(
+            crate::scroll::overscroll::Orientation::Vertical,
+            0.0,
+        );
+        let scroll_in = scroll.clone();
+        {
+            let value = State::new(TextFieldValue::new(text.clone()));
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .max_lines(3)
+                    .scroll_state(scroll_in.clone())
+                    .modifier(Modifier::new().width(200.0))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0));
+        let root = composer.layout_root_idx().expect("root");
+        let nodes = composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        if focused_caret_end {
+            leaf.display_focused.set(true);
+            leaf.cursor_visible.set(true);
+            leaf.cursor_index.set(text.len());
+        }
+        let mut surface = skia_safe::surfaces::raster_n32_premul((400, 400)).unwrap();
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::WHITE);
+        crate::render::render(composer.arena_nodes(), root, canvas);
+        let para_h = {
+            let borrow = leaf.cached_paragraph.borrow();
+            borrow.as_ref().expect("the leaf paragraph").height()
+        };
+        (
+            scroll.offset.peek(),
+            scroll.max_offset(),
+            scroll.viewport_size(),
+            para_h,
+            nodes[root].measured_size.height,
+        )
+    };
+    let (_off, max_off, viewport, para_h, root_h) = run(false);
+    assert!(para_h > 300.0, "the paragraph built full (20 lines): {para_h}");
+    assert!(root_h < 170.0, "the container caps at max_lines, not the full text: {root_h}");
+    assert!(max_off > 200.0, "the window spans the hidden lines: {max_off}");
+    assert!((para_h - viewport - max_off).abs() < 3.0, "para = viewport + max: {para_h} vs {viewport} + {max_off}");
+    let (off, _max_off, viewport, para_h, _) = run(true);
+    assert!(off + viewport >= para_h - 3.0, "caret window reaches the last line: {off} + {viewport} vs {para_h}");
+}
 /// A hoisted VERTICAL scroll state turns a bounded multiline field into a viewport: the
 /// container stops growing at the bound, limits write back, and a focused caret at the end
 /// reconciles the window so the caret stays inside.

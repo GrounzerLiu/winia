@@ -300,12 +300,25 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                 // A hoisted vertical scroll state makes the field a viewport: measure into the
                 // bounded height (the paragraph stays full-height; paint/hit-testing window it).
                 // Unbounded height keeps the grow behavior.
-                let viewport_h =
-                    if self.vertical_scroll.is_some() && constraints.max_height.is_finite() {
-                        Some((constraints.max_height - self.supporting_h).max(self.line_height))
-                    } else {
-                        None
-                    };
+                let input_max_lines = nodes[c].modifier.elements().iter().find_map(|el| {
+                    match el {
+                        crate::modifier::ModifierElement::TextContent { max_lines, .. } => {
+                            Some(*max_lines)
+                        }
+                        _ => None,
+                    }
+                });
+                let mut viewport_h: Option<f32> = None;
+                if self.vertical_scroll.is_some() {
+                    if constraints.max_height.is_finite() {
+                        viewport_h =
+                            Some((constraints.max_height - self.supporting_h).max(self.line_height));
+                    }
+                    if let Some(lines) = input_max_lines.filter(|n| *n < usize::MAX) {
+                        let by_lines = lines as f32 * self.line_height;
+                        viewport_h = Some(viewport_h.map_or(by_lines, |v| v.min(by_lines)));
+                    }
+                }
                 let (s, _) = measure_node(
                     nodes,
                     policies,

@@ -516,13 +516,23 @@ pub(crate) fn build_text_paragraph_at(
             ..
         } = el
         {
+            // A hoisted VERTICAL scroll state windows the paragraph (Compose scrolls within
+            // maxLines), so the build must not truncate it at max_lines here.
+            let max_lines = match node.modifier.text_field_scroll_state() {
+                Some(state)
+                    if state.orientation == crate::scroll::overscroll::Orientation::Vertical =>
+                {
+                    usize::MAX
+                }
+                _ => *max_lines,
+            };
             return Some(build_plain_paragraph(
                 content.as_str(),
                 font_size_override.unwrap_or(*font_size),
                 color,
                 *font_weight,
                 *font_style,
-                *max_lines,
+                max_lines,
                 *align,
                 *overflow,
                 *soft_wrap,

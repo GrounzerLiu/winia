@@ -1720,7 +1720,8 @@ impl TextField {
                 input_line_height,
                 direction,
                 self.scroll_state.clone().filter(|state| {
-                    state.orientation == crate::scroll::overscroll::Orientation::Vertical
+                    !self.single_line
+                        && state.orientation == crate::scroll::overscroll::Orientation::Vertical
                 }),
             ),
         );
