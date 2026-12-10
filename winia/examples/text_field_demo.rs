@@ -118,7 +118,6 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 .vertical_scroll(scroll),
         )
         .build(ctx, |ctx| {
-            Text::new("TextField").font_size(24.0).build(ctx);
             Text::new(
                 "Every builder method; each card pairs filled with outlined, each side its own State.",
             )
