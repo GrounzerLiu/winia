@@ -102,7 +102,7 @@ allows selection on a disabled TextField must be checked before changing this.
 
 ## 3. Compose gaps
 
-`docs/text-field.md` §4 already lists some of these; the table marks which ones the review re-confirmed.
+`docs/text-field.md` (Differences from Compose) already lists some of these; the table marks which ones the review re-confirmed.
 
 | Compose capability | Current state | Notes |
 | --- | --- | --- |

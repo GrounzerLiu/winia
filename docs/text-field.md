@@ -2,7 +2,7 @@
 
 > Branch: `text-field-v2` (containerization refactor + iteration on this component)
 > Reference: Jetpack Compose `material3.TextField` / `OutlinedTextField` (underpinned by foundation `BasicTextField`)
-> Status: **usable** (input/caret/selection/IME/undo/visual transformation/error state all work); see §5 for pending items
+> Status: **usable** (input/caret/selection/IME/undo/visual transformation/error state all work); see Differences from Compose for pending items
 
 ## Sources
 
@@ -23,54 +23,9 @@
 | Outlined | `.outlined()` | transparent with an outline that breaks around the label | `TextFieldDefaults::outlined_shape()` — 4 dp on all corners | the label's gap follows the label child's placement |
 | Bare | `.no_container()` | none | the caller's own modifier chain | still carries the offset mapping element, so a visual transformation keeps working |
 
-## 1. API
+## Layout
 
-```rust
-// Creation (single-argument form — binds the text state only; value-change callback ignored by default)
-TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(value, onValueChange, ...)
-    .on_value_change(|v: TextFieldValue| {})       // controlled: fires after an edit OR a selection change
-    .ime_action(ImeAction)                         // what Enter means; Default keeps editing
-    .keyboard_actions(KeyboardActions::new().on_done(..).on_search(..))
-    .modifier(Modifier)
-    .font_size(...)                                 // defaults to typography.body_large (16sp)
-    .enabled(bool)                                  // false: not focusable/editable/selectable
-    .read_only(bool)                                // true: focusable and copyable, never editable (no IME session)
-    .placeholder(|ctx| { ... })                     // shown when empty (composition closure)
-    .single_line(bool)                              // true: Enter is swallowed, newlines replaced with spaces
-    .max_lines(usize) / .min_lines(usize)           // defaults to usize::MAX / 1
-    .interaction_source(source)
-    .is_error(bool)                                 // error state (border/text/caret use the error colour)
-    .filled() / .outlined() / .no_container()       // variants (default Filled)
-    .colors(TextFieldColors)
-    .content_padding((start, top, end, bottom))     // overrides the M3 per-variant insets; each edge is a Dimension
-    .label(|ctx| { ... })                           // floating/expanded label (position + font-size animation)
-    .label_position(TextFieldLabelPosition::Inside) // Attached (default, cutout) or Inside (no border gap)
-    .on_text_layout(|result| { ... })               // after every input measure (line count/size/overflow)
-    .on_text_layout_with_layout(|result, layout| { ... }) // + TextLayout for per-line queries
-    .supporting_text("...")                         // supporting text outside the bottom of the container
-    .supporting_text_content(|ctx| { ... })         // Compose's composable supportingText (wins over the string form)
-    .supporting_text_content(|ctx| { ... })         // Compose's composable supportingText (wins over the string form)
-    .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
-    .leading_icon(|ctx| { ... }) / .trailing_icon(|ctx| { ... })
-    .prefix(|ctx| { ... }) / .suffix(|ctx| { ... })
-    .build(ctx);
-```
-
-- **Controlled vs uncontrolled**: the caller owns the `State<TextFieldValue>` (shared through
-  Arc). Without `on_value_change` it is display-only; with it, every value change is reported -
-  edits, IME commits AND selection-only moves (arrows, Home/End, Ctrl+A, a mouse drag). Compose's
-  `onValueChange` reports the same set.
-- Difference from Compose: Compose requires the onValueChange value to be fed back on the next frame (otherwise the cursor jumps around);
-  winia shares the `State` — the TextField reads and writes the same State internally, which naturally satisfies the feedback constraint,
-  so the user never feeds values back manually.
-- `build` differs from Column/Row: **no content closure** (all 7 slots come in via setters).
-- **Affixes follow the label**: prefix/suffix are hidden while the label sits in the input position
-  (with a label, an empty unfocused field shows just the label); they appear once it floats. Without a
-  label they are always shown.
-- **Supporting text sits below the 56 dp container**: the field measures 56 + 4 + one body_small line
-  (76 with the default theme) — the strip is reserved once, outside the container background.
-
-## 2. Core structure: the container / input leaf split (the key to understanding everything)
+**Core structure: the container / input leaf split** (the key to understanding everything)
 
 After the text-field-v2 containerization, the component splits into two node layers with **responsibilities on either side** — every later fix
 revolves around aligning coordinates/lookups under "focus on the container, edit state on the leaf":
@@ -92,9 +47,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   the downward branch runs only when the innermost node is a TextField container (`TextFieldVisual`),
   preventing blank page areas from accidentally hitting a distant TextField.
 
-## 3. Implementation details
-
-### 3.1 Layout (TextFieldLayout — positioning for 7 roles)
+### Layout policy (TextFieldLayout — positioning for 7 roles)
 
 `TextFieldLayout` is the container MeasurePolicy, positioning child nodes by `TextFieldSlotRole`:
 `Leading(12dp left, vertically centered in the container) | Label(floating top / expanded input position, progress interpolation) |
@@ -121,7 +74,55 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   `max(min_h - supporting, input_h)` — after the container grows taller, the icons/expanded label follow the center downward.
 - Inside a scroll container the constraint height = f32::MAX → derive from min_height as a fallback.
 
-### 3.2 Rendering (render.rs)
+## Behaviour
+
+### API
+
+```rust
+// Creation (single-argument form — binds the text state only; value-change callback ignored by default)
+TextField::new(value: State<TextFieldValue>)      // parity with BasicTextField(value, onValueChange, ...)
+    .on_value_change(|v: TextFieldValue| {})       // controlled: fires after an edit OR a selection change
+    .ime_action(ImeAction)                         // what Enter means; Default keeps editing
+    .keyboard_actions(KeyboardActions::new().on_done(..).on_search(..))
+    .modifier(Modifier)
+    .font_size(...)                                 // defaults to typography.body_large (16sp)
+    .enabled(bool)                                  // false: not focusable/editable/selectable
+    .read_only(bool)                                // true: focusable and copyable, never editable (no IME session)
+    .placeholder(|ctx| { ... })                     // shown when empty (composition closure)
+    .single_line(bool)                              // true: Enter is swallowed, newlines replaced with spaces
+    .max_lines(usize) / .min_lines(usize)           // defaults to usize::MAX / 1
+    .interaction_source(source)
+    .is_error(bool)                                 // error state (border/text/caret use the error colour)
+    .filled() / .outlined() / .no_container()       // variants (default Filled)
+    .colors(TextFieldColors)
+    .content_padding((start, top, end, bottom))     // overrides the M3 per-variant insets; each edge is a Dimension
+    .label(|ctx| { ... })                           // floating/expanded label (position + font-size animation)
+    .label_position(TextFieldLabelPosition::Inside) // Attached (default, cutout) or Inside (no border gap)
+    .on_text_layout(|result| { ... })               // after every input measure (line count/size/overflow)
+    .on_text_layout_with_layout(|result, layout| { ... }) // + TextLayout for per-line queries
+    .supporting_text("...")                         // supporting text outside the bottom of the container
+    .supporting_text_content(|ctx| { ... })         // Compose's composable supportingText (wins over the string form)
+    .visual_transformation(t)                       // password masking/formatting (display ≠ edit, OffsetMapping converts across the boundary)
+    .leading_icon(|ctx| { ... }) / .trailing_icon(|ctx| { ... })
+    .prefix(|ctx| { ... }) / .suffix(|ctx| { ... })
+    .build(ctx);
+```
+
+- **Controlled vs uncontrolled**: the caller owns the `State<TextFieldValue>` (shared through
+  Arc). Without `on_value_change` it is display-only; with it, every value change is reported -
+  edits, IME commits AND selection-only moves (arrows, Home/End, Ctrl+A, a mouse drag). Compose's
+  `onValueChange` reports the same set.
+- Difference from Compose: Compose requires the onValueChange value to be fed back on the next frame (otherwise the cursor jumps around);
+  winia shares the `State` — the TextField reads and writes the same State internally, which naturally satisfies the feedback constraint,
+  so the user never feeds values back manually.
+- `build` differs from Column/Row: **no content closure** (all 7 slots come in via setters).
+- **Affixes follow the label**: prefix/suffix are hidden while the label sits in the input position
+  (with a label, an empty unfocused field shows just the label); they appear once it floats. Without a
+  label they are always shown.
+- **Supporting text sits below the 56 dp container**: the field measures 56 + 4 + one body_small line
+  (76 with the default theme) — the strip is reserved once, outside the container background.
+
+### Rendering (render.rs)
 
 - **Container visuals** (`draw_text_field_container`): the Filled fill + the bottom indicator line
   (focus animates the width 1→2px, the color uses a 100ms Tween); the Outlined border + the label notch
@@ -132,7 +133,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 - **Composition underline**: `composing_range` maps to a display offset; a 1px line under the text.
 - **Supporting**: 4dp outside the container bottom, default Typography `body_small` (12sp/16sp/Regular/0.4sp); in the error state only the color is overridden.
 
-### 3.3 Keyboard (complete mapping table, winia/src/components/text_field/field.rs kb_handler)
+### Keyboard (complete mapping table, winia/src/components/text_field/field.rs kb_handler)
 
 | Key | Action | Compose KeyCommand counterpart |
 |---|---|---|
@@ -160,7 +161,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 - Modifier detection: Ctrl (Cmd on macOS); **Windows Meta (⊞) is not included** (to avoid conflicts with
   system shortcuts).
 
-### 3.4 IME
+### IME
 
 - **Opening**: `node_or_descendant_wants_ime` looks for an `ime_callback` descendant. A read-only
   field registers none, so the IME never opens and no commit/preedit can reach the value.
@@ -170,7 +171,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   paragraph/cursor (the container has no paragraph), following the caret every frame.
 - **Commit**: character-by-character through the container `on_key_event`'s Character insertion path.
 
-### 3.5 Selection and dragging
+### Selection and dragging
 
 - Click positioning: `handle_pointer_down` → `find_anchor_text_node` (up/down) →
   `get_closest_grapheme_cluster_cluster_at` (skia paragraph positioning, multi-line aware) →
@@ -181,7 +182,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
 - **Scroll consistency**: `node_abs_position` subtracts ancestor scroll offsets while accumulating (the same
   coordinate space as hit_test) — otherwise multi-line clicks/drags inside a scroll container all land on the first line.
 
-### 3.6 Caret blinking
+### Caret blinking
 
 - A tokio task polls every 100ms and **flips only while focused** (`is_focused()` check — an unfocused
   set would trigger a full recomposition of 17 fields); the timer resets after flipping (to prevent rapid flashing).
@@ -192,7 +193,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   restart the 500ms phase (verified on the demo with `r` + `px`: the caret pixel is absent 700ms after
   Home and present in the frame captured right after Right/Left).
 
-### 3.7 Visual transformation (visual_transformation)
+### Visual transformation (visual_transformation)
 
 - The displayed text = `filter(edit text)`; **every cross-boundary conversion goes through OffsetMapping**:
   rendering the caret/selection/composition underline = `original_to_transformed`; click/drag positioning =
@@ -202,7 +203,7 @@ revolves around aligning coordinates/lookups under "focus on the container, edit
   `TextFieldOffsetMapping` element) — otherwise the display offset of a masked character ('•' 3 bytes)
   is written straight into the selection → `replace_range` panics out of bounds.
 
-### 3.8 Real-window interaction regression
+### Real-window interaction regression
 
 `fixture_text_field` sends keyboard events character-by-character over the debug-server stdin protocol, covering container click focus, input/Backspace, password transformation state, multi-line Enter, error clearing, and read-only/disabled constraints. Run:
 
@@ -213,7 +214,7 @@ cargo test -p winia --features debug-server --test ui_test text_field_
 The test locates the field by the fixture root node's `Modifier::test_tag` and asserts State recomposition through a separate status text beside it; it does not depend on TextFieldSlotRole, which the debug tree does not expose. Real system IME commits are outside this fixture's coverage.
 
 
-### 3.9 Accessibility (semantics tree / UIA)
+### Accessibility (semantics tree / UIA)
 
 - The field is ONE Edit control in the semantics tree: `role = TextField` with `merge_descendants`, so
   its label names the box; prefix/suffix/placeholder text and the icons are removed with
@@ -227,7 +228,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
   `UIA_E_NOTSUPPORTED` instead of pretending.
 - Android bridge: `android.widget.EditText`, with `text` / `editable` / `readonly` in its JSON.
 
-### 3.10 RTL
+### RTL
 
 - Direction source: an explicit `Modifier::layout_direction()` wins over `direction::current()` (the
   theme / debug override), the same rule BoxLayout and Row follow. The build reads the resolved
@@ -280,7 +281,7 @@ The test locates the field by the fixture root node's `Modifier::test_tag` and a
 - Visual defaults: Filled (the `new` default); `no_container()` bare input (transformations still supported).
 - demo 14 shows reactive `is_error`: `value.get()` registers a dependency → edits automatically recompose and recolor.
 
-## 4. Gap list vs Compose (improvement directions)
+## Differences from Compose
 
 > The 2026-12-03 review (bugs, Compose gaps, authoring-guide conformance) is recorded in
 > [text-field-review.md](text-field-review.md).
@@ -382,25 +383,25 @@ the IME.
 - The container group now checks `GroupStatus`: when neither the parameters nor the content signature changed it Skips, and slot closures do not re-run. The content signature (`TextFieldContentSignature`) covers the displayed text, selection, composition range, caret visibility, focus, and placeholder visibility — without those in the signature, Skip would freeze input.
 - A field with a custom `visual_transformation` builds a fresh offset mapping every frame (a new `Arc`), unequal on the chain, so it does not participate in Skip; behavior is identical to before the optimization, just without the benefit.
 
-## 5. Suggested improvement roadmap (ordered by dependency)
+### Roadmap (ordered by dependency)
 
-1. **P0-1 double/triple-click word and paragraph selection**: the gesture layer already recognizes tap/double-tap/long-press;
+1. **P0-1 double/triple-click word and paragraph selection** (done): the gesture layer already recognizes tap/double-tap/long-press;
    add click-count state at `detect_click`/gesture → reuse the registrar selection +
    `get_word_boundary`/paragraph boundaries.
-2. **P0-2 Shift+click extension**: `handle_pointer_down` already records shift → the anchor exists;
+2. **P0-2 Shift+click extension** (done): `handle_pointer_down` already records shift → the anchor exists;
    after the click, `selection = min(anchor, idx)..max`.
 3. **P0-3 ↑/↓ column alignment**: resolved — Up/Down resolve the column against the laid-out
    paragraph (`line_center_y`/`visual_line_for_offset`), and the public `on_text_layout` now
    exposes the same layout to callers.
-4. **P0-4~8 key mapping completion**: fill in the KeyCommand branches directly against the §3.3 table (low risk).
+4. **P0-4~8 key mapping completion** (done): fill in the KeyCommand branches directly against the Behaviour › Keyboard table (low risk).
    P0-4 deletion: Backspace/Delete previous is code point-or-emoji; next is grapheme break.
-5. **P1-9 imeAction**: kb_handler exposes the Enter/action callback + a `keyboard_actions`
+5. **P1-9 imeAction** (done): kb_handler exposes the Enter/action callback + a `keyboard_actions`
    setter.
-6. **P2-14/15 visuals**: caret 2dp, tokenized selection color.
+6. **P2-14/15 visuals** (done): caret 2dp, tokenized selection color.
 
-## 6. Tests
+## Tests
 
-`cargo test -p winia --lib components::text_field` (114 cases). What the suite pins, by area:
+`cargo test -p winia --lib components::text_field` (117 cases at last count). What the suite pins, by area:
 
 | Area | Representative test |
 | --- | --- |
@@ -413,7 +414,7 @@ the IME.
 | Single line | `single_line_keeps_a_caret_position_for_long_text`, `on_search_fires_on_single_line_enter` |
 | Semantics | `a_text_field_declares_its_role_name_and_text`, `a_read_only_field_reports_its_text_as_read_only` |
 | Styling | `a_text_field_styling_reaches_the_container`, `the_build_resolves_its_colours_through_the_styling` |
-| RTL | the `rtl_*` cases in section 3.10 |
+| RTL | the `rtl_*` cases in Behaviour › RTL |
 
 Fixtures: `examples/text_field_demo.rs` is the manual harness (20 fields, each with its own state);
 it is not wired into `ui_fixtures/fixture_all.rs`.
