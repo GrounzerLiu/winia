@@ -971,17 +971,17 @@ impl Modifier {
 impl Modifier {
     /// Automatically registers the State dependencies referenced by all ModifierElements during the Compose phase.
     /// When adding a new ModifierElement variant that contains State<T>, you must add the corresponding branch in this method.
-    ///
-    /// SCROLL OFFSETS ARE DELIBERATELY NOT IN HERE. `VerticalScroll` / `HorizontalScroll` used to subscribe
-    /// `state.offset` here, which made every scrolled pixel dirty the whole subtree under the modifier —
-    /// the page recomposed on each scroll frame for a value that only layout and draw consume (measured on
-    /// a four-picker page: compose 3.6-4.2 ms on every scrolling frame, ~0.1 ms once the subscription was
-    /// gone). The scroll container reads the offset where it is used: layout applies it as a translate and
-    /// the paint pass reads it again, both of which update the frame without re-running composition.
-    /// A component that genuinely needs to react in composition (a lazy list choosing its window) reads
-    /// `state.offset` in its own `build`, and subscribes itself by doing so.
     pub(crate) fn register_state_deps(&self) {
-        // No modifier element subscribes a composition dependency here today; see the doc above for
-        // why scroll offsets must stay out.
+        for el in &self.elements {
+            match el {
+                ModifierElement::VerticalScroll { state, .. } => {
+                    let _ = state.offset.get();
+                }
+                ModifierElement::HorizontalScroll { state, .. } => {
+                    let _ = state.offset.get();
+                }
+                _ => {}
+            }
+        }
     }
 }
