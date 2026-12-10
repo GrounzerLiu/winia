@@ -598,12 +598,15 @@ impl TextField {
             )),
         );
 
-        // Caret blink state. ⚠ `cursor_visible.get()` must happen **before** start_leaf
-        // — at that moment the dependency registers into the parent scope, so a blink flip → parent recomposition → build rerun →
-        // desc update → node sync (reading after start_leaf registers into the leaf — the leaf does not
-        // trigger a build rerun, and the caret would stay at its build-time value forever)
+        // Caret blink state. The TRACKED read lives inside the container group (just before
+        // the leaf): a blink flip then dirties only this field's group, whose rerun re-syncs
+        // the desc caret. Reading here in the build body would register into the CALLER's
+        // scope, so every flip recomposed the whole page (measured on a page with heavy
+        // siblings: the window never settled while a field was focused). The content
+        // signature below reads `peek()` instead: a flip changes the signature either way,
+        // which is what restarts a skipped group.
         let cursor_visible = ctx.remember(|| true);
-        let cursor_visible_now = cursor_visible.get();
+        let cursor_visible_now = cursor_visible.peek();
         let cv = cursor_visible.clone();
         // Last interaction moment (click/key) — the caret shows immediately and the blink cycle resets
         // (aligned with Compose `snapToVisibleAndAnimate`: on text/selection changes the caret
@@ -1911,6 +1914,9 @@ impl TextField {
             if affix_visible && let Some(prefix) = self.prefix {
                 slot_wrap!(TextFieldSlotRole::Prefix, prefix);
             }
+            // Tracked blink read for the desc below: registers into THIS group, so a flip
+            // reruns the group (and re-syncs the caret) without recomposing the caller.
+            let cursor_visible_now = cursor_visible.get();
             // Input child (the former leaf logic) — pinned by an explicit ctx.key (toggling show_placeholder
             // does not shift the key stream — the input node/caret state is not rebuilt on structural changes)
             ctx.key(TextFieldSlotRole::Input, |ctx| {
