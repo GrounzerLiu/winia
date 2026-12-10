@@ -43,13 +43,19 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// The start offset across the whole container, over every registered run.
+    /// The ANCHOR offset across the whole container, over every registered run (Compose's
+    /// `TextSelection.start`).
     pub fn start(&self) -> usize {
         self.start
     }
-    /// The end offset across the whole container.
+    /// The ACTIVE (caret) offset across the whole container (Compose's `TextSelection.end`);
+    /// before the anchor in a backward selection.
     pub fn end(&self) -> usize {
         self.end
+    }
+    /// Whether the selection reads backward (active end before the anchor).
+    pub fn is_reversed(&self) -> bool {
+        self.end < self.start
     }
     /// The selected text, stitched from the registered runs (safe across run boundaries and
     /// emoji graphemes).
@@ -604,9 +610,12 @@ impl SelectionRegistrar {
     /// that appears above the selection even though the anchor does not move.
     pub(crate) fn build_selection(&self) -> Option<Selection> {
         let inner = self.inner.lock();
-        let (a, b) = inner.anchors()?;
-        let (gs, ge) = (inner.global_of(a)?, inner.global_of(b)?);
-        let (start, end) = (gs.min(ge), gs.max(ge));
+        // Published ORDERED (anchor, active) like Compose's TextSelection: a backward
+        // selection reads start > end instead of being normalized away. The stitched text
+        // below still walks document order via `local_range`.
+        let anchor = inner.selection_start?;
+        let active = inner.selection_end?;
+        let (start, end) = (inner.global_of(anchor)?, inner.global_of(active)?);
         // Zero width (a click with no drag) is no selection, matching `selected_range`.
         if start == end {
             return None;
@@ -1197,9 +1206,11 @@ mod keyboard_selection_tests {
         // at 3), so Shift+Home selects from the line start to the caret.
         reg.set_selection(6, 6);
         assert!(reg.extend_selection_to_line_edge(false));
+        // Published ordered (anchor, active): the anchor stays at the caret (6), the active
+        // end moved to the line start (3).
         assert_eq!(
             range(&reg),
-            Some((3, 6)),
+            Some((6, 3)),
             "home goes to the start of the caret's line"
         );
     }

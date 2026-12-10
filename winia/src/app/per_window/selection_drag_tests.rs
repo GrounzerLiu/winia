@@ -149,9 +149,11 @@ fn dragging_left_into_another_container_reaches_the_anchor_start() {
         "dragging left into A updates the selection"
     );
     let sel = reg.build_selection().map(|s| (s.start(), s.end()));
+    // Published ordered (anchor, active): the anchor stays at the press (1), the active
+    // end dragged to B's start (0).
     assert_eq!(
         sel,
-        Some((0, 1)),
+        Some((1, 0)),
         "leftward drag reaches B's start, not its end"
     );
 }
@@ -460,6 +462,21 @@ fn registrar_keeps_anchor_and_active_ends() {
         r.selected_range(slot),
         Some(2..8),
         "the span stays document-ordered"
+    );
+    let published = r.build_selection().expect("selection");
+    assert_eq!(
+        (published.start(), published.end()),
+        (8, 2),
+        "published ordered (anchor, active)"
+    );
+    assert!(
+        published.is_reversed(),
+        "a backward selection reads reversed"
+    );
+    assert_eq!(
+        published.text(),
+        "aa bbb",
+        "stitched text stays document-ordered"
     );
     assert!(r.extend_selection_by_character(false), "extend backward");
     assert_eq!(

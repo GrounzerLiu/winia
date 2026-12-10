@@ -1329,9 +1329,11 @@ mod tests {
     fn test_build_selection_reversed() {
         let reg = SelectionRegistrar::new();
         reg.register(1, "abcdef");
-        reg.set_selection(5, 2); // start > end
+        reg.set_selection(5, 2); // anchor 5, active 2 (reversed)
         let sel = reg.build_selection().unwrap();
-        assert_eq!((sel.start(), sel.end()), (2, 5));
+        // Published ordered: direction preserved, text still the covered span.
+        assert_eq!((sel.start(), sel.end()), (5, 2));
+        assert!(sel.is_reversed());
         assert_eq!(sel.text(), "cde");
     }
 }
