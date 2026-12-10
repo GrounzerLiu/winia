@@ -250,6 +250,25 @@ pub(super) fn render_pass1(
 
     let rect = Rect::new(x, y, x + w, y + h);
 
+    // VIEWPORT CULL. A node whose box cannot reach the visible region is skipped together with its
+    // whole subtree. Compose gets the same effect from Skia's clip quick-reject — but that only
+    // removes the graphics work; the per-node walk (modifier reads, paint assembly, save/restore,
+    // layer setup) still runs, and in winia that walk is what dominates a scrolling frame (measured
+    // on this demo: 2994 painted nodes, ~6us each, 17-20 ms of an 81 ms dev frame).
+    //
+    // MARGIN covers what paints OUTSIDE the node's own box: elevation shadows and their blur, the
+    // focus ring, and the slack the scroll clip already grants its content.
+    const CULL_MARGIN: f32 = 128.0;
+    if let Some(clip) = canvas.local_clip_bounds() {
+        let reachable = rect.right + CULL_MARGIN > clip.left
+            && rect.left - CULL_MARGIN < clip.right
+            && rect.bottom + CULL_MARGIN > clip.top
+            && rect.top - CULL_MARGIN < clip.bottom;
+        if !reachable {
+            return;
+        }
+    }
+
     // The box this node's OWN content occupies: `rect` minus whatever its
     // `Modifier::minimum_interactive_size` moved inward. Compose gets the same split by nesting —
     // `InteractiveComponentSize.kt:125-133` measures an inner `.size(40)` and reports `max(content, 48)`
