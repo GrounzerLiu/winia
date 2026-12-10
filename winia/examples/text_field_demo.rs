@@ -58,7 +58,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
     // One State PER FIELD: the filled and outlined halves of a pair are independent, so typing on
     // one side leaves the other alone.
     let (basic_filled, basic_outlined) = pair_states(ctx, "");
-    let bare_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
+    let bare_field = ctx.remember(|| TextFieldValue::new(""));
     let (sink_filled, sink_outlined) = pair_states(ctx, "");
     let (error_filled, error_outlined) = pair_states(ctx, "");
     let (single_filled, single_outlined) = pair_states(ctx, "");
@@ -82,8 +82,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
             )
         })
         .get();
-    let (vscroll_filled, vscroll_outlined) =
-        pair_states(ctx, &("line\n".repeat(19) + "line"));
+    let (vscroll_filled, vscroll_outlined) = pair_states(ctx, &("line\n".repeat(19) + "line"));
     let vscroll_state = ctx
         .remember(|| {
             winia::components::TextFieldScrollState::with_initial(
@@ -92,13 +91,12 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
             )
         })
         .get();
-    let plain_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
-    let last_change = ctx.remember(|| State::new("nothing yet".to_owned())).get();
-    let search_status = ctx
-        .remember(|| State::new("search not fired".to_owned()))
-        .get();
-    let error = ctx.remember(|| State::new(false)).get();
-    let enabled = ctx.remember(|| State::new(true)).get();
+    let (bare_a, bare_b) = pair_states(ctx, "bare value");
+    let plain_field = ctx.remember(|| TextFieldValue::new(""));
+    let last_change = ctx.remember(|| "nothing yet".to_owned());
+    let search_status = ctx.remember(|| "search not fired".to_owned());
+    let error = ctx.remember(|| false);
+    let enabled = ctx.remember(|| true);
     // Each field owns its interaction source too: sharing one made both halves show focus.
     let interaction_filled = ctx.remember(MutableInteractionSource::new).get();
     let interaction_outlined = ctx.remember(MutableInteractionSource::new).get();
@@ -264,6 +262,47 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 );
             });
 
+            // 1e. Bare (no_container): the BasicTextField role — no container visuals, the
+            // string supportingText is ignored; composable supporting content still parks
+            // below the input (the decorationBox analogue).
+            card(ctx, |ctx| {
+                caption(ctx, "bare — no_container (BasicTextField role)");
+                Row::new()
+                    .spacing(16.0)
+                    .arrangement(Arrangement::Center)
+                    .modifier(Modifier::new().fill_max_width())
+                    .build(ctx, |row| {
+                        Column::new().spacing(4.0).build(row, |ctx| {
+                            Text::new("bare plain")
+                                .font_size(11.0)
+                                .color(MUTED)
+                                .build(ctx);
+                            TextField::new(bare_a.clone())
+                                .no_container()
+                                .placeholder(|ctx| Text::new("Type here").build(ctx))
+                                .modifier(Modifier::new().width(260.0).test_tag("tf-bare-plain"))
+                                .build(ctx);
+                        });
+                        Column::new().spacing(4.0).build(row, |ctx| {
+                            Text::new("bare + label + supporting")
+                                .font_size(11.0)
+                                .color(MUTED)
+                                .build(ctx);
+                            TextField::new(bare_b.clone())
+                                .no_container()
+                                .label(|ctx| Text::new("Bare label").build(ctx))
+                                .supporting_text("string supporting (ignored on bare)")
+                                .supporting_text_content(|ctx| {
+                                    Text::new("composable supporting (drawn)")
+                                        .font_size(15.0)
+                                        .color(Color::from_argb(255, 40, 160, 80))
+                                        .build(ctx)
+                                })
+                                .modifier(Modifier::new().width(260.0).test_tag("tf-bare-full"))
+                                .build(ctx);
+                        });
+                    });
+            });
             // 2. Basic.
             card(ctx, |ctx| {
                 caption(ctx, "new / placeholder / on_value_change");
@@ -535,12 +574,8 @@ fn pair_states(
     ctx: &mut ComposeCtx,
     initial: &str,
 ) -> (State<TextFieldValue>, State<TextFieldValue>) {
-    let filled = ctx
-        .remember(|| State::new(TextFieldValue::new(initial)))
-        .get();
-    let outlined = ctx
-        .remember(|| State::new(TextFieldValue::new(initial)))
-        .get();
+    let filled = ctx.remember(|| TextFieldValue::new(initial));
+    let outlined = ctx.remember(|| TextFieldValue::new(initial));
     (filled, outlined)
 }
 
