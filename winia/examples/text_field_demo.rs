@@ -82,6 +82,16 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
             )
         })
         .get();
+    let (vscroll_filled, vscroll_outlined) =
+        pair_states(ctx, &("line\n".repeat(19) + "line"));
+    let vscroll_state = ctx
+        .remember(|| {
+            winia::components::TextFieldScrollState::with_initial(
+                winia::scroll::overscroll::Orientation::Vertical,
+                120.0,
+            )
+        })
+        .get();
     let plain_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let last_change = ctx.remember(|| State::new("nothing yet".to_owned())).get();
     let search_status = ctx
@@ -216,6 +226,39 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                             .single_line(true)
                             .scroll_state(scroll_state.clone())
                             .modifier(Modifier::new().test_tag("tf-scroll-outlined"))
+                            .build(ctx);
+                    },
+                );
+            });
+
+            // 1d. Vertical scrollState: a bounded multiline field is a viewport — the initial
+            // offset (120px) windows into the middle lines at rest; focusing the field
+            // reconciles the window to the caret instead.
+            card(ctx, |ctx| {
+                caption(ctx, "scroll_state vertical (initial offset 120)");
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(vscroll_filled.clone())
+                            .scroll_state(vscroll_state.clone())
+                            .modifier(
+                                Modifier::new()
+                                    .width(220.0)
+                                    .height(110.0)
+                                    .test_tag("tf-vscroll-filled"),
+                            )
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(vscroll_outlined.clone())
+                            .outlined()
+                            .scroll_state(vscroll_state.clone())
+                            .modifier(
+                                Modifier::new()
+                                    .width(220.0)
+                                    .height(110.0)
+                                    .test_tag("tf-vscroll-outlined"),
+                            )
                             .build(ctx);
                     },
                 );
