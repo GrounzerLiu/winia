@@ -33,7 +33,7 @@ pub struct TextField {
     /// Interaction source (None = remembered internally at build — matches Compose TextField's optional injection)
     pub(crate) interaction_source: Option<crate::input::interaction::MutableInteractionSource>,
     /// Hoisted scroll state (Compose's `scrollState`); `None` keeps the derived
-    /// caret window. Only `Horizontal` on a single-line field is wired.
+    /// caret window. `Horizontal` wires on single-line fields, `Vertical` on multiline.
     pub(crate) scroll_state: Option<crate::components::text_field::TextFieldScrollState>,
     /// Error state (matches Compose isError — error colors for text/border, for state-based color lookup)
     pub(crate) is_error: bool,
