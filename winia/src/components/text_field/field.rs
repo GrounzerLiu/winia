@@ -8,6 +8,7 @@ pub struct TextField {
     pub(crate) on_search: Option<std::sync::Arc<dyn Fn(TextFieldValue) + Send + Sync>>,
     /// Which action the Enter/IME action key represents (Compose's `KeyboardOptions.imeAction`).
     pub(crate) ime_action: ImeAction,
+    pub(crate) keyboard_type: KeyboardType,
     /// One callback per action (Compose's `KeyboardActions`).
     pub(crate) keyboard_actions: KeyboardActions,
     pub(crate) modifier: Modifier,
@@ -105,6 +106,7 @@ impl TextField {
             on_value_change: Box::new(|_| {}),
             on_search: None,
             ime_action: ImeAction::Default,
+            keyboard_type: KeyboardType::Text,
             keyboard_actions: KeyboardActions::new(),
             modifier: Modifier::new(),
             font_size: None,
@@ -151,6 +153,13 @@ impl TextField {
     /// single-line mode. Multi-line Enter still inserts newline.
     /// Which action the Enter key (or an IME action report) represents. Compose's
     /// `KeyboardOptions.imeAction`.
+    /// The soft-keyboard flavour this field asks for (Compose's `KeyboardOptions.keyboardType`).
+    /// Winia opens no soft keyboard, so this is stored API surface today.
+    pub fn keyboard_type(mut self, keyboard_type: KeyboardType) -> Self {
+        self.keyboard_type = keyboard_type;
+        self
+    }
+
     pub fn ime_action(mut self, action: ImeAction) -> Self {
         self.ime_action = action;
         self
@@ -476,6 +485,7 @@ impl TextField {
         ctx.changed(&self.trailing_icon.is_some());
         ctx.changed(&self.on_search.is_some());
         ctx.changed(&self.ime_action);
+        ctx.changed(&self.keyboard_type);
         ctx.changed(&self.keyboard_actions.any_set());
         // Layout-only parameters the chain does not carry: the paragraph's line cap (only the leaf
         // inside the group sees it) and the text size the label/placeholder styles interpolate from.

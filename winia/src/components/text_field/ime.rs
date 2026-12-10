@@ -33,6 +33,38 @@ impl ImeAction {
     }
 }
 
+/// Compose's `KeyboardType`: the soft-keyboard flavour a field asks for. Winia never opens a
+/// soft keyboard, so today this is API surface + stored state only (the platform IME may
+/// consume it later); it sits beside `ImeAction` like Compose's `KeyboardOptions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum KeyboardType {
+    /// A normal text field (Compose's default).
+    #[default]
+    Text,
+    /// ASCII text only.
+    Ascii,
+    /// Numeric input (digits and phone-pad symbols).
+    Number,
+    /// Telephone number input.
+    Phone,
+    /// URI input.
+    Uri,
+    /// Email address input.
+    Email,
+    /// Password input (obscured entry).
+    Password,
+    /// Decimal number input.
+    Decimal,
+    /// Search-like input.
+    Search,
+    /// Numeric password input.
+    NumberPassword,
+    /// Postal address input.
+    PostalAddress,
+    /// No type specified (the platform default applies).
+    Unspecified,
+}
+
 /// Compose's `KeyboardActions`: one optional callback per action.
 #[derive(Clone, Default)]
 pub struct KeyboardActions {

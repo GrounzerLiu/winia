@@ -4808,6 +4808,29 @@ fn inside_label_position_does_not_cut_the_outline() {
         padded_attached_y < -0.5,
         "with a 30px top content padding the attached label still straddles the border, got {padded_attached_y}"
     );
+
+    // Minimized alignment moves the cutout label (and its border gap) within the text box.
+    let (centered_attached_x, _, _) = floated_geometry(
+        TextFieldLabelPosition::Attached {
+            always_minimize: false,
+            minimized_alignment: crate::layout::Alignment::Center,
+            expanded_alignment: crate::layout::Alignment::Start,
+        },
+        None,
+    );
+    assert!(
+        centered_attached_x > attached_x + 40.0,
+        "center-minimized attached label leaves the content start: {centered_attached_x} vs {attached_x}"
+    );
+}
+
+/// `keyboard_type` is stored API surface beside `ime_action` (no soft keyboard consumes it).
+#[test]
+fn keyboard_type_defaults_to_text_and_stores_the_choice() {
+    let field = TextField::new(State::new(TextFieldValue::new("")));
+    assert_eq!(field.keyboard_type, KeyboardType::Text, "Compose's default");
+    let field = field.keyboard_type(KeyboardType::Password);
+    assert_eq!(field.keyboard_type, KeyboardType::Password);
 }
 /// `Inside { is_always_minimized: true }` keeps the label floated (and the placeholder shown
 /// alongside it) even unfocused-and-empty; the expanded/minimized alignments place the label

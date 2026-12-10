@@ -426,8 +426,8 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                         && matches!(self.label_position, TextFieldLabelPosition::Attached { .. });
                     // Start-space (mirrored once at the end for RTL): the text box runs from the
                     // input start to the trailing edge; the expanded/minimized alignments place
-                    // the label in it. The cutout's minimized x stays the content start (its gap
-                    // is there), so minimized_alignment does not move an attached label.
+                    // the label in it. An attached (cutout) label aligns within the same box
+                    // from the content start, so its border gap follows it.
                     let box_end = constraints.max_width - right;
                     let align_x = |align: crate::layout::Alignment| match align {
                         crate::layout::Alignment::End => box_end - s.width,
@@ -438,7 +438,11 @@ impl crate::layout::MeasurePolicy for TextFieldLayout {
                     };
                     let expanded_x = align_x(self.label_position.expanded_alignment());
                     let floated_x = if outlined_cutout {
-                        0.0
+                        match self.label_position.minimized_alignment() {
+                            crate::layout::Alignment::Center => (box_end - s.width) / 2.0,
+                            crate::layout::Alignment::End => box_end - s.width,
+                            _ => 0.0,
+                        }
                     } else {
                         align_x(self.label_position.minimized_alignment())
                     };

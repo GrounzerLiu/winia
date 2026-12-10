@@ -34,7 +34,7 @@ pub(crate) use layout::*;
 pub(crate) use value::*;
 
 pub use field::TextField;
-pub use ime::{ImeAction, KeyboardActions};
+pub use ime::{ImeAction, KeyboardActions, KeyboardType};
 pub use input::{
     InputTransformation, TextFieldBuffer, all_caps, max_length_reject, max_length_trim,
 };
