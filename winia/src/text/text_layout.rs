@@ -310,9 +310,28 @@ impl<'a> TextLayout<'a> {
         // line (the same place as the offset before it). The strict caret-x test above cannot
         // see that neighbour, so a caret just after the first cluster (or at the line start)
         // would be stuck and the key consumed without moving. Step one cluster instead.
+        // The branches below are logical (forward/backward); visual-left is logical-backward
+        // in LTR and logical-forward in RTL, so the paragraph direction picks the branch.
         let line = self.get_line_for_offset(offset);
         let range = self.get_line_range(line)?;
-        if left {
+        // Direction read off the line itself: in an RTL line the caret for the line start sits
+        // RIGHT of the caret for the line end. Read it on the line the caret is DRAWN on
+        // (`visual_line_for_offset`): a soft-wrap boundary offset belongs logically to the
+        // next line but is drawn at the previous line's end. (The skia bindings do not expose
+        // the paragraph style's direction here, and the run's visual direction is what the
+        // step needs.)
+        let rtl = match self.get_line_range(self.visual_line_for_offset(offset)) {
+            Some(visual_range) => match (
+                self.get_cursor_position(visual_range.start),
+                self.get_cursor_position(visual_range.end),
+            ) {
+                (Some((sx, _, _)), Some((ex, _, _))) => sx > ex + 0.01,
+                _ => false,
+            },
+            None => false,
+        };
+        let logical_back = if left { !rtl } else { rtl };
+        if logical_back {
             if let Some(previous) = self.previous_cluster_start(offset)
                 && previous <= range.start
             {
@@ -475,6 +494,42 @@ mod tests {
             layout.visual_step(boundary, false),
             Some(after_first),
             "Right at the wrap start steps into the next line"
+        );
+    }
+
+    #[test]
+    fn arrow_steps_cross_an_rtl_soft_wrap() {
+        use skia_safe::textlayout::{ParagraphStyle, TextDirection};
+        let text = "\u{5d0}".repeat(120);
+        let mut style = ParagraphStyle::default();
+        style.set_text_direction(TextDirection::RTL);
+        let fc = crate::text::font::get_font_collection();
+        let mut b = crate::text::ParagraphBuilder::new(&style, &fc);
+        b.add_text(&text);
+        let mut p = b.build();
+        p.layout(200.0);
+        let layout = TextLayout::new(&p);
+        let boundary = layout.get_line_range(1).expect("a second line").start;
+        // One Hebrew letter is two UTF-8 bytes. At the boundary the caret is drawn at the
+        // previous line's left end: Left (logical next in RTL) must step INTO the next line
+        // and Right (logical previous) back across it — the fallback used to step logical-
+        // backward for Left regardless of direction and trap the caret.
+        assert_eq!(
+            layout.visual_step(boundary, true),
+            Some(boundary + 2),
+            "Left at the RTL wrap boundary steps into the next line"
+        );
+        assert_eq!(
+            layout.visual_step(boundary, false),
+            Some(boundary - 2),
+            "Right at the RTL wrap boundary steps to the previous char"
+        );
+        // After the first char of line 2 the caret sits between char 0 (right) and char 1
+        // (left): visual-Left's neighbour is the offset after char 1, found by the probe.
+        assert_eq!(
+            layout.visual_step(boundary + 2, true),
+            Some(boundary + 4),
+            "Left after the first RTL char steps to the next visual neighbour"
         );
     }
 

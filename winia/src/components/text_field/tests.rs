@@ -3007,6 +3007,102 @@ fn arrow_left_after_the_first_character_of_a_soft_wrap_start_reaches_it() {
     );
 }
 
+/// The RTL mirror of the soft-wrap boundary trap: in an RTL paragraph the boundary offset
+/// is drawn at the previous line's (left) end, and the visual arrows must cross it — Right
+/// (logical previous) and Left (logical next) — instead of being consumed in place.
+#[test]
+fn rtl_soft_wrap_boundary_arrows_cross_lines() {
+    use crate::layout::LayoutDirection;
+    use winit::keyboard::{Key, NamedKey};
+    let build = |initial: TextFieldValue| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let mut composer = Composer::new();
+        let value = State::new(initial);
+        {
+            let value = value.clone();
+            composer.compose(move |ctx| {
+                TextField::new(value)
+                    .filled()
+                    .modifier(Modifier::new().layout_direction(LayoutDirection::Rtl))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 200.0));
+        let root = composer.layout_root_idx().unwrap();
+        let nodes = composer.arena_nodes();
+        let input = nodes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| {
+                nodes[c].modifier.elements().iter().any(|el| {
+                    matches!(el, ModifierElement::TextFieldSlot { role } if *role == TextFieldSlotRole::Input)
+                })
+            })
+            .expect("input leaf");
+        nodes[input].display_focused.set(true);
+        (value, composer, root, input)
+    };
+    let dispatch = |composer: &mut Composer, root: usize, key: Key| {
+        let ke = crate::input::KbEvent {
+            key,
+            event_type: crate::input::KbEventType::KeyDown,
+            is_alt_pressed: false,
+            is_ctrl_pressed: false,
+            is_shift_pressed: false,
+            is_meta_pressed: false,
+            repeat: false,
+        };
+        assert!(
+            crate::app::dispatch_key_in_arena(composer.arena_nodes(), root, composer.arena_nodes()[root].id, &ke),
+            "the navigation path consumes the key"
+        );
+    };
+    // Hebrew letters (2 bytes each): logical order runs right-to-left on screen.
+    let text = "\u{5d0}".repeat(120);
+    let (_v, mut probe, _proot, pinput) = build(TextFieldValue {
+        text: text.clone(),
+        selection: 0..0,
+        composing_range: None,
+    });
+    let boundary = {
+        let nodes = probe.arena_nodes();
+        let borrow = nodes[pinput].cached_paragraph.borrow();
+        let para = borrow.as_ref().expect("leaf paragraph");
+        crate::text::TextLayout::new(para)
+            .get_line_range(0)
+            .expect("first line")
+            .end
+    };
+    assert!(boundary > 0 && boundary < text.len(), "measured boundary: {boundary}");
+    let (value, mut composer, root, _input) = build(TextFieldValue {
+        text: text.clone(),
+        selection: boundary..boundary,
+        composing_range: None,
+    });
+    dispatch(&mut composer, root, Key::Named(NamedKey::ArrowRight));
+    assert_eq!(
+        value.get().selection.end,
+        boundary - 2,
+        "Right at the RTL wrap boundary steps to the previous char"
+    );
+    let (value, mut composer, root, _input) = build(TextFieldValue {
+        text: text.clone(),
+        selection: boundary..boundary,
+        composing_range: None,
+    });
+    dispatch(&mut composer, root, Key::Named(NamedKey::ArrowLeft));
+    assert_eq!(
+        value.get().selection.end,
+        boundary + 2,
+        "Left at the RTL wrap boundary steps into the next line"
+    );
+}
+
 #[test]
 fn arrow_up_from_the_text_end_moves_to_the_previous_line() {
     use crate::layout::LayoutDirection;
@@ -3395,6 +3491,82 @@ fn selection_handles_paint_the_compose_shape() {
     assert_ne!(bulb, white, "the start bulb is painted");
     assert_eq!(at(start.x - 3.0, start.y + 3.0), bulb, "the mirrored tip quadrant joins the bulb");
     assert_eq!(at(start.x + 6.0, start.y + 12.5), white, "right of the start bulb is background");
+}
+
+/// M3's caret stroke is 2dp (`TextFieldDefaults.CursorWidth`): at scale 1 the summed
+/// per-column coverage of the caret line (coverage estimated against its darkest column)
+/// measures 2.0 logical pixels regardless of sub-pixel placement.
+#[test]
+fn caret_stroke_measures_two_logical_pixels() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = Composer::new();
+    {
+        // Empty text: no glyphs share the caret row, so the coverage sum is the stroke alone.
+        let value = State::new(TextFieldValue::new(""));
+        composer.compose(move |ctx| {
+            TextField::new(value)
+                .single_line(true)
+                .no_container()
+                .modifier(Modifier::new().width(200.0).height(40.0))
+                .build(ctx);
+        });
+    }
+    composer.layout(crate::layout::Constraints::new(0.0, 240.0, 0.0, 80.0));
+    let root = composer.layout_root_idx().expect("root");
+    let nodes = composer.arena_nodes();
+    let leaf = nodes
+        .iter()
+        .find(|n| {
+            n.modifier
+                .elements()
+                .iter()
+                .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+        })
+        .expect("the input leaf");
+    let reg = leaf
+        .registrar
+        .borrow()
+        .clone()
+        .expect("the leaf registrar");
+    reg.set_selection(0, 0);
+    leaf.display_focused.set(true);
+    leaf.cursor_visible.set(true);
+    leaf.cursor_index.set(0);
+    let (abs_x, abs_y) = crate::app::node_abs_position(nodes, root, leaf.id);
+    let (pad_s, _, _, _) = leaf.resolved_padding;
+    let (cx, cy, ch) = {
+        let borrow = leaf.cached_paragraph.borrow();
+        let para = borrow.as_ref().expect("the leaf paragraph");
+        crate::text::TextLayout::new(para)
+            .get_cursor_position(0)
+            .expect("caret 0")
+    };
+    let caret_x = abs_x + pad_s + cx;
+    let row = (abs_y + cy + ch / 2.0) as usize;
+    let mut surface = skia_safe::surfaces::raster_n32_premul((240, 80)).unwrap();
+    let canvas = surface.canvas();
+    canvas.clear(skia_safe::Color::WHITE);
+    crate::render::render(composer.arena_nodes(), root, canvas);
+    let pm = surface.peek_pixels().expect("pixmap");
+    let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+    let x0 = (caret_x.round() as i32 - 3).max(0) as usize;
+    let window: Vec<f32> = (0..13)
+        .map(|i| px[row * 240 + x0 + i][0] as f32)
+        .collect();
+    let darkest = window.iter().copied().fold(f32::MAX, f32::min);
+    assert!(darkest < 200.0, "the caret column is painted (darkest {darkest})");
+    let coverage: f32 = window
+        .iter()
+        .map(|v| (255.0 - v) / (255.0 - darkest))
+        .sum();
+    assert!(
+        (coverage - 2.0).abs() < 0.25,
+        "caret coverage sums to 2 logical px, got {coverage} (darkest {darkest})"
+    );
 }
 /// A single-line field is a NOWRAP line in a moving window: typing past the right edge has to keep
 /// the caret inside the box. Rendering used to paint the whole line at the box origin and clip it,
