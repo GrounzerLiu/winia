@@ -3229,6 +3229,84 @@ fn a_hoisted_scroll_state_offsets_the_render_and_reconciles_to_the_caret() {
         "unfocused keeps the programmatic offset (clamped)"
     );
 }
+/// Selection handles are drawn (and grab-tested) from the same points the painter uses: on a
+/// horizontally windowed single-line field the points must sit at the PAINTED glyph positions,
+/// not in unshifted paragraph space. Covers both windows — a hoisted scroll state's stored
+/// offset and the derived caret window.
+#[test]
+fn selection_handles_follow_the_horizontal_window() {
+    let run = |with_state: bool, initial: f32| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = rt.enter();
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(2);
+        let mut composer = Composer::new();
+        let scroll = TextFieldScrollState::with_initial(
+            crate::scroll::overscroll::Orientation::Horizontal,
+            initial,
+        );
+        let scroll_in = scroll.clone();
+        {
+            let value = State::new(TextFieldValue::new(text.clone()));
+            composer.compose(move |ctx| {
+                let mut field = TextField::new(value).single_line(true).no_container();
+                if with_state {
+                    field = field.scroll_state(scroll_in.clone());
+                }
+                field
+                    .modifier(Modifier::new().width(100.0).height(40.0))
+                    .build(ctx);
+            });
+        }
+        composer.layout(crate::layout::Constraints::new(0.0, 200.0, 0.0, 60.0));
+        let root = composer.layout_root_idx().expect("root");
+        let nodes = composer.arena_nodes();
+        let leaf = nodes
+            .iter()
+            .find(|n| {
+                n.modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, ModifierElement::TextContent { .. }))
+            })
+            .expect("the input leaf");
+        let reg = leaf
+            .registrar
+            .borrow()
+            .clone()
+            .expect("the leaf registrar");
+        reg.set_selection(10, 30);
+        leaf.display_focused.set(true);
+        leaf.cursor_index.set(text.len());
+        let (abs_x, _) = crate::app::node_abs_position(nodes, root, leaf.id);
+        let para_ref = leaf.cached_paragraph.borrow();
+        let para = para_ref.as_ref().expect("the leaf paragraph");
+        let (cx30, _, _) = crate::text::TextLayout::new(para)
+            .get_cursor_position(30)
+            .expect("caret 30");
+        let (pad_s, _, pad_e, _) = leaf.resolved_padding;
+        let content_w = (leaf.content_box().width - pad_s - pad_e).max(0.0);
+        let window = if with_state {
+            let max_off = (para.max_intrinsic_width() - content_w).max(0.0);
+            initial.clamp(0.0, max_off)
+        } else {
+            let (cx_end, _, _) = crate::text::TextLayout::new(para)
+                .get_cursor_position(text.len())
+                .expect("caret end");
+            crate::render::pass::horizontal_window_offset(cx_end, content_w)
+        };
+        let points = crate::layout::selection_handles::selection_handle_points(nodes, root, &reg)
+            .expect("two handles");
+        (points[1].x, abs_x + pad_s + cx30 - window)
+    };
+
+    let (got, want) = run(true, 120.0);
+    assert!((got - want).abs() < 0.5, "stored-offset handle x: got {got}, want {want}");
+    let (got, want) = run(false, 0.0);
+    assert!((got - want).abs() < 0.5, "derived-window handle x: got {got}, want {want}");
+}
 /// A single-line field is a NOWRAP line in a moving window: typing past the right edge has to keep
 /// the caret inside the box. Rendering used to paint the whole line at the box origin and clip it,
 /// so the caret sat past the edge and was never visible.
