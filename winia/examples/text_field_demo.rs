@@ -5,7 +5,7 @@
 //! both and the readout. The captions name the methods exercised: `new` / `on_value_change` /
 //! `on_search` / `modifier` / `font_size` / `enabled` / `read_only` / `placeholder` / `single_line` /
 //! `max_lines` / `min_lines` / `interaction_source` / `is_error` / `filled` / `outlined` /
-//! `no_container` / `colors` / `label` / `supporting_text` / `visual_transformation` / `leading_icon` /
+//! `no_container` / `colors` / `label` / `supporting_text` / `text_style` / `supporting_text_content` / `visual_transformation` / `leading_icon` /
 //! `trailing_icon` / `prefix` / `suffix`.
 //!
 //! The top card shows what `on_value_change` receives: text and selection (selection-only changes are
@@ -68,6 +68,8 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
         pair_states(ctx, "read-only value — focus, select, copy");
     let (disabled_filled, disabled_outlined) = pair_states(ctx, "disabled value");
     let (tinted_filled, tinted_outlined) = pair_states(ctx, "");
+    let (styled_filled, styled_outlined) = pair_states(ctx, "style colour in error");
+    let (content_sup_filled, content_sup_outlined) = pair_states(ctx, "");
     let plain_field = ctx.remember(|| State::new(TextFieldValue::new(""))).get();
     let last_change = ctx.remember(|| State::new("nothing yet".to_owned())).get();
     let search_status = ctx
@@ -115,6 +117,72 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                     .font_size(11.0)
                     .color(MUTED)
                     .build(ctx);
+            });
+
+            // 1b. Verification for the latest changes: textStyle colour precedence (M3's
+            // `textStyle.color.takeOrElse { colors.textColor(...) }`) and composable
+            // supportingText. The styled pair is in ERROR: its text must stay the style's red,
+            // not switch to the error colour. The content pair's green two-line supporting
+            // text is composable content (measured slot), not the aux-drawn string form.
+            card(ctx, |ctx| {
+                caption(
+                    ctx,
+                    "text_style colour wins in error (takeOrElse) / supporting_text_content",
+                );
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(styled_filled.clone())
+                            .is_error(true)
+                            .text_style(
+                                winia::text::TextStyle::new()
+                                    .color(Color::from_argb(255, 220, 40, 30)),
+                            )
+                            .supporting_text("error state - text stays the style colour")
+                            .modifier(Modifier::new().test_tag("tf-styled-filled"))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(styled_outlined.clone())
+                            .outlined()
+                            .is_error(true)
+                            .text_style(
+                                winia::text::TextStyle::new()
+                                    .color(Color::from_argb(255, 220, 40, 30)),
+                            )
+                            .supporting_text("error state - text stays the style colour")
+                            .modifier(Modifier::new().test_tag("tf-styled-outlined"))
+                            .build(ctx);
+                    },
+                );
+                twins(
+                    ctx,
+                    |ctx| {
+                        TextField::new(content_sup_filled.clone())
+                            .label(|ctx| Text::new("Amount").build(ctx))
+                            .supporting_text_content(|ctx| {
+                                Text::new("composable supportingText\nsecond line")
+                                    .font_size(15.0)
+                                    .color(Color::from_argb(255, 40, 160, 80))
+                                    .build(ctx);
+                            })
+                            .modifier(Modifier::new().test_tag("tf-content-supporting-filled"))
+                            .build(ctx);
+                    },
+                    |ctx| {
+                        TextField::new(content_sup_outlined.clone())
+                            .outlined()
+                            .label(|ctx| Text::new("Amount").build(ctx))
+                            .supporting_text_content(|ctx| {
+                                Text::new("composable supportingText\nsecond line")
+                                    .font_size(15.0)
+                                    .color(Color::from_argb(255, 40, 160, 80))
+                                    .build(ctx);
+                            })
+                            .modifier(Modifier::new().test_tag("tf-content-supporting-outlined"))
+                            .build(ctx);
+                    },
+                );
             });
 
             // 2. Basic.
