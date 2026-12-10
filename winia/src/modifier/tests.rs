@@ -1170,3 +1170,63 @@ fn merging_builders_append_into_the_chain() {
     let merged = modifier.then(Modifier::new().padding(1.0));
     assert_eq!(merged.chain().count(), 4);
 }
+
+/// Scrolling moves content, it does not rebuild it: the offset is consumed by layout (a translate)
+/// and by paint, so writing it must not dirty a composing scope.
+///
+/// This guards the regression that cost the date picker demo a full recomposition per scrolled
+/// pixel: `Modifier::register_state_deps` used to subscribe `state.offset` for every
+/// `VerticalScroll` / `HorizontalScroll` element. Measured on a probe page, 453 recompositions
+/// over 1310 scrolling frames with the subscription (2 without it).
+#[test]
+fn scrolling_does_not_recompose_the_scrolled_content() {
+    use crate::runtime::composer::{ComposeCtx, Composer, GroupStatus};
+
+    fn body(ctx: &mut ComposeCtx, builds: std::sync::Arc<std::sync::atomic::AtomicUsize>, scroll: ScrollState) {
+        builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let state = ctx.remember(|| scroll.clone()).get();
+        let key = ctx.next_key();
+        let _ = ctx.start_restartable_group(
+            key,
+            Modifier::new().size(200.0, 200.0).vertical_scroll(state),
+            crate::layout::BoxLayout::new(),
+        );
+        ctx.end_restartable_group();
+    }
+
+    let builds = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let scroll = ScrollState::new();
+    let mut composer = Composer::new();
+    {
+        let b = builds.clone();
+        let s = scroll.clone();
+        composer.compose(move |ctx| body(ctx, b, s));
+    }
+    assert_eq!(builds.load(std::sync::atomic::Ordering::Relaxed), 1, "one build so far");
+
+    // Drain whatever the first pass left pending (a container commits a frame request of its own),
+    // so the assertion below is about the OFFSET and nothing else.
+    for _ in 0..4 {
+        let b = builds.clone();
+        let s = scroll.clone();
+        if !composer.recompose(move |ctx| body(ctx, b, s)) {
+            break;
+        }
+    }
+    let settled = builds.load(std::sync::atomic::Ordering::Relaxed);
+
+    scroll.offset.set(40.0);
+    let recomposed = {
+        let b = builds.clone();
+        let s = scroll.clone();
+        composer.recompose(move |ctx| body(ctx, b, s))
+    };
+
+    let built = builds.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        !recomposed && built == settled,
+        "a scroll offset write must not rebuild the content \
+         (recomposed={recomposed}, builds before={settled}, after={built})"
+    );
+}
+
