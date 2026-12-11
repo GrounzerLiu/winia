@@ -106,6 +106,14 @@ pub struct Composer {
     /// slot_keys here every frame: `layout()` clears layout_dirty across the whole tree first, then re-marks ancestors by this set;
     /// without seeding, a folded parent would never be descended into (per-frame re-measurement could never happen).
     pub(crate) layout_dirty_keys: HashSet<u64>,
+    /// Whether the last layout pass still describes the tree: composition and any layout
+    /// invalidation clear it, and `layout()` returns early while it holds. A frame that only
+    /// repaints (the caret blink, a hover colour) must not pay the measure walk.
+    pub(super) layout_valid: bool,
+    /// The constraints the last layout pass ran with: a resize invalidates the early return.
+    pub(super) last_layout_constraints: Option<Constraints>,
+    /// The window origin the last pass reported to position callbacks (an overlay move re-fires them).
+    pub(super) last_layout_origin: Option<(f32, f32)>,
     /// Set by the shared-element writers when a flight attaches its layout override for the
     /// FIRST time (the node had none). The override can only be attached after layout —
     /// resolving a flight needs the target's measured rect — so the pass that just ran told
@@ -316,6 +324,9 @@ impl Composer {
             layout_slot_reads: crate::layout::node::SlotKeyMap::default(),
             layout_deps: HashMap::new(),
             layout_dirty_keys: HashSet::new(),
+            layout_valid: false,
+            last_layout_constraints: None,
+            last_layout_origin: None,
             removed_slot_keys: HashSet::new(),
             pending_states,
             pending_params: Vec::new(),
@@ -744,6 +755,7 @@ impl Composer {
             composing_color: None,
             cursor_index: None,
             cursor_visible: None,
+            cursor_visible_visual: None,
             cursor_callback: None,
             display_focused: None,
             ime_callback: None,
@@ -862,6 +874,7 @@ impl Composer {
                 composing_color: None,
                 cursor_index: None,
                 cursor_visible: None,
+                cursor_visible_visual: None,
                 cursor_callback: None,
                 display_focused: None,
                 ime_callback: None,
@@ -1354,6 +1367,8 @@ impl Composer {
 
         // Full separation: materialize the layout tree once composition completes (tests/callers can use layout_root_idx directly)
         self.materialize();
+        // The tree may have nodes added, removed or re-parameterized: the next frame must measure.
+        self.layout_valid = false;
         // A subcomposing node the composition touched has to be re-measured, and the LAYOUT path is
         // what does that: `layout()` clears every node's `dirty`/`layout_dirty` and re-derives them
         // from `layout_dirty_keys`, then uses that set to decide which parents descend at all. A node
@@ -1563,6 +1578,28 @@ impl Composer {
         // their active slot/group/statement context isolated as well.
         let _runtime_frame = begin_runtime_frame();
         let _adaptive_context = crate::layout::adaptive::enter_context(self.adaptive.clone());
+        // Layout can be called without a preceding compose; consume layout-only
+        // invalidations here so measure sees the dirty path directly.
+        // Nothing has changed since the last pass: the tree already carries its measured geometry,
+        // so a paint-only frame skips the walk entirely (measured: the measure walk was the whole
+        // cost of a caret-blink frame).
+        //
+        // The check runs BEFORE the layout transaction and before `consume_layout_pending`: pending
+        // invalidations are the transaction's to roll back, and a panic after consuming them would
+        // otherwise lose the retry.
+        let pending_layout = self
+            .pending_states
+            .pending_ids()
+            .iter()
+            .any(|id| self.layout_deps.contains_key(id));
+        if self.layout_valid
+            && !pending_layout
+            && self.layout_dirty_keys.is_empty()
+            && self.last_layout_constraints == Some(root_constraints)
+            && self.last_layout_origin == Some(self.screen_origin)
+        {
+            return;
+        }
         let mut layout_transaction = LayoutTransaction::new(self);
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
@@ -1701,6 +1738,9 @@ impl Composer {
         dependency_frame.commit();
         layout_transaction.commit();
         self.dispatch_layout_callbacks();
+        self.layout_valid = true;
+        self.last_layout_constraints = Some(root_constraints);
+        self.last_layout_origin = Some(self.screen_origin);
     }
 
     /// Rebuild every selection registrar's offset table from the layout tree, in READING order.

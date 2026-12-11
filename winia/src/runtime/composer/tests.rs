@@ -1885,6 +1885,52 @@ fn test_layout_slot_reads_clear_when_root_removed() {
     );
 }
 
+/// A frame that changed nothing must not measure the tree again: the geometry from the last pass
+/// is still valid, and a paint-only frame (the caret blink writes a draw-layer value) was paying
+/// the whole measure walk for a frame it did not need.
+#[test]
+fn an_unchanged_frame_does_not_measure_the_tree_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    let mut composer = Composer::new();
+    // Placements are counted, not measure-lambda calls: a walk that re-runs placement but finds every
+    // node clean is exactly the work this fast path removes.
+    let placed = Arc::new(AtomicUsize::new(0));
+    let counter = placed.clone();
+    let constraints = crate::layout::constraints::Constraints::new(0.0, 500.0, 0.0, 500.0);
+
+    composer.compose(|ctx| {
+        let key = ctx.next_key();
+        ctx.start_leaf(
+            key,
+            Modifier::new()
+                .size(20.0, 10.0)
+                .on_globally_positioned(move |_position| {
+                    counter.fetch_add(1, AtomicOrdering::Relaxed);
+                }),
+        );
+        ctx.end_node();
+    });
+    composer.layout(constraints);
+    let first = placed.load(AtomicOrdering::Relaxed);
+    assert!(first > 0, "the first pass must place (counted {first})");
+
+    composer.layout(constraints);
+    assert_eq!(
+        placed.load(AtomicOrdering::Relaxed),
+        first,
+        "an unchanged frame must reuse the last pass instead of walking it again"
+    );
+
+    // A window-origin move re-runs position callbacks, so it is still a layout.
+    composer.screen_origin = (5.0, 5.0);
+    composer.layout(constraints);
+    assert!(
+        placed.load(AtomicOrdering::Relaxed) > first,
+        "an origin move must place again"
+    );
+}
+
 /// A panic while measuring must roll back subscriptions learned by that layout frame.
 #[test]
 fn test_layout_dependency_panic_rolls_back_new_subscription() {
@@ -4974,6 +5020,7 @@ fn test_skip_recovery_sig_mismatch_direct() {
         composing_color: None,
         cursor_index: None,
         cursor_visible: None,
+        cursor_visible_visual: None,
         cursor_callback: None,
         display_focused: None,
         ime_callback: None,
@@ -4996,6 +5043,7 @@ fn test_skip_recovery_sig_mismatch_direct() {
             composing_color: None,
             cursor_index: None,
             cursor_visible: None,
+            cursor_visible_visual: None,
             cursor_callback: None,
             display_focused: None,
             ime_callback: None,
