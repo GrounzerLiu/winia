@@ -633,14 +633,6 @@ impl ApplicationHandler for AppState {
                 }
             }
         }
-        // A draw-layer (paint-only) change: repaint, do not recompose.
-        if crate::runtime::state::take_paint_redraw() {
-            for pw in self.windows.values() {
-                if let Some(ref sw) = pw.skia_window {
-                    sw.request_redraw();
-                }
-            }
-        }
         // An async State change wakes the event loop and then needs request_redraw (throttled to at
         // most one per frame interval — an animation notifies every frame and would otherwise storm).
         let now = std::time::Instant::now();

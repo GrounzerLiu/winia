@@ -43,7 +43,6 @@ pub(crate) struct DescNode {
     /// Cursor (TextField) — written to desc at compose time, applied to the node at materialization
     pub(crate) cursor_index: Option<usize>,
     pub(crate) cursor_visible: Option<bool>,
-    pub(crate) cursor_visible_visual: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) cursor_callback: Option<Box<dyn Fn(usize) + Send>>,
     /// Displayed focused flag (text-field-v2 containerization — used to render the cursor/selection; falls back to node.focused)
     pub(crate) display_focused: Option<bool>,
@@ -241,8 +240,6 @@ fn clear_textfield_state(n: &mut crate::layout::node::LayoutNode) {
     n.cursor_height.set(0.0);
     n.cursor_index.set(0);
     n.cursor_visible.set(false);
-    // `cursor_visible_visual` is deliberately NOT cleared: the handle outlives a skipped group, and
-    // the paint side reads it live (clearing it would drop the caret on the first skip).
     n.display_focused.set(false);
     n.focus_color.set(crate::graphics::Color::TRANSPARENT);
     n.composing_color.set(crate::graphics::Color::TRANSPARENT);
@@ -262,8 +259,6 @@ fn clear_textfield_input_state(n: &mut crate::layout::node::LayoutNode) {
     n.cursor_height.set(0.0);
     n.cursor_index.set(0);
     n.cursor_visible.set(false);
-    // `cursor_visible_visual` is deliberately NOT cleared: the handle outlives a skipped group, and
-    // the paint side reads it live (clearing it would drop the caret on the first skip).
     n.display_focused.set(false);
     n.focused = false;
 }
@@ -290,7 +285,6 @@ pub(crate) fn materialize_node(
         composing_color,
         cursor_index,
         cursor_visible,
-        cursor_visible_visual,
         cursor_callback,
         display_focused,
         ime_callback,
@@ -592,10 +586,6 @@ pub(crate) fn materialize_node(
     }
     if let Some(cv) = cursor_visible {
         composer.arena.nodes[index].cursor_visible.set(cv);
-    }
-    // The draw-layer handle: a blink flip writes it and repaints, no recomposition involved.
-    if let Some(v) = cursor_visible_visual {
-        composer.arena.nodes[index].cursor_visible_visual = Some(v);
     }
     if let Some(cb) = cursor_callback {
         *composer.arena.nodes[index].cursor_callback.borrow_mut() = Some(cb);

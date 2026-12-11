@@ -805,25 +805,6 @@ fn a_visual_write_bumps_the_paint_epoch() {
     );
 }
 
-/// A draw-layer write must ask for a FRAME: the app loop only paints what it is asked to paint, so a
-/// `Visual` that never requested one would change a value no frame ever reads. The caret blink relies
-/// on exactly this (it writes a paint-only value twice a second and must not recompose anything).
-#[test]
-fn a_visual_write_requests_a_repaint() {
-    let state = State::new(1.0f32);
-    let visual = state.into_visual();
-    let _ = crate::runtime::state::take_paint_redraw();
-    visual.set(2.0);
-    assert!(
-        crate::runtime::state::take_paint_redraw(),
-        "a draw-layer write must request a repaint"
-    );
-    assert!(
-        !crate::runtime::state::take_paint_redraw(),
-        "and the request is drained by exactly one frame"
-    );
-}
-
 /// A write that stores an equal value is not a change: no version stamp, no notification — inside a
 /// batch as much as outside one. This is what makes `set` "a batch of one" rather than a pure notify.
 #[test]

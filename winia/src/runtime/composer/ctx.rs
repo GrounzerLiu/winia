@@ -904,20 +904,6 @@ impl<'a> ComposeCtx<'a> {
         }
     }
 
-    /// Give the current node's caret a DRAW-LAYER handle.
-    ///
-    /// The caret's visibility is paint state: a blink that writes the handle repaints the frame
-    /// without recomposing anything. `set_current_node_cursor_and_callback` still carries the
-    /// one-shot boolean (the value to show until the next flip).
-    pub fn set_current_node_cursor_visual(
-        &mut self,
-        visual: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) {
-        if let Some(desc) = &mut self.composer.slot_table.current_slot().desc {
-            desc.cursor_visible_visual = Some(visual);
-        }
-    }
-
     /// animateFloatAsState — animate a float value toward a target
     pub fn animate_float_as_state(
         &mut self,

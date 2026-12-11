@@ -26,9 +26,6 @@ pub(super) struct NodeDesc {
     /// there is no arena node during composition, so writing the node directly would silently do nothing)
     pub(super) cursor_index: Option<usize>,
     pub(super) cursor_visible: Option<bool>,
-    /// Draw-layer cursor visibility: a blink that writes this handle repaints without recomposing
-    /// (the caret is a paint-time property; the bool above is the one-shot snapshot).
-    pub(super) cursor_visible_visual: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) cursor_callback: Option<Box<dyn Fn(usize) + Send>>,
     /// Display-focused flag (text-field-v2 containerization: focus/interaction live on the container node, and the input
     /// child node needs this composition-time flag to render the cursor/selection — the render side prefers it and falls back to node.focused)
@@ -462,7 +459,6 @@ impl SlotTable {
                     composing_color: desc.composing_color,
                     cursor_index: desc.cursor_index,
                     cursor_visible: desc.cursor_visible,
-                    cursor_visible_visual: desc.cursor_visible_visual,
                     cursor_callback: desc.cursor_callback,
                     display_focused: desc.display_focused,
                     ime_callback: desc.ime_callback,
@@ -501,7 +497,6 @@ impl SlotTable {
                     composing_color: None,
                     cursor_index: None,
                     cursor_visible: None,
-                    cursor_visible_visual: None,
                     cursor_callback: None,
                     display_focused: None,
                     ime_callback: None,

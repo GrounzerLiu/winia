@@ -367,9 +367,6 @@ pub struct LayoutNode {
     pub(crate) caret_column: std::cell::Cell<Option<(usize, f32)>>,
     /// Whether the cursor is visible (the blink toggles it; TextField sets it).
     pub(crate) cursor_visible: std::cell::Cell<bool>,
-    /// Draw-layer cursor visibility, when the field supplies one: paint reads it live, so a blink
-    /// flip never needs a recomposition.
-    pub(crate) cursor_visible_visual: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// A display-focus flag (the text-field-v2 container move left focus on the CONTAINER, so an
     /// input child renders its cursor and selection from this; written during composition, falling
     /// back to `node.focused`).
@@ -597,7 +594,6 @@ impl LayoutNode {
             cursor_index: std::cell::Cell::new(0),
             caret_column: std::cell::Cell::new(None),
             cursor_visible: std::cell::Cell::new(false),
-            cursor_visible_visual: None,
             display_focused: std::cell::Cell::new(false),
             cursor_callback: std::cell::RefCell::new(None),
             ime_callback: std::cell::RefCell::new(None),
@@ -710,7 +706,6 @@ impl Default for LayoutNode {
             cursor_index: std::cell::Cell::new(0),
             caret_column: std::cell::Cell::new(None),
             cursor_visible: std::cell::Cell::new(false),
-            cursor_visible_visual: None,
             display_focused: std::cell::Cell::new(false),
             cursor_callback: std::cell::RefCell::new(None),
             ime_callback: std::cell::RefCell::new(None),
