@@ -97,11 +97,48 @@ restored from cache instead of re-running the body).
 
 Two consequences explain most surprises:
 
-1. **A Skip is not free.** The pass still walks the tree: on this demo a full pass over ~4900
-   nodes costs 1.4 ms (40 rows) to 8.1 ms (300 rows) in dev, 0.3 to 1.4 ms in release. Fewer
-   recompositions matter as much as cheaper ones.
+1. **A Skip is not free.** The pass still walks the tree: a 300-row probe below costs 7.2 ms in
+   dev and 1.1-1.4 ms in release for a single dirty scope. Fewer recompositions matter as much as
+   cheaper ones.
 2. **`recompose` is called in a loop** until `pending_states` is empty (`recompose_until_stable`),
    because a compose can dirty another composable. That is one frame, not two.
+
+### What one pass costs
+
+Measured with a probe: a `Column` of N `Text` rows, and one `State` read inside a single
+restartable group of its own, written every 16 ms. One pass per write; times in ms:
+
+| tree | walk (component bodies + plumbing) | materialize | dep reconcile | tail | total |
+| --- | --- | --- | --- | --- | --- |
+| 300 rows, dev | 5.2 | 0.3 | 1.5 | 0.25 | 7.2 |
+| 300 rows, release | 0.8-1.2 | 0.12 | 0.09 | 0.10 | 1.1-1.4 |
+| 900 rows, dev | 19-26 | 1.4-2.4 | 0.5 | 6.1 | 27-35 |
+| 900 rows, release | 2.3-3.3 | 0.3-0.5 | 0.3 | 0.5 | 3.2-4.2 |
+
+With raw leaves (`ctx.start_leaf`) instead of `Text` rows, the same 300-row release pass costs
+0.32 ms and the dev pass 2.4 ms. Two conclusions follow.
+
+1. **The framework plumbing is cheap**: about 0.85 us per node in release, which is
+   `start_slot`/`start_node`, the entered-key set and the descriptor that feeds materialization.
+2. **The component bodies are the cost**, and they run because of how invalidation works. A
+   `State` write marks the whole path from the root down to the scope that read it
+   (`SlotTable::mark_dirty_path_scope`), so every ancestor's content lambda re-runs — and
+   re-running a container re-creates its children, each of which runs its own build body again
+   even though its slot is Clean and nothing about it changed. In the probe, one row's tick
+   rebuilt 300 `Text` bodies (~3 us each in release).
+
+That is the structural limit of this engine: it re-enters from the root, so the cost of one
+dirty scope is proportional to the tree it lives in. Compose does not pay it because it stores
+each restartable group's lambda and re-invokes only the dirty one; reproducing that here needs
+stored, re-callable content closures, which a Rust closure that captures its surroundings cannot
+give us without a different composition model. Two cheaper directions exist and are recorded
+here so the next change can pick deliberately:
+
+- a **leaf early-out**: a component declares its parameters before doing any work and, when they
+  are unchanged and its slot is Clean, claims the previous frame's node instead of rebuilding the
+  descriptor; this saves the plumbing half, not the body half.
+- **paint-layer values** for anything that changes more often than the content does (see the
+  caret example below) — the only way to take a per-frame update out of the pass entirely.
 
 ### The skip whitelist
 
