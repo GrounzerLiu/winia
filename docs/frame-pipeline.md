@@ -44,13 +44,17 @@ flowchart TB
     pres -. "layout-time writes" .-> st
 ```
 
+All costs below are a quiet window at rest, built with `--features fps` only. The `debug-server`
+feature adds a full tree-to-JSON pass per frame (see [§7](#7-measuring-it)) which showed up as
+about 4 ms of "paint" on this demo — never measure frame cost with it enabled.
+
 | phase | entry point | what makes it run | dev cost | release cost |
 | --- | --- | --- | --- | --- |
 | compose | `Composer::recompose` | a tracked `State` read by a scope was written | 0.7-1.0 ms | 0.2-0.3 ms |
 | materialize | `Composer::materialize` | compose ran | inside compose | inside compose |
 | layout | `Composer::layout` | compose ran, or a layout dependency moved, or the window changed | 0.01-0.04 ms idle, 5-6 ms after a change | ~0 idle, 0.7 ms after a change |
-| paint | `render_pass1` | every frame that is drawn at all | 7-8 ms | 2.8 ms |
-| submit + present | `wgpu.rs` | every drawn frame | 4-5 ms | 1.0 ms |
+| paint | `render_pass1` | every frame that is drawn at all | 1.9 ms | 1.1 ms |
+| submit + present | `wgpu.rs` | every drawn frame | 3.5 ms | 0.9 ms |
 
 Three different kinds of change drive the loop, and they are NOT interchangeable:
 
@@ -207,8 +211,8 @@ The draw phase is timed in four pieces (`WINIA_FPS_TRACE`):
 | piece | what it covers | dev | release |
 | --- | --- | --- | --- |
 | acquire | getting the swapchain texture | 0.2 ms | 0.1 ms |
-| paint | recording the tree's draw calls into the Skia/Graphite canvas | 7-8 ms | 2.8 ms |
-| submit | Graphite recording submission + GPU submit | 4-5 ms | 0.9 ms |
+| paint | recording the tree's draw calls into the Skia/Graphite canvas | 1.9 ms | 1.1 ms |
+| submit | Graphite recording submission + GPU submit | 3.3 ms | 0.8 ms |
 | present | `queue.present` | 0.2 ms | 0.1 ms |
 
 ### Paint-only frames
@@ -223,28 +227,35 @@ it — which is exactly what happened before the caret work.
 Caching a subtree as a Skia `Picture` and replaying it was measured and rejected: on a probe of
 1400 nodes (rounded rects plus text) recording costs 3.18 ms/frame and replaying the same picture
 2.83 ms/frame — 11%, because Graphite still walks the picture's ops to build GPU commands. The
-remaining paint cost is per-node work (435 nodes -> ~18 us/node in dev), not the walk itself, so
-any further win has to come from doing less per node, not from caching the same calls.
+real pass paints 435 nodes in 1.1 ms (release), i.e. about 2.5 us/node, which is the same order as
+the probe's 2.3 us/op: the pass is not doing anything anomalous per node. Any further win has to
+come from painting fewer things or from the submit stage, not from caching the same calls.
 
 ## 6. Where the time goes today
 
 | | compose | layout | paint | submit+present | frame |
 | --- | --- | --- | --- | --- | --- |
-| dev, idle (caret blink only) | 0.7-1.0 | 0.01 | 7-8 | 4-5 | 14-16 ms |
-| dev, with a real change | 1-3 | 5-6 | 7-8 | 4-5 | 20-24 ms |
-| release, idle | 0.2 | 0.0 | 2.8 | 1.0 | 5.1-5.4 ms |
+| dev, idle (caret blink only) | 0.7-1.0 | 0.01 | 1.9 | 3.5 | ~6 ms |
+| dev, with a real change | 1-3 | 5-6 | 1.9 | 3.5 | 12-14 ms |
+| release, idle | 0.2 | 0.0 | 1.1 | 0.9 | ~2.4 ms |
 
-In a release build the page is at ~190 fps; the dev build is dominated by unoptimized Skia-facing
-code, which is why a demo should be run with `--release` when the question is smoothness.
+A release build sits at a few hundred frames per second on this demo; the dev build pays 3-4x for
+the same work in the Skia-facing code. When the question is smoothness, run the demo with
+`--release`.
 
 ## 7. Measuring it
 
-Build the one example you need, WITH the debug server (without it the debug commands below are a
-stub) and the fps feature:
+Frame cost is measured with the fps feature and **without** the debug server:
 
 ```
-cargo build --release --example date_picker_demo --features fps,debug-server
+cargo build --release --example date_picker_demo --features fps
+WINIA_FPS_TRACE=1 target/release/examples/date_picker_demo
 ```
+
+`--features debug-server` is what the debug commands below need, but it also builds the whole tree
+as JSON on every frame (`debug::build_tree_json` in `debug/server.rs`, called from the frame's
+`after_draw`). On this demo that was about 4 ms per frame — four times the paint it was supposed to
+measure. Use it for capture, never for timing.
 
 | switch | what it prints |
 | --- | --- |
