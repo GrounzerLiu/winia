@@ -1289,7 +1289,13 @@ pub(super) fn render_pass1(
                 && !has_selection
                 && crate::text::field::text_field_show_cursor(nodes, root_idx, idx)
             {
-                if node.cursor_visible.get() {
+                // The draw-layer handle wins: a blink flip writes it and repaints, so the caret
+                // never has to go through composition.
+                let cursor_visible_now = match &node.cursor_visible_visual {
+                    Some(v) => v.load(std::sync::atomic::Ordering::Relaxed),
+                    None => node.cursor_visible.get(),
+                };
+                if cursor_visible_now {
                     // `cursor_color` lives on the container's TextFieldVisual, resolved at compose
                     // time; the input leaf carries nothing, so looking there falls back to the text
                     // colour. Walk the parent chain to the container, as `offset_mapping_for_node`

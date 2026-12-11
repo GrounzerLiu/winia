@@ -531,6 +531,9 @@ impl<T: 'static> RawState<T> {
     pub(crate) fn set_visual(&self, value: T) {
         *self.inner.value.write() = value;
         VISUAL_EPOCH.fetch_add(1, Ordering::Relaxed);
+        // A draw-layer write is a repaint, not a recomposition: ask for a frame so the paint side
+        // actually reads the new value.
+        request_paint_redraw();
     }
 
     /// Write-back write: no dedup, no notify, no wake. For measure/layout
@@ -800,6 +803,20 @@ static NEXT_STATE_ID: AtomicU64 = AtomicU64::new(1);
 /// Incremented by draw-layer writes (`Visual<T>`). The item exit-picture cache uses it to
 /// invalidate a ghost after a paint-only change that never measures a node.
 static VISUAL_EPOCH: AtomicU64 = AtomicU64::new(1);
+/// Set when a DRAW-LAYER value moved and the windows must repaint (no recomposition, no layout).
+/// The app loop drains it and asks each window for a frame — the only place that knows them.
+static PAINT_REDRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether some window must repaint for a paint-only change (the app loop's check).
+pub(crate) fn take_paint_redraw() -> bool {
+    PAINT_REDRAW.swap(false, Ordering::Relaxed)
+}
+
+/// Ask for a frame after a draw-layer write. Safe from a background thread.
+pub(crate) fn request_paint_redraw() {
+    PAINT_REDRAW.store(true, Ordering::Relaxed);
+    wake_loop();
+}
 
 /// The current paint-only change epoch (see `RawState::set_visual`).
 pub(crate) fn visual_epoch() -> u64 {

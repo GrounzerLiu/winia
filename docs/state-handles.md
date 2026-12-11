@@ -57,6 +57,10 @@ pub(crate) struct RawState<T> { inner: Arc<StateInner<T>> }  // today's State<T>
 #[repr(transparent)] pub struct Reactive<T>(RawState<T>);    // recompose + wake (today's set/update)
 #[repr(transparent)] pub struct Animating<T>(RawState<T>);   // recompose, no wake (today's set_no_wake)
 #[repr(transparent)] pub struct Visual<T>(RawState<T>);      // write only, no recompose (today's set_visual)
+// `Visual::set` ALSO requests a frame: a paint-only value that wrote without asking for a repaint
+// would move a value no frame ever reads. No recomposition and no layout come with it (the caret
+// blink writes one of these twice a second; before this, each flip recomposed the page that owns
+// the field — measured at 9.4 ms per flip on the date-picker demo).
 #[repr(transparent)] pub struct Backchannel<T>(RawState<T>); // write only, no notify (today's set_silent)
 ```
 

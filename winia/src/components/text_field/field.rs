@@ -605,8 +605,11 @@ impl TextField {
         // siblings: the window never settled while a field was focused). The content
         // signature below reads `peek()` instead: a flip changes the signature either way,
         // which is what restarts a skipped group.
-        let cursor_visible = ctx.remember(|| true);
-        let cursor_visible_now = cursor_visible.peek();
+        // A DRAW-LAYER handle: the caret is paint state, so a blink flip repaints the frame and
+        // never recomposes anything (the value is read at paint from the node's handle).
+        let cursor_visible: std::sync::Arc<std::sync::atomic::AtomicBool> = ctx
+            .remember(|| std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)))
+            .get();
         let cv = cursor_visible.clone();
         // Last interaction moment (click/key) — the caret shows immediately and the blink cycle resets
         // (aligned with Compose `snapToVisibleAndAnimate`: on text/selection changes the caret
@@ -647,7 +650,9 @@ impl TextField {
                         // ⚠ the timer must reset after flipping — otherwise the next tick (100ms later)
                         // still sees elapsed >= 500ms and flips again → the caret strobes every 100ms
                         *last2.lock() = std::time::Instant::now();
-                        cv2.update(|v| *v = !*v);
+                        let next = !cv2.load(std::sync::atomic::Ordering::Relaxed);
+                        cv2.store(next, std::sync::atomic::Ordering::Relaxed);
+                        crate::runtime::state::request_paint_redraw();
                     }
                 }
             });
@@ -658,7 +663,8 @@ impl TextField {
             let last2 = last_blink.clone();
             move || {
                 *last2.lock() = std::time::Instant::now();
-                cv2.set(true); // set skips the notify when equal (no redundant recomposition)
+                cv2.store(true, std::sync::atomic::Ordering::Relaxed); // paint-only: no recomposition
+                crate::runtime::state::request_paint_redraw();
             }
         };
 
@@ -1406,7 +1412,7 @@ impl TextField {
                 }
                 None => 0u8.hash(&mut hasher),
             }
-            cursor_visible_now.hash(&mut hasher);
+            // The caret's visibility is NOT part of the signature: it is a draw-layer value.
             focused.hash(&mut hasher);
             // Not part of the modifier chain: a dynamic label position must still restart the
             // container group, or the label would keep its old float offset.
@@ -1914,14 +1920,17 @@ impl TextField {
             if affix_visible && let Some(prefix) = self.prefix {
                 slot_wrap!(TextFieldSlotRole::Prefix, prefix);
             }
-            // Tracked blink read for the desc below: registers into THIS group, so a flip
-            // reruns the group (and re-syncs the caret) without recomposing the caller.
-            let cursor_visible_now = cursor_visible.get();
+            // The caret's visibility is a draw-layer value: no composition reads the blink state,
+            // so a flip repaints the frame and never reruns this group.
+            let cursor_visible_now = cursor_visible.load(std::sync::atomic::Ordering::Relaxed);
             // Input child (the former leaf logic) — pinned by an explicit ctx.key (toggling show_placeholder
             // does not shift the key stream — the input node/caret state is not rebuilt on structural changes)
             ctx.key(TextFieldSlotRole::Input, |ctx| {
                 let input_key = ctx.next_key();
                 ctx.start_leaf(input_key, input_modifier);
+                // The leaf carries the draw-layer caret handle: paint reads it live, so a blink
+                // flip repaints without recomposing.
+                ctx.set_current_node_cursor_visual(cursor_visible.clone());
                 ctx.set_current_node_selection_color(
                     crate::text::selection::LOCAL_TEXT_SELECTION_COLORS
                         .current()
