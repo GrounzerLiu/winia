@@ -1,0 +1,17 @@
+---
+title: two recomposition models
+---
+%% See docs/scoped-recomposition.md.
+flowchart TB
+    subgraph now["today: re-enter from the root"]
+        w["State::set"] --> p["mark the root-to-scope path dirty"]
+        p --> root["root content closure re-runs"]
+        root --> anc["every ancestor lambda re-runs"]
+        anc --> kids["all children rebuild their bodies"]
+        kids --> one["the one dirty scope finally re-runs"]
+    end
+    subgraph target["scoped: re-enter only the dirty scope"]
+        w2["State::set"] --> mark["mark the scope dirty"]
+        mark --> inv["invoke the stored lambda of that scope"]
+        inv --> done["nothing else runs"]
+    end

@@ -140,6 +140,8 @@ here so the next change can pick deliberately:
 - **paint-layer values** for anything that changes more often than the content does (see the
   caret example below) — the only way to take a per-frame update out of the pass entirely.
 
+The full design space for closing that gap is in [`scoped-recomposition.md`](scoped-recomposition.md).
+
 ### The skip whitelist
 
 A component parameter participates in skipping only if the build declares it with

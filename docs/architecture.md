@@ -446,7 +446,8 @@ The diagrams in this document are Mermaid. [`diagrams/`](diagrams/) holds the sa
 `.mmd` files — one per diagram — for a viewer that opens files rather than code fences.
 
 `docs/` has a page per subsystem: [`frame-pipeline.md`](frame-pipeline.md) (one frame end to end:
-recomposition, layout, drawing, and what each phase may skip), [`state-handles.md`](state-handles.md) (why there are five
+recomposition, layout, drawing, and what each phase may skip), [`scoped-recomposition.md`](scoped-recomposition.md)
+(why one dirty scope costs a whole-tree pass, and the designs that would change it), [`state-handles.md`](state-handles.md) (why there are five
 handles), [`modifier-node.md`](modifier-node.md), [`lazy-column.md`](lazy-column.md),
 [`text-field.md`](text-field.md), [`nested-scroll.md`](nested-scroll.md), [`theme.md`](theme.md),
 [`semantics.md`](semantics.md), [`shared-element-transition.md`](shared-element-transition.md),
