@@ -445,7 +445,8 @@ than here — `Modifier::align_by_baseline`'s contract, the `Axis` traits, `Cont
 The diagrams in this document are Mermaid. [`diagrams/`](diagrams/) holds the same text as
 `.mmd` files — one per diagram — for a viewer that opens files rather than code fences.
 
-`docs/` has a page per subsystem: [`state-handles.md`](state-handles.md) (why there are five
+`docs/` has a page per subsystem: [`frame-pipeline.md`](frame-pipeline.md) (one frame end to end:
+recomposition, layout, drawing, and what each phase may skip), [`state-handles.md`](state-handles.md) (why there are five
 handles), [`modifier-node.md`](modifier-node.md), [`lazy-column.md`](lazy-column.md),
 [`text-field.md`](text-field.md), [`nested-scroll.md`](nested-scroll.md), [`theme.md`](theme.md),
 [`semantics.md`](semantics.md), [`shared-element-transition.md`](shared-element-transition.md),

@@ -1,0 +1,16 @@
+---
+title: a State write, and the scopes it schedules
+---
+%% See docs/frame-pipeline.md section 2.
+flowchart LR
+    subgraph compose["during compose"]
+        read["ctx.remember(..).get()"]
+        reg["tracked read<br/>slot_key -> StateId"]
+    end
+    write["State::set(id)"]
+    sub["pending ids"]
+    pass["recompose pass<br/>re-runs ONLY the scopes that read it<br/>(a restartable group body)"]
+    mat["materialize<br/>nodes reused by slot key"]
+    read --> reg
+    reg -. "read graph" .-> sub
+    write --> sub --> pass --> mat

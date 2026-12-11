@@ -1,0 +1,22 @@
+---
+title: when layout can be skipped
+---
+%% See docs/frame-pipeline.md section 4. The check runs before the layout transaction,
+%% so a panic cannot lose the invalidations it would roll back.
+flowchart TB
+    ent["Composer::layout(constraints)"]
+    v1{"last pass still valid?"}
+    v2{"any pending id<br/>with a layout dependency?"}
+    v3{"layout_dirty_keys empty?"}
+    v4{"same constraints<br/>and same window origin?"}
+    run["open the transaction,<br/>consume invalidations,<br/>measure + place"]
+    done["return: a paint-only frame"]
+    ent --> v1
+    v1 -- "no" --> run
+    v1 -- "yes" --> v2
+    v2 -- "yes" --> run
+    v2 -- "no" --> v3
+    v3 -- "no" --> run
+    v3 -- "yes" --> v4
+    v4 -- "no" --> run
+    v4 -- "yes" --> done

@@ -36,6 +36,9 @@ EOF
 | `frame.mmd` | one frame: event → recompose → materialize → layout → overlays → draw |
 | `state-handles.mmd` | how a read subscribes and a write fans out |
 | `overlay-host.mmd` | `PerWindow` and the overlays it hosts, each with its own Composer |
+| `frame-pipeline-overview.mmd` | one frame with the three kinds of change that drive it ([frame-pipeline.md](../frame-pipeline.md)) |
+| `frame-pipeline-recomposition.mmd` | a `State` write and the scopes it schedules |
+| `frame-pipeline-layout.mmd` | the layout fast path and what invalidates it |
 
 Keep the syntax conservative — `flowchart`, quoted labels, `<br/>` for line breaks,
 `subgraph ID["title"]`. Nothing here needs anything newer, and the older subset is

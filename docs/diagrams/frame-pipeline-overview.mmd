@@ -1,0 +1,24 @@
+---
+title: one frame
+---
+%% See docs/frame-pipeline.md. The loop lives in PerWindow::recompose_layout_render.
+flowchart TB
+    ev["input event<br/>pointer / key / wheel"]
+    st["State::set<br/>schedules every scope that read it"]
+    pv["paint-only write<br/>Visual::set, caret blink, hover"]
+    inv["layout invalidation<br/>a state that measure read"]
+    rec["Composer::recompose<br/>pending scopes, repeated until stable"]
+    mat["materialize<br/>slot tree becomes the LayoutNode arena"]
+    lay{"Composer::layout<br/>is the last pass still valid?"}
+    skip["return: the tree keeps its geometry"]
+    paint["measure + place the dirty path"]
+    drw["render::render<br/>cull, then paint each node"]
+    pres["Graphite submit + present"]
+    ev --> st
+    st --> rec --> mat --> lay
+    inv --> lay
+    pv --> drw
+    lay -- "valid" --> skip --> drw
+    lay -- "invalid" --> paint --> drw
+    drw --> pres
+    pres -. "layout-time writes" .-> st
