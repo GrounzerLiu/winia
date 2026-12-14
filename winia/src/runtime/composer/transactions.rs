@@ -58,7 +58,7 @@ impl Drop for ComposeRuntimeTransaction {
 pub(super) struct LayoutTransactionSnapshot {
     pub(super) pending: Vec<StateId>,
     pub(super) layout_dirty_keys: HashSet<u64>,
-    pub(super) prev_node_by_key: crate::layout::node::SlotKeyMap<usize>,
+    pub(super) prev_node_by_key: crate::layout::node::NodeIndex,
     pub(super) layout_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,

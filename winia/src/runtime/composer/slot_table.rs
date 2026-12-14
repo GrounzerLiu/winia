@@ -238,7 +238,7 @@ pub(super) struct SlotTableRuntimeSnapshot {
 
 pub(super) struct ClaimCtx<'a> {
     arena: &'a crate::layout::node::NodeArena,
-    prev: &'a mut crate::layout::node::SlotKeyMap<usize>,
+    prev: &'a mut crate::layout::node::NodeIndex,
     reused: &'a mut crate::layout::node::NodeMarks,
     /// Indices marked by the claim currently being verified. Merged into `reused` only once the whole
     /// subtree verified, so a mismatch leaves nothing behind.
@@ -415,9 +415,9 @@ impl SlotTable {
         &mut self,
         out: &mut Vec<crate::runtime::materialize::DescNode>,
         arena: &crate::layout::node::NodeArena,
-        prev: &mut crate::layout::node::SlotKeyMap<usize>,
+        prev: &mut crate::layout::node::NodeIndex,
         reused: &mut crate::layout::node::NodeMarks,
-    ) -> (usize, usize) {
+    ) -> (usize, usize, Option<crate::layout::node::NodeIndex>) {
         fn rec(
             slot: &mut Slot,
             out: &mut Vec<crate::runtime::materialize::DescNode>,
@@ -544,11 +544,22 @@ impl SlotTable {
         for child in &mut self.root_slot.children {
             rec(child, out, false, 0, &mut ctx, &mut self.movable_store);
         }
-        if ctx.claims > 0 {
-            let claimed = std::mem::take(&mut ctx.claimed_frame);
-            ctx.prev.retain(|_, idx| !claimed.contains(*idx));
-        }
-        (ctx.claims, ctx.bails)
+        // A single verified root covers every live slot when its distinct node count
+        // matches the index. Move the map out of the removal path without cloning it.
+        let whole_tree = out.len() == 1
+            && out[0].claimed.is_some()
+            && out[0].claimed == arena.root
+            && ctx.claimed_frame.len() == ctx.prev.len();
+        let retained = if whole_tree {
+            Some(std::mem::take(ctx.prev))
+        } else {
+            if ctx.claims > 0 {
+                let claimed = &ctx.claimed_frame;
+                ctx.prev.retain(|_, handle| !claimed.contains(handle.index));
+            }
+            None
+        };
+        (ctx.claims, ctx.bails, retained)
     }
 
     /// Tries to keep a skipped subtree exactly where it already is.
@@ -596,7 +607,7 @@ impl SlotTable {
     /// with key 0, and `collect_node_keys` panics with `[dup-key]` on two nodes claiming that key. So
     /// "claim without walking" is not a cheaper claim; it is a broken one.
     pub(super) fn try_claim_skipped_subtree(slot: &Slot, ctx: &mut ClaimCtx) -> Option<usize> {
-        let root = *ctx.prev.get(&slot.key)?;
+        let root = ctx.prev.get(&slot.key)?.index;
         ctx.scratch.clear();
         if !SlotTable::verify_claimed_node(slot, root, ctx) {
             ctx.bails += 1;
@@ -617,7 +628,9 @@ impl SlotTable {
         if !ctx.scratch.insert(node_idx) {
             return false; // already claimed: a cycle, or two keys naming one node
         }
-        if ctx.prev.get(&slot.key) != Some(&node_idx) {
+        let resolved = ctx.prev.get(&slot.key)
+            .and_then(|h| h.resolve_slot(&ctx.arena.nodes, slot.key));
+        if resolved != Some(node_idx) {
             return false;
         }
         let mut pos = 0usize;

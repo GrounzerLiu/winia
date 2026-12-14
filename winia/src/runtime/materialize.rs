@@ -5,7 +5,7 @@
 //! - This module consumes DescNode → the arena tree (Skip restore / node reuse / degraded rebuild)
 //! - `collect_layout_index` / `collect_node_keys`: collection over the materialized arena (slot_key → node index)
 
-use crate::layout::node::NodeArena;
+use crate::layout::node::{NodeArena, NodeHandle, NodeIndex};
 use crate::runtime::composer::Composer;
 
 /// Composition-output descriptor tree node (the materialization input).
@@ -60,7 +60,7 @@ pub(crate) struct DescNode {
 /// Called at the end of compose (layout only measures).
 /// When descs is empty: a second compose in the same frame (prev was drained by the first materialization) keeps the existing tree;
 /// when content truly disappears (prev non-empty — a normal compose with no output) the tree is cleared (the old behavior — keeps a stale tree from rendering on).
-pub(crate) fn materialize(composer: &mut Composer) {
+pub(crate) fn materialize(composer: &mut Composer) -> Option<NodeIndex> {
     let mut descs = Vec::new();
     let claims = composer.slot_table.collect_desc_tree(
         &mut descs,
@@ -77,7 +77,7 @@ pub(crate) fn materialize(composer: &mut Composer) {
         if !(composer.prev_node_by_key.is_empty() && composer.arena.root.is_some()) {
             composer.arena.root = None;
         }
-        return; // no composition output (a defensive call from layout — keep the tree; materialized already at the end of compose)
+        return None;
     }
     // Multiple composes in one frame: the first one materialized and drained prev_node_by_key — a second
     // materialize that rebuilds directly would fail every Skip restore (prev empty) → take the defensive degradation (rebuild
@@ -120,6 +120,7 @@ pub(crate) fn materialize(composer: &mut Composer) {
     // which is the reported "the animation starts fully transparent". The compose tail calls
     // `prune_stale_child_links` after `retain_shared_sources`, when "unreachable" really means
     // "not part of this frame's tree or its transition layer".
+    claims.2
 }
 
 /// A node must be reachable from the root exactly ONCE. Materialize reaches the tree through
@@ -324,7 +325,7 @@ pub(crate) fn materialize_node(
         // Note: on a signature mismatch **do not remove** — the key is left for the compose tail to recycle (free),
         // otherwise the old node becomes an arena orphan (a leak). So whether the `remove` here sticks is decided by the signature first;
         // on a mismatch the key goes back (rare path, the cost is one insert).
-        match composer.prev_node_by_key.remove(&key) {
+        match composer.take_previous_node(key) {
             Some(idx)
                 if children.len()
                     == composer.arena.nodes[idx].children.len()
@@ -380,7 +381,8 @@ pub(crate) fn materialize_node(
                 // compose tail to recycle its node; a missing node means there was nothing to
                 // remove. Putting a *present* key back is the only case that has to restore it.
                 if let Some(idx) = removed_idx {
-                    composer.prev_node_by_key.insert(key, idx);
+                    let handle = NodeHandle::capture(&composer.arena.nodes, idx);
+                    composer.prev_node_by_key.insert(key, handle);
                 }
                 let pidx = policy.map(|p| composer.arena.alloc_policy(p));
                 let mut node = crate::layout::node::LayoutNode::new(modifier, pidx);
@@ -438,7 +440,7 @@ pub(crate) fn materialize_node(
         }
     } else {
         // Reused node: replace the old policy slot (this frame's parameters take effect + the pool does not grow — otherwise every frame's alloc leaks)
-        let reused_idx = composer.prev_node_by_key.remove(&key);
+        let reused_idx = composer.take_previous_node(key);
         let pidx = if let Some(ridx) = reused_idx {
             if let Some(p) = policy {
                 let old = composer.arena.nodes[ridx].measure_policy;
@@ -701,7 +703,7 @@ pub(crate) fn materialize_node(
 pub(crate) fn collect_layout_index(
     arena: &mut NodeArena,
     idx: usize,
-    keys: &mut crate::layout::node::SlotKeyMap<usize>,
+    keys: &mut NodeIndex,
 ) {
     keys.reserve(arena.nodes.len());
     collect_layout_index_rec(arena, idx, None, 0, keys);
@@ -712,7 +714,7 @@ fn collect_layout_index_rec(
     idx: usize,
     parent: Option<usize>,
     depth: usize,
-    keys: &mut crate::layout::node::SlotKeyMap<usize>,
+    keys: &mut NodeIndex,
 ) {
     // Recurse into children first (post-order), so dirty bubbles from child to parent
     let child_count = arena.nodes[idx].children.len();
@@ -736,19 +738,26 @@ fn collect_layout_index_rec(
 pub(crate) fn collect_node_keys(
     arena: &NodeArena,
     idx: usize,
-    map: &mut crate::layout::node::SlotKeyMap<usize>,
+    map: &mut NodeIndex,
 ) {
     map.reserve(arena.nodes.len());
     collect_node_keys_with_parent(arena, idx, None, map, 0);
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REFILL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn collect_node_keys_with_parent(
     arena: &NodeArena,
     idx: usize,
     parent: Option<usize>,
-    map: &mut crate::layout::node::SlotKeyMap<usize>,
+    map: &mut NodeIndex,
     depth: usize,
 ) {
+    #[cfg(test)]
+    REFILL_VISITS.set(REFILL_VISITS.get() + 1);
     insert_reuse_key(arena, idx, parent, depth, map);
     // Same index-not-clone rule as the fused walk (110 µs of an idle 800-row layout).
     let child_count = arena.nodes[idx].children.len();
@@ -765,24 +774,21 @@ fn insert_reuse_key(
     idx: usize,
     parent: Option<usize>,
     depth: usize,
-    map: &mut crate::layout::node::SlotKeyMap<usize>,
+    map: &mut NodeIndex,
 ) {
-    if let Some(prev) = map.insert(arena.nodes[idx].slot_key, idx) {
+    let handle = NodeHandle::capture(&arena.nodes, idx);
+    if let Some(previous) = map.insert(arena.nodes[idx].slot_key, handle) {
+        let prev = previous.index;
         let (a, b) = (&arena.nodes[idx], &arena.nodes[prev]);
         let parent_desc = parent
-            .map(|p| format!("父 idx={} sk={:#x}", p, arena.nodes[p].slot_key))
-            .unwrap_or_else(|| "根".to_string());
+            .map(|p| format!("parent idx={} sk={:#x}", p, arena.nodes[p].slot_key))
+            .unwrap_or_else(|| "root".to_string());
         panic!(
-            "[dup-key] slot_key 冲突：sk={:#x} 节点 idx={} pos={:?} size={:?} {}（depth={}）             覆盖了已有节点 idx={} pos={:?} size={:?}             ——同一组合位置出现两个节点（key 漂移/结构变化漏配 ctx.key？）。             修复：①结构变化处加 ctx.key() ②检查列表实例隔离 ③组件调用点在              #[composable] 内",
-            arena.nodes[idx].slot_key,
-            idx,
-            a.position,
-            a.measured_size,
-            parent_desc,
-            depth,
-            prev,
-            b.position,
-            b.measured_size
+            "[dup-key] slot_key collision: sk={:#x} node idx={} pos={:?} size={:?} \
+             {} (depth={}) overwrites idx={} pos={:?} size={:?}. Check structural keys \
+             and list instance isolation.",
+            a.slot_key, idx, a.position, a.measured_size, parent_desc, depth, prev,
+            b.position, b.measured_size
         );
     }
 }

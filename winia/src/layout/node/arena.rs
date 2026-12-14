@@ -788,6 +788,10 @@ pub(crate) struct NodeMarks {
 }
 
 impl NodeMarks {
+    pub(crate) fn len(&self) -> usize {
+        self.words.iter().map(|word| word.count_ones() as usize).sum()
+    }
+
     /// Marks `idx`; returns whether it was NOT marked before (the visit-once idiom the shared-element
     /// detach uses to walk a subtree).
     pub(crate) fn insert(&mut self, idx: usize) -> bool {
@@ -844,7 +848,15 @@ impl NodeHandle {
             .filter(|n| n.id == self.allocation)
             .map(|_| self.index)
     }
+
+    /// A slot key can move independently of its physical allocation during adoption.
+    pub(crate) fn resolve_slot(self, nodes: &[LayoutNode], key: u64) -> Option<usize> {
+        self.resolve(nodes).filter(|&idx| nodes[idx].slot_key == key)
+    }
 }
+
+/// Physical identities for the logical slots in one composer.
+pub(crate) type NodeIndex = SlotKeyMap<NodeHandle>;
 
 /// The layout-tree node pool: every LayoutNode lives in `nodes` and the tree is expressed through
 /// indices (`children: Vec<usize>`). The nodes PERSIST across recomposition — the composition diff

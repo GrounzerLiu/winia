@@ -1,8 +1,8 @@
 # Winia retained runtime: design and migration specification
 
-**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition now uses allocation-checked handles. Other types and algorithms below are proposals, not public APIs. Independent restart, incremental materialization and cached drawing are not implemented by these changes.
+**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Independent restart, incremental leaf patches and cached drawing remain proposals.
 
-**First identity boundary.** `NodeHandle` pairs an arena index with the existing `LayoutNode.id`. Ownership is implicit in the host-local cache and parking queue. A new occupant of a recycled slot gets a different ID. The guarded measurement context captures the handle before running a policy; adoption validates it against the current arena. This is not a general cross-composer handle, nor a transaction journal for the contents of cached slot tables. `prev_node_by_key` still serves ordinary materialization.
+**Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 
 ## 1. Decision and scope
 
@@ -124,7 +124,9 @@ Start with a previously mounted, unambiguous text leaf. Require the same owner, 
 | Layout modifier, constraints or child membership | Invalidate the policy owner and dependent placement |
 | Unknown descriptor field or incompatible content kind | Conservative materialization, including clearing stale IME and selection state |
 
-A second compose before layout must see the first committed patch. Do not repurpose `prev_node_by_key` as a persistent index: claims drain it, layout rebuilds it, and rollback takes ownership of it. Initially cross-check stable handles against this map at points where it is complete. Remove the old refill only after both skip and structural edits consume the retained mapping.
+A second compose before layout must see the last committed output. The current `prev_node_by_key` index can survive an entire skipped tree when one descriptor claims the existing root and the distinct verified node count equals the index size. Move that map out of the removal path while shared sources and removed nodes are processed. Republish it after the composition commits. This avoids both a second map and a refill walk.
+
+Partial claims and structural edits still consume entries. A subsequent compose without layout refills from the live arena. Layout continues to rebuild the index while propagating dirty bits and restores the prior map on rollback. Keep these paths until incremental edits maintain complete ownership information.
 
 ## 5. Scheduling one window frame
 

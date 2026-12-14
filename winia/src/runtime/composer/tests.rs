@@ -918,6 +918,145 @@ fn test_is_skip_after_clean_frame() {
     );
 }
 
+#[test]
+fn a_claimed_root_keeps_its_index_between_layouts() {
+    use crate::runtime::materialize::REFILL_VISITS;
+
+    let mut composer = Composer::new();
+    let build = |ctx: &mut ComposeCtx| {
+        let key = ctx.next_key();
+        if let GroupStatus::Enter =
+            ctx.start_restartable_group(key, Modifier::new(), crate::layout::BoxLayout::new())
+        {
+            for _ in 0..100 {
+                let leaf = ctx.next_key();
+                ctx.start_leaf(leaf, Modifier::new().size(10.0, 10.0));
+                ctx.end_node();
+            }
+        }
+        ctx.end_restartable_group();
+    };
+    composer.compose(build);
+    composer.layout(Constraints::new(0.0, 500.0, 0.0, 500.0));
+    let original = composer.prev_node_by_key.clone();
+    assert_eq!(original.len(), 101);
+    REFILL_VISITS.set(0);
+    for _ in 0..3 {
+        composer.compose(build);
+        assert_eq!(composer.skip_claims, 1);
+    }
+    assert_eq!(REFILL_VISITS.get(), 0, "repeated skips must not refill the index");
+    assert_eq!(composer.prev_node_by_key, original);
+
+    composer.compose(|_| {});
+    assert!(composer.layout_root_idx().is_none());
+    assert!(composer.prev_node_by_key.is_empty());
+    assert_eq!(composer.arena.free.len(), 101);
+}
+
+#[test]
+fn a_partial_claim_reclaims_only_the_removed_sibling() {
+    let mut composer = Composer::new();
+    let build = |ctx: &mut ComposeCtx, show_sibling: bool| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let group = ctx.next_key();
+        if let GroupStatus::Enter =
+            ctx.start_restartable_group(group, Modifier::new(), crate::layout::BoxLayout::new())
+        {
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(10.0, 10.0));
+            ctx.end_node();
+        }
+        ctx.end_restartable_group();
+        if show_sibling {
+            let sibling = ctx.next_key();
+            ctx.start_leaf(sibling, Modifier::new().size(12.0, 12.0));
+            ctx.end_node();
+        }
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 100.0, 0.0, 100.0);
+    composer.compose(|ctx| build(ctx, true));
+    composer.layout(bounds);
+    let root = composer.layout_root().unwrap();
+    let removed = root.children[1];
+    let group = root.children[0];
+    let leaf = composer.arena.nodes[group].children[0];
+    let key = composer.arena.nodes[leaf].slot_key;
+    let before = composer.prev_node_by_key[&key];
+
+    composer.compose(|ctx| build(ctx, false));
+    assert_eq!(composer.skip_claims, 1);
+    assert!(composer.arena.free.contains(&removed));
+    assert_eq!(before.resolve_slot(&composer.arena.nodes, key), Some(leaf));
+    composer.compose(|ctx| build(ctx, false));
+    composer.layout(bounds);
+    assert_eq!(composer.prev_node_by_key.len(), 3);
+    assert_eq!(composer.prev_node_by_key[&key], before);
+    assert_eq!(composer.layout_root().unwrap().children, vec![group]);
+    assert_eq!(composer.arena.nodes[group].children, vec![leaf]);
+}
+
+#[test]
+fn a_rekeyed_allocation_rejects_its_old_slot() {
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        let key = ctx.next_key();
+        ctx.start_leaf(key, Modifier::new());
+        ctx.end_node();
+    });
+    composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+    let root = composer.layout_root_idx().unwrap();
+    let old = composer.arena.nodes[root].slot_key;
+    composer.arena.nodes[root].slot_key = old.wrapping_add(1);
+    assert_eq!(composer.previous_node(old), None);
+    assert_eq!(composer.take_previous_node(old), None);
+}
+
+fn replace_indexed_leaf(composer: &mut Composer) -> usize {
+    use crate::layout::node::LayoutNode;
+
+    composer.compose(|ctx| {
+        let key = ctx.next_key();
+        ctx.start_leaf(key, Modifier::new());
+        ctx.end_node();
+    });
+    composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+    let old = composer.layout_root_idx().unwrap();
+    let key = composer.arena.nodes[old].slot_key;
+    composer.arena.free_root();
+    // Simulate a replacement between layout and the next compose. Even the same
+    // logical key must not authorize access to a different allocation.
+    let mut replacement = LayoutNode::default();
+    replacement.slot_key = key;
+    let index = composer.arena.alloc(replacement);
+    assert_eq!(index, old);
+    index
+}
+
+#[test]
+fn stale_reuse_entry_cannot_overwrite_a_recycled_leaf() {
+    let mut composer = Composer::new();
+    let recycled = replace_indexed_leaf(&mut composer);
+    composer.compose(|ctx| {
+        let key = ctx.next_key();
+        ctx.start_leaf(key, Modifier::new().size(12.0, 10.0));
+        ctx.end_node();
+    });
+    assert_ne!(composer.layout_root_idx().unwrap(), recycled);
+}
+
+#[test]
+fn stale_reuse_entry_cannot_reclaim_a_recycled_leaf() {
+    let mut composer = Composer::new();
+    let recycled = replace_indexed_leaf(&mut composer);
+    let id = composer.arena.nodes[recycled].id;
+    composer.compose(|_| {});
+    assert_eq!(composer.arena.nodes[recycled].id, id);
+    assert!(!composer.arena.free.contains(&recycled));
+}
+
 /// Regression: composing twice in the same frame (recompose loop) — after the first materialization, prev_node_by_key has been drained,
 /// the second materialize must keep the existing tree (guard: prev empty + root present) — otherwise an empty-prev rebuild
 /// → Skip recovery fails entirely → tree collapse (the bug where coordinates scrambled the instant an animation started).
@@ -2158,6 +2297,7 @@ fn test_layout_panic_restores_reuse_index() {
         composer.prev_node_by_key.contains_key(&leaf_key),
         "layout must index the leaf"
     );
+    let committed = composer.prev_node_by_key.clone();
 
     // A DIRECT layout that panics, with no compose in between: compose drains `prev_node_by_key` as it
     // claims nodes, so this is the frame shape in which the index is non-empty when layout takes it.
@@ -2171,6 +2311,8 @@ fn test_layout_panic_restores_reuse_index() {
         composer.prev_node_by_key.contains_key(&leaf_key),
         "rollback must restore the node index the failed layout took"
     );
+    assert_eq!(composer.prev_node_by_key, committed);
+    assert!(composer.previous_node(leaf_key).is_some());
     assert!(
         composer.arena.root.is_some(),
         "rollback must restore the tree"

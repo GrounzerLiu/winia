@@ -58,7 +58,15 @@ The first consumer of [NodeHandle](../winia/src/layout/node/arena.rs) is [measur
 
 The measurement guard restores the enclosing owner on unwind. Tests also reject parked work for a recycled parent, reject handles to rolled-back allocations, and check restoration of the previous ownership flag. The focused run `cargo test --locked -p winia --lib -- runtime::composer:: layout:: components::tab` passed 621 tests. This is correctness evidence, not a frame-time measurement.
 
-Next: cross-check handles against the existing reuse index for ordinary materialized nodes. Keep same-frame refill and the structural fallback in place before adding validated leaf patches.
+## P1a: ordinary node reuse and repeated composition
+
+The [reuse index](../winia/src/runtime/materialize.rs) now maps a slot key to a `NodeHandle`. A lookup validates both the allocation ID and the current slot key. In a test that recycles an arena index under the same logical key, the old implementation overwrote the replacement on re-entry and freed it on removal. Both cases now reject the stale handle. A separate test changes the key without replacing the allocation.
+
+A single verified root claim can carry its index into the next compose. The [regression fixture](../winia/src/runtime/composer/tests.rs) lays out one box with 100 leaves, then skips the root three times without another layout. Index refill visits fell from 202 to 0. The test compares the complete mapping and then removes the root and checks all 101 slots were released. Partial claims still consume the old index so deleted siblings can be reclaimed.
+
+`cargo test --locked -p winia --lib` passed 2,769 tests with one ignored. The counter covers only the index refill walk. Claim validation, live-slot collection, modifier registration and the layout walk remain. This run did not measure frame time.
+
+Next, validate an in-place leaf update against the structural path, including same-frame composition, text measurement and sibling identity.
 
 ## Verification and rollback
 

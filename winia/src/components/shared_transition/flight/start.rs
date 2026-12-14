@@ -362,11 +362,13 @@ impl Composer {
         &mut self,
         old_slot: u64,
     ) -> Option<(usize, SharedBounds, [f32; 4])> {
-        let src_idx = self.prev_node_by_key.remove(&old_slot)?;
+        let src_idx = self.take_previous_node(old_slot)?;
         // Unlink from any still-referencing old parent (objects alive pre-drain;
         // reused ancestors already dropped the ref via children.clear()).
-        for pidx in self.prev_node_by_key.values() {
-            self.arena.nodes[*pidx].children.retain(|&x| x != src_idx);
+        for (&key, handle) in &self.prev_node_by_key {
+            if let Some(parent) = handle.resolve_slot(&self.arena.nodes, key) {
+                self.arena.nodes[parent].children.retain(|&x| x != src_idx);
+            }
         }
         // Belt-and-braces: the drain below must never reclaim it.
         self.reused_nodes.insert(src_idx);

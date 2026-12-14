@@ -131,8 +131,8 @@ pub struct Composer {
     /// declarations made for the group being built. A cursor rather than `pending_params.len()`, because
     /// that vector now arrives carrying the previous frame's (longer or shorter) parameter list.
     pub(super) pending_next: usize,
-    /// Last frame's layout tree: slot_key → arena node index (Phase D node reuse — start_node reuses slots by key)
-    pub(crate) prev_node_by_key: crate::layout::node::SlotKeyMap<usize>,
+    /// Reuse candidates captured from the last tree. Validate before accessing an arena slot.
+    pub(crate) prev_node_by_key: crate::layout::node::NodeIndex,
     /// Node indices already reused this frame (skipped when freeing — avoids recursing into this frame's tree and forming a cycle)
     pub(crate) reused_nodes: crate::layout::node::NodeMarks,
     /// Subcompositions parked during the current layout pass, waiting for adoption
@@ -664,7 +664,9 @@ impl Composer {
     /// Materialization: composition tree (Slot desc) → layout tree (arena LayoutNode) — the core of the full separation.
     /// Called at the end of compose (layout only measures). Implementation split out into core/materialize.rs (SRP).
     pub fn materialize(&mut self) {
-        crate::runtime::materialize::materialize(self);
+        if let Some(index) = crate::runtime::materialize::materialize(self) {
+            self.prev_node_by_key = index;
+        }
     }
 
     /// Hands this frame's declared parameters to the slot being started, and takes the slot's previous
@@ -804,7 +806,7 @@ impl Composer {
                         key >> 32,
                         slot_status == SlotStatus::Clean,
                         params_unchanged,
-                        self.prev_node_by_key.contains_key(&key),
+                        self.previous_node(key).is_some(),
                         self.pending_next
                     );
                 }
@@ -935,10 +937,16 @@ impl Composer {
     /// `prev_modifier` used to do. `compose` refills the index when it is empty (a second compose in the
     /// same frame drains it), so the node is found in every case where a Skip was possible before.
     fn container_modifier_unchanged(&self, key: u64, modifier: &Modifier) -> bool {
-        match self.prev_node_by_key.get(&key) {
-            Some(&idx) => modifier.param_eq(&self.arena.nodes[idx].modifier),
-            None => false,
-        }
+        self.previous_node(key)
+            .is_some_and(|idx| modifier.param_eq(&self.arena.nodes[idx].modifier))
+    }
+
+    pub(crate) fn previous_node(&self, key: u64) -> Option<usize> {
+        self.prev_node_by_key.get(&key)?.resolve_slot(&self.arena.nodes, key)
+    }
+
+    pub(crate) fn take_previous_node(&mut self, key: u64) -> Option<usize> {
+        self.prev_node_by_key.remove(&key)?.resolve_slot(&self.arena.nodes, key)
     }
 
     /// Whether this frame's `modifier` differs from the one the node at `key` was last materialized with
@@ -956,10 +964,8 @@ impl Composer {
     /// `false` when there is no node to compare against: that is not "changed", it is "no basis" —
     /// materialize rebuilds a node it cannot find and starts it dirty on its own.
     fn node_modifier_changed(&self, key: u64, modifier: &Modifier) -> bool {
-        match self.prev_node_by_key.get(&key) {
-            Some(&idx) => !modifier.param_eq(&self.arena.nodes[idx].modifier),
-            None => false,
-        }
+        self.previous_node(key)
+            .is_some_and(|idx| !modifier.param_eq(&self.arena.nodes[idx].modifier))
     }
 
     /// Rebuild reverse compose dependencies from the forward per-slot read graph.
@@ -1353,7 +1359,7 @@ impl Composer {
         GROUP_STACK.with(|s| s.borrow_mut().clear());
 
         // Full separation: materialize the layout tree once composition completes (tests/callers can use layout_root_idx directly)
-        self.materialize();
+        let retained_index = crate::runtime::materialize::materialize(self);
         // The tree may have nodes added, removed or re-parameterized: the next frame must measure.
         self.layout_valid = false;
         // A subcomposing node the composition touched has to be re-measured, and the LAYOUT path is
@@ -1421,7 +1427,8 @@ impl Composer {
         // Reclaim last frame's nodes not reused this frame (subtrees removed by structural change — triggers on_remove);
         // skip nodes already reused (they are attached to this frame's tree; freeing would recurse into it and form a cycle)
         let mut visited = crate::layout::node::NodeMarks::default();
-        for (key, idx) in self.prev_node_by_key.drain() {
+        for (key, handle) in self.prev_node_by_key.drain() {
+            let idx = handle.index;
             // A node marked reused is part of THIS frame's tree — either claimed in place
             // (`try_claim_skipped_subtree`) or reached through a refilled index. It was not removed,
             // so neither its layout dependencies nor its `on_remove` are due: reporting it as removed
@@ -1432,6 +1439,11 @@ impl Composer {
             }
             // Collect removed slot_keys (for cleaning dead keys out of layout_deps)
             self.removed_slot_keys.insert(key);
+            // A parent may already have released this child during the same drain.
+            // Keep the dependency removal above even if its allocation is gone.
+            if handle.resolve_slot(&self.arena.nodes, key).is_none() {
+                continue;
+            }
             self.arena
                 .free_node_skip(idx, &self.reused_nodes, &mut visited);
         }
@@ -1445,6 +1457,10 @@ impl Composer {
         pending_batch.commit();
         dependency_transaction.commit();
         compose_runtime_transaction.commit();
+        // Publish only after shared-source detachment and reclamation are complete.
+        if let Some(index) = retained_index {
+            self.prev_node_by_key = index;
+        }
         self.prune_subcomposition_cache();
         // The composition has committed: the slot tree is materialized, the read graph is reconciled
         // and every transaction is closed, so user callbacks that publish to the outside world can
