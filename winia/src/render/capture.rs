@@ -91,7 +91,10 @@ mod tests {
             },
             mip_level_count: 1,
             sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
+           dimension: wgpu::TextureDimension::D2,
+            // wgpu 31 requires the binding view dimension to be named; `None` keeps the
+            // documented default of inferring it from the view.
+            texture_binding_view_dimension: None,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],

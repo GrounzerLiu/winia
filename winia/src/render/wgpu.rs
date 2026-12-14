@@ -534,7 +534,7 @@ impl GpuSurface {
         if let Some(format) = capabilities
             .formats
             .iter()
-            .find(|format| !format.is_srgb() && color_type_for_format(**format).is_some())
+            .find(|format| !format.has_srgb_suffix() && color_type_for_format(**format).is_some())
         {
             config.format = *format;
         }
