@@ -138,6 +138,10 @@ The slice does not shorten the full pass. A label still costs one reader call du
 
 The same write costs 933 µs instead of 66 649 µs. The reader itself is well under a microsecond; the rest of the frame is the layout walk, which still visits all 800 rows because the patched node is dirty. Separating that walk is the P4 slice, and the UI suite is still unmeasured for this change.
 
+Inside a lazy list the pass falls back to the root even when the item is a plain label. The list writes its own bookkeeping states (offset, coverage, measured extents) into the same pending batch, and the fast path is all-or-nothing: serving the row alone would leave those queued for a full pass in the same frame. Registration does work there — a lazy item composes during measurement, so `publish_staged_labels` merges the set after layout as well as after composition — but registration is not enough. `independent_label_falls_back_inside_a_lazy_list` pins the behaviour.
+
+Measured in the same run: the UI suite passed 6 tests with 0 failures (the fixture binary has to be built with `--features debug-server` first).
+
 
 ## Verification and rollback
 

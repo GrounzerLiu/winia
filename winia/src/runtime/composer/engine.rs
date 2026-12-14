@@ -1487,20 +1487,7 @@ impl Composer {
             self.prev_node_by_key = index;
         }
         self.prune_subcomposition_cache();
-        // Publish this pass's restartable labels. A label that did not re-stage itself is gone,
-        // which is how a removed row drops its entry without a separate sweep.
-        let staged_labels = std::mem::take(&mut self.pending_labels);
-        self.independent_labels.clear();
-        for label in staged_labels {
-            self.independent_labels.insert(
-                label.scope_key,
-                IndependentLabel {
-                    node_key: label.node_key,
-                    value: label.value,
-                    read: label.read,
-                },
-            );
-        }
+        self.publish_staged_labels(true);
         // The composition has committed: the slot tree is materialized, the read graph is reconciled
         // and every transaction is closed, so user callbacks that publish to the outside world can
         // run. Deliberately LAST — a `State` written here notifies with the dependency frame closed,
@@ -1744,6 +1731,9 @@ impl Composer {
         layout_transaction.commit();
         self.prune_subcomposition_cache();
         self.dispatch_layout_callbacks();
+        // A lazy item composes during measurement, so its label is staged here rather than in the
+        // composition pass. Merge those in without dropping the ones the pass published.
+        self.publish_staged_labels(false);
         self.layout_valid = true;
         self.last_layout_constraints = Some(root_constraints);
         self.last_layout_origin = Some(self.screen_origin);
@@ -2006,6 +1996,32 @@ impl Composer {
 
     /// Runs the pending recomposition. Returns true when a compose actually ran.
     /// Record a label whose reader can restart without re-entering the root composition.
+    /// Publish the labels staged during this pass.
+    ///
+    /// `replace` marks the end of a composition: that pass visited every scope, so a label which did
+    /// not re-stage itself is gone. Layout publishes WITHOUT replacing, because it only stages the
+    /// labels of the subtrees it composes (a lazy item composes during measurement) while the ones the
+    /// composition staged are still live.
+    fn publish_staged_labels(&mut self, replace: bool) {
+        if self.pending_labels.is_empty() && !replace {
+            return;
+        }
+        let staged = std::mem::take(&mut self.pending_labels);
+        if replace {
+            self.independent_labels.clear();
+        }
+        for label in staged {
+            self.independent_labels.insert(
+                label.scope_key,
+                IndependentLabel {
+                    node_key: label.node_key,
+                    value: label.value,
+                    read: label.read,
+                },
+            );
+        }
+    }
+
     pub(super) fn stage_label(
         &mut self,
         scope_key: u64,

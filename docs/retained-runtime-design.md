@@ -109,6 +109,24 @@ When the fast path runs it drains the batch under a rollback guard, re-reads ins
 The entry an owner publishes is therefore narrower than section 3.1 describes: the reader owns its state handles, and key and local context come from the scope it was staged under rather than being rebuilt. Containers, multi-node bodies and readers that depend on composition locals do not qualify yet.
 
 
+
+### 3.4 Where the restart does not apply
+
+A lazy item composes during measurement, not during the composition pass, so its label is staged
+*after* the pass that publishes. `Composer::publish_staged_labels` therefore runs twice: once at the end
+of a composition, replacing the set (a pass that did not re-stage a label means it is gone), and once at
+the end of a layout, merging (the labels the pass published are still live). Without the second call a
+lazy row label would never be registered at all — measured: 17 labels registered from the layout pass, 0
+before the change.
+
+Registration alone is not enough. The frame still falls back to the root composition inside a lazy list,
+because the list writes its own bookkeeping states (offset, coverage, measured extents) into the same
+pending batch, and those readers are ordinary scopes. The fast path is all-or-nothing: serving the row
+alone would leave the rest queued for a full pass in the same frame, so nothing would be saved. A screen
+that wants the restart needs a container that does not write state of its own — a plain `Column`, a card,
+a settings row. `runtime::composer::tests::independent_label_falls_back_inside_a_lazy_list` pins this so a
+later slice has to change it deliberately.
+
 ## 4. Incremental application of output
 
 The composer stages an ordered change list against the last committed tree. Node creation and policy allocation remain in the arena. A batch must validate ownership, generations, anchor ranges and key uniqueness before making any visible edits.

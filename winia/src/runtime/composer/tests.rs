@@ -1040,6 +1040,59 @@ fn independent_label_registration_follows_the_current_pass() {
     assert_eq!(composer.arena.nodes[leaf].last_text.as_ref().unwrap().0, "5");
 }
 
+#[test]
+fn independent_label_falls_back_inside_a_lazy_list() {
+    use crate::layout::lazy::{LazyColumn, LazyListState};
+    use crate::runtime::state::State;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut composer = Composer::new();
+    let rows: Vec<State<usize>> = (0..50).map(|_| State::new(0usize)).collect();
+    let list = LazyListState::new();
+    let roots = std::cell::Cell::new(0);
+    let labels = Arc::new(AtomicUsize::new(0));
+    let build = |ctx: &mut ComposeCtx| {
+        roots.set(roots.get() + 1);
+        let rows = rows.clone();
+        let labels = labels.clone();
+        LazyColumn::new()
+            .modifier(Modifier::new().height(300.0))
+            .state(list.clone())
+            .items(rows.len(), |i| i as u64, move |ctx, i| {
+                let row = rows[i].clone();
+                let labels = labels.clone();
+                ctx.independent_label(move || {
+                    labels.fetch_add(1, Ordering::Relaxed);
+                    format!("row {:07}", row.get())
+                });
+            })
+            .build(ctx);
+    };
+    let bounds = Constraints::new(0.0, 400.0, 0.0, 400.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert!(
+        labels.load(Ordering::Relaxed) > 0,
+        "the lazy list must compose some items before this test means anything"
+    );
+    labels.store(0, Ordering::Relaxed);
+    roots.set(0);
+    rows[2].set(7);
+    let composed = composer.recompose(build);
+    composer.layout(bounds);
+    assert!(composed, "the write has to schedule something");
+    // The labels ARE registered — `publish_staged_labels(false)` merges the ones the layout pass
+    // staged — but the frame still takes the root composition. The lazy list writes its own
+    // bookkeeping states (offset, coverage, measured extents) in the same batch, and those readers
+    // are ordinary scopes, so the batch is not label-only. Serving the row alone would leave the
+    // rest queued for a full pass in the same frame, which is why the pass is all-or-nothing.
+    assert_eq!(
+        roots.get(),
+        1,
+        "a lazy list keeps its fast path closed until its own writes stop sharing the batch"
+    );
+}
+
 fn build_labels(ctx: &mut ComposeCtx, count: usize, value: &str) {
     let root = ctx.next_key();
     ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
