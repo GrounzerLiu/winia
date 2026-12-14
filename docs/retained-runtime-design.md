@@ -1,6 +1,6 @@
 # Winia retained runtime: design and migration specification
 
-**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Stable groups of plain text leaves support in-place updates. Independent restart and cached drawing remain proposals.
+**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Stable leaf groups retain their links and update plain labels individually. Independent restart and cached drawing remain proposals.
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 
@@ -113,9 +113,9 @@ For a keyed list `[A,B,C] -> [C,A,D]`, match by logical key within the list, det
 
 ### 4.1 First patchable case
 
-The first implementation handles a nonempty list of plain text leaves under a reused parent. Before clearing any child links, `can_patch_labels` validates count, order, allocation, parent ID, direction and leaf kind for the entire list. Each label must have a single `TextContent` element with no layout callback or modifier nodes. Selection registrars, input callbacks, skipped or nested output, subcomposed parents and leaves painted outside the tree use normal materialization. The parent still updates its own policy and modifiers through the existing path.
+`stable_leaf_links` checks the full list of direct children under a reused parent before consuming any child reuse entries. Each descriptor must resolve to the same allocation, position and parent. Nested nodes, skip claims, subcomposition, leaves painted outside the tree and structural edits take the existing structural path. The parent still applies its own policy and modifiers.
 
-For an eligible group, `patch_labels` consumes each reuse entry and marks the node reused. It replaces the modifier and refreshes the text snapshot only for a changed payload. Selection color and pending measurement invalidations still propagate, including across repeated compositions before layout. Child links remain intact. Validation and payload comparison still scale with the number of siblings.
+`patch_leaves` decides how to update each validated child. A plain label with the same layout direction and a single `TextContent` element can replace a changed modifier and refresh its text snapshot in place. Selection color and pending measurement invalidations still propagate. Labels with callbacks, input or selection state, and other leaf types run the normal update logic through `apply_node` with `Attachment::Retain`. That mode preserves both the parent child list and the child parent ID. `Attachment::Append` creates links on the structural path. Validation and payload comparison still scale with sibling count.
 
 | Difference | Work to enqueue |
 | --- | --- |

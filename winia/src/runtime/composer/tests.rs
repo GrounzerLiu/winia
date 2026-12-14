@@ -1025,7 +1025,84 @@ fn text_patch_falls_back_for_keyed_moves_insertions_and_removals() {
 }
 
 #[test]
-fn text_patch_falls_back_before_applying_a_late_callback() {
+fn text_patch_mixed_leaf_keeps_its_parent_and_latest_size_before_layout() {
+    use crate::runtime::materialize::{CHILD_LINKS, TEXT_WRITES};
+
+    let mut composer = Composer::new();
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    let build = |ctx: &mut ComposeCtx, width: f32, value: &str| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        crate::components::Text::new("stable").build(ctx);
+        let spacer = ctx.next_key();
+        ctx.start_leaf(spacer, Modifier::new().size(width, 12.0));
+        ctx.end_node();
+        crate::components::Text::new(value).build(ctx);
+        ctx.end_node();
+    };
+    composer.compose(|ctx| build(ctx, 10.0, "initial"));
+    composer.layout(bounds);
+    let ids = composer.prev_node_by_key.clone();
+    let parent = composer.layout_root().unwrap();
+    let children = parent.children.clone();
+    let parent_id = parent.id;
+    TEXT_WRITES.set(0);
+    CHILD_LINKS.set(0);
+    composer.compose(|ctx| build(ctx, 24.0, "changed"));
+    composer.compose(|ctx| build(ctx, 36.0, "changed"));
+    composer.layout(bounds);
+
+    assert_eq!((TEXT_WRITES.get(), CHILD_LINKS.get()), (1, 0));
+    assert_eq!(composer.prev_node_by_key, ids);
+    assert_eq!(composer.layout_root().unwrap().children, children);
+    for &idx in &children {
+        assert_eq!(composer.arena.nodes[idx].parent_id, Some(parent_id));
+    }
+    assert_eq!(composer.arena.nodes[children[1]].measured_size.width, 36.0);
+    let label = &composer.arena.nodes[children[2]];
+    assert_eq!(label.last_text.as_ref().unwrap().0, "changed");
+}
+
+#[test]
+fn text_patch_mixed_siblings_keep_links_and_refresh_callback() {
+    use crate::runtime::materialize::{CHILD_LINKS, TEXT_WRITES};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut composer = Composer::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    let build = |ctx: &mut ComposeCtx, version: usize| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        for i in 0..100 {
+            let label = if i == 1 && version > 1 { "longer label" } else { "i" };
+            crate::components::Text::new(label).build(ctx);
+        }
+        let seen = calls.clone();
+        crate::components::Text::new("callback")
+            .on_text_layout(move |_| seen.store(version, Ordering::Relaxed))
+            .build(ctx);
+        ctx.end_node();
+    };
+    composer.compose(|ctx| build(ctx, 1));
+    composer.layout(bounds);
+    let ids = composer.prev_node_by_key.clone();
+    let children = composer.layout_root().unwrap().children.clone();
+    let old_width = composer.arena.nodes[children[1]].measured_size.width;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    TEXT_WRITES.set(0);
+    CHILD_LINKS.set(0);
+    composer.compose(|ctx| build(ctx, 2));
+    composer.layout(bounds);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(composer.prev_node_by_key, ids);
+    assert_eq!(composer.layout_root().unwrap().children, children);
+    assert!(composer.arena.nodes[children[1]].measured_size.width > old_width);
+    assert_eq!((TEXT_WRITES.get(), CHILD_LINKS.get()), (2, 0));
+}
+
+#[test]
+fn text_patch_preserves_links_when_adding_and_replacing_a_callback() {
     use crate::runtime::materialize::CHILD_LINKS;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1047,7 +1124,7 @@ fn text_patch_falls_back_before_applying_a_late_callback() {
             ctx.end_node();
         });
         composer.layout(bounds);
-        assert_eq!(CHILD_LINKS.get(), 2);
+        assert_eq!(CHILD_LINKS.get(), if version == 0 { 2 } else { 0 });
         assert_eq!(calls.load(Ordering::Relaxed), version);
         let first = composer.layout_root().unwrap().children[0];
         assert_eq!(

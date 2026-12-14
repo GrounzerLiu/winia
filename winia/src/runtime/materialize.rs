@@ -284,9 +284,9 @@ fn plain_label(modifier: &crate::modifier::Modifier) -> bool {
         )
 }
 
-/// Validate the entire child list before consuming a single reuse entry. A mismatch
-/// leaves the original descriptors available to the structural materializer.
-fn can_patch_labels(composer: &Composer, parent: usize, children: &[DescNode]) -> bool {
+/// Validate the full sibling list before any descriptor consumes a reuse entry.
+/// Descendants and skip claims stay on the structural path.
+fn stable_leaf_links(composer: &Composer, parent: usize, children: &[DescNode]) -> bool {
     let owner = &composer.arena.nodes[parent];
     if children.is_empty()
         || owner.children.len() != children.len()
@@ -300,20 +300,6 @@ fn can_patch_labels(composer: &Composer, parent: usize, children: &[DescNode]) -
             || desc.claimed.is_some()
             || !desc.children.is_empty()
             || desc.policy.is_some()
-            || desc.on_remove.is_some()
-            || desc.registrar.is_some()
-            || !desc.clear_registrar
-            || desc.focus_color.is_some()
-            || desc.composing_color.is_some()
-            || desc.cursor_index.is_some()
-            || desc.cursor_visible.is_some()
-            || desc.cursor_visible_visual.is_some()
-            || desc.cursor_callback.is_some()
-            || desc.display_focused.is_some()
-            || desc.ime_callback.is_some()
-            || desc.ime_edit_callback.is_some()
-            || desc.composing_range.is_some()
-            || !plain_label(&desc.modifier)
             || composer.previous_node(desc.key) != Some(idx)
         {
             return false;
@@ -322,22 +308,47 @@ fn can_patch_labels(composer: &Composer, parent: usize, children: &[DescNode]) -
         node.parent_id == Some(owner.id)
             && node.children.is_empty()
             && node.measure_policy.is_none()
-            && node.on_remove.is_none()
+            && node.subcomposed_child.is_none()
+            && !node.subcomposed
             && node.paint == crate::layout::node::PaintDisposition::InTree
-            && node.layout_direction == desc.direction
-            && node.has_text_content
-            && node.registrar.borrow().is_none()
-            && node.ime_callback.borrow().is_none()
-            && node.ime_edit_callback.borrow().is_none()
-            && node.cursor_callback.borrow().is_none()
-            && node.cursor_visible_visual.is_none()
-            && plain_label(&node.modifier)
     })
 }
 
-fn patch_labels(composer: &mut Composer, parent: usize, children: Vec<DescNode>) {
+/// Only the payload of this child needs to qualify for a plain text patch.
+fn can_patch_label(node: &crate::layout::node::LayoutNode, desc: &DescNode) -> bool {
+    node.has_text_content
+        && desc.clear_registrar
+        && node.layout_direction == desc.direction
+        && desc.on_remove.is_none()
+        && desc.registrar.is_none()
+        && desc.focus_color.is_none()
+        && desc.composing_color.is_none()
+        && desc.cursor_index.is_none()
+        && desc.cursor_visible.is_none()
+        && desc.cursor_visible_visual.is_none()
+        && desc.cursor_callback.is_none()
+        && desc.display_focused.is_none()
+        && desc.ime_callback.is_none()
+        && desc.ime_edit_callback.is_none()
+        && desc.composing_range.is_none()
+        && node.on_remove.is_none()
+        && node.registrar.borrow().is_none()
+        && node.ime_callback.borrow().is_none()
+        && node.ime_edit_callback.borrow().is_none()
+        && node.cursor_callback.borrow().is_none()
+        && node.cursor_visible_visual.is_none()
+        && plain_label(&desc.modifier)
+        && plain_label(&node.modifier)
+}
+
+fn patch_leaves(composer: &mut Composer, parent: usize, children: Vec<DescNode>) {
     for (position, desc) in children.into_iter().enumerate() {
         let idx = composer.arena.nodes[parent].children[position];
+        if !can_patch_label(&composer.arena.nodes[idx], &desc) {
+            // Keep normal modifier, callback and input handling on this allocation.
+            apply_node(composer, desc, Attachment::Retain(idx));
+            continue;
+        }
         composer.prev_node_by_key.remove(&desc.key);
         composer.reused_nodes.insert(idx);
         let node = &mut composer.arena.nodes[idx];
@@ -356,12 +367,22 @@ fn patch_labels(composer: &mut Composer, parent: usize, children: Vec<DescNode>)
     }
 }
 
+enum Attachment {
+    Root,
+    Append(usize),
+    Retain(usize),
+}
+
 /// Materialize a single desc node (children recursively) — Skip restore / node reuse / degraded rebuild.
 pub(crate) fn materialize_node(
     composer: &mut Composer,
     desc: DescNode,
     parent: Option<usize>,
 ) -> Option<usize> {
+    apply_node(composer, desc, parent.map_or(Attachment::Root, Attachment::Append))
+}
+
+fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -> Option<usize> {
     let DescNode {
         key,
         skip,
@@ -390,7 +411,7 @@ pub(crate) fn materialize_node(
     // Detached across this node's descriptor-driven child rebuild and re-attached at the end: the
     // subcomposed child has no descriptor (see `LayoutNode::subcomposed_child`).
     let mut adopted_child: Option<usize> = None;
-    let mut keep_labels = false;
+    let mut keep_links = false;
     let index = if let Some(idx) = claimed {
         // Claimed in place while the slot tree was walked: the node AND its subtree are already this
         // frame's materialization (verified node for node by `try_claim_skipped_subtree`), so there is
@@ -528,7 +549,13 @@ pub(crate) fn materialize_node(
         }
     } else {
         // Reused node: replace the old policy slot (this frame's parameters take effect + the pool does not grow — otherwise every frame's alloc leaks)
-        let reused_idx = composer.take_previous_node(key);
+        let reused_idx = match attachment {
+            Attachment::Retain(idx) => {
+                composer.prev_node_by_key.remove(&key);
+                Some(idx)
+            }
+            _ => composer.take_previous_node(key),
+        };
         let pidx = if let Some(ridx) = reused_idx {
             if let Some(p) = policy {
                 let old = composer.arena.nodes[ridx].measure_policy;
@@ -546,7 +573,7 @@ pub(crate) fn materialize_node(
         };
         let idx = if let Some(idx) = reused_idx {
             composer.reused_nodes.insert(idx);
-            keep_labels = can_patch_labels(composer, idx, &children);
+            keep_links = stable_leaf_links(composer, idx, &children);
             // Detach the subcomposed child before the descriptor-driven rebuild, re-attach after
             // (see `LayoutNode::subcomposed_child`). Its index stays valid: no arena slot is reused
             // between here and the re-attach.
@@ -554,7 +581,7 @@ pub(crate) fn materialize_node(
             let n = &mut composer.arena.nodes[idx];
             let children_changed =
                 n.children.len() != children.len() + usize::from(adopted_child.is_some());
-            if !keep_labels {
+            if !keep_links {
                 n.children.clear();
             }
             // Re-judge the content type from the new modifier (the reuse path does not rebuild the node — the
@@ -625,8 +652,9 @@ pub(crate) fn materialize_node(
             if !has_vscroll && !has_hscroll {
                 n.scroll_reverse = false;
             }
-            // Defensively reset parent_id (add_child sets the correct value again at the end)
-            n.parent_id = None;
+            if !matches!(attachment, Attachment::Retain(_)) {
+                n.parent_id = None;
+            }
             // Text content change detection: the dependency is registered on the parent container → the leaf Slot is Clean but TextContent changed
             // (input/selection) — without a re-measure cached_paragraph holds old content (the input never shows).
             // The comparison reads the snapshot of the node's LAST materialization, which is exactly
@@ -723,27 +751,20 @@ pub(crate) fn materialize_node(
             clear_textfield_input_state(n);
         }
     }
-    if let Some(p) = parent {
-        #[cfg(test)]
-        CHILD_LINKS.set(CHILD_LINKS.get() + 1);
-        composer.arena.add_child(p, index);
-    } else {
-        // NOTE: a second top-level desc silently REPLACES the first as the root — the first stays
-        // materialized but unreachable, so it is never measured and its callbacks never run. That is
-        // pinned by `test_only_one_top_level_node_becomes_the_root` (the behaviour is kept: making the
-        // root a synthetic container would move every node index and id, which reuse, shared elements
-        // and semantics all key off). A debug guard for it was written and removed: it fired in 17
-        // existing tests across `loading_indicator`, `progress_indicator`, `wavy_progress_indicator`
-        // and `switch`, i.e. components whose tests compose a multi-node component at the top level.
-        // Enabling it means deciding per call site (wrap in a container, or keep emitting siblings),
-        // which is its own round — recorded in `docs/state-architecture-progress.md`.
-        composer.arena.root = Some(index);
+    match attachment {
+        Attachment::Root => composer.arena.root = Some(index),
+        Attachment::Append(parent) => {
+            #[cfg(test)]
+            CHILD_LINKS.set(CHILD_LINKS.get() + 1);
+            composer.arena.add_child(parent, index);
+        }
+        Attachment::Retain(expected) => debug_assert_eq!(index, expected),
     }
-    if keep_labels {
-        patch_labels(composer, index, children);
+    if keep_links {
+        patch_leaves(composer, index, children);
     } else {
         for child in children {
-            materialize_node(composer, child, Some(index));
+            apply_node(composer, child, Attachment::Append(index));
         }
     }
     // Re-attach the subcomposed child last, and keep the field in step so the next frame's rebuild
