@@ -80,13 +80,26 @@ The [regression tests](../winia/src/runtime/composer/tests.rs) count text modifi
 
 The tests check measured width, preserved sibling handles, keyed reorder, removal and reinsertion, and the latest layout callback. The focused runtime, layout, text, selection, shared-transition and render suite passed 1,121 tests with one ignored on rerun. The first run missed the arc animation sampling window. That test passed alone and on rerun without changes.
 
-The materializer still builds and validates every descriptor in the group. These counts measure writes and attachments only. No frame timing or UI suite was run for this slice.
+These counts measure writes and attachments only. The original implementation built and validated a full descriptor for every child.
 
 ### Mixed leaf siblings
 
 The first implementation at `fd3fd3b` rebuilt every link if one sibling had a layout callback. The regression fixture changes one of 100 plain labels and replaces the callback on a separate label. The baseline produced 101 text modifier replacements and 101 attachments. With per-leaf dispatch, it produces two replacements and zero attachments. The changed label measures wider, the updated callback runs, and all handles and child positions stay stable.
 
 A second fixture changes a spacer width from 10 to 24 to 36 before the next layout and changes one label. It measures 36 at layout, with one text replacement, no attachments and the same parent IDs. The runtime, layout, text, selection, shared-transition and rendering suite passed 1,123 tests with one ignored. The counters exclude descriptor construction, validation, measurement and drawing.
+
+### Sparse leaf updates during collection
+
+`DESC_BUILDS` counts full `DescNode` constructions, including parent nodes. The two assertions failed against `ae0391e` before the collector changed.
+
+| Mounted workload | Full descriptors before | Full descriptors after | Child attachments after |
+| --- | ---: | ---: | ---: |
+| Change one of 100 labels | 101 | 1 | 0 |
+| Change one of 100 labels and replace a separate layout callback | 102 | 2 | 0 |
+
+A three-label fixture counts work consumed by `patch_leaves`. Repeating the same labels applies zero updates. Changing the first applies one. Changing the first and replacing the last key together builds four full descriptors and attaches three children. The first label keeps its identity and new text, the last receives a new identity, and the next identical composition applies zero updates.
+
+The focused runtime, layout, text, selection, shared-transition and render suite passed 1,124 tests with one ignored. Composition still produces `NodeDesc` payloads. The collector visits the sibling list and temporarily stores references to the payloads. These measurements cover descriptor construction and update operations only. Frame timing and the UI suite remain unmeasured for this change.
 
 ## Verification and rollback
 

@@ -45,6 +45,39 @@ pub(super) struct NodeDesc {
     pub(super) direction: crate::layout::LayoutDirection,
 }
 
+impl NodeDesc {
+    fn into_tree_node(self) -> crate::runtime::materialize::DescNode {
+        #[cfg(test)]
+        crate::runtime::materialize::DESC_BUILDS.with(|n| n.set(n.get() + 1));
+        crate::runtime::materialize::DescNode {
+            key: self.key,
+            skip: false,
+            modifier: self.modifier,
+            preserve_modifier: false,
+            policy: self.policy,
+            on_remove: self.on_remove,
+            dirty: self.dirty, // the Dirty state from start_slot (slot.dirty already consumed)
+            registrar: self.registrar,
+            clear_registrar: self.clear_registrar,
+            focus_color: self.focus_color,
+            selection_color: self.selection_color,
+            composing_color: self.composing_color,
+            cursor_index: self.cursor_index,
+            cursor_visible: self.cursor_visible,
+            cursor_visible_visual: self.cursor_visible_visual,
+            cursor_callback: self.cursor_callback,
+            display_focused: self.display_focused,
+            ime_callback: self.ime_callback,
+            ime_edit_callback: self.ime_edit_callback,
+            composing_range: self.composing_range,
+            direction: self.direction,
+            claimed: None,
+            leaf_updates: None,
+            children: Vec::new(),
+        }
+    }
+}
+
 /// One slot of a composed node. Each composable call corresponds to one Slot.
 pub(super) struct Slot {
     pub(super) key: u64,
@@ -254,6 +287,122 @@ pub(super) struct ClaimCtx<'a> {
     bails: usize,
 }
 
+fn can_patch_label(node: &crate::layout::node::LayoutNode, desc: &NodeDesc) -> bool {
+    node.has_text_content
+        && desc.clear_registrar
+        && node.layout_direction == desc.direction
+        && desc.on_remove.is_none()
+        && desc.registrar.is_none()
+        && desc.focus_color.is_none()
+        && desc.composing_color.is_none()
+        && desc.cursor_index.is_none()
+        && desc.cursor_visible.is_none()
+        && desc.cursor_visible_visual.is_none()
+        && desc.cursor_callback.is_none()
+        && desc.display_focused.is_none()
+        && desc.ime_callback.is_none()
+        && desc.ime_edit_callback.is_none()
+        && desc.composing_range.is_none()
+        && node.on_remove.is_none()
+        && node.registrar.borrow().is_none()
+        && node.ime_callback.borrow().is_none()
+        && node.ime_edit_callback.borrow().is_none()
+        && node.cursor_callback.borrow().is_none()
+        && node.cursor_visible_visual.is_none()
+        && crate::runtime::materialize::plain_label(&desc.modifier)
+        && crate::runtime::materialize::plain_label(&node.modifier)
+}
+
+/// Borrow the visited output first. A late mismatch must leave all payloads
+/// available to the structural collector, including those before a moved key.
+fn collect_leaf_slots<'a>(
+    slots: &'a mut [Slot],
+    owner: &crate::layout::node::LayoutNode,
+    ctx: &ClaimCtx,
+    leaves: &mut Vec<&'a mut Option<NodeDesc>>,
+) -> Option<()> {
+    for slot in slots.iter_mut().filter(|slot| slot.visited) {
+        if slot.movable_ref.is_some() {
+            return None;
+        }
+        if slot.is_scope && slot.desc.is_none() {
+            collect_leaf_slots(&mut slot.children, owner, ctx, leaves)?;
+            continue;
+        }
+        let desc = slot.desc.as_ref()?;
+        let &idx = owner.children.get(leaves.len())?;
+        let nodes = &ctx.arena.nodes;
+        if desc.policy.is_some()
+            || !slot.children.is_empty()
+            || ctx.prev.get(&desc.key)?.resolve_slot(nodes, desc.key)? != idx
+        {
+            return None;
+        }
+        let node = &nodes[idx];
+        if node.parent_id != Some(owner.id)
+            || !node.children.is_empty()
+            || node.measure_policy.is_some()
+            || node.subcomposed_child.is_some()
+            || node.subcomposed
+            || node.paint != crate::layout::node::PaintDisposition::InTree
+        {
+            return None;
+        }
+        leaves.push(&mut slot.desc);
+    }
+    Some(())
+}
+
+/// Retain links only after checking every position. The general descriptors and
+/// sparse label patches share the original order through the child position.
+fn collect_leaf_updates(
+    slots: &mut [Slot],
+    parent: &mut crate::runtime::materialize::DescNode,
+    ctx: &mut ClaimCtx,
+) -> Option<()> {
+    use crate::runtime::materialize::LeafUpdate;
+
+    if slots.is_empty() {
+        return None;
+    }
+    let nodes = &ctx.arena.nodes;
+    let idx = ctx.prev.get(&parent.key)?.resolve_slot(nodes, parent.key)?;
+    let owner = &nodes[idx];
+    if owner.children.is_empty() || owner.subcomposed || owner.subcomposed_child.is_some() {
+        return None;
+    }
+    let mut leaves = Vec::new();
+    collect_leaf_slots(slots, owner, ctx, &mut leaves)?;
+    if leaves.len() != owner.children.len() {
+        return None;
+    }
+
+    let mut updates = Vec::new();
+    for (slot, &idx) in leaves.into_iter().zip(&owner.children) {
+        let desc = slot.take().expect("validated leaf payload");
+        let node = &nodes[idx];
+        if !can_patch_label(node, &desc) {
+            parent.children.push(desc.into_tree_node());
+            updates.push(LeafUpdate::General(idx));
+            continue;
+        }
+        ctx.prev.remove(&desc.key);
+        ctx.reused.insert(idx);
+        let changed = !node.modifier.param_eq(&desc.modifier);
+        let color = desc.selection_color.filter(|&c| c != node.selection_color.get());
+        if changed || desc.dirty || color.is_some() {
+            updates.push(LeafUpdate::Label {
+                idx,
+                modifier: changed.then_some(desc.modifier),
+                dirty: desc.dirty,
+                color,
+            });
+        }
+    }
+    parent.leaf_updates = Some(updates);
+    Some(())
+}
+
 impl SlotTable {
     pub(super) fn runtime_snapshot(&self) -> SlotTableRuntimeSnapshot {
         SlotTableRuntimeSnapshot {
@@ -447,33 +596,11 @@ impl SlotTable {
                 return;
             }
             if let Some(desc) = slot.desc.take() {
-                let mut node = crate::runtime::materialize::DescNode {
-                    key: desc.key,
-                    skip: false,
-                    modifier: desc.modifier,
-                    preserve_modifier: false,
-                    policy: desc.policy,
-                    on_remove: desc.on_remove,
-                    dirty: desc.dirty, // the Dirty state from start_slot (slot.dirty already consumed)
-                    registrar: desc.registrar,
-                    clear_registrar: desc.clear_registrar,
-                    focus_color: desc.focus_color,
-                    selection_color: desc.selection_color,
-                    composing_color: desc.composing_color,
-                    cursor_index: desc.cursor_index,
-                    cursor_visible: desc.cursor_visible,
-                    cursor_visible_visual: desc.cursor_visible_visual,
-                    cursor_callback: desc.cursor_callback,
-                    display_focused: desc.display_focused,
-                    ime_callback: desc.ime_callback,
-                    ime_edit_callback: desc.ime_edit_callback,
-                    composing_range: desc.composing_range,
-                    direction: desc.direction,
-                    claimed: None,
-                    children: Vec::new(),
-                };
-                for child in &mut slot.children {
-                    rec(child, &mut node.children, false, depth + 1, ctx, store);
+                let mut node = desc.into_tree_node();
+                if collect_leaf_updates(&mut slot.children, &mut node, ctx).is_none() {
+                    for child in &mut slot.children {
+                        rec(child, &mut node.children, false, depth + 1, ctx, store);
+                    }
                 }
                 out.push(node);
             } else if !slot.is_scope {
@@ -483,6 +610,8 @@ impl SlotTable {
                 let claimed = SlotTable::try_claim_skipped_subtree(slot, ctx);
                 let sm = slot.skip_modifier.take();
                 let sp = slot.skip_policy.take();
+                #[cfg(test)]
+                crate::runtime::materialize::DESC_BUILDS.with(|n| n.set(n.get() + 1));
                 let mut node = crate::runtime::materialize::DescNode {
                     key: slot.key,
                     skip: true,
@@ -508,6 +637,7 @@ impl SlotTable {
                     ime_edit_callback: None,
                     composing_range: None,
                     direction: slot.direction,
+                    leaf_updates: None,
                     children: Vec::new(),
                 };
                 if claimed.is_none() {

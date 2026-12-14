@@ -930,7 +930,7 @@ fn build_labels(ctx: &mut ComposeCtx, count: usize, value: &str) {
 
 #[test]
 fn text_patch_updates_one_leaf_without_relinking_siblings() {
-    use crate::runtime::materialize::{CHILD_LINKS, TEXT_WRITES};
+    use crate::runtime::materialize::{CHILD_LINKS, DESC_BUILDS, TEXT_WRITES};
 
     let mut composer = Composer::new();
     let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
@@ -940,6 +940,7 @@ fn text_patch_updates_one_leaf_without_relinking_siblings() {
     assert_eq!(children.len(), 100);
     let index = composer.prev_node_by_key.clone();
     let old_width = composer.arena.nodes[children[1]].measured_size.width;
+    DESC_BUILDS.set(0);
     TEXT_WRITES.set(0);
     CHILD_LINKS.set(0);
     composer.compose(|ctx| build_labels(ctx, 100, "a much longer label"));
@@ -951,6 +952,48 @@ fn text_patch_updates_one_leaf_without_relinking_siblings() {
     assert_eq!(leaf.last_text.as_ref().unwrap().0, "a much longer label");
     assert!(leaf.measured_size.width > old_width);
     assert_eq!(work, (1, 0), "text writes and child attachments");
+    assert_eq!(DESC_BUILDS.get(), 1, "only the parent needs a full descriptor");
+}
+
+#[test]
+fn text_patch_ignores_clean_labels_and_recovers_from_a_late_key_change() {
+    use crate::runtime::materialize::{CHILD_LINKS, DESC_BUILDS, LEAF_UPDATES};
+
+    let mut composer = Composer::new();
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    let build = |ctx: &mut ComposeCtx, first: &str, tail: u64| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        crate::components::Text::new(first).build(ctx);
+        crate::components::Text::new("middle").build(ctx);
+        ctx.key(tail, |ctx| {
+            crate::components::Text::new("tail").build(ctx);
+        });
+        ctx.end_node();
+    };
+    let mut render = |first: &str, tail: u64, expected| {
+        DESC_BUILDS.set(0);
+        LEAF_UPDATES.set(0);
+        CHILD_LINKS.set(0);
+        composer.compose(|ctx| build(ctx, first, tail));
+        let work = (DESC_BUILDS.get(), LEAF_UPDATES.get(), CHILD_LINKS.get());
+        assert_eq!(work, expected, "descriptors, leaf updates and attachments");
+        composer.layout(bounds);
+        let children = &composer.layout_root().unwrap().children;
+        assert_eq!(children.len(), 3);
+        let nodes = &composer.arena.nodes;
+        assert_eq!(nodes[children[0]].last_text.as_ref().unwrap().0, first);
+        assert_eq!(nodes[children[1]].last_text.as_ref().unwrap().0, "middle");
+        assert_eq!(nodes[children[2]].last_text.as_ref().unwrap().0, "tail");
+        (nodes[children[0]].id, nodes[children[2]].id)
+    };
+    let mounted = render("initial", 1, (4, 0, 3));
+    assert_eq!(render("initial", 1, (1, 0, 0)), mounted);
+    assert_eq!(render("changed", 1, (1, 1, 0)), mounted);
+    let replaced = render("changed again", 2, (4, 0, 3));
+    assert_eq!(mounted.0, replaced.0);
+    assert_ne!(mounted.1, replaced.1);
+    assert_eq!(render("changed again", 2, (1, 0, 0)), replaced);
 }
 
 #[test]
@@ -1065,7 +1108,7 @@ fn text_patch_mixed_leaf_keeps_its_parent_and_latest_size_before_layout() {
 
 #[test]
 fn text_patch_mixed_siblings_keep_links_and_refresh_callback() {
-    use crate::runtime::materialize::{CHILD_LINKS, TEXT_WRITES};
+    use crate::runtime::materialize::{CHILD_LINKS, DESC_BUILDS, TEXT_WRITES};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let mut composer = Composer::new();
@@ -1090,6 +1133,7 @@ fn text_patch_mixed_siblings_keep_links_and_refresh_callback() {
     let children = composer.layout_root().unwrap().children.clone();
     let old_width = composer.arena.nodes[children[1]].measured_size.width;
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+    DESC_BUILDS.set(0);
     TEXT_WRITES.set(0);
     CHILD_LINKS.set(0);
     composer.compose(|ctx| build(ctx, 2));
@@ -1099,6 +1143,7 @@ fn text_patch_mixed_siblings_keep_links_and_refresh_callback() {
     assert_eq!(composer.layout_root().unwrap().children, children);
     assert!(composer.arena.nodes[children[1]].measured_size.width > old_width);
     assert_eq!((TEXT_WRITES.get(), CHILD_LINKS.get()), (2, 0));
+    assert_eq!(DESC_BUILDS.get(), 2, "only the parent and callback need descriptors");
 }
 
 #[test]
@@ -5464,6 +5509,7 @@ fn test_skip_recovery_sig_mismatch_direct() {
         ime_edit_callback: None,
         composing_range: None,
         direction: crate::layout::LayoutDirection::Ltr,
+        leaf_updates: None,
         children: vec![crate::runtime::materialize::DescNode {
             key: leaf0_key,
             skip: true,
@@ -5487,6 +5533,7 @@ fn test_skip_recovery_sig_mismatch_direct() {
             ime_edit_callback: None,
             composing_range: None,
             direction: crate::layout::LayoutDirection::Ltr,
+            leaf_updates: None,
             children: vec![],
         }],
     };

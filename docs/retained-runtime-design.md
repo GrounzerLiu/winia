@@ -113,9 +113,11 @@ For a keyed list `[A,B,C] -> [C,A,D]`, match by logical key within the list, det
 
 ### 4.1 First patchable case
 
-`stable_leaf_links` checks the full list of direct children under a reused parent before consuming any child reuse entries. Each descriptor must resolve to the same allocation, position and parent. Nested nodes, skip claims, subcomposition, leaves painted outside the tree and structural edits take the existing structural path. The parent still applies its own policy and modifiers.
+`collect_leaf_slots` walks visited output through transparent scopes and borrows the slot payloads in order. It checks allocation identity, parent, position and leaf shape against the mounted children. `collect_leaf_updates` checks the final length before taking any child payload or consuming its reuse entry. A mismatch anywhere leaves the entire group available for structural collection. Missing index entries, nested layout nodes, movable references, skipped nodes, subcomposition and leaves painted outside the tree also use the structural path.
 
-`patch_leaves` decides how to update each validated child. A plain label with the same layout direction and a single `TextContent` element can replace a changed modifier and refresh its text snapshot in place. Selection color and pending measurement invalidations still propagate. Labels with callbacks, input or selection state, and other leaf types run the normal update logic through `apply_node` with `Attachment::Retain`. That mode preserves both the parent child list and the child parent ID. `Attachment::Append` creates links on the structural path. Validation and payload comparison still scale with sibling count.
+For a validated group, the collector marks plain labels reused and emits a `LeafUpdate::Label` only for a changed modifier, a pending invalidation or a changed selection color. A callback or other general leaf keeps a full `DescNode` and a `General` marker in the ordered update list. `patch_leaves` consumes those descriptors in marker order with `Attachment::Retain`. An empty update list preserves all child links. A missing list selects structural attachment. The parent still applies its own policy and modifiers, and pending measurement invalidations survive until layout.
+
+Composition still builds each slot payload. Validation, comparison and temporary storage for borrowed slots scale with the number of siblings. The sparse list reduces the work passed to the materializer.
 
 | Difference | Work to enqueue |
 | --- | --- |
