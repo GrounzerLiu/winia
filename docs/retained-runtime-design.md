@@ -1,6 +1,6 @@
 # Winia retained runtime: design and migration specification
 
-**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Independent restart, incremental leaf patches and cached drawing remain proposals.
+**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Stable groups of plain text leaves support in-place updates. Independent restart and cached drawing remain proposals.
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 
@@ -113,7 +113,9 @@ For a keyed list `[A,B,C] -> [C,A,D]`, match by logical key within the list, det
 
 ### 4.1 First patchable case
 
-Start with a previously mounted, unambiguous text leaf. Require the same owner, node kind, child count, parent, modifier semantics and measurement policy. Exclude editable text, subcomposition, shared transition participants and unknown custom policies at first. If eligibility fails, send the original staged descriptor through normal materialization before mutating the node. Do not run the body a second time.
+The first implementation handles a nonempty list of plain text leaves under a reused parent. Before clearing any child links, `can_patch_labels` validates count, order, allocation, parent ID, direction and leaf kind for the entire list. Each label must have a single `TextContent` element with no layout callback or modifier nodes. Selection registrars, input callbacks, skipped or nested output, subcomposed parents and leaves painted outside the tree use normal materialization. The parent still updates its own policy and modifiers through the existing path.
+
+For an eligible group, `patch_labels` consumes each reuse entry and marks the node reused. It replaces the modifier and refreshes the text snapshot only for a changed payload. Selection color and pending measurement invalidations still propagate, including across repeated compositions before layout. Child links remain intact. Validation and payload comparison still scale with the number of siblings.
 
 | Difference | Work to enqueue |
 | --- | --- |
@@ -266,7 +268,7 @@ Use two independent fixtures replaying the same deterministic input and clock, n
 
 1. **P0:** instrument work at its actual loops. The first probe covers layout preparation only.
 2. **P1a:** maintain stable handle generations alongside current allocation and free paths. Cross-check the mapping after successful materialization and rollback. Do not change application behavior.
-3. **P1b:** introduce validated leaf patches. Count descriptors touched and legacy fallbacks by reason. Keep structural changes on the reference path until keyed edits and transition ownership pass differential tests.
+3. **P1b:** retain the plain-label path and measure descriptor visits and fallback reasons before widening it. Keep structural changes on the reference path until keyed edits and transition ownership pass differential tests.
 4. **P2–P4:** migrate restart owners, phase reads and policy dependencies independently. Remove an old subscription only when its replacement is observed in a regression test. Retire global sweeps after the per-owner indices survive removal, movement, failed commits and same-frame retries.
 5. **P5–P6:** evaluate optional surfaces independently of restart work. Delete rejected experiments. Remove compatibility paths only after the [plan](retained-runtime-plan.md) gates pass.
 

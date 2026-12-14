@@ -918,6 +918,145 @@ fn test_is_skip_after_clean_frame() {
     );
 }
 
+fn build_labels(ctx: &mut ComposeCtx, count: usize, value: &str) {
+    let root = ctx.next_key();
+    ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+    for i in 0..count {
+        let label = if i == 1 { value } else { "stable" };
+        crate::components::Text::new(label).build(ctx);
+    }
+    ctx.end_node();
+}
+
+#[test]
+fn text_patch_updates_one_leaf_without_relinking_siblings() {
+    use crate::runtime::materialize::{CHILD_LINKS, TEXT_WRITES};
+
+    let mut composer = Composer::new();
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    composer.compose(|ctx| build_labels(ctx, 100, "i"));
+    composer.layout(bounds);
+    let children = composer.layout_root().unwrap().children.clone();
+    assert_eq!(children.len(), 100);
+    let index = composer.prev_node_by_key.clone();
+    let old_width = composer.arena.nodes[children[1]].measured_size.width;
+    TEXT_WRITES.set(0);
+    CHILD_LINKS.set(0);
+    composer.compose(|ctx| build_labels(ctx, 100, "a much longer label"));
+    let work = (TEXT_WRITES.get(), CHILD_LINKS.get());
+    composer.layout(bounds);
+    assert_eq!(composer.prev_node_by_key, index);
+    assert_eq!(composer.layout_root().unwrap().children, children);
+    let leaf = &composer.arena.nodes[children[1]];
+    assert_eq!(leaf.last_text.as_ref().unwrap().0, "a much longer label");
+    assert!(leaf.measured_size.width > old_width);
+    assert_eq!(work, (1, 0), "text writes and child attachments");
+}
+
+#[test]
+fn text_patch_keeps_pending_measurement_across_repeated_composes() {
+    use crate::runtime::materialize::{CHILD_LINKS, TEXT_WRITES};
+
+    let mut composer = Composer::new();
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    composer.compose(|ctx| build_labels(ctx, 3, "i"));
+    composer.layout(bounds);
+    let leaf = composer.layout_root().unwrap().children[1];
+    let old_width = composer.arena.nodes[leaf].measured_size.width;
+    TEXT_WRITES.set(0);
+    CHILD_LINKS.set(0);
+    for label in ["intermediate", "final longer label", "final longer label"] {
+        composer.compose(|ctx| build_labels(ctx, 3, label));
+        assert!(composer.arena.nodes[leaf].dirty);
+    }
+    assert_eq!((TEXT_WRITES.get(), CHILD_LINKS.get()), (2, 0));
+    composer.layout(bounds);
+    let node = &composer.arena.nodes[leaf];
+    assert_eq!(node.last_text.as_ref().unwrap().0, "final longer label");
+    assert!(node.measured_size.width > old_width);
+    TEXT_WRITES.set(0);
+    composer.compose(|ctx| build_labels(ctx, 3, "final longer label"));
+    assert_eq!((TEXT_WRITES.get(), CHILD_LINKS.get()), (0, 0));
+}
+
+#[test]
+fn text_patch_falls_back_for_keyed_moves_insertions_and_removals() {
+    use crate::runtime::materialize::CHILD_LINKS;
+
+    fn build(ctx: &mut ComposeCtx, keys: &[u64]) {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        for &key in keys {
+            ctx.key(key, |ctx| {
+                crate::components::Text::new(format!("label {key}")).build(ctx);
+            });
+        }
+        ctx.end_node();
+    }
+
+    let mut composer = Composer::new();
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    let mut render = |keys: &[u64]| {
+        CHILD_LINKS.set(0);
+        composer.compose(|ctx| build(ctx, keys));
+        composer.layout(bounds);
+        let parent = composer.layout_root().unwrap();
+        assert_eq!(parent.children.len(), keys.len());
+        assert_eq!(CHILD_LINKS.get(), keys.len());
+        parent
+            .children
+            .iter()
+            .zip(keys)
+            .map(|(&idx, key)| {
+                let node = &composer.arena.nodes[idx];
+                assert_eq!(node.parent_id, Some(parent.id));
+                assert_eq!(node.last_text.as_ref().unwrap().0, format!("label {key}"));
+                node.id
+            })
+            .collect::<Vec<_>>()
+    };
+    let initial = render(&[1, 2, 3]);
+    assert_eq!(render(&[1, 3, 2]), vec![initial[0], initial[2], initial[1]]);
+    assert_eq!(render(&[1, 3]), vec![initial[0], initial[2]]);
+    let restored = render(&[1, 2, 3]);
+    assert_eq!(restored[0], initial[0]);
+    assert_eq!(restored[2], initial[2]);
+    assert_ne!(restored[1], initial[1]);
+}
+
+#[test]
+fn text_patch_falls_back_before_applying_a_late_callback() {
+    use crate::runtime::materialize::CHILD_LINKS;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut composer = Composer::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    for version in 0..=2 {
+        CHILD_LINKS.set(0);
+        let seen = calls.clone();
+        composer.compose(|ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            crate::components::Text::new(format!("first {version}")).build(ctx);
+            let mut label = crate::components::Text::new("second");
+            if version != 0 {
+                label = label.on_text_layout(move |_| seen.store(version, Ordering::Relaxed));
+            }
+            label.build(ctx);
+            ctx.end_node();
+        });
+        composer.layout(bounds);
+        assert_eq!(CHILD_LINKS.get(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), version);
+        let first = composer.layout_root().unwrap().children[0];
+        assert_eq!(
+            composer.arena.nodes[first].last_text.as_ref().unwrap().0,
+            format!("first {version}")
+        );
+    }
+}
+
 #[test]
 fn a_claimed_root_keeps_its_index_between_layouts() {
     use crate::runtime::materialize::REFILL_VISITS;

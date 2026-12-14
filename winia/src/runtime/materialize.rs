@@ -8,6 +8,12 @@
 use crate::layout::node::{NodeArena, NodeHandle, NodeIndex};
 use crate::runtime::composer::Composer;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEXT_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static CHILD_LINKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Composition-output descriptor tree node (the materialization input).
 pub(crate) struct DescNode {
     pub(crate) key: u64,
@@ -269,6 +275,87 @@ fn clear_textfield_input_state(n: &mut crate::layout::node::LayoutNode) {
     n.focused = false;
 }
 
+/// Only direct, non-interactive labels can bypass the general node lifecycle.
+fn plain_label(modifier: &crate::modifier::Modifier) -> bool {
+    modifier.modifier_nodes().is_empty()
+        && matches!(
+            modifier.elements(),
+            [crate::modifier::ModifierElement::TextContent { on_text_layout: None, .. }]
+        )
+}
+
+/// Validate the entire child list before consuming a single reuse entry. A mismatch
+/// leaves the original descriptors available to the structural materializer.
+fn can_patch_labels(composer: &Composer, parent: usize, children: &[DescNode]) -> bool {
+    let owner = &composer.arena.nodes[parent];
+    if children.is_empty()
+        || owner.children.len() != children.len()
+        || owner.subcomposed_child.is_some()
+        || owner.subcomposed
+    {
+        return false;
+    }
+    children.iter().zip(&owner.children).all(|(desc, &idx)| {
+        if desc.skip
+            || desc.claimed.is_some()
+            || !desc.children.is_empty()
+            || desc.policy.is_some()
+            || desc.on_remove.is_some()
+            || desc.registrar.is_some()
+            || !desc.clear_registrar
+            || desc.focus_color.is_some()
+            || desc.composing_color.is_some()
+            || desc.cursor_index.is_some()
+            || desc.cursor_visible.is_some()
+            || desc.cursor_visible_visual.is_some()
+            || desc.cursor_callback.is_some()
+            || desc.display_focused.is_some()
+            || desc.ime_callback.is_some()
+            || desc.ime_edit_callback.is_some()
+            || desc.composing_range.is_some()
+            || !plain_label(&desc.modifier)
+            || composer.previous_node(desc.key) != Some(idx)
+        {
+            return false;
+        }
+        let node = &composer.arena.nodes[idx];
+        node.parent_id == Some(owner.id)
+            && node.children.is_empty()
+            && node.measure_policy.is_none()
+            && node.on_remove.is_none()
+            && node.paint == crate::layout::node::PaintDisposition::InTree
+            && node.layout_direction == desc.direction
+            && node.has_text_content
+            && node.registrar.borrow().is_none()
+            && node.ime_callback.borrow().is_none()
+            && node.ime_edit_callback.borrow().is_none()
+            && node.cursor_callback.borrow().is_none()
+            && node.cursor_visible_visual.is_none()
+            && plain_label(&node.modifier)
+    })
+}
+
+fn patch_labels(composer: &mut Composer, parent: usize, children: Vec<DescNode>) {
+    for (position, desc) in children.into_iter().enumerate() {
+        let idx = composer.arena.nodes[parent].children[position];
+        composer.prev_node_by_key.remove(&desc.key);
+        composer.reused_nodes.insert(idx);
+        let node = &mut composer.arena.nodes[idx];
+        if !node.modifier.param_eq(&desc.modifier) {
+            #[cfg(test)]
+            TEXT_WRITES.set(TEXT_WRITES.get() + 1);
+            node.modifier = desc.modifier;
+            node.refresh_text_snapshot();
+            node.dirty = true;
+        }
+        // A later compose before layout must preserve an earlier invalidation.
+        node.dirty |= desc.dirty;
+        if let Some(color) = desc.selection_color {
+            node.selection_color.set(color);
+        }
+    }
+}
+
 /// Materialize a single desc node (children recursively) — Skip restore / node reuse / degraded rebuild.
 pub(crate) fn materialize_node(
     composer: &mut Composer,
@@ -303,6 +390,7 @@ pub(crate) fn materialize_node(
     // Detached across this node's descriptor-driven child rebuild and re-attached at the end: the
     // subcomposed child has no descriptor (see `LayoutNode::subcomposed_child`).
     let mut adopted_child: Option<usize> = None;
+    let mut keep_labels = false;
     let index = if let Some(idx) = claimed {
         // Claimed in place while the slot tree was walked: the node AND its subtree are already this
         // frame's materialization (verified node for node by `try_claim_skipped_subtree`), so there is
@@ -458,6 +546,7 @@ pub(crate) fn materialize_node(
         };
         let idx = if let Some(idx) = reused_idx {
             composer.reused_nodes.insert(idx);
+            keep_labels = can_patch_labels(composer, idx, &children);
             // Detach the subcomposed child before the descriptor-driven rebuild, re-attach after
             // (see `LayoutNode::subcomposed_child`). Its index stays valid: no arena slot is reused
             // between here and the re-attach.
@@ -465,7 +554,9 @@ pub(crate) fn materialize_node(
             let n = &mut composer.arena.nodes[idx];
             let children_changed =
                 n.children.len() != children.len() + usize::from(adopted_child.is_some());
-            n.children.clear();
+            if !keep_labels {
+                n.children.clear();
+            }
             // Re-judge the content type from the new modifier (the reuse path does not rebuild the node — the
             // content-kind flags must be kept in sync, otherwise measure_node takes the wrong path from the stale flags:
             // text→plain leaf (width collapse) or plain→text (wrongly taking the text layout path))
@@ -489,6 +580,10 @@ pub(crate) fn materialize_node(
                 // Reset the TextField-specific fields on a content-type switch (stale old semantics do not apply to the new type;
                 // if the new type needs these fields, desc conditionally writes back the correct values)
                 clear_textfield_state(n);
+            }
+            #[cfg(test)]
+            if n.has_text_content {
+                TEXT_WRITES.set(TEXT_WRITES.get() + 1);
             }
             n.modifier = modifier;
             crate::layout::node::sync_modifier_nodes(n);
@@ -629,6 +724,8 @@ pub(crate) fn materialize_node(
         }
     }
     if let Some(p) = parent {
+        #[cfg(test)]
+        CHILD_LINKS.set(CHILD_LINKS.get() + 1);
         composer.arena.add_child(p, index);
     } else {
         // NOTE: a second top-level desc silently REPLACES the first as the root — the first stays
@@ -642,8 +739,12 @@ pub(crate) fn materialize_node(
         // which is its own round — recorded in `docs/state-architecture-progress.md`.
         composer.arena.root = Some(index);
     }
-    for child in children {
-        materialize_node(composer, child, Some(index));
+    if keep_labels {
+        patch_labels(composer, index, children);
+    } else {
+        for child in children {
+            materialize_node(composer, child, Some(index));
+        }
     }
     // Re-attach the subcomposed child last, and keep the field in step so the next frame's rebuild
     // can detach it again — and so the Skip arm's shape check can subtract it.

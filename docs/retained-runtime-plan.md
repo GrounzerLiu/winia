@@ -66,7 +66,21 @@ A single verified root claim can carry its index into the next compose. The [reg
 
 `cargo test --locked -p winia --lib` passed 2,769 tests with one ignored. The counter covers only the index refill walk. Claim validation, live-slot collection, modifier registration and the layout walk remain. This run did not measure frame time.
 
-Next, validate an in-place leaf update against the structural path, including same-frame composition, text measurement and sibling identity.
+## P1b: in-place updates for plain text siblings
+
+The [materializer](../winia/src/runtime/materialize.rs) validates the complete list of direct children under a reused parent. Every entry must resolve to the same allocation, parent and position. Unsupported siblings, keyed moves and changes in child count send the list through the structural path before any child patch is applied.
+
+The [regression tests](../winia/src/runtime/composer/tests.rs) count text modifier replacements and child attachments at the points where they happen. The baseline assertion failed on the old path with 100 replacements and 100 attachments.
+
+| Workload | Text modifier replacements | Child attachments |
+| --- | ---: | ---: |
+| Change one of 100 mounted labels | 1 | 0 |
+| Change a label twice and repeat its final value before layout | 2 | 0 |
+| Compose the same labels again after layout | 0 | 0 |
+
+The tests check measured width, preserved sibling handles, keyed reorder, removal and reinsertion, and the latest layout callback. The focused runtime, layout, text, selection, shared-transition and render suite passed 1,121 tests with one ignored on rerun. The first run missed the arc animation sampling window. That test passed alone and on rerun without changes.
+
+The materializer still builds and validates every descriptor in the group. These counts measure writes and attachments only. No frame timing or UI suite was run for this slice.
 
 ## Verification and rollback
 
