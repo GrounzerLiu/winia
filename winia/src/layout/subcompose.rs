@@ -12,12 +12,11 @@
 //! node index, or the arena. A subcomposing policy therefore cannot register its composition where the
 //! framework can see it. Three pieces bridge that, each chosen to fit the framework's existing shape:
 //!
-//! 1. **A thread-local marker** ([`swap_measuring_node`]) armed by `measure_node` around a real
-//!    measurement, holding the node index being measured. The policy asks for the current node with
-//!    [`current_measuring_node`].
-//! 2. **A registry on the composer** ([`Composer::subcompositions`]) where a policy parks the result,
-//!    keyed by that node index — the same "the node holds an index into a pool that lives outside it"
-//!    arrangement `measure_policy` already uses, just for a composition instead of a policy.
+//! 1. **A measurement guard** ([`MeasuringNodeGuard`]) records the current node allocation and
+//!    restores the enclosing measurement on return or unwind. [`current_measuring_node`] exposes
+//!    only the transient index to policies.
+//! 2. **A registry on the composer** ([`Composer::subcompositions`]) parks each result against
+//!    the handle of the node that requested it.
 //! 3. **An adoption pass in `Composer::layout`**: after the tree is measured, every registered
 //!    subcomposition is moved into the arena, re-based, attached under its node, and marked reused.
 //!
@@ -26,16 +25,11 @@
 //! bookkeeping that break if you skip them: child indices, **policy indices**, and reachability (the
 //! compose tail's prev-drain reads `reused_nodes`).
 //!
-//! # Status
-//!
-//! The registry is per-frame: a subcomposition is re-registered every time its node measures, and its
-//! adopted nodes are re-adopted. Nothing is reused across frames yet — a settled subtree still walks
-//! its nodes and re-allocates them, which a later round would fix by keying the adopted subtree on the
-//! component's own key. It is a working facility, not an optimized one, and it is deliberately not
-//! used by any shipped component yet.
+//! Each host owns the slot tables for its live subcomposing nodes. Adoption moves the measured
+//! nodes into the parent arena, but a repeated measurement of the same allocation keeps its slots.
 
 use crate::layout::constraints::Constraints;
-use crate::layout::node::{LayoutNode, NodeArena, NodeMarks};
+use crate::layout::node::{LayoutNode, NodeArena, NodeHandle, NodeMarks};
 use crate::runtime::composer::ComposeCtx;
 use crate::runtime::composer::Composer;
 use crate::unit::Size;
@@ -44,7 +38,7 @@ thread_local! {
     /// The node index currently being measured, or `None`. Set by `measure_node` around a real
     /// measurement; nested measurements swap it in and out (as the frame's own TLS guards do), so a
     /// policy deep inside a subtree still registers against its OWN node.
-    static MEASURING_NODE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static MEASURING_NODE: std::cell::Cell<Option<NodeHandle>> = const { std::cell::Cell::new(None) };
 
     /// The composer whose `layout()` is running, while it is running. A `MeasurePolicy::measure` gets
     /// no access to the composer, so this is how a subcomposing policy reaches the registry it parks
@@ -52,17 +46,6 @@ thread_local! {
     /// (`ACTIVE_SLOT_KEY`, `GROUP_STACK`), with a guard for the same reason: it must be restored on
     /// panic.
     static LAYOUT_HOST: std::cell::Cell<Option<*mut Composer>> = const { std::cell::Cell::new(None) };
-
-    /// The composition that ran for a subcomposing node last frame, so the next frame composes its
-    /// content into the SAME slot table — a `remember` reads its value out of that table by slot key,
-    /// so the table is what has to survive a frame. Keyed by the node being measured; an entry is
-    /// replaced when that node measures again.
-    ///
-    /// Keyed by (HOST COMPOSER id, node index). The node index alone is not a key: indices are local to
-    /// a composer, so two windows — or a page and an overlay — both have a node 0, and a composer built
-    /// for one would be handed to the other, carrying its slots (and its remembered values) across.
-    static SUBCOMPOSITION_CACHE: std::cell::RefCell<std::collections::HashMap<(u64, usize), Box<Composer>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// Arms [`LAYOUT_HOST`] for the duration of a layout pass, restoring the previous host on drop
@@ -89,18 +72,19 @@ impl Drop for LayoutHostGuard {
     }
 }
 
-/// Swap the "currently measuring" marker, returning the previous value. Internal plumbing for
-/// `measure_node`; a policy should use [`current_measuring_node`].
-pub(crate) fn swap_measuring_node(next: Option<usize>) -> Option<usize> {
-    MEASURING_NODE.with(|m| m.replace(next))
+/// Restore the enclosing measurement even if a nested policy unwinds.
+pub(crate) struct MeasuringNodeGuard(Option<NodeHandle>);
+
+impl MeasuringNodeGuard {
+    pub(crate) fn enter(nodes: &[LayoutNode], index: usize) -> Self {
+        let node = NodeHandle::capture(nodes, index);
+        Self(MEASURING_NODE.with(|m| m.replace(Some(node))))
+    }
 }
 
-/// How many subcompositions have been parked so far in this layout pass. `measure_node` samples it
-/// before and after a measurement to learn whether that node's policy composed anything.
-pub(crate) fn subcomposition_count() -> usize {
-    match LAYOUT_HOST.with(|h| h.get()) {
-        Some(host) => unsafe { (*host).subcompositions.len() },
-        None => 0,
+impl Drop for MeasuringNodeGuard {
+    fn drop(&mut self) {
+        MEASURING_NODE.with(|m| m.set(self.0));
     }
 }
 
@@ -114,7 +98,7 @@ pub(crate) fn compose_generation() -> Option<u64> {
 
 /// The node index being measured right now, if the caller is inside a `measure` call.
 pub fn current_measuring_node() -> Option<usize> {
-    MEASURING_NODE.with(|m| m.get())
+    MEASURING_NODE.get().map(|node| node.index)
 }
 
 /// One parked subcomposition: the composer holding its slots/tree and the constraints it ran under.
@@ -194,9 +178,7 @@ fn compose_keyed(ctx: &mut ComposeCtx, node: Option<usize>, content: impl Fn(&mu
 /// `BoxWithConstraints` / `TabRow` content has to wait on that window's frames, and window 0 never
 /// ticks.
 ///
-/// Applied on EVERY branch, not just the fresh one: the cached and remembered composers come back
-/// from earlier layout passes, and the thread-local cache is not scoped to a window, so a composer
-/// built while another window laid out the same node index can be handed to this one.
+/// Refresh the host context even on a cache hit: providers may have changed.
 fn inherit_window(host: Option<*mut Composer>, composer: &mut Composer) {
     let Some(host) = host else { return };
     // SAFETY: LAYOUT_HOST is armed for the duration of `Composer::layout` (see `LayoutHostGuard`),
@@ -224,48 +206,23 @@ fn subcompose_sized(
     sized_by_content: bool,
     content: impl Fn(&mut ComposeCtx),
 ) -> Size {
-    // ONE composition per frame. The frame handler can run `layout()` more than once in a frame (it
-    // does, when a shared flight attaches a layout override), and each of those would otherwise
-    // compose the content again — the second time with the constraints the first pass's measurement
-    // left behind, which is how the component's own size came out 0 while its adopted child read 98
-    // (measured in a real window). A cached composition is re-arranged instead, which is also the
-    // cheap path: composing, materializing and shaping the content are the expensive parts.
-    let host = LAYOUT_HOST.with(|h| h.get());
-    let cached = host.and_then(|host| unsafe { (*host).take_cached_subcomposition() });
-    let node = current_measuring_node();
-    // The composition that ran for THIS node last frame, if any: composing the content into its slot
-    // table again is what lets a `remember` inside the content survive the frame.
-    let host_uid = host.map(|host| unsafe { (*host).uid() });
-    let remembered = match (host_uid, node) {
-        (Some(uid), Some(n)) => SUBCOMPOSITION_CACHE.with(|c| c.borrow_mut().remove(&(uid, n))),
-        _ => None,
+    let host = LAYOUT_HOST.get();
+    let owner = MEASURING_NODE.get();
+    // SAFETY: the layout guard owns the host for this pass. Only the cache is accessed;
+    // the measurement already holds the node vector. Do not borrow it again here.
+    let remembered = host.zip(owner).and_then(|(host, node)| unsafe {
+        (*host).subcomposition_cache.remove(&node)
+    });
+    let mut inner = match remembered {
+        Some(mut inner) => {
+            inner.prepare_subcomposition_for_recompose();
+            inner
+        }
+        None => Box::new(Composer::new()),
     };
-    let inner: Box<Composer> = match (cached, remembered) {
-        // Same constraints as the parked composition: arrange the EXISTING tree again rather than
-        // composing the content a second time this frame.
-        (Some(mut composer), _) if composer_ran_under(&composer, constraints) => {
-            inherit_window(host, &mut composer);
-            composer.relayout_subcomposition(constraints);
-            composer
-        }
-        // A LATER frame, with the composition this node ran last time: compose into it, so the slots
-        // (and the values they remember) carry over.
-        (_, Some(composer)) => {
-            let mut composer = composer;
-            inherit_window(host, &mut composer);
-            composer.prepare_subcomposition_for_recompose();
-            composer.compose(|ctx| compose_keyed(ctx, node, content));
-            composer.layout(constraints);
-            composer
-        }
-        _ => {
-            let mut fresh = Box::new(Composer::new());
-            inherit_window(host, &mut fresh);
-            fresh.compose(|ctx| compose_keyed(ctx, node, content));
-            fresh.layout(constraints);
-            fresh
-        }
-    };
+    inherit_window(host, &mut inner);
+    inner.compose(|ctx| compose_keyed(ctx, owner.map(|node| node.index), content));
+    inner.layout(constraints);
     let size = match inner.layout_root_idx() {
         Some(root) => inner.arena_nodes()[root].measured_size,
         None => Size::new(0.0, 0.0),
@@ -275,19 +232,12 @@ fn subcompose_sized(
         constraints,
         sized_by_content,
     };
-    match current_measuring_node() {
-        Some(node) => {
-            // Park it on the composer whose layout is running. `LAYOUT_HOST` is armed by
-            // `Composer::layout` for exactly this window.
-            let host = LAYOUT_HOST.with(|h| h.get());
-            match host {
-                Some(host) => unsafe { (*host).park_subcomposition(node, entry) },
-                None => debug_assert!(
-                    false,
-                    "subcompose() ran outside a layout pass: nothing would adopt the composition"
-                ),
-            }
-        }
+    match owner {
+        Some(node) => match host {
+            // SAFETY: park in the host registry only, without touching the measured arena.
+            Some(host) => unsafe { (*host).subcompositions.push((node, entry)) },
+            None => debug_assert!(false, "subcompose() ran outside a layout pass"),
+        },
         None => {
             // Not inside a measurement: there is nowhere to park it, and silently dropping the
             // composition would look like "the content did not render" for no visible reason.
@@ -300,42 +250,25 @@ fn subcompose_sized(
     size
 }
 
-/// Adopt every parked subcomposition into `arena`, attaching each under the node that ran it, and
-/// hand back the LAST composition so the frame can re-arrange it instead of composing again on a
-/// second layout pass (see `Composer::subcomposition_cache`).
-///
-/// The inner composer is taken out of the entry and handed back to the cache when the adoption
-/// succeeded: its ARENA is drained into the outer arena by `adopt_one`, but its SLOT TABLE is what the
-/// next frame's composition needs (that is where the content's remembered values live).
+/// Only an allocation that still owns its slot may receive a measured subtree.
 pub(crate) fn adopt_parked(
     arena: &mut NodeArena,
     reused: &mut NodeMarks,
-    mut parked: Vec<(usize, Subcomposition)>,
-    host_uid: u64,
-) -> Option<Box<Composer>> {
-    let mut adopted = 0;
-    for (node_idx, entry) in parked.drain(..) {
-        if node_idx >= arena.nodes.len() {
-            // The node the composition belonged to is gone (a fold freed it, or the arena shrank).
-            // Nothing to attach to: drop the composition rather than adopt an orphan.
+    parked: Vec<(NodeHandle, Subcomposition)>,
+    cache: &mut std::collections::HashMap<NodeHandle, Box<Composer>>,
+) {
+    for (owner, entry) in parked {
+        let Some(parent) = owner.resolve(&arena.nodes) else {
             continue;
-        }
+        };
+        // Mark the policy that parked the entry, never its measuring ancestors.
+        arena.nodes[parent].subcomposed = true;
         let sized_by_content = entry.sized_by_content();
-        let mut composer = entry.into_composer();
-        if adopt_one(&mut composer, arena, reused, node_idx, sized_by_content).is_some() {
-            adopted += 1;
-            // Keep the composition for THIS node: the next frame composes the content into it, and the
-            // slots (with what they remember) come back. The key is the arena index, which is stable
-            // while the node is: an entry is replaced when the node measures again, and the cache holds
-            // at most one composer per subcomposing node.
-            SUBCOMPOSITION_CACHE.with(|c| {
-                c.borrow_mut()
-                    .insert((host_uid, node_idx), Box::new(composer));
-            });
+        let mut inner = entry.into_composer();
+        if adopt_one(&mut inner, arena, reused, parent, sized_by_content).is_some() {
+            cache.insert(owner, Box::new(inner));
         }
     }
-    let _ = adopted;
-    None
 }
 
 /// Move one subcomposition's tree into the arena and parent it under `parent`.
@@ -451,12 +384,6 @@ fn adopt_one(
         );
     }
     Some(adopted_root)
-}
-
-/// Whether a cached composition was laid out under these constraints — i.e. whether arranging it again
-/// is enough. The comparison is on the whole `Constraints`, so a resize re-composes.
-fn composer_ran_under(composer: &Composer, constraints: Constraints) -> bool {
-    composer.cached_root_constraints() == Some(constraints)
 }
 
 /// The measured geometry of an adopted subtree, relative to its root, in pre-order.
@@ -725,13 +652,24 @@ mod tests {
         composer.compose(build());
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
 
+        // Unmount and remount at the same logical call site and recycled arena index.
+        assert_eq!(composer.subcomposition_cache.len(), 1);
+        composer.compose(|_| {});
+        assert!(composer.subcomposition_cache.is_empty());
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        assert!(composer.layout_root_idx().is_none());
+        composer.compose(build());
+        assert_eq!(composer.layout_root_idx(), Some(root));
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+
         let seen = seen.lock().unwrap().clone();
         eprintln!("[subcompose-test] remember values across frames: {seen:?}");
         assert_eq!(
             seen.len(),
-            2,
-            "the content composed on both frames: {seen:?}"
+            3,
+            "the content must run twice and again after remount: {seen:?}"
         );
+        assert_ne!(seen[1], seen[2], "a recycled slot must start with fresh state");
         // The assertion this test was written to flip: the composition (its state included) survives a
         // frame. It was `assert_ne!` while the reuse did not exist — `[1, 2]`, a fresh composition
         // each frame.
@@ -741,6 +679,80 @@ mod tests {
              come back with the same value, or stateful content (an animation, a scroll position) \
              resets every frame. Measured now: {seen:?}"
         );
+    }
+
+    #[test]
+    fn only_the_direct_owner_is_marked_as_subcomposing() {
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                crate::modifier::Modifier::new(),
+                crate::layout::BoxLayout::new(),
+            );
+            let child = ctx.next_key();
+            ctx.start_container(
+                child,
+                crate::modifier::Modifier::new(),
+                TextSubcomposePolicy {
+                    text: "child".into(),
+                    runs: None,
+                },
+            );
+            ctx.end_node();
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        let root = composer.layout_root().unwrap();
+        let child = &composer.arena.nodes[root.children[0]];
+        assert!(child.subcomposed && child.subcomposed_child.is_some());
+        assert!(!root.subcomposed, "a descendant parked content, not the root");
+    }
+
+    #[test]
+    fn a_recycled_parent_rejects_an_old_parked_subtree() {
+        let mut arena = NodeArena::new();
+        let index = arena.alloc(LayoutNode::default());
+        let old = NodeHandle::capture(&arena.nodes, index);
+        let mut inner = Composer::new();
+        inner.compose(|ctx| {
+            crate::components::Text::new("old child").build(ctx);
+        });
+        let constraints = Constraints::new(0.0, 200.0, 0.0, 200.0);
+        inner.layout(constraints);
+        assert!(inner.layout_root_idx().is_some());
+        let entry = Subcomposition {
+            composer: inner,
+            constraints,
+            sized_by_content: true,
+        };
+        arena.free_node(index);
+        assert_eq!(old.resolve(&arena.nodes), None);
+        assert_eq!(arena.alloc(LayoutNode::default()), index);
+        let mut cache = std::collections::HashMap::new();
+        adopt_parked(
+            &mut arena,
+            &mut NodeMarks::default(),
+            vec![(old, entry)],
+            &mut cache,
+        );
+        assert!(cache.is_empty());
+        assert!(arena.nodes[index].children.is_empty());
+        assert_eq!(arena.nodes.len(), 1);
+    }
+
+    #[test]
+    fn a_panicking_nested_measurement_restores_the_enclosing_owner() {
+        let nodes = [LayoutNode::default(), LayoutNode::default()];
+        let _outer = MeasuringNodeGuard::enter(&nodes, 0);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _inner = MeasuringNodeGuard::enter(&nodes, 1);
+            assert_eq!(current_measuring_node(), Some(1));
+            panic!("nested measurement failed");
+        }));
+        assert!(result.is_err());
+        assert_eq!(MEASURING_NODE.get(), Some(NodeHandle::capture(&nodes, 0)));
     }
 
     /// `subcompose()` outside a measurement has nowhere to park the composition. The contract is

@@ -1,0 +1,68 @@
+# Retained runtime: incremental frame pipeline
+
+See the [detailed runtime design](retained-runtime-design.md) for the ownership model, phase contracts, recovery rules, rendering policy and acceptance matrix.
+
+Baseline: local `v2` at `2c33e9d`. Work on `retained-runtime`. Keep `exp/scoped-reentry` as a comparison, not a prerequisite for applications.
+
+## Goal and scope
+
+Changing one label should update its owner and the nodes that actually depend on its output. A paint-only change should not pay for composition or measurement. Keep ordinary `#[composable]`, `remember`, borrowed container bodies and the current rendering backend usable throughout the migration.
+
+Start with the existing arena, not a parallel UI tree. A composition scope owns remembered values and zero or more node ranges. A layout node owns geometry and draw data. Both have stable identities; prevent stale work from targeting a recycled arena slot by checking a generation and the owning window. See [current costs](frame-pipeline.md) and [the restart experiment](scoped-recomposition.md).
+
+## Update contract
+
+1. Record reads at the point of execution, not at state construction. A value may have multiple observers. Follow [Compose phases](https://developer.android.com/develop/ui/compose/phases): a placement read alone does not request measurement, and a draw read alone does not request composition. Untracked writes and event-loop wake policy remain explicit.
+2. Drain per-window queues in dependency order: restart scopes, apply node changes, measure, place, draw or composite. Coalesce repeated invalidations. If a parent removes a queued child, discard that work; if it retains but skips the child, keep the pending invalidation. Preserve writes arriving during a pass.
+3. Commit read sets and changes together. On failure, restore the last valid geometry, subscriptions and pending work. Run effect disposal exactly once after a successful removal. A skipped subtree keeps its reads and identity.
+4. Keep external redraw, resize, scale change and device recovery independent of state writes. Never assume that a swapchain image contains the previous frame.
+
+## Delivery sequence
+
+| Stage | Implementation | Exit test |
+| --- | --- | --- |
+| P0. Account for work | Count scope executions, node patches, arena scans, measurements, placements, visible draw visits and submits separately. Start with the layout preparation probe below. | An unchanged frame performs no layout preparation. A probe must fail on the old implementation for the work it removes. |
+| P1. Retain node ownership | Maintain scope-to-node ranges and a generation-checked reverse index. Start with an in-place leaf update; then apply keyed insert, remove and move operations. Preserve the old materializer for structural cases until parity. | Updating a fixed-size label preserves sibling handles and touches no unrelated descriptors. Reorder, remove, reinsert, subcompose and compose twice without layout. Check focus, effects and shared-element ghosts. |
+| P2. Restart independently | Store owned restart functions at eligible scopes, with latest inputs, locals and key context. Borrowed closures belong to the nearest restartable owner. Fall back per owner, not per window. | A dirty row under plain containers does not run its siblings. Mixed restartable and borrowed updates in one pass both render current values. |
+| P3. Track phase reads | Extend existing composition and layout dependency recording to placement, drawing and layer properties. Retire special-case subscriptions only after equivalent behavior is covered. | A color or caret change schedules paint only. One state read by two phases invalidates both; removing one reader leaves the other live. |
+| P4. Separate measure and place | Track parent use of child size, baselines and intrinsics. Replace whole-arena snapshots with a first-write undo log once all writers are accounted for. | Fixed-size translation does not remeasure. Resize, weighted rows, baseline changes and lazy viewport changes still propagate. A failed pass can retry. |
+| P5. Test retained layers | Compare bounded, opt-in GPU surfaces with the existing culled draw path. Invalidate content separately from transforms. Keep direct drawing for overlapping backdrop effects or budget pressure. | Require pixel parity, bounded memory and a repeatable whole-frame win including submit. Reject the cache otherwise; do not default to one texture per node. |
+| P6. Remove fallback work | Retire full-tree reconciliation and duplicate invalidation paths only after differential tests pass. Keep expensive ownership checks in debug builds. | The scaling matrix passes with ordinary public APIs and no experiment switches. |
+
+## First slice: layout transaction preparation
+
+On a rooted layout that misses the fast path, `LayoutTransaction::new` scans arena slots for geometry and again for scroll limits. `Composer::layout` scans them once more to clear old layout flags. Capture the rollback state and both scroll axes, then clear old flags in one visit per slot before applying current invalidations. Preserve the rootless case and the unchanged-frame early return. This remains linear; it does not make measurement or drawing local.
+
+Keep the layout index walk: it also propagates dirty bits up the tree. Keep the same-frame index refill until replacement ownership data exists: a second compose before layout must still restore skipped children. Neither is counted as preparation.
+
+### First slice results
+
+In the [layout preparation tests](../winia/src/runtime/composer/tests.rs), the same one-box, 100-leaf fixture produced these loop counts:
+
+| Layout request | Baseline | Fused preparation |
+| --- | ---: | ---: |
+| First layout | 303 | 101 |
+| Same constraints | 0 | 0 |
+| Resized width | 303 | 101 |
+
+The baseline failed the one-visit assertion before the change. Both new tests passed after the change, including the uncommitted transaction that restores both scroll limits. `cargo test --locked -p winia --lib -- runtime::composer:: layout::` passed 617 tests. No frame timing or UI suite was run for this slice. P0 still needs counters for the remaining phases.
+
+## P1a: validated subcomposition owners
+
+The first consumer of [NodeHandle](../winia/src/layout/node/arena.rs) is [measurement-time subcomposition](../winia/src/layout/subcompose.rs). The host composer owns the cache. Lookup uses the arena index and the allocation ID, and adoption checks the handle again before attaching children. Successful composition and layout prune invalid cache entries.
+
+| Regression | Before | After |
+| --- | --- | --- |
+| Measure twice, unmount, then remount at the same index | Remembered markers `[1, 1, 1]` | `[1, 1, 2]`; the old cache entry is absent after unmount |
+| Plain box around a subcomposing child | Both nodes marked as subcomposing | Only the direct owner is marked |
+
+The measurement guard restores the enclosing owner on unwind. Tests also reject parked work for a recycled parent, reject handles to rolled-back allocations, and check restoration of the previous ownership flag. The focused run `cargo test --locked -p winia --lib -- runtime::composer:: layout:: components::tab` passed 621 tests. This is correctness evidence, not a frame-time measurement.
+
+Next: cross-check handles against the existing reuse index for ordinary materialized nodes. Keep same-frame refill and the structural fallback in place before adding validated leaf patches.
+
+## Verification and rollback
+
+- Count actual loop visits in tests, not inferred time. Distinguish arena slots (including free slots) from reachable nodes. Check initial layout, identical constraints, resize, stale flags, scroll limits and rollback.
+- For P1–P4, change one row in otherwise identical 100, 1,000 and 10,000 row trees. Compare labels, geometry, identities, accessibility and effect events with a full rebuild. Scope executions and descriptor updates should not grow with unrelated siblings. Report any remaining linear work separately.
+- For timing, compare release binaries on the same device, viewport, scale and input trace, with the debug server off. Warm up, collect at least 300 frames per arm, repeat three times, and report median and P95 by phase plus peak GPU memory for P5. Do not convert visit counts into frame-time claims.
+- Run focused tests per slice. Before merging, run `cargo test -p winia --lib` and `cargo test -p winia --features debug-server --test ui_test`. Revert a failing slice independently rather than layering a second permanent runtime on top.

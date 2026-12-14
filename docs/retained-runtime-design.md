@@ -1,0 +1,271 @@
+# Winia retained runtime: design and migration specification
+
+**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition now uses allocation-checked handles. Other types and algorithms below are proposals, not public APIs. Independent restart, incremental materialization and cached drawing are not implemented by these changes.
+
+**First identity boundary.** `NodeHandle` pairs an arena index with the existing `LayoutNode.id`. Ownership is implicit in the host-local cache and parking queue. A new occupant of a recycled slot gets a different ID. The guarded measurement context captures the handle before running a policy; adoption validates it against the current arena. This is not a general cross-composer handle, nor a transaction journal for the contents of cached slot tables. `prev_node_by_key` still serves ordinary materialization.
+
+## 1. Decision and scope
+
+Keep one arena of layout nodes and one slot table for composition. Change how the runtime finds and updates their contents. After initial composition, a state write should identify its readers, and a reader should have direct access to the output it owns. Do not start at the window root merely to find that output.
+
+A useful counterexample is a list with 1,000 stable rows. If only the label of row 17 changes, the intended steady state is one independently restartable reader, one text patch, and only the measurements required by that patch. If the new label wraps, later rows may need placement. If a parent reads all labels to sort the list, that parent must run. The design promises locality of independent work, not constant frame time.
+
+### Current boundaries and replacements
+
+| Baseline entry point | Current responsibility that must survive | Target owner |
+| --- | --- | --- |
+| [State](../winia/src/runtime/state.rs) | Track reads, notify subscriptions and wake the event loop | A per-composer observer index, with phase and revision |
+| [Slot table](../winia/src/runtime/composer/slot_table.rs) | Remembered state, group identity, skip and disposal | Stable scope records and ordered output anchors |
+| [Composer](../winia/src/runtime/composer/engine.rs) | Resolve pending reads, compose, reconcile and lay out | Schedule affected owners, commit changes, route downstream work |
+| [Materialization](../winia/src/runtime/materialize.rs) | Apply node descriptors, claim skipped output, repair links and catch duplicate keys | Validate and apply a bounded edit list; retain the existing path during migration |
+| [Transactions](../winia/src/runtime/composer/transactions.rs) | Restore layout and dependency state after a panic | Per-pass snapshots first, then a first-write journal |
+| [Measurement](../winia/src/layout/node/measure/engine.rs) | Apply dirty paths, measure and place | Two observer phases sharing geometry and constraints |
+| [Window](../winia/src/app/per_window/core.rs) and [paint](../winia/src/render/pass.rs) | Stabilize updates, cull, draw in order and present | A window scheduler and optional, bounded layer reuse |
+
+Do not copy the complete stored-chain requirement from `exp/scoped-reentry`. It couples a leaf optimization to the ownership of every ancestor closure. Do not delete the reuse index before independent ownership is valid: the same-frame second compose can otherwise erase skipped children. The [frame measurements](frame-pipeline.md) also rule out making recorded pictures the universal cache.
+
+## 2. Ownership and identity
+
+```text
+Window W                       frame requests, surface generation, layer budget
+  Composer C                   inbox, scope storage, node arena, observer index
+    Scope P                    remembered state, child slots, output anchors
+      Scope R (row 17)         restart inputs, read set, anchors in parent N
+        leaf output T  ------> Node T (text, geometry, paint data)
+  Overlay composer O           separate identity space, same presentation target
+```
+
+A scope is an execution and lifetime boundary. A node is a layout and drawing object. A scope may emit no nodes, multiple siblings or a nested subtree. A draw boundary need not be a composition boundary. Do not merge these three concepts.
+
+```rust
+// Proposed internal records, not public Rust signatures.
+struct Handle { owner: ComposerId, index: usize, generation: u64 }
+struct ScopeId(Handle);
+struct NodeId(Handle);
+struct OutputRange { parent: NodeId, begin: Anchor, end: Anchor }
+struct ScopeRecord {
+    parent: Option<ScopeId>,
+    restart_owner: ScopeId,
+    restart: Option<OwnedBody>,
+    context: EntryContext,
+    outputs: Vec<OutputRange>,
+    last_run: Epoch,
+}
+enum Reader { Compose(ScopeId), Measure(NodeId), Place(NodeId), Draw(NodeId), Layer(LayerId) }
+```
+
+- Keep raw arena indices inside a validated, synchronous borrow. Store typed handles in queues and cross-pass records. A handle resolves only if its owner, occupied slot and generation match. Increment the generation before recycling; retire a slot on overflow. Never reuse composer identities while messages can still target them.
+- A composition key identifies a logical child within its parent and call site. It is not a physical address. Preserve existing `ctx.key` and `remember_at_key` behavior. Detect duplicate identities before publication, with the owning scope and call site in the diagnostic.
+- Store output anchors in the ordered child sequence, not as absolute offsets in every sibling. A pair of adjacent anchors represents an empty group and permits insertion without rediscovering the parent. Nodes below an emitted layout parent belong to that parent; a scope does not copy its descendants into every ancestor record.
+- Reuse the existing child vector for traversal. A structural splice can move a suffix; repair affected positions only in that parent. Do not claim constant-time insertion. A property patch must not consult sibling positions.
+- Maintain a forward mapping from a live slot to its output and a reverse owner on each node. Debug checks reconstruct ownership from the roots and compare both directions. A live node has exactly one structural parent or is an explicit root. A transition ghost is an additional root, not an orphan to sweep.
+
+### Lifetime protocol
+
+| Event | Identity and effects | Queued work |
+| --- | --- | --- |
+| Skip | Keep outputs, state, reads and callbacks | Preserve independently dirty descendants |
+| Keyed move under the same owner | Keep matching records; reorder output without disposal | Revalidate parent constraints and placement |
+| Ordinary removal | Detach, invalidate handles, unsubscribe, cancel input and focus references, then run disposal once after commit | Drop messages for retired generations |
+| Explicit movable content | Transfer ownership as a unit; refresh inherited context | Rebind subscriptions before retiring old routing |
+| Shared transition exit | Transfer paint ownership to the transition root; exclude it from normal hit testing | Keep paint resources until the flight ends, then release once |
+| Parked subcomposition | Keep its own identity domain until adoption commits | Never interpret a child arena index as a parent index |
+
+## 3. Restart and dependency protocol
+
+The reader is determined by the phase in which `get()` executes. `peek()` remains untracked. The same signal can invalidate multiple readers. Keep `Backchannel` for deliberate write-back without notification. Preserve `Visual` and `Animating` behavior while migrating call sites; scheduling a wake and recording a dependency are different decisions.
+
+### 3.1 Safe entry under Rust borrowing rules
+
+1. Start with restartable bodies that own their inputs. A valid entry contains the current input handles, group identity, statement/key context, output cursor, and references to the active local providers. Replace the entry on each successful parent update, even when output compares equal but a callback has changed.
+2. A borrowed `FnOnce`, a method borrowing `self`, or a value-returning body that must deliver a result to its caller stays inline. Register composition reads against its nearest executable owner. Never extend a borrow to a frame lifetime. A window root is the final fallback and must resolve the latest published content.
+3. Before invoking the entry, resolve its generation and provider chain. If the owner moved or a provider changed, refresh the context or schedule the enclosing owner. Restore key and local stacks with a guard on both success and unwind. A plain container between the reader and the root is not itself a reason to restart the root.
+4. Preserve the current `ctx.changed` contract. Never skip an incoming parameter or closure just because no equality comparison was generated. When comparison is unavailable, enter conservatively. The macro must not add a blanket `Clone + static` requirement to existing call sites.
+
+### 3.2 Publishing reads without losing writes
+
+Keep both `signal -> readers` and `reader -> (signal, observed revision)` within the composer. A writer only enqueues the signal and newest revision into subscribed inboxes; it never dereferences nodes or invokes UI closures. Take a snapshot of a batch before executing it. New writes go into the next batch.
+
+```text
+observe(reader, body):
+    start a nested read frame; retain the previous committed edges
+    subscribe before sampling each new signal; read a consistent value and revision
+    run body, staging edits and distinct observed revisions
+    on success: publish edits and replace edges for this reader only
+    recheck revisions; enqueue a retry if a signal changed during the read
+    on failure: discard staged edits and provisional edges, merge pending revisions
+```
+
+Use the existing signal synchronization for the value/revision sample; retry if a read spans a write. Do not overwrite an earlier revision with a later read of the same signal and silently accept a torn result. A skipped reader does not publish an empty read set. Remove a queue subscription only when its last observer in that composer disappears. Track derived-state dependencies separately so equivalent derived values need not invalidate consumers.
+
+## 4. Incremental application of output
+
+The composer stages an ordered change list against the last committed tree. Node creation and policy allocation remain in the arena. A batch must validate ownership, generations, anchor ranges and key uniqueness before making any visible edits.
+
+```text
+Insert(parent, before_anchor, new_output)
+Patch(node, expected_kind, changed_fields)
+Move(range, new_parent, before_anchor)
+Remove(range)
+```
+
+For a keyed list `[A,B,C] -> [C,A,D]`, match by logical key within the list, detach B for deferred disposal, move C before A, insert D after A. A and C keep state and handles. Resolve each anchor against the staged order, not the original numeric offset. Reject cycles and moves into a removed parent. An ordinary key match across unrelated parents is not an implicit movable-content transfer.
+
+### 4.1 First patchable case
+
+Start with a previously mounted, unambiguous text leaf. Require the same owner, node kind, child count, parent, modifier semantics and measurement policy. Exclude editable text, subcomposition, shared transition participants and unknown custom policies at first. If eligibility fails, send the original staged descriptor through normal materialization before mutating the node. Do not run the body a second time.
+
+| Difference | Work to enqueue |
+| --- | --- |
+| Identical output and dependencies | None; still commit the read frame |
+| Label text or font metrics | Invalidate paragraph and measurement; update semantics; redraw |
+| Paint-only brush, validated not to affect measurement | Draw the containing boundary |
+| Listener replacement | Publish the new callback; refresh input registration without resetting focus |
+| Layout modifier, constraints or child membership | Invalidate the policy owner and dependent placement |
+| Unknown descriptor field or incompatible content kind | Conservative materialization, including clearing stale IME and selection state |
+
+A second compose before layout must see the first committed patch. Do not repurpose `prev_node_by_key` as a persistent index: claims drain it, layout rebuilds it, and rollback takes ownership of it. Initially cross-check stable handles against this map at points where it is complete. Remove the old refill only after both skip and structural edits consume the retained mapping.
+
+## 5. Scheduling one window frame
+
+A window owns one inbox per composer (including overlays) and one presentation request. Background writers enqueue revisions. The UI thread alone mutates the tree. Request a wake on the transition from no work to work unless an animation tick already guarantees a frame. After clearing the wake flag, check the inbox again so a racing write cannot be stranded.
+
+```text
+frame(window, external_redraw):
+    advance animations once using one timestamp
+    merge inboxes into deduplicated reader queues
+    while there is work before draw and the pass budget permits:
+        restart ready owners in parent-before-child order
+        validate and commit output and composition reads
+        measure invalid roots under current constraints
+        place changed branches and publish geometry
+        dispatch committed callbacks; merge newly arrived work
+    if work remains: keep it queued and request another frame
+    if geometry is inconsistent: do not present a partial tree
+    if external_redraw or content_dirty or composite_dirty:
+        paint in z order, compose overlays and submit once
+    retain a redraw request on surface loss or failed submission
+```
+
+Use a monotonically increasing request epoch per composer, not a comparison between revision numbers of unrelated signals. A work item carries the latest requested epoch. A successful invocation acknowledges only work covered by its read snapshot. New writes survive even if they target a reader currently on the stack. Order pending owners by depth and stable sequence; revalidate depth after moves. No global depth walk is needed for a property change.
+
+### Parent and child are both dirty
+
+| Result of running the parent | Treatment of the queued child |
+| --- | --- |
+| Parent ran the child with current inputs | Consume only the epochs observed by that invocation |
+| Parent skipped a still-live child | Keep the child in the queue and call its entry |
+| Parent removed the child and reused its slot | Discard the old handle; the new generation has its own reads |
+| Parent changed a local provider or moved the child | Resolve the new entry context before invoking it |
+| Parent failed before commit | Discard provisional acknowledgements and restore both requests |
+
+A phase may invalidate an earlier phase. Do not recurse into composition from a state setter, measure callback or paint callback. Use the existing window stabilization boundary for a bounded retry. On exhaustion, retain pending requests, log the repeatedly invalidated reader and state in diagnostics, and yield to the event loop. Never spin to convergence in a single callback.
+
+## 6. Measurement, placement and geometry
+
+Track two distinct read frames. A measure record includes incoming constraints, density, layout direction, policy version, child inputs consumed, size, alignment lines and placement recipe. A placement record includes parent coordinates, child offsets, clip and transform data. A cache hit keeps the old reads; it is not a measurement with an empty read set.
+
+| Cause | Earliest required phase | When propagation can stop |
+| --- | --- | --- |
+| Parent constraints or policy changed | Measure the affected policy owner | Descendant constraints, inputs and measurement reads are unchanged |
+| Child text changed | Measure the leaf with valid constraints, or its policy owner if constraints are coupled | All outputs used by the parent are equal, including baselines and intrinsic values |
+| Offset used only by placement | Place | Geometry and downstream coordinate dependencies are unchanged |
+| Window origin moved | Publish new global positions | Local size may stay valid; anchored overlays and position callbacks still update |
+| Scroll crosses a lazy viewport boundary | Update visible slots, then measure newly required items | Retained items still have valid constraints and content |
+| Unknown custom measurement policy | Use the existing conservative ancestor path | Only after dependency use can be established |
+
+For a weighted row, do not independently measure a child with stale constraints: restart the policy that distributes space. For subcomposition, create a nested read frame and stage adoption; publish child ownership only after the parent measurement succeeds. Coordinate consumers (hit testing, selection, IME, accessibility, overlays and position callbacks) must all see the same committed transform. A paint cache never substitutes for geometry.
+
+### 6.1 First production change and its limit
+
+The unchanged-frame guard stays ahead of `LayoutTransaction::new`. For a real layout the transaction reserves space for the node snapshot, visits each arena slot once, saves geometry and both scroll limits, then clears the old `layout_dirty` flag if a root exists. The composer drains layout-only notifications into the key set and propagates the current keys. The old flag is not a source of pending invalidations. A rootless pass retains its old flag behavior.
+
+This is a reduction in preparation visits, not a sparse transaction. It still copies one record per arena slot. The dirty-path walk, measurement, post-order layout index, dependency reconciliation and drawing are outside this counter. The index walk also propagates dirty bits to parents. Keep it until another mechanism provides that guarantee.
+
+## 7. Commit and recovery
+
+Composition and layout are separate commit boundaries. A successful composition followed by a failed layout retries layout against the committed composition; it does not run already committed effects twice. No new frame is presented until the geometry for that composition is valid.
+
+| Failure point | Restore or discard | Retry rule |
+| --- | --- | --- |
+| Body or output validation | Discard provisional entries, reads, anchors and edits; unwind local/key stacks | Retain old subscriptions and merge pending revisions |
+| Partial application | Undo links, slot ownership, handle generations and callback replacements in reverse order | Retry from a consistent owner; never publish half a splice |
+| Measure or placement panic | Restore node geometry, scroll limits, parked children, previous reuse index and layout subscriptions | Drop untrustworthy measurement caches and force a fresh measure |
+| Effect after commit | Keep committed tree and mark the effect as already dispatched | Report the failure without replaying prior effects |
+| GPU resource failure | Drop affected surfaces, retain CPU output and redraw requests | Repaint directly or rebuild after device recovery |
+
+### Replacing the whole-arena snapshot later
+
+Introduce one mutation gateway per category: geometry, child links, allocation, scroll-limit write-back and dependency publication. On first mutation of a record in the current transaction, push its old value to an undo log and stamp it with the transaction ID. Subsequent writes to that record do not duplicate the snapshot. Child transactions merge their earliest preimages into the parent on adoption. Defer slot recycling and irreversible callbacks until commit. Roll back in reverse order without invoking user code.
+
+Keep the current snapshot as a test oracle while converting writers. Inject an unwind after each category and compare observable state and pending work with the reference. An unconverted mutable access requires the conservative path before mutation. Do not try to reconstruct missing history after failure. The journal can replace snapshots only after every writer, including custom policies and subcomposition, is covered.
+
+## 8. Drawing and optional layer reuse
+
+Draw invalidation answers which content changed. It does not guarantee that only those pixels will be submitted. The default renderer keeps viewport culling and paints the complete visible scene into a fresh surface. A draw-only signal should avoid composition and layout even if every visible draw call must still run. No general dirty-rectangle renderer is required.
+
+### 8.1 Boundary state machine
+
+```text
+Direct --eligible and budget available--> NeedsRaster
+NeedsRaster --successful offscreen draw--> Ready
+Ready --content, size or raster key changed--> NeedsRaster
+Ready --compatible alpha or translation--> Ready + composite request
+Ready --eviction, incompatible effect or device loss--> Direct
+NeedsRaster --allocation or draw failure--> Direct + redraw request
+```
+
+A cache entry owns a GPU surface, device generation, content epoch, pixel extent, scale, color format, clip/effect inputs, outsets and last-use frame. Compute its bounds including shadows. Never sample a previous generation or an incomplete raster. If a child is flattened into a cached parent, propagate its pixel changes to that parent. If a child is composed independently, preserve the exact position of that boundary in draw order. Do not draw both the cached and live copies.
+
+Transform-only reuse is permitted only when sampling quality, clipping and group opacity remain equivalent. Treat backdrop reads, destination-dependent blending, intervening siblings, unbounded effects and uncertain transforms as direct drawing until covered by pixel tests. Moving a layer must reveal the old background. The final composite always reconstructs the complete target; the swapchain is not a history buffer.
+
+### 8.2 Budget and admission
+
+Start disabled. Admit only explicit, bounded candidates and account for allocated pixel bytes, multisampling and temporary surfaces per window. Reject oversized candidates before allocation. Evict least recently used, unpinned entries and defer physical destruction until GPU work has retired. An evicted visible boundary draws directly that frame. A zero budget must reproduce the direct path. Track bytes, hits, misses, rasterizations, evictions and submit time. Reject the experiment if the whole-frame P95 regresses or the gain disappears when compositing and memory costs are included.
+
+## 9. Worked traces and compatibility
+
+### A. One label in a stable list
+
+1. Row 17 reads its own signal during composition. The parent owns the ordering but does not read item labels. Two writes before the frame produce one pending row owner.
+2. Resolve the entry and patch the text leaf. If text is identical, publish reads but skip the patch. If the text changed, invalidate paragraph and semantics caches.
+3. Remeasure under the committed constraints. Equal size and alignment lines permit stopping at the leaf when no other parent input changed. A wrapped line instead invalidates the dependent column and the positions of following rows.
+4. Repaint the containing boundary. Record scope executions separately from measured nodes and visible draw visits. A non-lazy list must not be presented as a lazy viewport benchmark.
+
+### B. Scrolling a plain column versus a lazy list
+
+A plain column may consume the offset at placement once the placement observer owns that subscription. Update child coordinates, clip, hit testing and semantics together. A lazy list also consumes viewport information to choose items: crossing an item boundary can legitimately request composition and measurement. Keep the current scroll modifier subscription until both paths have equivalent tests. Simply removing it is not a migration.
+
+### C. Blink, external expose and multiple windows
+
+A caret visibility write should request paint for the window holding the reader. No composition or measurement is needed for the blink alone. A second window with no such reader stays idle unless the platform requests a redraw. An expose or device reset still paints even with empty state queues. Until routing is complete, preserve the existing global redraw request rather than dropping a frame.
+
+### D. Choosing where to read
+
+An eager value such as `background(color.get())` reads during composition and remains a composition dependency. A future deferred brush callback would read during drawing. Do not silently reinterpret an already evaluated value. Likewise a placement callback may consume an offset, but a width callback that changes constraints still belongs to measurement. Callback APIs must establish safe ownership and retain the previous behavior for callers that use eager values.
+
+## 10. Acceptance tests and removal gates
+
+| Invariant | Reproduction | Required observation |
+| --- | --- | --- |
+| Preparation visits | One box and 100 leaves; initial, equal and changed width | 101, 0, 101 preparation visits; no wall-time assertion |
+| Transaction rollback | Change both fling limits and abandon a prepared transaction | Both limits restored; measurement forced dirty for retry |
+| No stale identity | Remove a queued child and reuse its arena slot immediately | Old work cannot mutate the replacement |
+| Mixed invalidation | Dirty a parent, an independent child and a borrowed sibling | Correct inputs, no duplicate execution and no lost skipped child |
+| Dynamic read set | Change a branch from signal A to B, then write A; repeat with a panic | Only committed reads change subscriptions |
+| Concurrent publication | Write between subscription, sample and commit | Eventual latest output without a lost wake |
+| Structural parity | Reorder keyed rows, move focus, remove and reinsert; compose twice before layout | Correct labels, focus, callback identities, remembered state and disposal count |
+| Geometry parity | Resize, baseline-only change, RTL, nested scroll and overlay origin move | Same bounds, hit targets and position events as the reference |
+| Paint parity | Compare direct and cached output across opacity, clip, blur, eviction and device reset | No stale pixels, double paint or missing background |
+
+Use two independent fixtures replaying the same deterministic input and clock, not two executions of a live application body. Compare normalized logical keys, geometry, semantics, draw output and effect logs after each commit. Exercise both normal and forced fallback paths. Treat any unexplained ownership mismatch, missed notification or image difference as a release blocker.
+
+### Migration order and cost model
+
+1. **P0:** instrument work at its actual loops. The first probe covers layout preparation only.
+2. **P1a:** maintain stable handle generations alongside current allocation and free paths. Cross-check the mapping after successful materialization and rollback. Do not change application behavior.
+3. **P1b:** introduce validated leaf patches. Count descriptors touched and legacy fallbacks by reason. Keep structural changes on the reference path until keyed edits and transition ownership pass differential tests.
+4. **P2–P4:** migrate restart owners, phase reads and policy dependencies independently. Remove an old subscription only when its replacement is observed in a regression test. Retire global sweeps after the per-owner indices survive removal, movement, failed commits and same-frame retries.
+5. **P5–P6:** evaluate optional surfaces independently of restart work. Delete rejected experiments. Remove compatibility paths only after the [plan](retained-runtime-plan.md) gates pass.
+
+For `N` arena slots, `E` live read edges, `R` notified readers and `K` edits, the intended storage is proportional to `N + E` plus scope records and a fixed per-window surface budget. A write should route through its subscribers, not scan all `E` edges. Independent patches should visit the affected owners and `K` targets, plus queue ordering and dependency updates. Broad fan-out, vector splices, parent policy evaluation and uncached visible drawing may still cost linear work. Report these separately rather than attributing them to restart time.

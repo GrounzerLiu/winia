@@ -97,6 +97,12 @@ pub(super) struct LayoutNodeTransactionState {
     pub(super) scroll_content_height: f32,
     pub(super) scroll_content_width: f32,
     pub(super) scroll_reverse: bool,
+    pub(super) subcomposed: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PREP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) struct LayoutTransaction {
@@ -122,12 +128,15 @@ impl LayoutTransaction {
     /// rather than letting a `HashMap` grow into 4000 entries. Rollback is unchanged: it restores the
     /// map it took.
     pub(super) fn new(composer: &mut Composer) -> Self {
-        let node_state = composer
-            .arena
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(idx, node)| LayoutNodeTransactionState {
+        // Capture geometry and both scroll axes before measurement. Reset only old marks;
+        // the composer applies pending layout invalidations after this snapshot.
+        let reset_marks = composer.arena.root.is_some();
+        let mut node_state = Vec::with_capacity(composer.arena.nodes.len());
+        let mut scroll_limits = Vec::new();
+        for (idx, node) in composer.arena.nodes.iter_mut().enumerate() {
+            #[cfg(test)]
+            PREP_VISITS.set(PREP_VISITS.get() + 1);
+            node_state.push(LayoutNodeTransactionState {
                 idx,
                 focused: node.focused,
                 measured_size: node.measured_size,
@@ -137,15 +146,16 @@ impl LayoutTransaction {
                 scroll_content_height: node.scroll_content_height,
                 scroll_content_width: node.scroll_content_width,
                 scroll_reverse: node.scroll_reverse,
-            })
-            .collect();
-        let mut scroll_limits = Vec::new();
-        for node in &composer.arena.nodes {
+                subcomposed: node.subcomposed,
+            });
             if let Some(scroll) = node.modifier.vertical_scroll_state() {
                 scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
             }
             if let Some(scroll) = node.modifier.horizontal_scroll_state() {
                 scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
+            }
+            if reset_marks {
+                node.layout_dirty = false;
             }
         }
 
@@ -203,6 +213,7 @@ impl LayoutTransaction {
                 node.scroll_content_height = state.scroll_content_height;
                 node.scroll_content_width = state.scroll_content_width;
                 node.scroll_reverse = state.scroll_reverse;
+                node.subcomposed = state.subcomposed;
                 // Force a complete retry. This is safer than restoring a
                 // partially rebuilt paragraph or measurement cache.
                 node.dirty = true;

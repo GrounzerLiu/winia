@@ -1,5 +1,6 @@
 use super::transactions::*;
 use super::*;
+use crate::layout::node::NodeHandle;
 
 // ── Composer ──
 
@@ -10,14 +11,8 @@ use super::*;
 /// - Manages the SlotTable (persistent storage for composition nodes)
 /// - Schedules recomposition (state change → mark dirty → batched recomposition next frame)
 /// - Holds the global key counter
-static NEXT_COMPOSER_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
 pub struct Composer {
     pub(crate) slot_table: SlotTable,
-    /// Identity of this composer, unique for the process lifetime. Anything that caches per composer
-    /// must key on this rather than on an arena index: node indices are local to a composer, so two
-    /// windows (or a page and an overlay) both have a node 0.
-    pub(crate) uid: u64,
     /// Where this window's saveable values come from and go to. Provided to every compose pass, so
     /// `remember_saveable` sees it on every frame rather than only the first.
     pub(crate) saveable: Option<std::sync::Arc<crate::runtime::saveable::SaveableStateRegistry>>,
@@ -142,11 +137,9 @@ pub struct Composer {
     pub(crate) reused_nodes: crate::layout::node::NodeMarks,
     /// Subcompositions parked during the current layout pass, waiting for adoption
     /// (`layout::subcompose`). Cleared at the start of every `layout()`; emptied by the adoption pass.
-    pub(crate) subcompositions: Vec<(usize, crate::layout::subcompose::Subcomposition)>,
-    /// A subcomposition this composer can re-arrange instead of re-composing (`layout::subcompose`).
-    /// Taken by the next `subcompose()` call in the same frame and put back by `layout()`'s adoption
-    /// pass, so a second layout pass in one frame reuses the first pass's composition.
-    pub(super) subcomposition_cache: Option<Box<Composer>>,
+    pub(crate) subcompositions: Vec<(NodeHandle, crate::layout::subcompose::Subcomposition)>,
+    /// Slot tables belong to this host and to a specific allocation, never a bare index.
+    pub(crate) subcomposition_cache: HashMap<NodeHandle, Box<Composer>>,
     /// How many skipped subtrees the last `materialize` claimed in place, instead of re-encoding them
     /// into descriptors (`SlotTable::try_claim_skipped_subtree`). Test-visible so the tests can tell
     /// "the fast path ran" from "it bailed" — the two are deliberately indistinguishable in the tree.
@@ -271,11 +264,6 @@ fn run_cleanups(cleanups: Vec<Box<dyn FnOnce() + Send>>) {
 }
 
 impl Composer {
-    /// This composer's process-unique identity; see the `uid` field.
-    pub(crate) fn uid(&self) -> u64 {
-        self.uid
-    }
-
     pub(crate) fn take_layout_override_fresh(&mut self) -> bool {
         std::mem::take(&mut self.layout_override_fresh)
     }
@@ -283,7 +271,6 @@ impl Composer {
     pub fn new() -> Self {
         let pending_states = crate::runtime::state::ComposerSubscription::new();
         Self {
-            uid: NEXT_COMPOSER_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             saveable: None,
             slot_table: SlotTable::new(),
             current_group_key: 0,
@@ -334,7 +321,7 @@ impl Composer {
             prev_node_by_key: crate::layout::node::SlotKeyMap::default(),
             reused_nodes: crate::layout::node::NodeMarks::default(),
             subcompositions: Vec::new(),
-            subcomposition_cache: None,
+            subcomposition_cache: HashMap::new(),
             #[cfg(test)]
             skip_claims: 0,
             #[cfg(test)]
@@ -1458,6 +1445,7 @@ impl Composer {
         pending_batch.commit();
         dependency_transaction.commit();
         compose_runtime_transaction.commit();
+        self.prune_subcomposition_cache();
         // The composition has committed: the slot tree is materialized, the read graph is reconciled
         // and every transaction is closed, so user callbacks that publish to the outside world can
         // run. Deliberately LAST — a `State` written here notifies with the dependency frame closed,
@@ -1488,20 +1476,6 @@ impl Composer {
         self.compose_count
     }
 
-    /// The constraints this composer's last `layout()` ran under, if any.
-    pub(crate) fn cached_root_constraints(&self) -> Option<Constraints> {
-        self.arena
-            .root
-            .and_then(|root| self.arena.nodes.get(root))
-            .and_then(|node| node.cached_constraints)
-    }
-
-    /// Re-run this composer's layout under new constraints — used for a CACHED subcomposition, whose
-    /// content is already composed and only its arrangement can change.
-    pub(crate) fn relayout_subcomposition(&mut self, constraints: Constraints) {
-        self.layout(constraints);
-    }
-
     /// Make a KEPT subcomposition ready for the next frame's composition.
     ///
     /// Adoption moves a subcomposition's arena into the outer one, which leaves this composer with an
@@ -1520,27 +1494,9 @@ impl Composer {
         self.arena.root = None;
     }
 
-    /// Take the cached subcomposition (see the field), if this frame's next `subcompose()` can    /// re-arrange it instead of composing again.
-    pub(crate) fn take_cached_subcomposition(&mut self) -> Option<Box<Composer>> {
-        self.subcomposition_cache.take()
-    }
-
-    /// Park a subcomposition against the node that composed it, for the adoption pass at the end of
-    /// `layout` (`layout::subcompose`). The registry is cleared at the start of every layout pass.
-    pub(crate) fn park_subcomposition(
-        &mut self,
-        node: usize,
-        entry: crate::layout::subcompose::Subcomposition,
-    ) {
-        // The node's OWN policy composed content — recorded here, at the moment it happens, because this
-        // is the only place that knows WHICH node subcomposed. `Composer::compose`'s compose-end seeding
-        // reads the flag to decide whether the node has to be re-measured; inferring it from a
-        // "subcompositions parked so far" counter (which is what the flag used to be) made it true for
-        // every ancestor of a subcomposing node as well — see `LayoutNode::subcomposed`.
-        if node < self.arena.nodes.len() {
-            self.arena.nodes[node].subcomposed = true;
-        }
-        self.subcompositions.push((node, entry));
+    fn prune_subcomposition_cache(&mut self) {
+        self.subcomposition_cache
+            .retain(|owner, _| owner.resolve(&self.arena.nodes).is_some());
     }
 
     pub fn layout_root(&self) -> Option<&LayoutNode> {
@@ -1604,21 +1560,17 @@ impl Composer {
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
         self.consume_layout_pending();
-        // Apply layout invalidation: clear old marks across the tree → mark nodes by layout_dirty_keys + propagate to ancestors
-        // (a conservative superset: the whole ancestor chain is marked dirty — in layout animations the parent necessarily depends on the child's size; Compose-style precise propagation is left as a future optimization)
-        if let Some(root_idx) = self.arena.root {
-            let nodes = &mut self.arena.nodes;
-            // Clear old marks across the whole tree (re-marked every frame)
-            for n in nodes.iter_mut() {
-                n.layout_dirty = false;
-            }
-            if !self.layout_dirty_keys.is_empty() {
-                crate::layout::node::apply_layout_dirty(nodes, root_idx, &self.layout_dirty_keys);
-            }
-            self.layout_dirty_keys.clear();
-        } else {
-            self.layout_dirty_keys.clear();
+        // The transaction cleared stale marks. Propagate current invalidations to ancestors.
+        if let Some(root_idx) = self.arena.root
+            && !self.layout_dirty_keys.is_empty()
+        {
+            crate::layout::node::apply_layout_dirty(
+                &mut self.arena.nodes,
+                root_idx,
+                &self.layout_dirty_keys,
+            );
         }
+        self.layout_dirty_keys.clear();
         // Materialization happens only at the end of compose (full separation: the tree is built as soon as composition completes) — layout only measures.
         // Calling layout alone (no compose) leaves the tree empty — measure is a no-op (harmless)
         // Begin layout-phase dependency recording (State::get in measure → two-phase routing)
@@ -1640,13 +1592,11 @@ impl Composer {
             );
             self.arena.nodes[root_idx].measured_size = _size;
             let parked = std::mem::take(&mut self.subcompositions);
-            // `adopt_parked` hands back the last composition it moved, which becomes the cache a
-            // second layout pass in this same frame can re-arrange instead of re-composing.
-            self.subcomposition_cache = crate::layout::subcompose::adopt_parked(
+            crate::layout::subcompose::adopt_parked(
                 &mut self.arena,
                 &mut self.reused_nodes,
                 parked,
-                self.uid,
+                &mut self.subcomposition_cache,
             );
             // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) + dirty bubbling
             self.prev_node_by_key.clear();
@@ -1737,6 +1687,7 @@ impl Composer {
         // before this point drops the guard and rolls back partial subscriptions.
         dependency_frame.commit();
         layout_transaction.commit();
+        self.prune_subcomposition_cache();
         self.dispatch_layout_callbacks();
         self.layout_valid = true;
         self.last_layout_constraints = Some(root_constraints);

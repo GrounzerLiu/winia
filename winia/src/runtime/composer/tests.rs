@@ -1885,6 +1885,85 @@ fn test_layout_slot_reads_clear_when_root_removed() {
     );
 }
 
+#[test]
+fn rolled_back_allocations_cannot_target_a_later_layout() {
+    use super::transactions::LayoutTransaction;
+    use crate::layout::node::{LayoutNode, NodeHandle};
+
+    let mut composer = Composer::new();
+    let retained = composer.arena.alloc(LayoutNode::default());
+    composer.arena.nodes[retained].subcomposed = true;
+    let existing = NodeHandle::capture(&composer.arena.nodes, retained);
+    let abandoned = {
+        let _transaction = LayoutTransaction::new(&mut composer);
+        composer.arena.nodes[retained].subcomposed = false;
+        let idx = composer.arena.alloc(LayoutNode::default());
+        NodeHandle::capture(&composer.arena.nodes, idx)
+    };
+    assert_eq!(abandoned.resolve(&composer.arena.nodes), None);
+    assert_eq!(composer.arena.alloc(LayoutNode::default()), abandoned.index);
+    assert_eq!(abandoned.resolve(&composer.arena.nodes), None);
+    assert_eq!(existing.resolve(&composer.arena.nodes), Some(retained));
+    assert!(composer.arena.nodes[retained].subcomposed);
+}
+
+#[test]
+fn layout_preparation_visits_each_slot_once() {
+    use super::transactions::PREP_VISITS;
+
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_restartable_group(root, Modifier::new(), crate::layout::BoxLayout::new());
+        for _ in 0..100 {
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new().size(20.0, 10.0));
+            ctx.end_node();
+        }
+        ctx.end_restartable_group();
+    });
+    let slots = composer.arena_nodes().len();
+    assert_eq!(slots, 101);
+    let visits = [500.0, 500.0, 400.0].map(|width| {
+        PREP_VISITS.set(0);
+        composer.layout(Constraints::new(0.0, width, 0.0, 500.0));
+        PREP_VISITS.get()
+    });
+    assert_eq!(visits, [slots, 0, slots], "initial, unchanged, resized");
+}
+
+#[test]
+fn layout_preparation_resets_marks_and_rolls_back_both_scroll_limits() {
+    use super::transactions::LayoutTransaction;
+    use crate::modifier::ScrollState;
+
+    let mut composer = Composer::new();
+    let vertical = ScrollState::new();
+    let horizontal = ScrollState::new();
+    composer.compose(|ctx| {
+        let key = ctx.next_key();
+        ctx.start_leaf(
+            key,
+            Modifier::new()
+                .vertical_scroll(vertical.clone())
+                .horizontal_scroll(horizontal.clone()),
+        );
+        ctx.end_node();
+    });
+    vertical.fling_limit.set(50.0);
+    horizontal.fling_limit.set(80.0);
+    composer.layout_root_mut().unwrap().layout_dirty = true;
+    {
+        let _uncommitted = LayoutTransaction::new(&mut composer);
+        assert!(!composer.layout_root().unwrap().layout_dirty);
+        vertical.fling_limit.set(5.0);
+        horizontal.fling_limit.set(8.0);
+    }
+    assert_eq!(vertical.fling_limit.peek(), 50.0);
+    assert_eq!(horizontal.fling_limit.peek(), 80.0);
+    assert!(composer.layout_root().unwrap().dirty);
+}
+
 /// A frame that changed nothing must not measure the tree again: the geometry from the last pass
 /// is still valid, and a paint-only frame (the caret blink writes a draw-layer value) was paying
 /// the whole measure walk for a frame it did not need.

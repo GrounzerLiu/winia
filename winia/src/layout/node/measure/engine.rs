@@ -165,12 +165,10 @@ pub(crate) fn measure_node(
     {
         return (nodes[idx].measured_size, Vec::new());
     }
-    let displaced = crate::layout::subcompose::swap_measuring_node(Some(idx));
-    let sub_before = crate::layout::subcompose::subcomposition_count();
+    let _measuring = crate::layout::subcompose::MeasuringNodeGuard::enter(nodes, idx);
     let out = measure_node_inner(nodes, policies, idx, constraints);
-    crate::layout::subcompose::swap_measuring_node(displaced);
-    // Remember whether this node's policy composed anything, so the next frame does not fold it.
-    nodes[idx].subcomposed = crate::layout::subcompose::subcomposition_count() > sub_before;
+    // A folded node keeps its flag. Adoption marks only direct owners measured this pass.
+    nodes[idx].subcomposed = false;
     out
 }
 

@@ -424,21 +424,9 @@ pub struct LayoutNode {
     /// Written only when it DIFFERS (see `text_content_matches`): a node whose text does not change
     /// clones nothing, so a settled frame does no work here at all.
     pub(crate) last_text: Option<TextSnapshot>,
-    /// Whether this node's OWN measure policy subcomposed content (`layout::subcompose`), recorded by
-    /// [`crate::runtime::composer::Composer::park_subcomposition`] at the moment it parked the composition.
-    ///
-    /// It is one of the two ways `Composer::compose`'s compose-end seeding recognizes a node that has to
-    /// be re-measured (the other asks the policy, which covers a node that was just REBUILT and has not
-    /// measured since). `layout()` clears `dirty` and `layout_dirty` on every node and re-derives them
-    /// from `layout_dirty_keys`, and a node whose slot was Clean arrives with `dirty = false`, so a
-    /// subcomposing node has no other way to say "measure me" — and a folded frame would let
-    /// `materialize` clear the parent's `children` and leave the adopted subtree detached (measured
-    /// while writing the facility: the adopted child disappeared on the second frame).
-    ///
-    /// It is set by the node that parked, never by counting: "how many subcompositions were parked while
-    /// this node measured" is also true for every ANCESTOR of a subcomposing node, and seeding those put
-    /// the frame's whole tree into `layout_dirty_keys` (measured: an 800-row tree's root carried this
-    /// flag, and one row's update re-measured — and re-subcomposed — all 800).
+    /// Whether this policy itself subcomposed during its last real measurement.
+    /// A cache hit keeps the flag. Adoption sets it only for a validated owner;
+    /// counting parked descendants would also invalidate ordinary ancestors.
     pub(crate) subcomposed: bool,
     /// The arena index of this node's subcomposed child, if its policy composed one
     /// (`layout::subcompose`). Kept out of the descriptor-driven `children` bookkeeping on purpose: the
@@ -831,6 +819,30 @@ impl NodeMarks {
         for (dst, src) in self.words.iter_mut().zip(other.words.iter()) {
             *dst |= *src;
         }
+    }
+}
+
+/// A retained address. The host owns its handle table; the allocation id distinguishes
+/// successive occupants of the same index, including after a layout rollback.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct NodeHandle {
+    pub(crate) index: usize,
+    allocation: u64,
+}
+
+impl NodeHandle {
+    pub(crate) fn capture(nodes: &[LayoutNode], index: usize) -> Self {
+        Self {
+            index,
+            allocation: nodes[index].id,
+        }
+    }
+
+    pub(crate) fn resolve(self, nodes: &[LayoutNode]) -> Option<usize> {
+        nodes
+            .get(self.index)
+            .filter(|n| n.id == self.allocation)
+            .map(|_| self.index)
     }
 }
 
