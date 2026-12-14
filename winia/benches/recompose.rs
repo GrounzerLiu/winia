@@ -651,6 +651,198 @@ fn container_dirty() {
     }
 }
 
+// ═══════════════════════════════════════════════════════════
+// Independent labels
+// ═══════════════════════════════════════════════════════════
+
+thread_local! {
+    /// Label readers that ran, per frame.
+    static LABELS_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Root compositions that ran, per frame.
+    static ROOTS_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn take_labels_run() -> usize {
+    LABELS_RUN.with(|cell| cell.replace(0))
+}
+
+fn take_roots_run() -> usize {
+    ROOTS_RUN.with(|cell| cell.replace(0))
+}
+
+/// A row that FORWARDS its handle instead of reading it.
+///
+/// The read belongs to the label the row builds, so the row scope never becomes a dependent and a
+/// change can be served without re-entering the tree. Compare with [`row_scoped`], which reads in the
+/// row body and therefore makes the row — not a single label — the unit of restart.
+#[composable]
+fn independent_row(ctx: &mut ComposeCtx, state: State<i64>) {
+    let key = ctx.next_key();
+    match ctx.start_restartable_group(key, Modifier::new(), BoxLayout::new()) {
+        GroupStatus::Skip => {}
+        GroupStatus::Enter => {
+            ROWS_RUN.with(|cell| cell.set(cell.get() + 1));
+            Row::new().build(ctx, |ctx| {
+                let read = {
+                    let state = state.clone();
+                    move || {
+                        LABELS_RUN.with(|cell| cell.set(cell.get() + 1));
+                        // Fixed width for the same reason as the other scenes.
+                        format!("row {:07}", state.get())
+                    }
+                };
+                ctx.independent_label(read);
+                Column::new().build(ctx, |ctx| {
+                    Text::new("detail").build(ctx);
+                });
+            });
+        }
+    }
+    ctx.end_restartable_group();
+}
+
+/// The same 800-row shape as the other scenes, driven through `recompose` — which is where the
+/// independent-label fast path lives.
+struct IndependentTree {
+    composer: Composer,
+    states: Vec<State<i64>>,
+}
+
+impl IndependentTree {
+    fn new(rows: usize) -> Self {
+        IndependentTree {
+            composer: Composer::new(),
+            states: (0..rows).map(|i| State::new(i as i64)).collect(),
+        }
+    }
+
+    fn recompose_only(&mut self) -> bool {
+        let states = self.states.clone();
+        self.composer
+            .recompose(winia::app_root!(move |ctx: &mut ComposeCtx| {
+                ROOTS_RUN.with(|cell| cell.set(cell.get() + 1));
+                Column::new().build(ctx, |ctx| {
+                    for state in &states {
+                        independent_row(ctx, state.clone());
+                    }
+                });
+            }))
+    }
+
+    fn layout_only(&mut self) {
+        self.composer
+            .layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+    }
+
+    fn frame(&mut self) -> bool {
+        let composed = self.recompose_only();
+        self.layout_only();
+        composed
+    }
+}
+
+/// What an independent label buys, on the scene the other tables use.
+///
+/// The claim is narrow on purpose: when the changed states are read ONLY by independent labels, the
+/// root composition does not run and only those readers do. The last arm prices the fallback on the
+/// SAME tree — same rows, same write, forced through a full pass — so the two figures compare the
+/// scheduling decision and nothing else.
+fn independent(rows: usize) {
+    println!("\n--- independent labels ({rows} rows) ---");
+
+    let entries = Rc::new(std::cell::Cell::new(0));
+    let cold = measure(&format!("cold frame, {rows} rows"), 20, 9, &entries, || {
+        let mut fresh = IndependentTree::new(rows);
+        fresh.frame();
+        entries.set(entries.get() + take_labels_run());
+        take_roots_run();
+        black_box(fresh.states.len());
+    });
+    cold.report();
+
+    let mut tree = IndependentTree::new(rows);
+    tree.frame();
+    take_labels_run();
+    take_roots_run();
+    let entries = Rc::new(std::cell::Cell::new(0));
+    let idle = measure(
+        &format!("idle recompose, {rows} rows"),
+        100,
+        9,
+        &entries,
+        || {
+            tree.frame();
+            entries.set(entries.get() + take_labels_run());
+            take_roots_run();
+        },
+    );
+    idle.report();
+
+    let mut tree = IndependentTree::new(rows);
+    tree.frame();
+    take_labels_run();
+    take_roots_run();
+    let mut moved = 0i64;
+    let entries = Rc::new(std::cell::Cell::new(0));
+    let one = measure(
+        &format!("one row updated, {rows} rows"),
+        100,
+        9,
+        &entries,
+        || {
+            moved += 1;
+            tree.states[rows / 2].set(moved);
+            tree.frame();
+            entries.set(entries.get() + take_labels_run());
+            take_roots_run();
+            black_box(moved);
+        },
+    );
+    one.report();
+
+    let mut tree = IndependentTree::new(rows);
+    tree.frame();
+    take_labels_run();
+    take_roots_run();
+    let mut moved = 0i64;
+    let entries = Rc::new(std::cell::Cell::new(0));
+    let forced = measure(
+        &format!("one row updated, full pass ({rows} rows)"),
+        100,
+        9,
+        &entries,
+        || {
+            moved += 1;
+            tree.states[rows / 2].set(moved);
+            tree.composer.mark_content_dirty();
+            tree.frame();
+            entries.set(entries.get() + take_labels_run());
+            take_roots_run();
+            black_box(moved);
+        },
+    );
+    forced.report();
+
+    // Counters, read once outside the timer: what a frame actually runs.
+    let mut tree = IndependentTree::new(rows);
+    tree.frame();
+    take_labels_run();
+    take_roots_run();
+    tree.states[rows / 2].set(1);
+    tree.frame();
+    println!(
+        "  one row updated: {} root compose(s), {} label reader(s)",
+        take_roots_run(),
+        take_labels_run()
+    );
+    tree.frame();
+    println!(
+        "  idle:            {} root compose(s), {} label reader(s)",
+        take_roots_run(),
+        take_labels_run()
+    );
+}
+
 fn collections() -> Vec<Result> {
     let mut out = Vec::new();
     for len in [100usize, 1000, 10_000] {
@@ -735,6 +927,11 @@ fn main() {
         return;
     }
     // The subcomposition cost, alone: `cargo bench -p winia -- subcompose`.
+    // Independent labels, alone: `cargo bench -p winia -- independent`.
+    if args.iter().any(|a| a == "independent") {
+        independent(800);
+        return;
+    }
     if args.iter().any(|a| a == "subcompose") {
         scaling(
             Kind::SubBox,
@@ -780,6 +977,7 @@ fn main() {
     );
     breakdown(Kind::Boxes, true, 800);
     breakdown(Kind::Text, false, 800);
+    independent(800);
 
     println!("\ncollections: reading, then mutating");
     for result in collections() {
