@@ -125,6 +125,19 @@ A removal fixture builds three labels, drops one and forces a full pass. The rem
 
 The slice does not shorten the full pass. A label still costs one reader call during composition, the pass still stages every label, and `recompose` still consumes the pending queue when anything outside the registered set changed. It also does not cover containers, rows that read state to build several nodes, or labels whose reader reads a composition local, so those keep the current cost. Frame timing and the UI suite remain unmeasured for this change.
 
+### P2 release numbers
+
+`cargo bench -p winia -- independent` runs the 800-row scene from `benches/recompose.rs` in the bench profile (`debug_assertions = false`). The last arm forces the same tree and the same write through a full pass, so the two figures differ only in the scheduling decision.
+
+| Arm | Frame time | Groups entered | Root compositions | Label readers |
+| --- | ---: | ---: | ---: | ---: |
+| Cold frame | 74 501 µs | 800 | 1 | 800 |
+| Idle recompose | 44 µs | 0 | 0 | 0 |
+| One row updated, label restart | 933 µs | 1 | 0 | 1 |
+| One row updated, forced full pass | 66 649 µs | 800 | 1 | 800 |
+
+The same write costs 933 µs instead of 66 649 µs. The reader itself is well under a microsecond; the rest of the frame is the layout walk, which still visits all 800 rows because the patched node is dirty. Separating that walk is the P4 slice, and the UI suite is still unmeasured for this change.
+
 
 ## Verification and rollback
 

@@ -1554,6 +1554,38 @@ idle frame** — and that is the price of a feature that did not exist before th
 (`BoxWithConstraints` composing its content with the constraints measurement just computed, and
 `TabRow`'s caller-supplied indicator slot). A screen that uses neither pays nothing.
 
+## Independent label restart
+
+`cargo bench -p winia -- independent` runs one scene: 800 rows whose only state reader is a label built
+with `ctx.independent_label`, so a write can be served without re-entering the root composition. The last
+arm forces the SAME tree and the SAME write through a full pass, which is what the change would cost
+where the fast path does not apply — so the two figures price the scheduling decision and nothing else.
+
+| Arm | Frame time | Groups entered | Root compositions | Label readers |
+| --- | ---: | ---: | ---: | ---: |
+| Cold frame (fresh composer) | 74 501 µs | 800 | 1 | 800 |
+| Idle recompose, nothing pending | 44 µs | 0 | 0 | 0 |
+| One row updated, label restart | 933 µs | 1 | 0 | 1 |
+| One row updated, forced full pass | 66 649 µs | 800 | 1 | 800 |
+
+Read against each other: the same write costs **933 µs instead of 66 649 µs**, a 71x difference, and the
+counters say why — the root composition does not run at all and exactly one reader does. The idle arm is
+not a win over anything; it is the floor, and it shows `recompose` declining to compose at all.
+
+What 933 µs is NOT is the label. The reader re-runs in well under a microsecond; the rest is the layout
+walk that still visits all 800 rows because the reused node is marked dirty and the pass re-measures
+siblings as it goes. Separating composition from layout here is a later slice (P4 in the plan); the point
+this scene makes is that composition stops being the per-row cost it is in every other arm.
+
+Context for the size of the full-pass figure: this row is a `Text` plus a small `Column` holding another
+`Text`, and the whole tree is 800 of them, so 66.6 ms is a deliberately heavy screen, not an ordinary one.
+`docs/benchmarks.md` elsewhere puts a real `lazy_column_demo` frame at 1649 µs; a full pass over 800 such
+rows is not a frame an application would ever run per keystroke, which is exactly why the fast path exists.
+
+skia-safe 0.159.0 / wgpu 31 built these numbers (the versions the tree carries since the dependency
+migration). The profile prints `debug_assertions = false`, so the composer carries no instrumentation.
+
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the
