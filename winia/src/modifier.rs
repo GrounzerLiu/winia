@@ -166,6 +166,22 @@ impl Modifier {
         &self.elements
     }
 
+    pub(crate) fn plain_label_content(&self) -> Option<&String> {
+        match self.elements.as_slice() {
+            [ModifierElement::TextContent { content, on_text_layout: None, .. }]
+                if self.nodes.is_empty() => Some(content),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn plain_label_content_mut(&mut self) -> Option<&mut String> {
+        match self.elements.as_mut_slice() {
+            [ModifierElement::TextContent { content, on_text_layout: None, .. }]
+                if self.nodes.is_empty() => Some(content),
+            _ => None,
+        }
+    }
+
     /// Split this chain into the half a PARENT container reads and the half that paints/measures.
     ///
     /// Compose keeps those on two channels: the modifier chain, and the parent data a container

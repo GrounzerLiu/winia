@@ -918,6 +918,128 @@ fn test_is_skip_after_clean_frame() {
     );
 }
 
+#[test]
+fn independent_label_restarts_only_its_reader() {
+    use crate::runtime::state::State;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut composer = Composer::new();
+    let rows: Vec<_> = (0..100).map(|_| State::new(0usize)).collect();
+    let roots = std::cell::Cell::new(0);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let build = |ctx: &mut ComposeCtx| {
+        roots.set(roots.get() + 1);
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        for row in &rows {
+            let row = row.clone();
+            let runs = runs.clone();
+            let read = move || {
+                runs.fetch_add(1, Ordering::Relaxed);
+                row.get().to_string()
+            };
+            ctx.independent_label(read);
+        }
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let ids = composer.prev_node_by_key.clone();
+    let children = composer.layout_root().unwrap().children.clone();
+    let old_width = composer.arena.nodes[children[17]].measured_size.width;
+    assert_eq!(runs.swap(0, Ordering::Relaxed), 100);
+    roots.set(0);
+    rows[17].set(42);
+    rows[17].set(123456);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let leaf = &composer.arena.nodes[children[17]];
+    assert_eq!(leaf.last_text.as_ref().unwrap().0, "123456");
+    assert!(leaf.measured_size.width > old_width);
+    assert_eq!(composer.prev_node_by_key, ids);
+    assert_eq!((roots.get(), runs.load(Ordering::Relaxed)), (0, 1));
+    assert!(!composer.recompose(build));
+}
+
+#[test]
+fn independent_label_falls_back_when_a_container_reads_the_same_state() {
+    use crate::runtime::state::State;
+
+    let mut composer = Composer::new();
+    let shared = State::new(0usize);
+    let roots = std::cell::Cell::new(0);
+    let build = |ctx: &mut ComposeCtx| {
+        roots.set(roots.get() + 1);
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        // The container reads the same value, so the label is not the only consumer.
+        let _ = shared.get();
+        let read = {
+            let shared = shared.clone();
+            move || shared.get().to_string()
+        };
+        ctx.independent_label(read);
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    roots.set(0);
+    shared.set(7);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(
+        roots.get(),
+        1,
+        "a container that read the value still needs the full composition"
+    );
+    let leaf = composer.layout_root().unwrap().children[0];
+    assert_eq!(composer.arena.nodes[leaf].last_text.as_ref().unwrap().0, "7");
+}
+
+#[test]
+fn independent_label_registration_follows_the_current_pass() {
+    use crate::runtime::state::State;
+
+    let mut composer = Composer::new();
+    let rows: Vec<_> = (0..3).map(|_| State::new(0usize)).collect();
+    let count = std::cell::Cell::new(3usize);
+    let roots = std::cell::Cell::new(0);
+    let build = |ctx: &mut ComposeCtx| {
+        roots.set(roots.get() + 1);
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        for row in rows.iter().take(count.get()) {
+            let row = row.clone();
+            ctx.independent_label(move || row.get().to_string());
+        }
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    // Drop a row and force a full pass, which republishes the restartable set.
+    count.set(2);
+    composer.mark_content_dirty();
+    roots.set(0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(roots.get(), 1);
+    assert_eq!(composer.layout_root().unwrap().children.len(), 2);
+    // The removed row has no reader left: nothing restarts and nothing panics.
+    roots.set(0);
+    rows[2].set(9);
+    assert!(!composer.recompose(build));
+    // A live row still restarts by itself.
+    rows[1].set(5);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(roots.get(), 0, "a live row must not need the root");
+    let leaf = composer.layout_root().unwrap().children[1];
+    assert_eq!(composer.arena.nodes[leaf].last_text.as_ref().unwrap().0, "5");
+}
+
 fn build_labels(ctx: &mut ComposeCtx, count: usize, value: &str) {
     let root = ctx.next_key();
     ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());

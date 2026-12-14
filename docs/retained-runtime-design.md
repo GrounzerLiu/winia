@@ -1,6 +1,6 @@
 # Winia retained runtime: design and migration specification
 
-**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Stable leaf groups retain their links and update plain labels individually. Independent restart and cached drawing remain proposals.
+**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Stable leaf groups retain their links and update plain labels individually. Independent restart covers plain labels that own their reads (section 3.3); cached drawing remains a proposal.
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 
@@ -97,6 +97,17 @@ observe(reader, body):
 ```
 
 Use the existing signal synchronization for the value/revision sample; retry if a read spans a write. Do not overwrite an earlier revision with a later read of the same signal and silently accept a torn result. A skipped reader does not publish an empty read set. Remove a queue subscription only when its last observer in that composer disappears. Track derived-state dependencies separately so equivalent derived values need not invalidate consumers.
+
+### 3.3 First implemented slice
+
+`ctx.independent_label(read)` stages a reader during composition. `Text::new(read())` still runs in that pass, and the reader is published together with the string it produced and the composition scope that owns its reads. Publication happens at the end of a successful pass: a pass that rolls back keeps the previous set, and a label that stops re-staging itself disappears without a sweep.
+
+`recompose` tries the pending batch against that set before entering the root composition. The fast path requires no root invalidation, every reader of every pending state to be a registered label, each bound node to resolve from its published slot key, and each modifier to still be one plain `TextContent`. Anything else keeps the batch queued and takes the ordinary pass, so the fallback is per pass rather than an approximation: a container that read the same state, a replaced node, a structural edit and a label with a callback all recompose conservatively.
+
+When the fast path runs it drains the batch under a rollback guard, re-reads inside a dependency frame keyed to each scope, patches the text in place, refreshes the snapshot, marks the node dirty and adds its slot key to the layout invalidations. The recorded reads replace that scope's edges, so a reader that took a different branch is described by what it actually read and a dropped read stops scheduling it.
+
+The entry an owner publishes is therefore narrower than section 3.1 describes: the reader owns its state handles, and key and local context come from the scope it was staged under rather than being rebuilt. Containers, multi-node bodies and readers that depend on composition locals do not qualify yet.
+
 
 ## 4. Incremental application of output
 

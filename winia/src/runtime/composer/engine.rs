@@ -2,6 +2,24 @@ use super::transactions::*;
 use super::*;
 use crate::layout::node::NodeHandle;
 
+/// A label staged by `ComposeCtx::independent_label` in the current pass. It is committed into
+/// `Composer::independent_labels` only when the pass succeeds, so a rolled-back pass keeps the
+/// previously published set.
+pub(super) struct PendingLabel {
+    pub(super) scope_key: u64,
+    pub(super) node_key: u64,
+    pub(super) value: String,
+    pub(super) read: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+/// A label whose reader owns its inputs, so a change to what it read can re-run that reader alone.
+pub(super) struct IndependentLabel {
+    pub(super) node_key: u64,
+    pub(super) value: String,
+    pub(super) read: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+
 // ── Composer ──
 
 /// The composition engine.
@@ -121,6 +139,10 @@ pub struct Composer {
     pub(super) removed_slot_keys: HashSet<u64>,
     /// This Composer instance's queue of pending state notifications
     pub(super) pending_states: Arc<crate::runtime::state::ComposerSubscription>,
+    /// Labels staged by this pass, published into `independent_labels` at the end of it.
+    pub(super) pending_labels: Vec<PendingLabel>,
+    /// Restartable labels keyed by the composition scope that owns their read.
+    pub(super) independent_labels: crate::layout::node::SlotKeyMap<IndependentLabel>,
     /// Parameters staged by `ComposeCtx::changed` (written into the new slot's params at start_slot)
     ///
     /// Doubles as a RECYCLING buffer: `commit_pending_params` swaps it with the slot's previous vector,
@@ -294,6 +316,8 @@ impl Composer {
             movable_saved_params: Vec::new(),
             movable_saved_pending_next: 0,
             pending_recomposition: VecDeque::new(),
+            pending_labels: Vec::new(),
+            independent_labels: crate::layout::node::SlotKeyMap::default(),
             needs_recomposition: true,
             arena: crate::layout::node::NodeArena::new(),
             node_stack: Vec::new(),
@@ -1273,6 +1297,7 @@ impl Composer {
         self.entered_compose_keys.clear();
         // Slot key 0 is the fallback target for top-level State::get().
         self.entered_compose_keys.insert(0);
+        self.pending_labels.clear();
 
         // Consume only invalidations that currently have compose dependencies.
         // Layout-only IDs stay queued for layout() to consume.
@@ -1462,6 +1487,20 @@ impl Composer {
             self.prev_node_by_key = index;
         }
         self.prune_subcomposition_cache();
+        // Publish this pass's restartable labels. A label that did not re-stage itself is gone,
+        // which is how a removed row drops its entry without a separate sweep.
+        let staged_labels = std::mem::take(&mut self.pending_labels);
+        self.independent_labels.clear();
+        for label in staged_labels {
+            self.independent_labels.insert(
+                label.scope_key,
+                IndependentLabel {
+                    node_key: label.node_key,
+                    value: label.value,
+                    read: label.read,
+                },
+            );
+        }
         // The composition has committed: the slot tree is materialized, the read graph is reconciled
         // and every transaction is closed, so user callbacks that publish to the outside world can
         // run. Deliberately LAST — a `State` written here notifies with the dependency frame closed,
@@ -1966,6 +2005,148 @@ impl Composer {
     }
 
     /// Runs the pending recomposition. Returns true when a compose actually ran.
+    /// Record a label whose reader can restart without re-entering the root composition.
+    pub(super) fn stage_label(
+        &mut self,
+        scope_key: u64,
+        node_key: u64,
+        value: String,
+        read: Arc<dyn Fn() -> String + Send + Sync>,
+    ) {
+        self.pending_labels.push(PendingLabel {
+            scope_key,
+            node_key,
+            value,
+            read,
+        });
+    }
+
+    /// Re-run only the readers behind the pending notifications.
+    ///
+    /// Returns `false`, keeping the batch queued, when anything in it needs a real composition: a
+    /// root-level invalidation, a scope that is not an independent label, a node that no longer
+    /// resolves to the bound leaf, or a modifier that is no longer a plain label.
+    fn try_restart_independent_labels(&mut self) -> bool {
+        if self.needs_recomposition || !self.pending_recomposition.is_empty() {
+            return false;
+        }
+        if self.independent_labels.is_empty() {
+            return false;
+        }
+        let compose_ids: HashSet<StateId> = self.slot_deps.keys().copied().collect();
+        let mut batch = PendingBatchGuard::new(
+            self.pending_states.clone(),
+            self.pending_states
+                .drain_matching(|id| compose_ids.contains(&id)),
+        );
+        if batch.ids().is_empty() {
+            return false;
+        }
+        // Every reader of every changed state must be an independent label: a container that also
+        // read it has output this pass cannot produce.
+        let mut scopes: Vec<u64> = Vec::new();
+        for &state_id in batch.ids() {
+            let Some(readers) = self.slot_deps.get(&state_id) else {
+                return false;
+            };
+            for &scope_key in readers {
+                if !self.independent_labels.contains_key(&scope_key) {
+                    return false;
+                }
+                if !scopes.contains(&scope_key) {
+                    scopes.push(scope_key);
+                }
+            }
+        }
+        // Resolve every target before touching the arena, so a stale binding sends the whole
+        // batch back instead of leaving half of it patched.
+        let mut targets = Vec::with_capacity(scopes.len());
+        for &scope_key in &scopes {
+            let Some(label) = self.independent_labels.get(&scope_key) else {
+                return false;
+            };
+            let Some(idx) = self.previous_node(label.node_key) else {
+                return false;
+            };
+            if self.arena.nodes[idx].modifier.plain_label_content().is_none() {
+                return false;
+            }
+            targets.push((scope_key, idx, label.read.clone(), label.value.clone()));
+        }
+
+        let _pass = crate::runtime::state::begin_pass();
+        let _runtime_frame = begin_runtime_frame();
+        let mut dependency_frame = crate::runtime::state::begin_compose_deps_with_queue(
+            Arc::downgrade(&self.pending_states),
+        );
+        let previous_slot_key = crate::runtime::composer::active_slot_key();
+        for (scope_key, idx, read, old_value) in targets {
+            crate::runtime::composer::set_active_slot_key(scope_key);
+            let value = read();
+            if value != old_value {
+                let mut patched = None;
+                {
+                    let node = &mut self.arena.nodes[idx];
+                    if let Some(content) = node.modifier.plain_label_content_mut() {
+                        *content = value.clone();
+                        node.refresh_text_snapshot();
+                        node.dirty = true;
+                        patched = Some(node.slot_key);
+                    }
+                }
+                if let Some(slot_key) = patched {
+                    self.layout_dirty_keys.insert(slot_key);
+                    self.layout_valid = false;
+                }
+            }
+            if let Some(label) = self.independent_labels.get_mut(&scope_key) {
+                label.value = value;
+            }
+        }
+        crate::runtime::composer::set_active_slot_key(previous_slot_key);
+        let recorded = crate::runtime::state::take_deps();
+        dependency_frame.commit();
+
+        // Re-file the reads this pass actually made: a reader that took a different branch reads a
+        // different set, and the reverse tables must describe what is live now.
+        let mut reads_by_slot = crate::layout::node::SlotKeyMap::<HashSet<StateId>>::default();
+        let mut handles: HashMap<StateId, Arc<StateSignal>> = HashMap::new();
+        for (signal, slot_key) in recorded {
+            handles.entry(signal.id()).or_insert_with(|| signal.clone());
+            reads_by_slot
+                .entry(slot_key)
+                .or_default()
+                .insert(signal.id());
+        }
+        let mut graph_changed = false;
+        for &scope_key in &scopes {
+            let new_set = reads_by_slot.get(&scope_key).cloned();
+            let same = match (self.compose_slot_reads.get(&scope_key), new_set.as_ref()) {
+                (None, None) => true,
+                (Some(old), Some(new)) => old == new,
+                _ => false,
+            };
+            graph_changed |= !same;
+            match new_set {
+                Some(set) => {
+                    self.compose_slot_reads.insert(scope_key, set);
+                }
+                None => {
+                    self.compose_slot_reads.remove(&scope_key);
+                }
+            }
+        }
+        if graph_changed {
+            self.rebuild_compose_reverse_deps();
+            self.cleanup_signal_subscriptions();
+        }
+        self.signal_handles.extend(handles);
+        self.debug_assert_dependency_graphs();
+        batch.commit();
+        true
+    }
+
+    /// Runs the pending recomposition. Returns true when a compose actually ran.
     /// Skips when nothing is pending, keeping the previous frame's layout tree.
     pub fn recompose(&mut self, content: impl FnOnce(&mut ComposeCtx)) -> bool {
         // Resolve layout-only notifications before deciding whether composition
@@ -1993,6 +2174,11 @@ impl Composer {
 
         if !will_run {
             return false;
+        }
+
+        // A batch that only feeds independent label readers does not need the root composition.
+        if self.try_restart_independent_labels() {
+            return true;
         }
 
         // Process the pending-recomposition queue (currently simplified: full recomposition)

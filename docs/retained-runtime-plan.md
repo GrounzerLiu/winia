@@ -101,6 +101,31 @@ A three-label fixture counts work consumed by `patch_leaves`. Repeating the same
 
 The focused runtime, layout, text, selection, shared-transition and render suite passed 1,124 tests with one ignored. Composition still produces `NodeDesc` payloads. The collector visits the sibling list and temporarily stores references to the payloads. These measurements cover descriptor construction and update operations only. Frame timing and the UI suite remain unmeasured for this change.
 
+## P2: independent label restart
+
+A label built with `ctx.independent_label(read)` registers a restartable reader. `Text::new(read())` still runs in the ordinary pass, and the pass publishes the reader together with the text it produced and the composition scope that owns the read. Publication happens at the very end of a successful pass, so a pass that never commits keeps the previous set, and a label that does not re-stage itself disappears with no separate sweep.
+
+`Composer::recompose` now tries the batch against those readers before it enters the root composition. The pass runs only when all of these hold:
+
+- no root invalidation (`needs_recomposition`, `pending_recomposition`) is outstanding,
+- every reader of every pending state is a registered independent label,
+- each bound node still resolves from the slot key it was published with, and its modifier is still one plain `TextContent`.
+
+Otherwise the batch stays queued and the ordinary composition runs, so a container that read the same state, a replaced node, a structural edit or a modifier with a callback all fall back per pass rather than being approximated. When the pass does run, it drains the batch under a rollback guard, re-runs each reader inside a dependency frame keyed to that scope, patches the produced string in place, refreshes the text snapshot, marks the node dirty and adds its slot key to the layout invalidations. The reads are then re-filed against the reverse tables, so a reader that took a different branch is described by what it actually read.
+
+| Mounted workload | Root executions | Reader executions |
+| --- | ---: | ---: |
+| 100 independent labels, one row written twice, then recompose | 0 | 1 |
+| 100 independent labels, unchanged, then recompose | 0 | 0 |
+| Container also reads the changed state | 1 | 100 |
+
+The first two rows are the ordinary path before this slice: the root ran once and all 100 readers ran. The third row is the fallback, and it is deliberately counted as work rather than treated as a miss.
+
+A removal fixture builds three labels, drops one and forces a full pass. The removed row then has no reader, so writing its state schedules nothing and does not panic; a remaining row still restarts with zero root executions. The focused runtime, layout, text, selection, shared-transition and render suite passed 1,127 tests with one ignored.
+
+The slice does not shorten the full pass. A label still costs one reader call during composition, the pass still stages every label, and `recompose` still consumes the pending queue when anything outside the registered set changed. It also does not cover containers, rows that read state to build several nodes, or labels whose reader reads a composition local, so those keep the current cost. Frame timing and the UI suite remain unmeasured for this change.
+
+
 ## Verification and rollback
 
 - Count actual loop visits in tests, not inferred time. Distinguish arena slots (including free slots) from reachable nodes. Check initial layout, identical constraints, resize, stale flags, scroll limits and rollback.

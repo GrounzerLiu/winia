@@ -565,6 +565,35 @@ impl<'a> ComposeCtx<'a> {
             .remember(key, || State::new(init()))
     }
 
+    /// Build a plain label whose owned state reader may run independently of the root.
+    /// Capture state handles and immutable inputs. Resolve composition locals outside
+    /// the reader and keep it free of effects. Use a stable key for reorderable rows.
+    pub fn independent_label(&mut self, read: impl Fn() -> String + Send + Sync + 'static) {
+        let scope = self.start_scope();
+        crate::components::Text::new(read()).build(self);
+        let staged = Self::independent_label_target(self.composer.slot_table.current_slot());
+        if let Some((key, value)) = staged {
+            self.composer.stage_label(scope, key, value, std::sync::Arc::new(read));
+        }
+        self.end_scope();
+    }
+
+    /// Resolve the single leaf this label scope produced. Descends only through one-child scopes,
+    /// so a conditional branch that produced more than one node stages nothing and keeps the
+    /// ordinary composition path.
+    fn independent_label_target(
+        slot: &mut crate::runtime::composer::slot_table::Slot,
+    ) -> Option<(u64, String)> {
+        if let Some(desc) = slot.desc.as_ref() {
+            let content = desc.modifier.plain_label_content()?.clone();
+            return Some((desc.key, content));
+        }
+        if slot.is_scope && slot.children.len() == 1 {
+            return Self::independent_label_target(&mut slot.children[0]);
+        }
+        None
+    }
+
     /// Generate the next composition key (public API, used by start_node)
     pub fn next_key(&mut self) -> u64 {
         self.composer.next_group_key()
