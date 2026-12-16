@@ -29,11 +29,9 @@
 //!
 //! # What "one row updated" means here
 //!
-//! One row's state moves; the value it renders to is FIXED WIDTH (`{value:07}`). That matters: a text
-//! whose width grows as the counter runs changes the row's measured size, the parent re-lays-out every
-//! sibling, and the benchmark stops measuring recomposition and starts measuring layout invalidation.
-//! The bench measured that too while being written (4x the rows, 12x the time) — the fixed-width form
-//! is what isolates the claim.
+//! One row's state moves; the value is formatted with at least seven digits (`{value:07}`). This limits
+//! changes in character count, but proportional fonts can still give different digits different widths.
+//! Layout may therefore respond to a text-size change; the benchmark does not guarantee fixed geometry.
 
 use std::hint::black_box;
 use std::rc::Rc;
@@ -59,11 +57,16 @@ struct Result {
 
 impl Result {
     fn report(&self) {
+        self.report_as("groups entered/frame");
+    }
+
+    fn report_as(&self, counter_name: &str) {
         println!(
-            "  {:<36} {:>10.3} us/frame   {:>6.2} groups entered/frame",
+            "  {:<36} {:>10.3} us/frame   {:>6.2} {}",
             self.name,
             self.median.as_secs_f64() * 1e6,
             self.entered_per_frame,
+            counter_name,
         );
     }
 }
@@ -745,8 +748,8 @@ impl IndependentTree {
 ///
 /// The claim is narrow on purpose: when the changed states are read ONLY by independent labels, the
 /// root composition does not run and only those readers do. The last arm prices the fallback on the
-/// SAME tree — same rows, same write, forced through a full pass — so the two figures compare the
-/// scheduling decision and nothing else.
+/// SAME tree with the same write but forces a full pass. This is a conservative upper-bound control,
+/// not a measurement of scheduling alone: forcing the pass changes the amount of executed work.
 fn independent(rows: usize) {
     println!("\n--- independent labels ({rows} rows) ---");
 
@@ -758,7 +761,7 @@ fn independent(rows: usize) {
         take_roots_run();
         black_box(fresh.states.len());
     });
-    cold.report();
+    cold.report_as("label readers/frame");
 
     let mut tree = IndependentTree::new(rows);
     tree.frame();
@@ -776,7 +779,7 @@ fn independent(rows: usize) {
             take_roots_run();
         },
     );
-    idle.report();
+    idle.report_as("label readers/frame");
 
     let mut tree = IndependentTree::new(rows);
     tree.frame();
@@ -798,7 +801,7 @@ fn independent(rows: usize) {
             black_box(moved);
         },
     );
-    one.report();
+    one.report_as("label readers/frame");
 
     let mut tree = IndependentTree::new(rows);
     tree.frame();
@@ -821,7 +824,7 @@ fn independent(rows: usize) {
             black_box(moved);
         },
     );
-    forced.report();
+    forced.report_as("label readers/frame");
 
     // Counters, read once outside the timer: what a frame actually runs.
     let mut tree = IndependentTree::new(rows);
@@ -841,6 +844,228 @@ fn independent(rows: usize) {
         take_roots_run(),
         take_labels_run()
     );
+}
+
+/// Samples from one arm of the per-frame benchmark.
+struct IndependentPhaseSamples {
+    tree: IndependentTree,
+    forced: bool,
+    compose: Vec<Duration>,
+    layout: Vec<Duration>,
+    combined: Vec<Duration>,
+    labels: usize,
+    roots: usize,
+    rows: usize,
+}
+
+impl IndependentPhaseSamples {
+    fn new(rows: usize, frames: usize, forced: bool) -> Self {
+        let mut tree = IndependentTree::new(rows);
+        tree.frame();
+        take_labels_run();
+        take_roots_run();
+        take_rows_run();
+        Self {
+            tree,
+            forced,
+            compose: Vec::with_capacity(frames),
+            layout: Vec::with_capacity(frames),
+            combined: Vec::with_capacity(frames),
+            labels: 0,
+            roots: 0,
+            rows: 0,
+        }
+    }
+
+    fn run_frame(&mut self, frame: usize, record: bool) {
+        let row = self.tree.states.len() / 2;
+        self.tree.states[row].set((frame + 1) as i64);
+        if self.forced {
+            self.tree.composer.mark_content_dirty();
+        }
+        let start = Instant::now();
+        black_box(self.tree.recompose_only());
+        let after_compose = Instant::now();
+        self.tree.layout_only();
+        let end = Instant::now();
+        let labels = take_labels_run();
+        let roots = take_roots_run();
+        let rows = take_rows_run();
+        if record {
+            self.compose.push(after_compose - start);
+            self.layout.push(end - after_compose);
+            self.combined.push(end - start);
+            self.labels += labels;
+            self.roots += roots;
+            self.rows += rows;
+        }
+    }
+
+    fn report(&mut self) {
+        fn report_phase(name: &str, times: &mut [Duration]) {
+            times.sort_unstable();
+            let p50 = times[times.len() / 2].as_secs_f64() * 1e6;
+            let p95 = times[(times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+            println!("  {name:<18} p50 {p50:>10.3} us  p95 {p95:>10.3} us");
+        }
+        println!(
+            "\n--- independent label phases ({} rows, {}) ---",
+            self.tree.states.len(),
+            if self.forced {
+                "forced full pass"
+            } else {
+                "label restart"
+            }
+        );
+        report_phase("recompose API", &mut self.compose);
+        report_phase("layout API", &mut self.layout);
+        report_phase("recompose+layout", &mut self.combined);
+        let frames = self.compose.len() as f64;
+        println!(
+            "  per frame: {:.2} root(s), {:.2} row(s), {:.2} label reader(s)",
+            self.roots as f64 / frames,
+            self.rows as f64 / frames,
+            self.labels as f64 / frames,
+        );
+    }
+}
+
+/// Alternate the arm order per frame to reduce drift from thermal or background load.
+/// State writes, forced invalidation, and counter reads are outside both phase timers.
+/// Counter increments inside the reader, row and root are included.
+fn independent_phases(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 400;
+    let mut fast = IndependentPhaseSamples::new(rows, FRAMES, false);
+    let mut forced = IndependentPhaseSamples::new(rows, FRAMES, true);
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        if frame % 2 == 0 {
+            fast.run_frame(frame, record);
+            forced.run_frame(frame, record);
+        } else {
+            forced.run_frame(frame, record);
+            fast.run_frame(frame, record);
+        }
+    }
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating order");
+    println!(
+        "  excludes writes and counter reads; includes counter increments and cloned row handles"
+    );
+    fast.report();
+    forced.report();
+}
+
+/// A synthetic overlay-like tree used to isolate origin-only layout.
+#[cfg(feature = "bench-internals")]
+struct OriginTree {
+    composer: Composer,
+    callbacks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    last_x: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    has_callback: bool,
+    times: Vec<Duration>,
+}
+
+#[cfg(feature = "bench-internals")]
+impl OriginTree {
+    fn new(rows: usize, frames: usize, has_callback: bool) -> Self {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+        let mut composer = Composer::new();
+        let callbacks = Arc::new(AtomicUsize::new(0));
+        let last_x = Arc::new(AtomicU32::new(0));
+        let count = callbacks.clone();
+        let last = last_x.clone();
+        composer.compose(winia::app_root!(move |ctx: &mut ComposeCtx| {
+            let mut modifier = Modifier::new();
+            if has_callback {
+                let count = count.clone();
+                let last = last.clone();
+                modifier = modifier.on_globally_positioned(move |position| {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    last.store(position.x.to_bits(), Ordering::Relaxed);
+                });
+            }
+            Column::new().modifier(modifier).build(ctx, |ctx| {
+                for i in 0..rows {
+                    Text::new(format!("row {i:07}")).build(ctx);
+                }
+            });
+        }));
+        composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+        Self {
+            composer,
+            callbacks,
+            last_x,
+            has_callback,
+            times: Vec::with_capacity(frames),
+        }
+    }
+
+    fn frame(&mut self, frame: usize, record: bool) {
+        let x = if frame % 2 == 0 { 5.0 } else { 0.0 };
+        self.composer.bench_set_screen_origin((x, 7.0));
+        let start = Instant::now();
+        self.composer
+            .layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+        let elapsed = start.elapsed();
+        if record {
+            self.times.push(elapsed);
+        }
+    }
+
+    fn report(&mut self, total_frames: usize) {
+        use std::sync::atomic::Ordering;
+        let expected_callbacks = if self.has_callback {
+            total_frames + 1
+        } else {
+            0
+        };
+        assert_eq!(self.callbacks.load(Ordering::Relaxed), expected_callbacks);
+        if self.has_callback {
+            let expected_x: f32 = if (total_frames - 1) % 2 == 0 {
+                5.0
+            } else {
+                0.0
+            };
+            assert_eq!(self.last_x.load(Ordering::Relaxed), expected_x.to_bits());
+        }
+        self.times.sort_unstable();
+        let p50 = self.times[self.times.len() / 2].as_secs_f64() * 1e6;
+        let p95 = self.times[(self.times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+        println!(
+            "  {:<25} p50 {:>10.3} us  p95 {:>10.3} us  callbacks {}",
+            if self.has_callback {
+                "one root callback"
+            } else {
+                "no callbacks"
+            },
+            p50,
+            p95,
+            expected_callbacks
+        );
+    }
+}
+
+#[cfg(feature = "bench-internals")]
+fn origin_layout_benchmark(rows: usize) {
+    const WARMUP: usize = 200;
+    const FRAMES: usize = 1000;
+    let mut no_callbacks = OriginTree::new(rows, FRAMES, false);
+    let mut callback = OriginTree::new(rows, FRAMES, true);
+    for frame in 0..(WARMUP + FRAMES) {
+        if frame % 2 == 0 {
+            no_callbacks.frame(frame, frame >= WARMUP);
+            callback.frame(frame, frame >= WARMUP);
+        } else {
+            callback.frame(frame, frame >= WARMUP);
+            no_callbacks.frame(frame, frame >= WARMUP);
+        }
+    }
+    println!("\n--- origin-only layout ({rows} rows, {FRAMES} frames, {WARMUP} warmup) ---");
+    no_callbacks.report(WARMUP + FRAMES);
+    callback.report(WARMUP + FRAMES);
 }
 
 fn collections() -> Vec<Result> {
@@ -916,22 +1141,30 @@ fn main() {
     // GROUP; if this profile enables debug assertions, every figure below is instrumented, not
     // production. Printed so the numbers can never be read without knowing which build produced them.
     println!("(debug_assertions = {})", cfg!(debug_assertions));
-    println!(
-        "(the fastest of 9 samples, with the median beside it; entered = what actually ran)\n"
-    );
+    println!("(median of 9 sample averages; per-frame counters identify the work performed)\n");
 
     // A fast path to run one scene while iterating on it: `cargo bench -p winia -- container`.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-origin") {
+        origin_layout_benchmark(800);
+        return;
+    }
     if args.iter().any(|a| a == "container") {
         container_dirty();
         return;
     }
-    // The subcomposition cost, alone: `cargo bench -p winia -- subcompose`.
+    // Per-frame phase timings, alone: `cargo bench -p winia --bench recompose -- independent-phases`.
+    if args.iter().any(|a| a == "independent-phases") {
+        independent_phases(800);
+        return;
+    }
     // Independent labels, alone: `cargo bench -p winia -- independent`.
     if args.iter().any(|a| a == "independent") {
         independent(800);
         return;
     }
+    // The subcomposition cost, alone: `cargo bench -p winia -- subcompose`.
     if args.iter().any(|a| a == "subcompose") {
         scaling(
             Kind::SubBox,

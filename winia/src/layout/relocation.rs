@@ -69,6 +69,11 @@ impl BringIntoViewRequester {
     fn take_requests(&self) -> Vec<Option<LocalRect>> {
         std::mem::take(&mut *self.0.requests.lock().unwrap())
     }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_requests(&self) -> bool {
+        !self.0.requests.lock().unwrap().is_empty()
+    }
 }
 
 impl Default for BringIntoViewRequester {

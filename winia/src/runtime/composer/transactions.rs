@@ -1,3 +1,4 @@
+use super::engine::PendingLabel;
 use super::*;
 
 pub(super) struct ComposeRuntimeSnapshot {
@@ -15,6 +16,7 @@ pub(super) struct ComposeRuntimeSnapshot {
     pub(super) overlay_active: HashMap<u64, bool>,
     pub(super) entered_compose_keys: crate::layout::node::SlotKeySet,
     pub(super) reused_nodes: crate::layout::node::NodeMarks,
+    pub(super) pending_labels: Vec<PendingLabel>,
 }
 
 /// Restores the small, non-owning compose runtime context on panic. The full
@@ -63,6 +65,7 @@ pub(super) struct LayoutTransactionSnapshot {
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) removed_slot_keys: HashSet<u64>,
+    pub(super) pending_labels: Vec<PendingLabel>,
     pub(super) root: Option<usize>,
     pub(super) nodes_len: usize,
     pub(super) free_nodes: Vec<usize>,
@@ -169,6 +172,7 @@ impl LayoutTransaction {
                 layout_deps: composer.layout_deps.clone(),
                 layout_signal_handles: composer.layout_signal_handles.clone(),
                 removed_slot_keys: composer.removed_slot_keys.clone(),
+                pending_labels: composer.pending_labels.clone(),
                 root: composer.arena.root,
                 nodes_len: composer.arena.nodes.len(),
                 free_nodes: composer.arena.free.clone(),
@@ -198,6 +202,7 @@ impl LayoutTransaction {
         composer.layout_deps = snapshot.layout_deps;
         composer.layout_signal_handles = snapshot.layout_signal_handles;
         composer.removed_slot_keys = snapshot.removed_slot_keys;
+        composer.pending_labels = snapshot.pending_labels;
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
         composer.arena.free = snapshot.free_nodes;

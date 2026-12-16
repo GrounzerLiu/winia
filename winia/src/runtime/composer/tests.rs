@@ -963,6 +963,310 @@ fn independent_label_restarts_only_its_reader() {
 }
 
 #[test]
+fn independent_label_failed_compose_never_publishes_staged_reader() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut composer = Composer::new();
+    let old = State::new(1usize);
+    let replacement = State::new(90usize);
+    let use_replacement = std::cell::Cell::new(false);
+    let fail = std::cell::Cell::new(false);
+    let build = |ctx: &mut ComposeCtx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let selected = if use_replacement.get() {
+            replacement.clone()
+        } else {
+            old.clone()
+        };
+        ctx.independent_label(move || selected.get().to_string());
+        if fail.get() {
+            panic!("abort after staging label");
+        }
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let leaf = composer.layout_root().unwrap().children[0];
+    assert_eq!(
+        composer.arena.nodes[leaf].last_text.as_ref().unwrap().0,
+        "1"
+    );
+
+    use_replacement.set(true);
+    fail.set(true);
+    assert!(catch_unwind(AssertUnwindSafe(|| composer.compose(build))).is_err());
+    use_replacement.set(false);
+    fail.set(false);
+    // A later layout must not publish the abandoned reader.
+    composer.layout(Constraints::new(0.0, 601.0, 0.0, 300.0));
+    old.set(2);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(
+        composer.arena.nodes[leaf].last_text.as_ref().unwrap().0,
+        "2",
+        "retry must use the last successfully published reader"
+    );
+}
+
+#[test]
+fn independent_label_failed_batch_does_not_publish_partial_text() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let mut composer = Composer::new();
+    let shared = State::new(0usize);
+    let fail = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let build = |ctx: &mut ComposeCtx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        for index in 0..2 {
+            let state = shared.clone();
+            let fail = fail.clone();
+            let calls = calls.clone();
+            ctx.independent_label(move || {
+                let value = state.get();
+                if fail.load(Ordering::Relaxed) && calls.fetch_add(1, Ordering::Relaxed) == 1 {
+                    panic!("abort second label reader");
+                }
+                format!("{index}:{value}")
+            });
+        }
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let children = composer.layout_root().unwrap().children.clone();
+    let text = |composer: &Composer| -> Vec<String> {
+        children
+            .iter()
+            .map(|&i| {
+                composer.arena.nodes[i]
+                    .last_text
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .clone()
+            })
+            .collect()
+    };
+    let committed = text(&composer);
+    assert_eq!(committed, ["0:0", "1:0"]);
+
+    shared.set(1);
+    calls.store(0, Ordering::Relaxed);
+    fail.store(true, Ordering::Relaxed);
+    assert!(catch_unwind(AssertUnwindSafe(|| composer.recompose(build))).is_err());
+    assert_eq!(
+        text(&composer),
+        committed,
+        "a failed batch must not publish partial text"
+    );
+    fail.store(false, Ordering::Relaxed);
+    assert!(
+        composer.recompose(build),
+        "the failed notification must be retryable"
+    );
+    composer.layout(bounds);
+    assert_eq!(text(&composer), ["0:1", "1:1"]);
+}
+
+#[test]
+fn independent_label_in_skipped_group_keeps_its_reader() {
+    use crate::layout::BoxLayout;
+
+    let mut composer = Composer::new();
+    let value = State::new(0usize);
+    let root_runs = std::cell::Cell::new(0);
+    let skips = std::cell::Cell::new(0);
+    let build = |ctx: &mut ComposeCtx| {
+        root_runs.set(root_runs.get() + 1);
+        let key = ctx.next_key();
+        match ctx.start_restartable_group(key, Modifier::new(), BoxLayout::new()) {
+            GroupStatus::Skip => skips.set(skips.get() + 1),
+            GroupStatus::Enter => {
+                let value = value.clone();
+                ctx.independent_label(move || value.get().to_string());
+            }
+        }
+        ctx.end_restartable_group();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(composer.independent_labels.len(), 1);
+
+    // Force an unrelated full composition in which the entire group skips.
+    composer.compose(build);
+    composer.layout(bounds);
+    assert_eq!(skips.get(), 1);
+    assert_eq!(
+        composer.independent_labels.len(),
+        1,
+        "a skipped label is still live"
+    );
+    root_runs.set(0);
+    value.set(7);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(
+        root_runs.get(),
+        0,
+        "the retained reader must restart independently"
+    );
+    let leaf = composer.layout_root().unwrap().children[0];
+    assert_eq!(
+        composer.arena.nodes[leaf].last_text.as_ref().unwrap().0,
+        "7"
+    );
+}
+
+#[test]
+fn independent_label_layout_rollback_discards_staged_readers() {
+    use super::transactions::LayoutTransaction;
+    use crate::layout::BoxLayout;
+
+    let mut composer = Composer::new();
+    let old = State::new(1usize);
+    let build = |ctx: &mut ComposeCtx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), BoxLayout::new());
+        let old = old.clone();
+        ctx.independent_label(move || old.get().to_string());
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let (&scope, label) = composer.independent_labels.iter().next().unwrap();
+    let node_key = label.node_key;
+    {
+        let _uncommitted = LayoutTransaction::new(&mut composer);
+        composer.stage_label(
+            scope,
+            node_key,
+            "bad".to_string(),
+            Arc::new(|| "bad".to_string()),
+        );
+        assert_eq!(composer.pending_labels.len(), 1);
+    }
+    assert!(composer.pending_labels.is_empty());
+    composer.layout(Constraints::new(0.0, 601.0, 0.0, 300.0));
+    old.set(2);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let leaf = composer.layout_root().unwrap().children[0];
+    assert_eq!(
+        composer.arena.nodes[leaf].last_text.as_ref().unwrap().0,
+        "2"
+    );
+}
+
+#[test]
+fn independent_label_switches_state_dependencies() {
+    let mut composer = Composer::new();
+    let choose_second = State::new(false);
+    let first = State::new(1usize);
+    let second = State::new(2usize);
+    let roots = std::cell::Cell::new(0);
+    let build = |ctx: &mut ComposeCtx| {
+        roots.set(roots.get() + 1);
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let choose_second = choose_second.clone();
+        let first = first.clone();
+        let second = second.clone();
+        ctx.independent_label(move || {
+            if choose_second.get() {
+                second.get()
+            } else {
+                first.get()
+            }
+            .to_string()
+        });
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let child = composer.layout_root().unwrap().children[0];
+    roots.set(0);
+    choose_second.set(true);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(
+        composer.arena.nodes[child].last_text.as_ref().unwrap().0,
+        "2"
+    );
+    assert_eq!(roots.get(), 0);
+
+    first.set(7);
+    assert!(
+        !composer.recompose(build),
+        "the old state must no longer trigger the reader"
+    );
+    second.set(9);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(
+        composer.arena.nodes[child].last_text.as_ref().unwrap().0,
+        "9"
+    );
+    assert_eq!(roots.get(), 0);
+}
+
+#[test]
+fn independent_label_falls_back_when_its_state_also_drives_layout() {
+    let mut composer = Composer::new();
+    let width = State::new(20.0f32);
+    let roots = std::cell::Cell::new(0);
+    let build = |ctx: &mut ComposeCtx| {
+        roots.set(roots.get() + 1);
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let width_for_label = width.clone();
+        ctx.independent_label(move || width_for_label.get().to_string());
+        let leaf = ctx.next_key();
+        ctx.start_leaf(leaf, Modifier::new().width(&width).height(10.0));
+        ctx.end_node();
+        ctx.end_node();
+    };
+    let bounds = Constraints::new(0.0, 600.0, 0.0, 300.0);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    let root = composer.layout_root_idx().unwrap();
+    let label = composer.arena.nodes[root].children[0];
+    let sized_leaf = composer.arena.nodes[root].children[1];
+    assert_eq!(composer.arena.nodes[sized_leaf].measured_size.width, 20.0);
+
+    roots.set(0);
+    width.set(35.0);
+    // Model a mixed notification arriving after the layout classification in recompose().
+    assert!(composer.layout_dirty_keys.is_empty());
+    assert!(!composer.try_restart_independent_labels());
+    assert!(
+        composer.has_pending_states(),
+        "fallback must keep the batch queued"
+    );
+    assert!(composer.recompose(build));
+    assert_eq!(
+        roots.get(),
+        1,
+        "shared composition and layout reads must use the ordinary path"
+    );
+    composer.layout(bounds);
+    assert_eq!(
+        composer.arena.nodes[label].last_text.as_ref().unwrap().0,
+        "35"
+    );
+    assert_eq!(composer.arena.nodes[sized_leaf].measured_size.width, 35.0);
+}
+
+#[test]
 fn independent_label_falls_back_when_a_container_reads_the_same_state() {
     use crate::runtime::state::State;
 
@@ -995,7 +1299,10 @@ fn independent_label_falls_back_when_a_container_reads_the_same_state() {
         "a container that read the value still needs the full composition"
     );
     let leaf = composer.layout_root().unwrap().children[0];
-    assert_eq!(composer.arena.nodes[leaf].last_text.as_ref().unwrap().0, "7");
+    assert_eq!(
+        composer.arena.nodes[leaf].last_text.as_ref().unwrap().0,
+        "7"
+    );
 }
 
 #[test]
@@ -1037,7 +1344,10 @@ fn independent_label_registration_follows_the_current_pass() {
     composer.layout(bounds);
     assert_eq!(roots.get(), 0, "a live row must not need the root");
     let leaf = composer.layout_root().unwrap().children[1];
-    assert_eq!(composer.arena.nodes[leaf].last_text.as_ref().unwrap().0, "5");
+    assert_eq!(
+        composer.arena.nodes[leaf].last_text.as_ref().unwrap().0,
+        "5"
+    );
 }
 
 #[test]
@@ -1058,14 +1368,18 @@ fn independent_label_falls_back_inside_a_lazy_list() {
         LazyColumn::new()
             .modifier(Modifier::new().height(300.0))
             .state(list.clone())
-            .items(rows.len(), |i| i as u64, move |ctx, i| {
-                let row = rows[i].clone();
-                let labels = labels.clone();
-                ctx.independent_label(move || {
-                    labels.fetch_add(1, Ordering::Relaxed);
-                    format!("row {:07}", row.get())
-                });
-            })
+            .items(
+                rows.len(),
+                |i| i as u64,
+                move |ctx, i| {
+                    let row = rows[i].clone();
+                    let labels = labels.clone();
+                    ctx.independent_label(move || {
+                        labels.fetch_add(1, Ordering::Relaxed);
+                        format!("row {:07}", row.get())
+                    });
+                },
+            )
             .build(ctx);
     };
     let bounds = Constraints::new(0.0, 400.0, 0.0, 400.0);
@@ -1081,15 +1395,12 @@ fn independent_label_falls_back_inside_a_lazy_list() {
     let composed = composer.recompose(build);
     composer.layout(bounds);
     assert!(composed, "the write has to schedule something");
-    // The labels ARE registered — `publish_staged_labels(false)` merges the ones the layout pass
-    // staged — but the frame still takes the root composition. The lazy list writes its own
-    // bookkeeping states (offset, coverage, measured extents) in the same batch, and those readers
-    // are ordinary scopes, so the batch is not label-only. Serving the row alone would leave the
-    // rest queued for a full pass in the same frame, which is why the pass is all-or-nothing.
+    // This only records the initial-frame behavior. It does not establish the cause or show
+    // whether a settled list can restart a label independently.
     assert_eq!(
         roots.get(),
         1,
-        "a lazy list keeps its fast path closed until its own writes stop sharing the batch"
+        "the initial pending batch takes the root composition"
     );
 }
 
@@ -2505,6 +2816,158 @@ fn layout_preparation_visits_each_slot_once() {
         PREP_VISITS.get()
     });
     assert_eq!(visits, [slots, 0, slots], "initial, unchanged, resized");
+}
+
+#[test]
+fn origin_only_reuses_geometry_and_publishes_positions() {
+    use super::transactions::PREP_VISITS;
+    use std::sync::Mutex;
+
+    let mut composer = Composer::new();
+    let positions = Arc::new(Mutex::new(Vec::new()));
+    let captured = positions.clone();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let child = ctx.next_key();
+        ctx.start_leaf(
+            child,
+            Modifier::new()
+                .size(20.0, 10.0)
+                .on_globally_positioned(move |position| {
+                    captured.lock().unwrap().push(position.rect());
+                }),
+        );
+        ctx.end_node();
+        ctx.end_node();
+    });
+    let bounds = Constraints::new(0.0, 500.0, 0.0, 500.0);
+    composer.layout(bounds);
+    let root = composer.layout_root_idx().unwrap();
+    let child = composer.arena.nodes[root].children[0];
+    let identity = composer.arena.nodes[child].id;
+    let size = composer.arena.nodes[child].measured_size;
+    let position = composer.arena.nodes[child].position;
+    let index = composer.prev_node_by_key.clone();
+    PREP_VISITS.set(0);
+    composer.screen_origin = (40.0, 25.0);
+    composer.layout(bounds);
+
+    assert_eq!(
+        PREP_VISITS.get(),
+        0,
+        "origin-only changes need no layout snapshot"
+    );
+    assert_eq!(composer.prev_node_by_key, index);
+    assert_eq!(composer.arena.nodes[child].id, identity);
+    assert_eq!(composer.arena.nodes[child].measured_size, size);
+    assert_eq!(composer.arena.nodes[child].position, position);
+    assert_eq!(
+        *positions.lock().unwrap(),
+        vec![(0.0, 0.0, 20.0, 10.0), (40.0, 25.0, 20.0, 10.0)]
+    );
+}
+
+#[test]
+fn origin_change_with_pending_measurement_uses_the_normal_path() {
+    use super::transactions::PREP_VISITS;
+
+    let mut composer = Composer::new();
+    let width = State::new(20.0f32);
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let child = ctx.next_key();
+        ctx.start_leaf(child, Modifier::new().width(&width).height(10.0));
+        ctx.end_node();
+        ctx.end_node();
+    });
+    let bounds = Constraints::new(0.0, 500.0, 0.0, 500.0);
+    composer.layout(bounds);
+    let root = composer.layout_root_idx().unwrap();
+    let child = composer.arena.nodes[root].children[0];
+    assert_eq!(composer.arena.nodes[child].measured_size.width, 20.0);
+    width.set(35.0);
+    composer.screen_origin = (5.0, 7.0);
+    PREP_VISITS.set(0);
+    composer.layout(bounds);
+    assert_eq!(PREP_VISITS.get(), composer.arena.nodes.len());
+    assert_eq!(composer.arena.nodes[child].measured_size.width, 35.0);
+}
+
+#[test]
+fn origin_change_with_pending_bring_into_view_uses_the_normal_path() {
+    use super::transactions::PREP_VISITS;
+    use crate::layout::BringIntoViewRequester;
+
+    let mut composer = Composer::new();
+    let requester = BringIntoViewRequester::new();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(
+            root,
+            Modifier::new()
+                .size(100.0, 100.0)
+                .vertical_scroll(crate::modifier::ScrollState::new()),
+            crate::layout::BoxLayout::new(),
+        );
+        let child = ctx.next_key();
+        ctx.start_leaf(
+            child,
+            Modifier::new()
+                .size(100.0, 300.0)
+                .bring_into_view_requester(&requester),
+        );
+        ctx.end_node();
+        ctx.end_node();
+    });
+    let bounds = Constraints::new(0.0, 500.0, 0.0, 500.0);
+    composer.layout(bounds);
+    requester.bring_into_view();
+    assert!(requester.has_pending_requests());
+    composer.screen_origin = (5.0, 7.0);
+    PREP_VISITS.set(0);
+    composer.layout(bounds);
+    assert_eq!(PREP_VISITS.get(), composer.arena.nodes.len());
+    assert!(!requester.has_pending_requests());
+}
+
+#[test]
+fn origin_callback_can_schedule_a_later_measurement() {
+    use super::transactions::PREP_VISITS;
+
+    let mut composer = Composer::new();
+    let width = State::new(20.0f32);
+    let callback_width = width.clone();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let child = ctx.next_key();
+        ctx.start_leaf(
+            child,
+            Modifier::new()
+                .width(&width)
+                .height(10.0)
+                .on_globally_positioned(move |p| {
+                    if p.x > 0.0 {
+                        callback_width.set(30.0);
+                    }
+                }),
+        );
+        ctx.end_node();
+        ctx.end_node();
+    });
+    let bounds = Constraints::new(0.0, 500.0, 0.0, 500.0);
+    composer.layout(bounds);
+    let root = composer.layout_root_idx().unwrap();
+    let child = composer.arena.nodes[root].children[0];
+    composer.screen_origin = (5.0, 0.0);
+    composer.layout(bounds);
+    assert_eq!(composer.arena.nodes[child].measured_size.width, 20.0);
+    PREP_VISITS.set(0);
+    composer.layout(bounds);
+    assert_eq!(PREP_VISITS.get(), composer.arena.nodes.len());
+    assert_eq!(composer.arena.nodes[child].measured_size.width, 30.0);
 }
 
 #[test]

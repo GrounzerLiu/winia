@@ -14,10 +14,10 @@ because the composer carries `#[cfg(debug_assertions)]` instrumentation that cal
 skipped group. If that stamp ever reads `true`, every figure below is instrumented rather than
 production and must not be compared with these.
 
-**Read the fast sample, not the median.** The same frame varied by 2-3x run to run on this machine
-(an idle 800-row frame landed anywhere from 2.7 ms to 7.5 ms while other work was running), and noise
-only ever ADDS time. The reported figure is the fastest of 9 samples; the median is printed beside it
-to show how loud the machine was.
+The original notes below sometimes refer to the fastest of nine samples. The current `measure` helper
+reports the median of nine sample averages instead: each sample times a batch of frames. These are not
+per-frame percentiles, and previously recorded results should be read with their original methodology in
+mind. The per-frame phase benchmark added below reports p50 and p95 separately.
 
 > **What this document does NOT measure: everything outside compose and layout.** A phase-split
 > measurement of a real app (`lazy_column_demo`, scripted interaction, release build) puts a frame's
@@ -1556,34 +1556,54 @@ idle frame** — and that is the price of a feature that did not exist before th
 
 ## Independent label restart
 
-`cargo bench -p winia -- independent` runs one scene: 800 rows whose only state reader is a label built
-with `ctx.independent_label`, so a write can be served without re-entering the root composition. The last
-arm forces the SAME tree and the SAME write through a full pass, which is what the change would cost
-where the fast path does not apply — so the two figures price the scheduling decision and nothing else.
+`cargo bench -p winia -- independent` runs a synthetic scene with 800 rows whose state is read by
+labels built with `ctx.independent_label`. The last arm forces a full pass after each write. That
+control changes the work performed; it is not an ordinary fallback or an isolated scheduling cost.
+These timings include the write, recomposition, layout, and benchmark bookkeeping, but no drawing or
+GPU submission. The cold arm also includes constructing and dropping a fresh tree.
 
-| Arm | Frame time | Groups entered | Root compositions | Label readers |
-| --- | ---: | ---: | ---: | ---: |
-| Cold frame (fresh composer) | 74 501 µs | 800 | 1 | 800 |
-| Idle recompose, nothing pending | 44 µs | 0 | 0 | 0 |
-| One row updated, label restart | 933 µs | 1 | 0 | 1 |
-| One row updated, forced full pass | 66 649 µs | 800 | 1 | 800 |
+| Arm | Median batch-average time | Label readers per frame |
+| --- | ---: | ---: |
+| Cold tree construction, frame and drop | 74 501 µs | 800 |
+| Idle recompose and layout | 44 µs | 0 |
+| One row updated, label restart | 933 µs | 1 |
+| One row updated, forced full pass | 66 649 µs | 800 |
 
-Read against each other: the same write costs **933 µs instead of 66 649 µs**, a 71x difference, and the
-counters say why — the root composition does not run at all and exactly one reader does. The idle arm is
-not a win over anything; it is the floor, and it shows `recompose` declining to compose at all.
+The original report mislabeled the reader counter as “groups entered”. Only a separate single-frame
+check recorded zero root executions and one label reader after a write, and zero of each on an idle
+frame; the forced arm did not separately count root or row executions. The two batch medians differ by
+about 71 times for this particular forced control; this does not isolate either composition or layout.
 
-What 933 µs is NOT is the label. The reader re-runs in well under a microsecond; the rest is the layout
-walk that still visits all 800 rows because the reused node is marked dirty and the pass re-measures
-siblings as it goes. Separating composition from layout here is a later slice (P4 in the plan); the point
-this scene makes is that composition stops being the per-row cost it is in every other arm.
+Neither the reader time nor the shares spent in layout preparation, actual measurement, placement, or
+other work were measured by that run. In particular, the figures do not establish that all siblings
+were remeasured or that 99% of the fast-path time was layout.
 
 Context for the size of the full-pass figure: this row is a `Text` plus a small `Column` holding another
 `Text`, and the whole tree is 800 of them, so 66.6 ms is a deliberately heavy screen, not an ordinary one.
-`docs/benchmarks.md` elsewhere puts a real `lazy_column_demo` frame at 1649 µs; a full pass over 800 such
-rows is not a frame an application would ever run per keystroke, which is exactly why the fast path exists.
+An earlier measurement elsewhere in this document puts a real `lazy_column_demo` frame at 1649 µs; its
+different scene and measurement method make it context, not a matched comparison.
 
-skia-safe 0.159.0 / wgpu 31 built these numbers (the versions the tree carries since the dependency
-migration). The profile prints `debug_assertions = false`, so the composer carries no instrumentation.
+These runs used skia-safe 0.159.0 and wgpu 31. The benchmark profile has `debug_assertions = false`,
+so debug-only runtime tracing is disabled.
+
+### Per-frame independent-label phases
+
+Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- independent-phases`.
+The scene updates one of 800 rows. Each run alternates the two arms, with 100 warmup frames and 400
+measured frames per arm. State writes, forced invalidation, and reading the counters are outside the
+timers. Root, row and label counter increments and cloning row handles are inside. Neither arm draws
+or submits GPU work.
+
+| Arm | Recompose API p50 / p95 | Layout API p50 / p95 | Combined p50 / p95 | Root / row / label calls per frame |
+| --- | ---: | ---: | ---: | ---: |
+| Label restart | 153.5–158.0 / 217.9–227.0 µs | 1,003.8–1,069.5 / 1,595.1–1,753.0 µs | 1,160.3–1,234.5 / 1,828.0–1,954.3 µs | 0 / 0 / 1 |
+| Forced full pass | 11,281.8–12,414.1 / 16,220.8–19,358.1 µs | 23,783.6–24,749.9 / 31,274.1–39,099.8 µs | 35,066.3–37,176.3 / 47,160.3–58,105.5 µs | 1 / 800 / 800 |
+
+Values are ranges of per-run percentiles across three release runs. Combined percentiles come from
+the combined frame samples, not a sum of the phase percentiles. Layout API time exceeds recompose API
+time in this workload, but the API timings do not partition layout preparation, measurement, or placement.
+The forced pass is a control, not an ordinary fallback. For the separate origin-only comparison, see
+[the P4 implementation notes](retained-runtime-plan.md#p4-first-slice-origin-only-layout).
 
 
 ## Re-running any of this

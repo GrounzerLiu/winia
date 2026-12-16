@@ -12,6 +12,8 @@ categories = ["gui"]
 [features]
 # Rendering uses Skia Graphite on wgpu. rust-skia builds this variant from source.
 default = []
+# Internal access used by the layout benchmark; not part of the application API.
+bench-internals = []
 # Android GameActivity backend: the Java Activity is required for IME text events and the
 # permission-result bridge. This is the only supported Android backend.
 android-game-activity = ["winit/android-game-activity"]

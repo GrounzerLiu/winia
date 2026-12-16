@@ -100,34 +100,38 @@ Use the existing signal synchronization for the value/revision sample; retry if 
 
 ### 3.3 First implemented slice
 
-`ctx.independent_label(read)` stages a reader during composition. `Text::new(read())` still runs in that pass, and the reader is published together with the string it produced and the composition scope that owns its reads. Publication happens at the end of a successful pass: a pass that rolls back keeps the previous set, and a label that stops re-staging itself disappears without a sweep.
+`ctx.independent_label(read)` stages a reader during composition. `Text::new(read())` still runs in that pass, and the reader is published with the string it produced and the scope that owns its reads. A successful pass preserves registrations in live, skipped scopes and replaces registrations in entered scopes; removed scopes are dropped. A failed pass discards its staged readers.
 
-`recompose` tries the pending batch against that set before entering the root composition. The fast path requires no root invalidation, every reader of every pending state to be a registered label, each bound node to resolve from its published slot key, and each modifier to still be one plain `TextContent`. Anything else keeps the batch queued and takes the ordinary pass, so the fallback is per pass rather than an approximation: a container that read the same state, a replaced node, a structural edit and a label with a callback all recompose conservatively.
+`recompose` tries the pending batch against that set before entering the root composition. Each state in the drained composition batch must have only registered label readers and no layout readers. The check uses the drained batch so it also covers a mixed notification arriving after the earlier layout classification. Root invalidations, stale node bindings, or non-plain text modifiers also fall back: the batch is restored and ordinary composition handles it.
 
-When the fast path runs it drains the batch under a rollback guard, re-reads inside a dependency frame keyed to each scope, patches the text in place, refreshes the snapshot, marks the node dirty and adds its slot key to the layout invalidations. The recorded reads replace that scope's edges, so a reader that took a different branch is described by what it actually read and a dropped read stops scheduling it.
+The fast path runs all readers inside a dependency frame keyed to each scope before applying any text edits. If a reader panics, no text from the batch is published and the notifications remain retryable. On success, changed text refreshes the node snapshot and invalidates layout; new reads replace each label scope's previous edges.
 
 The entry an owner publishes is therefore narrower than section 3.1 describes: the reader owns its state handles, and key and local context come from the scope it was staged under rather than being rebuilt. Containers, multi-node bodies and readers that depend on composition locals do not qualify yet.
 
 
 
-### 3.4 Where the restart does not apply
+### 3.4 Lazy-list evidence and publication
 
-A lazy item composes during measurement, not during the composition pass, so its label is staged
-*after* the pass that publishes. `Composer::publish_staged_labels` therefore runs twice: once at the end
-of a composition, replacing the set (a pass that did not re-stage a label means it is gone), and once at
-the end of a layout, merging (the labels the pass published are still live). Without the second call a
-lazy row label would never be registered at all — measured: 17 labels registered from the layout pass, 0
-before the change.
+`LazyList::build` calls item content while composing its entered item groups. Measurement-time
+subcomposition is a separate path, with its own composer. The previous claim that lazy item content
+is generally composed during measurement was incorrect.
 
-Registration alone is not enough. The frame still falls back to the root composition inside a lazy list,
-because the list writes its own bookkeeping states (offset, coverage, measured extents) into the same
-pending batch, and those readers are ordinary scopes. The fast path is all-or-nothing: serving the row
-alone would leave the rest queued for a full pass in the same frame, so nothing would be saved. A screen
-that wants the restart needs a container that does not write state of its own — a plain `Column`, a card,
-a settings row. `runtime::composer::tests::independent_label_falls_back_inside_a_lazy_list` pins this so a
-later slice has to change it deliberately.
+The current implementation publishes registrations after composition and can also merge labels staged
+on the same composer during a successful layout. One initial-frame test observes a root pass after a lazy-item state
+change, but does not identify its cause or show the steady-state hit rate. In particular it does not
+prove that lazy-list bookkeeping writes cause the fallback, or that every lazy list must fall back.
 
 ## 4. Incremental application of output
+
+### 4.0 Origin-only layout reuse
+
+When only a composer window origin changes, the committed geometry remains valid. The composer reuses
+the measured tree and runs the existing position callback traversal in window coordinates. The guard checks
+constraints, layout validity, dirty keys, pending layout and composition notifications, removed slots, pending
+publications and the root measurement cache before returning. The notification checks reuse one queue snapshot;
+a pending notification for a subscribed bring-into-view requester also takes the ordinary layout path. The
+guard does not scan nodes for requesters, but callback dispatch keeps its existing modifier scans and traversal.
+A failed check uses the ordinary transactional layout path.
 
 The composer stages an ordered change list against the last committed tree. Node creation and policy allocation remain in the arena. A batch must validate ownership, generations, anchor ranges and key uniqueness before making any visible edits.
 

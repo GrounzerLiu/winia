@@ -5,6 +5,7 @@ use crate::layout::node::NodeHandle;
 /// A label staged by `ComposeCtx::independent_label` in the current pass. It is committed into
 /// `Composer::independent_labels` only when the pass succeeds, so a rolled-back pass keeps the
 /// previously published set.
+#[derive(Clone)]
 pub(super) struct PendingLabel {
     pub(super) scope_key: u64,
     pub(super) node_key: u64,
@@ -1055,6 +1056,7 @@ impl Composer {
         &mut self,
         recorded: Vec<(Arc<StateSignal>, u64)>,
         live_keys: &crate::layout::node::SlotKeySet,
+        entered: &crate::layout::node::SlotKeySet,
     ) {
         let mut reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
             crate::layout::node::SlotKeyMap::default();
@@ -1091,12 +1093,7 @@ impl Composer {
         self.compose_slot_reads
             .retain(|key, _| live_keys.contains(key));
         changed |= self.compose_slot_reads.len() != before;
-        // TAKEN rather than cloned: this is the last reader of the set in the frame (the next compose
-        // clears it), and on a cold frame it holds every entering key — 4000 of them. A panic after
-        // this point restores the set from the frame's runtime snapshot (`capture_compose_runtime`),
-        // so the take is not observable to a rollback either.
-        let entered = std::mem::take(&mut self.entered_compose_keys);
-        for key in entered {
+        for &key in entered {
             let new_set = match reads_by_slot.remove(&key) {
                 Some(reads) if !reads.is_empty() => Some(reads),
                 _ => None,
@@ -1191,6 +1188,7 @@ impl Composer {
             overlay_active: self.overlay_active.clone(),
             entered_compose_keys: self.entered_compose_keys.clone(),
             reused_nodes: self.reused_nodes.clone(),
+            pending_labels: self.pending_labels.clone(),
         }
     }
 
@@ -1212,6 +1210,7 @@ impl Composer {
         self.overlay_active = snapshot.overlay_active;
         self.entered_compose_keys = snapshot.entered_compose_keys;
         self.reused_nodes = snapshot.reused_nodes;
+        self.pending_labels = snapshot.pending_labels;
     }
 
     /// Runs a composition: executes the content closure, building/updating the composition tree and layout tree.
@@ -1444,7 +1443,8 @@ impl Composer {
         }
         // Dependency registration (State dependencies collected during composition + the modifier phase → converged per slot).
         let recorded = crate::runtime::state::take_deps();
-        self.reconcile_compose_deps(recorded, &live_compose_keys);
+        let entered = std::mem::take(&mut self.entered_compose_keys);
+        self.reconcile_compose_deps(recorded, &live_compose_keys, &entered);
         // Commit only after the read graph is reconciled. If content/materialize
         // panics first, the guard restores the outer dependency frame and rolls
         // back subscriptions learned by this failed compose.
@@ -1487,7 +1487,7 @@ impl Composer {
             self.prev_node_by_key = index;
         }
         self.prune_subcomposition_cache();
-        self.publish_staged_labels(true);
+        self.publish_composed_labels(&live_compose_keys, &entered);
         // The composition has committed: the slot tree is materialized, the read graph is reconciled
         // and every transaction is closed, so user callbacks that publish to the outside world can
         // run. Deliberately LAST — a `State` written here notifies with the dependency frame closed,
@@ -1565,6 +1565,13 @@ impl Composer {
         self.arena.root
     }
 
+    /// Set the overlay origin for the internal layout benchmark.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_screen_origin(&mut self, origin: (f32, f32)) {
+        self.screen_origin = origin;
+    }
+
     /// Read-only access to the measure policy pool (used by measure_node)
     pub fn arena_policies(&self) -> &[Box<dyn MeasurePolicy>] {
         &self.arena.policies
@@ -1585,18 +1592,38 @@ impl Composer {
         // The check runs BEFORE the layout transaction and before `consume_layout_pending`: pending
         // invalidations are the transaction's to roll back, and a panic after consuming them would
         // otherwise lose the retry.
-        let pending_layout = self
-            .pending_states
-            .pending_ids()
+        let pending_ids = self.pending_states.pending_ids();
+        let pending_layout = pending_ids
             .iter()
             .any(|id| self.layout_deps.contains_key(id));
         if self.layout_valid
             && !pending_layout
             && self.layout_dirty_keys.is_empty()
             && self.last_layout_constraints == Some(root_constraints)
-            && self.last_layout_origin == Some(self.screen_origin)
         {
-            return;
+            if self.last_layout_origin == Some(self.screen_origin) {
+                return;
+            }
+            // An overlay can move in window coordinates without changing its measured tree.
+            // Reuse geometry only when the root would fold and no bookkeeping remains to publish.
+            // Pending size reads, invalid constraints, or a dirty root keep the ordinary layout.
+            let root_is_clean = self.arena.root.is_none_or(|root| {
+                self.arena.nodes.get(root).is_some_and(|node| {
+                    !node.dirty
+                        && !node.layout_dirty
+                        && node.cached_constraints == Some(root_constraints)
+                })
+            });
+            if root_is_clean
+                && self.pending_labels.is_empty()
+                && self.removed_slot_keys.is_empty()
+                // A subscribed bring-into-view request can be waiting on composition.
+                && !pending_ids.iter().any(|id| self.slot_deps.contains_key(id))
+            {
+                self.dispatch_layout_callbacks();
+                self.last_layout_origin = Some(self.screen_origin);
+                return;
+            }
         }
         let mut layout_transaction = LayoutTransaction::new(self);
         // Layout can be called without a preceding compose; consume layout-only
@@ -1731,9 +1758,9 @@ impl Composer {
         layout_transaction.commit();
         self.prune_subcomposition_cache();
         self.dispatch_layout_callbacks();
-        // A lazy item composes during measurement, so its label is staged here rather than in the
-        // composition pass. Merge those in without dropping the ones the pass published.
-        self.publish_staged_labels(false);
+        // Merge any labels staged on this composer during a successful layout. A nested
+        // subcomposition owns its own label registry.
+        self.publish_layout_labels();
         self.layout_valid = true;
         self.last_layout_constraints = Some(root_constraints);
         self.last_layout_origin = Some(self.screen_origin);
@@ -1994,23 +2021,19 @@ impl Composer {
         self.pending_states.len()
     }
 
-    /// Runs the pending recomposition. Returns true when a compose actually ran.
-    /// Record a label whose reader can restart without re-entering the root composition.
-    /// Publish the labels staged during this pass.
-    ///
-    /// `replace` marks the end of a composition: that pass visited every scope, so a label which did
-    /// not re-stage itself is gone. Layout publishes WITHOUT replacing, because it only stages the
-    /// labels of the subtrees it composes (a lazy item composes during measurement) while the ones the
-    /// composition staged are still live.
-    fn publish_staged_labels(&mut self, replace: bool) {
-        if self.pending_labels.is_empty() && !replace {
-            return;
-        }
+    /// Retain registrations owned by skipped scopes; entered scopes must stage their latest reader.
+    fn publish_composed_labels(
+        &mut self,
+        live: &crate::layout::node::SlotKeySet,
+        entered: &crate::layout::node::SlotKeySet,
+    ) {
+        self.independent_labels
+            .retain(|key, _| live.contains(key) && !entered.contains(key));
         let staged = std::mem::take(&mut self.pending_labels);
-        if replace {
-            self.independent_labels.clear();
-        }
-        for label in staged {
+        for label in staged
+            .into_iter()
+            .filter(|label| live.contains(&label.scope_key))
+        {
             self.independent_labels.insert(
                 label.scope_key,
                 IndependentLabel {
@@ -2022,6 +2045,21 @@ impl Composer {
         }
     }
 
+    /// Merge labels staged by this composer during layout after the layout transaction commits.
+    fn publish_layout_labels(&mut self) {
+        for label in std::mem::take(&mut self.pending_labels) {
+            self.independent_labels.insert(
+                label.scope_key,
+                IndependentLabel {
+                    node_key: label.node_key,
+                    value: label.value,
+                    read: label.read,
+                },
+            );
+        }
+    }
+
+    /// Record a label whose reader can restart without re-entering the root composition.
     pub(super) fn stage_label(
         &mut self,
         scope_key: u64,
@@ -2040,9 +2078,10 @@ impl Composer {
     /// Re-run only the readers behind the pending notifications.
     ///
     /// Returns `false`, keeping the batch queued, when anything in it needs a real composition: a
-    /// root-level invalidation, a scope that is not an independent label, a node that no longer
-    /// resolves to the bound leaf, or a modifier that is no longer a plain label.
-    fn try_restart_independent_labels(&mut self) -> bool {
+    /// root-level invalidation, a state also read by layout, a scope that is not an independent
+    /// label, a node that no longer resolves to the bound leaf, or a modifier that is no longer a
+    /// plain label.
+    pub(super) fn try_restart_independent_labels(&mut self) -> bool {
         if self.needs_recomposition || !self.pending_recomposition.is_empty() {
             return false;
         }
@@ -2062,6 +2101,11 @@ impl Composer {
         // read it has output this pass cannot produce.
         let mut scopes: Vec<u64> = Vec::new();
         for &state_id in batch.ids() {
+            // Check the drained batch, including notifications that arrived after
+            // recompose() last classified the pending layout reads.
+            if self.layout_deps.contains_key(&state_id) {
+                return false;
+            }
             let Some(readers) = self.slot_deps.get(&state_id) else {
                 return false;
             };
@@ -2084,7 +2128,11 @@ impl Composer {
             let Some(idx) = self.previous_node(label.node_key) else {
                 return false;
             };
-            if self.arena.nodes[idx].modifier.plain_label_content().is_none() {
+            if self.arena.nodes[idx]
+                .modifier
+                .plain_label_content()
+                .is_none()
+            {
                 return false;
             }
             targets.push((scope_key, idx, label.read.clone(), label.value.clone()));
@@ -2096,9 +2144,19 @@ impl Composer {
             Arc::downgrade(&self.pending_states),
         );
         let previous_slot_key = crate::runtime::composer::active_slot_key();
+        // Run every user reader before patching any node: an unwind must leave the whole batch
+        // unpublished, not just restore its pending notifications.
+        let mut updates = Vec::with_capacity(targets.len());
         for (scope_key, idx, read, old_value) in targets {
             crate::runtime::composer::set_active_slot_key(scope_key);
             let value = read();
+            updates.push((scope_key, idx, old_value, value));
+        }
+        crate::runtime::composer::set_active_slot_key(previous_slot_key);
+        let recorded = crate::runtime::state::take_deps();
+        dependency_frame.commit();
+
+        for (scope_key, idx, old_value, value) in updates {
             if value != old_value {
                 let mut patched = None;
                 {
@@ -2119,9 +2177,6 @@ impl Composer {
                 label.value = value;
             }
         }
-        crate::runtime::composer::set_active_slot_key(previous_slot_key);
-        let recorded = crate::runtime::state::take_deps();
-        dependency_frame.commit();
 
         // Re-file the reads this pass actually made: a reader that took a different branch reads a
         // different set, and the reverse tables must describe what is live now.

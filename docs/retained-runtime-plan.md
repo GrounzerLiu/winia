@@ -103,15 +103,15 @@ The focused runtime, layout, text, selection, shared-transition and render suite
 
 ## P2: independent label restart
 
-A label built with `ctx.independent_label(read)` registers a restartable reader. `Text::new(read())` still runs in the ordinary pass, and the pass publishes the reader together with the text it produced and the composition scope that owns the read. Publication happens at the very end of a successful pass, so a pass that never commits keeps the previous set, and a label that does not re-stage itself disappears with no separate sweep.
+A label built with `ctx.independent_label(read)` registers a restartable reader. `Text::new(read())` still runs in the ordinary pass. Successful composition publishes readers for entered scopes, retains live skipped scopes, and drops removed registrations; a failed pass leaves the committed readers alone.
 
 `Composer::recompose` now tries the batch against those readers before it enters the root composition. The pass runs only when all of these hold:
 
 - no root invalidation (`needs_recomposition`, `pending_recomposition`) is outstanding,
-- every reader of every pending state is a registered independent label,
+- each state in the drained batch has only registered independent-label composition readers and no layout readers,
 - each bound node still resolves from the slot key it was published with, and its modifier is still one plain `TextContent`.
 
-Otherwise the batch stays queued and the ordinary composition runs, so a container that read the same state, a replaced node, a structural edit or a modifier with a callback all fall back per pass rather than being approximated. When the pass does run, it drains the batch under a rollback guard, re-runs each reader inside a dependency frame keyed to that scope, patches the produced string in place, refreshes the text snapshot, marks the node dirty and adds its slot key to the layout invalidations. The reads are then re-filed against the reverse tables, so a reader that took a different branch is described by what it actually read.
+Otherwise the rollback guard returns the batch to the queue for ordinary composition. Checking layout readers on the drained batch catches mixed notifications even when they arrive after initial classification. For an eligible batch, all readers run before any text patch is published. Changed text refreshes its node snapshot and invalidates layout, and the reads replace the previous dependencies for the restarted scopes.
 
 | Mounted workload | Root executions | Reader executions |
 | --- | ---: | ---: |
@@ -119,28 +119,59 @@ Otherwise the batch stays queued and the ordinary composition runs, so a contain
 | 100 independent labels, unchanged, then recompose | 0 | 0 |
 | Container also reads the changed state | 1 | 100 |
 
-The first two rows are the ordinary path before this slice: the root ran once and all 100 readers ran. The third row is the fallback, and it is deliberately counted as work rather than treated as a miss.
+For a changed row before this slice, the root and all 100 readers ran. The third row shows the intentional fallback when the container also needs the updated state.
 
 A removal fixture builds three labels, drops one and forces a full pass. The removed row then has no reader, so writing its state schedules nothing and does not panic; a remaining row still restarts with zero root executions. The focused runtime, layout, text, selection, shared-transition and render suite passed 1,127 tests with one ignored.
 
-The slice does not shorten the full pass. A label still costs one reader call during composition, the pass still stages every label, and `recompose` still consumes the pending queue when anything outside the registered set changed. It also does not cover containers, rows that read state to build several nodes, or labels whose reader reads a composition local, so those keep the current cost. Frame timing and the UI suite remain unmeasured for this change.
+The slice does not shorten the full pass. A label still costs one reader call when its scope enters composition, and `recompose` still takes the ordinary path when the batch is not eligible. It does not cover arbitrary containers, multi-node bodies, or readers that require composition-local context. The synthetic timing and UI-suite results follow below.
 
 ### P2 release numbers
 
-`cargo bench -p winia -- independent` runs the 800-row scene from `benches/recompose.rs` in the bench profile (`debug_assertions = false`). The last arm forces the same tree and the same write through a full pass, so the two figures differ only in the scheduling decision.
+`cargo bench -p winia -- independent` runs an 800-row synthetic scene in the bench profile (`debug_assertions = false`). The last arm forces a full pass after the write; this changes the executed work and does not isolate scheduling. The timed closure includes the state write, recomposition, layout, and benchmark bookkeeping, but excludes drawing and GPU submission.
 
-| Arm | Frame time | Groups entered | Root compositions | Label readers |
-| --- | ---: | ---: | ---: | ---: |
-| Cold frame | 74 501 µs | 800 | 1 | 800 |
-| Idle recompose | 44 µs | 0 | 0 | 0 |
-| One row updated, label restart | 933 µs | 1 | 0 | 1 |
-| One row updated, forced full pass | 66 649 µs | 800 | 1 | 800 |
+| Arm | Median batch-average time | Label readers per frame |
+| --- | ---: | ---: |
+| Cold tree construction, frame and drop | 74 501 µs | 800 |
+| Idle recompose and layout | 44 µs | 0 |
+| One row updated, label restart | 933 µs | 1 |
+| One row updated, forced full pass | 66 649 µs | 800 |
 
-The same write costs 933 µs instead of 66 649 µs. The reader itself is well under a microsecond; the rest of the frame is the layout walk, which still visits all 800 rows because the patched node is dirty. Separating that walk is the P4 slice, and the UI suite is still unmeasured for this change.
+The historical output mislabeled label-reader executions as entered groups. A separate single-frame check reported zero root executions and one reader on the fast path; it did not measure the forced arm’s root or row counts. These batch averages do not establish the reader’s time, the layout share, or the number of siblings actually remeasured.
 
-Inside a lazy list the pass falls back to the root even when the item is a plain label. The list writes its own bookkeeping states (offset, coverage, measured extents) into the same pending batch, and the fast path is all-or-nothing: serving the row alone would leave those queued for a full pass in the same frame. Registration does work there — a lazy item composes during measurement, so `publish_staged_labels` merges the set after layout as well as after composition — but registration is not enough. `independent_label_falls_back_inside_a_lazy_list` pins the behaviour.
+One test observed a root pass after updating a label in a `LazyColumn` immediately following initial layout. It did not establish which pending dependency caused the pass, the steady-state hit rate, or whether all lazy lists fall back. Lazy list item content is called from `LazyList::build` during composition; measurement-time subcomposition is a separate mechanism.
 
 Measured in the same run: the UI suite passed 6 tests with 0 failures (the fixture binary has to be built with `--features debug-server` first).
+
+## P4 first slice: origin-only layout
+
+The layout guard now handles a window-origin change without opening `LayoutTransaction`, measuring the
+tree, rebuilding the slot-key index, or clearing and restoring per-node geometry. It is eligible only when
+the previous layout is valid, constraints are identical, no layout or composition dependency is pending,
+no dirty key or removed slot is queued, the root measurement cache still matches, and no labels await
+publication. It then dispatches the existing layout callbacks and records the new origin. If a guard
+fails, layout uses the ordinary path.
+
+The regression tests cover callback coordinates and node identity, a simultaneous dynamic-size invalidation,
+a callback that writes state for the next measurement, and a queued bring-into-view request. The old
+implementation failed the first test because it visited every node in `LayoutTransaction::new`; the
+optimized path visits zero transaction records on an origin-only frame. A pending reveal request takes
+the ordinary path and is consumed there.
+
+Release benchmark: `cargo bench --locked -p winia --features bench-internals --bench recompose -- layout-origin`,
+800 text rows, 200 warmup frames and 1,000 measured frames per arm, alternating callback/no-callback
+arms. Every callback run validated 1,201 callbacks (the initial layout plus 1,200 frames). Three runs on
+the same machine with the final pending-composition guard produced:
+
+| Arm | Before p50 / p95 | After p50 / p95 |
+| --- | ---: | ---: |
+| No position callbacks | 84.2–93.6 / 103.5–105.4 µs | 2.0–2.1 / 2.1–2.2 µs |
+| One root position callback | 93.2–104.3 / 116.6–120.0 µs | 6.8–7.4 / 7.1–7.8 µs |
+
+The benchmark includes callback-dispatch checks and any position traversal and counting, but no drawing
+or GPU submission. The eligibility guard checks a single notification snapshot, and callback dispatch
+still scans modifiers and walks the tree where needed. A queued bring-into-view notification observed by
+the guard takes the ordinary path. These results apply to this synthetic origin-only workload, not to
+text changes, layout invalidations, or end-to-end window frames.
 
 
 ## Verification and rollback
