@@ -1530,6 +1530,92 @@ fn build_labels(ctx: &mut ComposeCtx, count: usize, value: &str) {
     ctx.end_node();
 }
 
+
+/// What an incremental placement would have to rest on: when one child of a column changes size,
+/// the children before it keep position and size, the ones after it shift by exactly the delta, and
+/// none of them is measured again.
+///
+/// This is a probe, not an optimization. `content_epoch` advances only on a real measure, so it says
+/// whether the untouched children were folded (cheap) or measured (expensive) — the answer decides
+/// whether the remaining cost is measurement or placement bookkeeping.
+#[test]
+fn one_child_growing_shifts_only_the_tail_of_a_column() {
+    let mut composer = Composer::new();
+    let bounds = Constraints::new(0.0, 200.0, 0.0, 400.0);
+    let height = State::new(19.0f32);
+    let read = height.clone();
+    let build = move |ctx: &mut ComposeCtx| {
+        crate::layout::Column::new().build(ctx, |ctx| {
+            for i in 0..6 {
+                let h = if i == 1 { read.get() } else { 19.0 };
+                let key = ctx.next_key();
+                ctx.start_leaf(key, Modifier::new().size(50.0, h));
+                ctx.end_node();
+            }
+        });
+    };
+    composer.compose(&build);
+    composer.layout(bounds);
+    let children = composer.layout_root().unwrap().children.clone();
+    assert_eq!(children.len(), 6);
+    let snapshot = |composer: &Composer| -> Vec<(f32, f32, f32, u64)> {
+        children
+            .iter()
+            .map(|&c| {
+                let node = &composer.arena.nodes[c];
+                (
+                    node.position.y,
+                    node.measured_size.height,
+                    node.measured_size.width,
+                    node.content_epoch,
+                )
+            })
+            .collect()
+    };
+    let before = snapshot(&composer);
+
+    height.set(38.0);
+    composer.recompose(&build);
+    composer.layout(bounds);
+    let after = snapshot(&composer);
+
+    assert_eq!(
+        before[0], after[0],
+        "a child before the change must keep its geometry and must not be measured again"
+    );
+    assert!(
+        after[1].1 > before[1].1,
+        "the changed label has to grow for this test to mean anything"
+    );
+    let delta = after[1].1 - before[1].1;
+    for i in 2..6 {
+        assert_eq!(
+            (before[i].1, before[i].2),
+            (after[i].1, after[i].2),
+            "child {i} size must not change: its own content did not"
+        );
+        assert!(
+            (after[i].0 - before[i].0 - delta).abs() < 0.5,
+            "child {i} must shift by the delta the changed child added, not by anything else"
+        );
+    }
+    // Child 0 sits BEFORE the change: its constraints did not move, so it folds (no real measure).
+    assert_eq!(
+        before[0].3, after[0].3,
+        "a child before the change keeps its constraints and must fold"
+    );
+    // The tail does NOT fold: phase 1 hands every non-weighted child the REMAINING main axis
+    // (`A::build_phase1(constraints, main_remaining)`), and the changed child ate 19 px of it. Each
+    // later child is therefore re-measured with a smaller maximum — same result here, real work.
+    // An incremental placement would have to decide when that budget change cannot matter.
+    for i in 2..6 {
+        assert!(
+            after[i].3 > before[i].3,
+            "child {i} is re-measured: its remaining main-axis budget shrank with the changed child"
+        );
+    }
+}
+
 #[test]
 fn text_patch_updates_one_leaf_without_relinking_siblings() {
     use crate::runtime::materialize::{CHILD_LINKS, DESC_BUILDS, TEXT_WRITES};
