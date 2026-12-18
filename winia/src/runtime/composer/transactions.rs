@@ -80,7 +80,10 @@ pub(super) struct LayoutTransactionSnapshot {
     pub(super) nodes_len: usize,
     pub(super) free_nodes: Vec<usize>,
     pub(super) free_policies: Vec<usize>,
+    /// Pass-start geometry for every node, filled only in the test oracle mode. Production rollback
+    /// restores geometry from the first-write journal and leaves this empty.
     pub(super) node_state: Vec<LayoutNodeTransactionState>,
+    pub(super) geometry_oracle: bool,
     pub(super) scroll_limits: Vec<(crate::runtime::state::State<f32>, f32)>,
 }
 
@@ -184,12 +187,22 @@ impl LayoutTransaction {
         #[cfg(feature = "bench-internals")]
         let capture_start = Instant::now();
         let reset_marks = composer.arena.root.is_some();
-        let mut node_state = Vec::with_capacity(composer.arena.nodes.len());
+        #[cfg(any(test, feature = "bench-internals"))]
+        let geometry_oracle = composer.geometry_snapshot_oracle;
+        #[cfg(not(any(test, feature = "bench-internals")))]
+        let geometry_oracle = false;
+        let mut node_state = if geometry_oracle {
+            Vec::with_capacity(composer.arena.nodes.len())
+        } else {
+            Vec::new()
+        };
         let mut scroll_limits = Vec::new();
         for (idx, node) in composer.arena.nodes.iter_mut().enumerate() {
             #[cfg(test)]
             PREP_VISITS.set(PREP_VISITS.get() + 1);
-            node_state.push(LayoutNodeTransactionState::capture(idx, node));
+            if geometry_oracle {
+                node_state.push(LayoutNodeTransactionState::capture(idx, node));
+            }
             if let Some(scroll) = node.modifier.vertical_scroll_state() {
                 scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
             }
@@ -247,6 +260,7 @@ impl LayoutTransaction {
                 free_nodes: composer.arena.free.clone(),
                 free_policies: composer.arena.free_policies.clone(),
                 node_state,
+                geometry_oracle,
                 scroll_limits,
             }),
             committed: false,
@@ -344,52 +358,52 @@ impl LayoutTransaction {
         composer.arena.free = snapshot.free_nodes;
         composer.arena.free_policies = snapshot.free_policies;
 
-        #[cfg(test)]
-        let journal_only = composer.geometry_journal_only;
-        #[cfg(not(test))]
-        let journal_only = false;
-        #[cfg(debug_assertions)]
-        if !journal_only {
-            // The snapshot is still the oracle. A journal entry that differs from the pass-start
-            // snapshot means a writer changed geometry before recording its pre-image.
-            let same = |pre: &LayoutNodeTransactionState, original: &LayoutNodeTransactionState| {
-                pre.measured_size == original.measured_size
-                    && pre.position == original.position
-                    && pre.focused == original.focused
-                    && pre.scroll_viewport_height == original.scroll_viewport_height
-                    && pre.scroll_viewport_width == original.scroll_viewport_width
-                    && pre.scroll_content_height == original.scroll_content_height
-                    && pre.scroll_content_width == original.scroll_content_width
-                    && pre.scroll_reverse == original.scroll_reverse
-                    && pre.subcomposed == original.subcomposed
-            };
-            for pre in &geometry_entries {
-                if let Some(original) = snapshot.node_state.get(pre.idx) {
-                    debug_assert!(same(pre, original), "geometry journal pre-image out of date");
+        if snapshot.geometry_oracle {
+            // Test oracle: compare every journal entry with the pass-start capture, then restore
+            // from that capture. A journal entry that differs means a writer changed geometry
+            // before recording its pre-image.
+            #[cfg(debug_assertions)]
+            {
+                let same = |pre: &LayoutNodeTransactionState, original: &LayoutNodeTransactionState| {
+                    pre.measured_size == original.measured_size
+                        && pre.position == original.position
+                        && pre.focused == original.focused
+                        && pre.scroll_viewport_height == original.scroll_viewport_height
+                        && pre.scroll_viewport_width == original.scroll_viewport_width
+                        && pre.scroll_content_height == original.scroll_content_height
+                        && pre.scroll_content_width == original.scroll_content_width
+                        && pre.scroll_reverse == original.scroll_reverse
+                        && pre.subcomposed == original.subcomposed
+                };
+                for pre in &geometry_entries {
+                    if let Some(original) = snapshot.node_state.get(pre.idx) {
+                        debug_assert!(same(pre, original), "geometry journal pre-image out of date");
+                    }
                 }
             }
-        }
-        for state in snapshot.node_state {
-            if let Some(node) = composer.arena.nodes.get_mut(state.idx) {
-                if !journal_only {
+            for state in &snapshot.node_state {
+                if let Some(node) = composer.arena.nodes.get_mut(state.idx) {
                     state.restore(node);
                 }
-                // Force a complete retry. This is safer than restoring a
-                // partially rebuilt paragraph or measurement cache.
-                node.mark_dirty();
-                node.layout_dirty = false;
-                node.cached_constraints = None;
-                if let Ok(mut paragraph) = node.cached_paragraph.try_borrow_mut() {
-                    *paragraph = None;
-                }
             }
-        }
-        if journal_only {
-            // Test-only oracle path: the first-write journal alone restores geometry.
+        } else {
+            // Production rollback: the first-write journal alone restores geometry, with no
+            // per-node capture at pass start.
             for pre in geometry_entries.into_iter().rev() {
                 if let Some(node) = composer.arena.nodes.get_mut(pre.idx) {
                     pre.restore(node);
                 }
+            }
+        }
+        // Every node still in the arena existed before the pass (new nodes were truncated above).
+        // Force a complete retry. This is safer than restoring a partially rebuilt paragraph or
+        // measurement cache.
+        for node in composer.arena.nodes.iter_mut() {
+            node.mark_dirty();
+            node.layout_dirty = false;
+            node.cached_constraints = None;
+            if let Ok(mut paragraph) = node.cached_paragraph.try_borrow_mut() {
+                *paragraph = None;
             }
         }
         for (state, value) in snapshot.scroll_limits {

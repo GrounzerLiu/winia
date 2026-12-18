@@ -1039,6 +1039,9 @@ impl NodeArena {
 
     /// Frees a node and its subtree (recursively, firing `on_remove`).
     pub fn free_node(&mut self, idx: usize) {
+        // A layout pass may replace an adopted subtree; rollback then needs the geometry of every
+        // node it reset. Outside a layout transaction this recording is a no-op.
+        crate::runtime::composer::record_geometry_preimage(&self.nodes, idx);
         let children = std::mem::take(&mut self.nodes[idx].children);
         for c in children {
             self.free_node(c);

@@ -25,10 +25,12 @@ and its constraints match, `measure_node` replays `place` from the cached placem
 measuring, and the policy's measurement reads stay as they were (section 6 first cut).
 Section 7's geometry category records first-write pre-images: `geometry_journal` keeps a
 stamped frame per layout transaction (a nested subcomposition layout pushes its own frame), and the
-measure engine, policy boundaries and subcomposition adoption call `record_geometry_preimage`
-before they change geometry. A node is recorded at most once per pass and folded nodes are never
-recorded. The whole-arena snapshot stays the rollback oracle and debug rollback checks each journal
-entry against the snapshot pre-image; a test-only switch restores geometry from the journal alone.
+measure engine, policy boundaries, placement-only replay, root size write, subcomposition adoption
+and `free_node` call `record_geometry_preimage` before they change geometry. A node is recorded at
+most once per pass and folded nodes are never recorded. Production rollback restores geometry from
+these journal entries alone; `LayoutTransaction::new` no longer captures one geometry state per arena
+slot. The old pass-start capture survives only behind the test-only `geometry_snapshot_oracle`
+switch, where rollback compares every journal entry with it and restores from it.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

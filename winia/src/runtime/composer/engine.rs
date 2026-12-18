@@ -153,10 +153,12 @@ pub struct Composer {
     /// and for the same-build benchmark while the other snapshot categories stay unconverted.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_layout_snapshot_clone: bool,
-    /// Test oracle: a rollback restores node geometry from the first-write journal instead of
-    /// the whole-arena snapshot, proving the journal alone covers the converted writers.
-    #[cfg(test)]
-    pub(super) geometry_journal_only: bool,
+    /// Oracle arm: keep the pass-start geometry capture and let rollback compare journal entries
+    /// with it and restore from it. Off by default: production rollback restores geometry from the
+    /// first-write journal alone, without the per-node capture. Bench builds toggle it for a
+    /// same-binary comparison of the capture cost.
+    #[cfg(any(test, feature = "bench-internals"))]
+    pub(super) geometry_snapshot_oracle: bool,
     /// Forces the per-frame subscription prune for a same-build benchmark comparison.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_cleanup_every_frame: bool,
@@ -396,8 +398,8 @@ impl Composer {
             bench_relocation_clone_children: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_layout_snapshot_clone: false,
-            #[cfg(test)]
-            geometry_journal_only: false,
+            #[cfg(any(test, feature = "bench-internals"))]
+            geometry_snapshot_oracle: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_cleanup_every_frame: false,
             #[cfg(feature = "bench-internals")]
@@ -1748,6 +1750,13 @@ impl Composer {
     #[doc(hidden)]
     pub fn bench_set_relocation_clone_children(&mut self, enabled: bool) {
         self.bench_relocation_clone_children = enabled;
+    }
+
+    /// Keep the per-node geometry capture for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_geometry_snapshot_oracle(&mut self, enabled: bool) {
+        self.geometry_snapshot_oracle = enabled;
     }
 
     /// Select the old deep-clone layout snapshot for a same-build benchmark comparison.

@@ -128,3 +128,15 @@ switch restores geometry from the journal instead of the snapshot; with it set,
 child measured with taller constraints before the panic). Composer 144, layout 514 and the full
 lib suite 2802 passed plus one wall-clock shared-transition test that passed alone and in two
 full module runs (95 tests each).
+
+Round 23 made the journal the production rollback path for geometry. `LayoutTransaction::new` no
+longer fills `node_state`: the per-slot capture (about 56 bytes a slot) is gone unless the test
+oracle flag `Composer::geometry_snapshot_oracle` is set; in that mode rollback still compares every
+journal entry with the pass-start capture and restores from it. Otherwise rollback iterates the
+journal entries in reverse and then marks every remaining arena node dirty for the full retry (new
+nodes were already truncated). `Arena::free_node` now records a pre-image before it resets a node,
+so an adopted subtree replaced during a pass is also covered; the allocation rollback test writes
+through the gateway now. The nine-field rollback test runs both arms and the engine-written scroll
+test runs the default journal path. Same-binary `-- geometry-journal` A/B over 800 rows: transaction
+p50 18.2–18.5 to 9.6–9.9 µs, layout API p50 143.9–146.8 to 133.5–136.1 µs across three clean runs
+(one further run had a system-load spike in the layout total while the transaction still halved).

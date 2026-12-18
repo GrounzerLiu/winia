@@ -1795,6 +1795,40 @@ The 18–21 µs total difference is almost entirely the callback phase (17.5–1
 
 Two artifacts are worth recording. An earlier version of this benchmark queued the request on the root `Column` and reported its numbers as an origin-only comparison; the requester's own tick state lands in `slot_deps`/`pending_ids`, so the origin-only fast path refuses the frame and an ordinary layout runs instead. The label and the measurements above were corrected for that. Separately, `child_list_traversals_serve_the_same_request` compares the two arms under `bench-internals`; the production arm is the index path, and the default tests cover request consumption without the clone arm compiled in.
 
+## Layout rollback restores geometry from the first-write journal
+
+Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- geometry-journal`.
+
+`LayoutTransaction::new` no longer captures nine geometry fields for every arena slot. A journal
+frame records a node's pre-image the first time the measure engine, a policy boundary, the
+placement-only replay, the root size write, subcomposition adoption or `free_node` is about to
+write it. Rollback restores those entries in reverse; nodes that were never written keep their
+geometry, and every remaining node is still marked dirty for the full retry. The old capture stays
+behind the test-only `geometry_snapshot_oracle` switch, where rollback compares each journal entry
+with it as before.
+
+Same-binary A/B on the 800-row tree with one row changing per frame (100 warmup frames, 400 measured
+frames per arm, alternating call order every frame):
+
+| Run | With geometry capture: layout API p50 / transaction p50 | Journal only: layout API p50 / transaction p50 |
+| --- | ---: | ---: |
+| 1 | 144.00 / 18.50 µs | 133.50 / 9.80 µs |
+| 2 | 146.80 / 18.40 µs | 136.10 / 9.90 µs |
+| 3 | 143.90 / 18.20 µs | 133.70 / 9.60 µs |
+
+The transaction phase drops by 8.5–8.7 µs and the layout API by 10.2–10.7 µs in these runs. One
+further run hit a system-load spike in the layout total (166.20 to 195.00 µs layout API) while its
+transaction p50 still fell from 22.40 to 11.20 µs; that run is not used for the layout total.
+The single-arm `layout-phases` run before the change reported a 13.4 µs transaction and a 146.5 µs
+layout API, and after the change 5.8 µs and 136.9 µs; the phases tool times the remaining pass-start
+loop (scroll-limit probes and dirty-mark reset), which is why its transaction number is lower than
+the A/B transaction phase in both arms.
+
+Rollback coverage: `a_layout_panic_restores_every_geometry_field_of_the_snapshot` runs once with
+the journal alone and once with the oracle capture, and
+`a_layout_panic_after_a_real_child_measure_restores_engine_written_scroll_fields` runs on the
+default journal path.
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the

@@ -3047,6 +3047,9 @@ fn rolled_back_allocations_cannot_target_a_later_layout() {
     let existing = NodeHandle::capture(&composer.arena.nodes, retained);
     let abandoned = {
         let _transaction = LayoutTransaction::new(&mut composer);
+        // Geometry rollback reads the first-write journal, so a writer records its pre-image
+        // before it changes a geometry field.
+        crate::runtime::composer::record_geometry_preimage(&composer.arena.nodes, retained);
         composer.arena.nodes[retained].subcomposed = false;
         let idx = composer.arena.alloc(LayoutNode::default());
         NodeHandle::capture(&composer.arena.nodes, idx)
@@ -7851,8 +7854,10 @@ mod cleanup_tests {
             }
         }
 
+        for oracle in [false, true] {
         let arm = Arc::new(AtomicBool::new(false));
         let mut composer = Composer::new();
+        composer.geometry_snapshot_oracle = oracle;
         let arm_for_compose = arm.clone();
         composer.compose(move |ctx| {
             let root = ctx.next_key();
@@ -7892,9 +7897,6 @@ mod cleanup_tests {
         assert!(baseline.8, "the baseline is subcomposed");
 
         let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
-        // Prove the converted writers recorded every pre-image: rollback restores geometry from
-        // the first-write journal alone, not from the whole-arena snapshot.
-        composer.geometry_journal_only = true;
         arm.store(true, Ordering::Relaxed);
         let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
         assert!(panicked, "the armed policy must stop the layout pass");
@@ -7907,6 +7909,7 @@ mod cleanup_tests {
         assert_eq!(node.scroll_content_width, baseline.6, "content width");
         assert_eq!(node.scroll_reverse, baseline.7, "scroll_reverse");
         assert_eq!(node.subcomposed, baseline.8, "subcomposed");
+        }
     }
 
     #[test]
@@ -7988,7 +7991,6 @@ mod cleanup_tests {
             "the baseline viewport height comes from the first measure"
         );
 
-        composer.geometry_journal_only = true;
         armed.store(true, Ordering::Relaxed);
         let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
         let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
