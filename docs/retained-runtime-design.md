@@ -9,6 +9,9 @@ identity validation on subcomposition and ordinary node reuse; stable leaf group
 links and update plain labels individually; independent restart for plain labels that own their reads
 (section 3.3); origin-only layout reuse (section 4.0); a subscription prune that runs only when the
 dependency graph moved, and a prune and dirty-key walk on the pre-mixed hasher the key maps use.
+An all-skipped tree keeps its reuse index across composes without a layout in between: one descriptor
+claims the existing root and the distinct claimed count equals the index size, so the map is moved out of
+the removal path and republished after the commit without a refill walk (`a_claimed_root_keeps_its_index_between_layouts`).
 
 Open: the ordered change list (section 4), request epochs and owner ordering (section 5), separate
 measure and place read frames (section 6), the remaining journal categories (section 7), cached
