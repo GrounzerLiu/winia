@@ -152,7 +152,14 @@ instead caused by the list's own measurement bookkeeping: after that layout the 
 holds four state ids, one of them `known_total` (asserted), each with a compose reader that is not an
 independent label (probe). The row write joins that batch, so `try_restart_independent_labels` refuses
 at the reader check. After the fallback pass a second row write still took the root path, and the
-pending queue held two ids after that write. No steady-state hit has been demonstrated.
+pending queue held two ids after that write.
+
+With the frame loop left to converge, the list does reach the fast path. Three more
+recompose+layout passes after the first layout settle the pending queue (4 → 1 → 1 → 0). The next
+row write is then served by `try_restart_independent_labels`: the build closure does not run (root
+counter stays 0), exactly one label reader runs, and the queue stays empty. Both phases are asserted
+in the same test. The early root passes are therefore the cost of settling the list's bookkeeping,
+not a permanent property of a lazy list.
 
 ## 4. Incremental application of output
 

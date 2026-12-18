@@ -1527,15 +1527,44 @@ fn independent_label_falls_back_inside_a_lazy_list() {
     let composed = composer.recompose(build);
     composer.layout(bounds);
     assert!(composed, "the write has to schedule something");
-    // This records the first-write behavior. The probe showed the refusal is at the reader check:
-    // the state's compose reader scope is not one of the registered independent-label scopes
-    // (the state is not in layout_deps). Repeated writes were also observed to take the root
-    // pass; a steady-state hit is not demonstrated. See docs/retained-runtime-design.md section 3.4.
+    // The first write after one layout still takes the root: leftover bookkeeping states
+    // (see above) share the batch with the row state.
     assert_eq!(
         roots.get(),
         1,
         "the initial pending batch takes the root composition"
     );
+
+    // A converged frame loop drains those bookkeeping passes. After that, a row write is served
+    // by the independent-label fast path: the build closure does not run (roots stays 0) and only
+    // the label reader runs (labels == 1). Section 3.4 steady-state evidence.
+    for _ in 0..16 {
+        if !composer.recompose(build) {
+            break;
+        }
+        composer.layout(bounds);
+    }
+    assert_eq!(
+        composer.pending_states.len(),
+        0,
+        "the lazy list settles after the bookkeeping passes"
+    );
+    labels.store(0, Ordering::Relaxed);
+    roots.set(0);
+    rows[1].set(5);
+    assert!(composer.recompose(build));
+    composer.layout(bounds);
+    assert_eq!(
+        roots.get(),
+        0,
+        "a converged lazy list restarts the label without re-entering the root build"
+    );
+    assert_eq!(
+        labels.load(Ordering::Relaxed),
+        1,
+        "only the row label reader ran"
+    );
+    assert_eq!(composer.pending_states.len(), 0);
 }
 
 fn build_labels(ctx: &mut ComposeCtx, count: usize, value: &str) {
