@@ -101,3 +101,11 @@ the snapshot still runs and a debug assertion compares the restored state after 
 Open question before writing code: writes outside a transaction (`app/scroll.rs`, `overscroll.rs`)
 use the same fields but are not rolled back today, so the gateway has to be a no-op when no
 transaction is active rather than journaling unconditionally.
+
+Round 20 added the oracle this conversion is judged by:
+`a_layout_panic_restores_every_geometry_field_of_the_snapshot` arms a policy that, during a measure
+forced by larger constraints, writes `measured_size`, `position`, `focused`, both scroll viewport
+fields, both scroll content fields, `scroll_reverse` and `subcomposed` and then panics. After rollback
+every one of those fields equals its pre-pass value. An unchanged-constraints `layout()` call folds
+before reaching the policy, so the test changes the root constraints to force the pass. This is the
+comparison point a gateway must keep passing after each converted writer.

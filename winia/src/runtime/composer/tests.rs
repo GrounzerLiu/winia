@@ -7786,4 +7786,123 @@ mod cleanup_tests {
         assert_eq!(composer.arena.nodes[root_idx].measured_size, replay_root_size);
         assert_eq!(placed.load(Ordering::Relaxed), 3);
     }
+
+    #[test]
+    fn a_layout_panic_restores_every_geometry_field_of_the_snapshot() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Debug)]
+        struct GeometryOraclePolicy {
+            arm: Arc<AtomicBool>,
+        }
+        impl MeasurePolicy for GeometryOraclePolicy {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                if self.arm.load(Ordering::Relaxed) {
+                    let node = &mut nodes[children[0]];
+                    node.measured_size = Size::new(777.0, 888.0);
+                    node.position = crate::unit::Offset::new(13.0, 17.0);
+                    node.focused = !node.focused;
+                    node.scroll_viewport_height = 123.0;
+                    node.scroll_viewport_width = 234.0;
+                    node.scroll_content_height = 345.0;
+                    node.scroll_content_width = 456.0;
+                    node.scroll_reverse = !node.scroll_reverse;
+                    node.subcomposed = !node.subcomposed;
+                    panic!("geometry oracle");
+                }
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 50.0, 0.0, 20.0),
+                );
+                (
+                    Size::new(100.0, 100.0),
+                    vec![Placement { size, position: crate::unit::Offset::ZERO }],
+                )
+            }
+            fn place(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                children: &[usize],
+                _placements: &[Placement],
+            ) {
+                if !self.arm.load(Ordering::Relaxed) {
+                    let node = &mut nodes[children[0]];
+                    node.position = crate::unit::Offset::new(3.0, 4.0);
+                    node.focused = true;
+                    node.scroll_viewport_height = 11.0;
+                    node.scroll_viewport_width = 22.0;
+                    node.scroll_content_height = 33.0;
+                    node.scroll_content_width = 44.0;
+                    node.scroll_reverse = true;
+                    node.subcomposed = true;
+                }
+            }
+        }
+
+        let arm = Arc::new(AtomicBool::new(false));
+        let mut composer = Composer::new();
+        let arm_for_compose = arm.clone();
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new(),
+                GeometryOraclePolicy { arm: arm_for_compose.clone() },
+            );
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root_idx].children[0];
+        let baseline = {
+            let node = &composer.arena.nodes[child];
+            (
+                node.measured_size,
+                node.position,
+                node.focused,
+                node.scroll_viewport_height,
+                node.scroll_viewport_width,
+                node.scroll_content_height,
+                node.scroll_content_width,
+                node.scroll_reverse,
+                node.subcomposed,
+            )
+        };
+        assert_eq!(baseline.1.x, 3.0);
+        assert_eq!(baseline.1.y, 4.0);
+        assert!(baseline.2, "the baseline has a focused child");
+        assert_eq!(baseline.3, 11.0);
+        assert!(baseline.7, "the baseline has scroll_reverse set");
+        assert!(baseline.8, "the baseline is subcomposed");
+
+        let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
+        arm.store(true, Ordering::Relaxed);
+        let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
+        assert!(panicked, "the armed policy must stop the layout pass");
+        let node = &composer.arena.nodes[child];
+        assert_eq!((node.measured_size, node.position), (baseline.0, baseline.1), "size and position");
+        assert_eq!(node.focused, baseline.2, "focused");
+        assert_eq!(node.scroll_viewport_height, baseline.3, "viewport height");
+        assert_eq!(node.scroll_viewport_width, baseline.4, "viewport width");
+        assert_eq!(node.scroll_content_height, baseline.5, "content height");
+        assert_eq!(node.scroll_content_width, baseline.6, "content width");
+        assert_eq!(node.scroll_reverse, baseline.7, "scroll_reverse");
+        assert_eq!(node.subcomposed, baseline.8, "subcomposed");
+    }
 }
