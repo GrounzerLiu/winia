@@ -366,7 +366,11 @@ impl Paragraph {
     }
 
     pub fn layout(&mut self, width: scalar) {
+        #[cfg(feature = "bench-internals")]
+        let started = std::time::Instant::now();
         self.paragraph.layout(width);
+        #[cfg(feature = "bench-internals")]
+        crate::layout::node::add_text_measure(started.elapsed());
     }
 
     pub fn paint(&self, canvas: &Canvas, x: f32, y: f32) {

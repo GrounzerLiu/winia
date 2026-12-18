@@ -37,6 +37,13 @@ pub struct LayoutPhaseProfile {
     pub subscription_cleanup: Duration,
     pub policy_measure: Duration,
     pub policy_place: Duration,
+    /// The per-child attribute scan at the top of `measure_flex` (a subset of `measure_place`).
+    pub flex_attrs: Duration,
+    /// Skia paragraph layout inside the measured text leaves (also inside `policy_measure`).
+    pub text_measure: Duration,
+    /// `measure_node` entries and the folded subset of them, per frame.
+    pub measure_calls: u64,
+    pub measure_folds: u64,
     pub total: Duration,
     pub real_measures: u64,
     pub arena_slots: usize,
@@ -65,6 +72,8 @@ pub(crate) struct LayoutClock {
     start: Instant,
     previous: Instant,
     measure_start: u64,
+    calls_start: u64,
+    folds_start: u64,
     profile: LayoutPhaseProfile,
 }
 
@@ -75,6 +84,8 @@ impl LayoutClock {
             start: Instant::now(),
             previous: Instant::now(),
             measure_start: super::engine::MEASURE_COUNT.with(Cell::get),
+            calls_start: super::engine::MEASURE_CALLS.with(Cell::get),
+            folds_start: super::engine::MEASURE_FOLDS.with(Cell::get),
             profile: LayoutPhaseProfile::default(),
         }
     }
@@ -138,6 +149,14 @@ impl LayoutClock {
             .with(Cell::get)
             .saturating_sub(self.measure_start);
         (self.profile.policy_measure, self.profile.policy_place) = take_policy_profile();
+        self.profile.flex_attrs = FLEX_ATTR_TIME.with(|cell| cell.replace(Duration::ZERO));
+        self.profile.text_measure = TEXT_MEASURE_TIME.with(|cell| cell.replace(Duration::ZERO));
+        self.profile.measure_calls = super::engine::MEASURE_CALLS
+            .with(Cell::get)
+            .saturating_sub(self.calls_start);
+        self.profile.measure_folds = super::engine::MEASURE_FOLDS
+            .with(Cell::get)
+            .saturating_sub(self.folds_start);
         self.profile.arena_slots = arena_slots;
         self.profile
     }
@@ -145,6 +164,19 @@ impl LayoutClock {
 
 thread_local! {
     static POLICY_TIMES: Cell<(Duration, Duration)> = const { Cell::new((Duration::ZERO, Duration::ZERO)) };
+    static FLEX_ATTR_TIME: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    static TEXT_MEASURE_TIME: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Charge a Skia paragraph layout, the shaping half of measuring a text leaf.
+pub(crate) fn add_text_measure(elapsed: Duration) {
+    TEXT_MEASURE_TIME.with(|cell| cell.set(cell.get() + elapsed));
+}
+
+/// Charge the flex attribute scan, so the benchmark can say how much of `measure_place` is the
+/// per-child modifier lookups rather than measuring.
+pub(crate) fn add_flex_attrs(elapsed: Duration) {
+    FLEX_ATTR_TIME.with(|cell| cell.set(cell.get() + elapsed));
 }
 
 pub(crate) enum PolicyPhase {

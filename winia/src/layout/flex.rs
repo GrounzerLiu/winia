@@ -231,6 +231,8 @@ pub(crate) fn measure_flex<A: FlexAxis>(
     }
 
     // ── Per-child attributes ──
+    #[cfg(feature = "bench-internals")]
+    let attrs_start = std::time::Instant::now();
     let weights: Vec<Option<f32>> = children
         .iter()
         .map(|&c| {
@@ -259,6 +261,8 @@ pub(crate) fn measure_flex<A: FlexAxis>(
         .iter()
         .map(|&c| nodes[c].modifier.get_align_self().unwrap_or(alignment))
         .collect();
+    #[cfg(feature = "bench-internals")]
+    crate::layout::node::add_flex_attrs(attrs_start.elapsed());
 
     // ── Phase 1: the children without a weight ──
     let mut child_sizes: Vec<Size> = vec![Size::ZERO; n];

@@ -89,6 +89,8 @@ impl FlightMeasureFrame {
 #[cfg(any(test, feature = "bench-internals"))]
 thread_local! {
     pub(crate) static MEASURE_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub(crate) static MEASURE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub(crate) static MEASURE_FOLDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Puts back the slot key a node's measurement displaced, on the way out — including on an early
@@ -179,10 +181,14 @@ pub(crate) fn measure_node(
     // changed (`dirty` from the descriptor), and that is what re-measures it — folding an unchanged one
     // is what keeps an idle frame cheap. `layout_dirty` still forces it, which is how a state read
     // during the measurement (`first_measure`, the flight override) reaches it.
+    #[cfg(any(test, feature = "bench-internals"))]
+    MEASURE_CALLS.with(|c| c.set(c.get() + 1));
     if !nodes[idx].dirty
         && !nodes[idx].layout_dirty
         && nodes[idx].cached_constraints == Some(constraints)
     {
+        #[cfg(any(test, feature = "bench-internals"))]
+        MEASURE_FOLDS.with(|c| c.set(c.get() + 1));
         return (nodes[idx].measured_size, Vec::new());
     }
     let _measuring = crate::layout::subcompose::MeasuringNodeGuard::enter(nodes, idx);

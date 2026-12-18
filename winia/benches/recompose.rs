@@ -1061,6 +1061,12 @@ impl DetailedLayoutSamples {
         report_phase("  exclusive policy place", &self.profiles, |p| {
             p.policy_place
         });
+        report_phase("  flex per-child attributes", &self.profiles, |p| {
+            p.flex_attrs
+        });
+        report_phase("  skia paragraph layout", &self.profiles, |p| {
+            p.text_measure
+        });
         report_phase("subcomposition adoption", &self.profiles, |p| p.adoption);
         report_phase("index and dirty bubbling", &self.profiles, |p| p.index);
         report_phase("  index: clear", &self.profiles, |p| p.index_clear);
@@ -1115,9 +1121,13 @@ impl DetailedLayoutSamples {
         let measured: u64 = self.profiles.iter().map(|p| p.real_measures).sum();
         let arena_slots: usize = self.profiles.iter().map(|p| p.arena_slots).sum();
         println!("  {total_frames} measured frames after 100 warmup frames");
+        let calls: u64 = self.profiles.iter().map(|p| p.measure_calls).sum();
+        let folds: u64 = self.profiles.iter().map(|p| p.measure_folds).sum();
         println!(
-            "  per frame: {:.2} real measure call(s), {:.2} arena slot(s)",
+            "  per frame: {:.2} real measure call(s), {:.2} measure_node call(s) of which {:.2} folded, {:.2} arena slot(s)",
             measured as f64 / profile_frames as f64,
+            calls as f64 / profile_frames as f64,
+            folds as f64 / profile_frames as f64,
             arena_slots as f64 / profile_frames as f64,
         );
         println!(
@@ -1157,6 +1167,8 @@ struct SnapshotArm {
     cleanup: Vec<Duration>,
     propagate: Vec<Duration>,
     index: Vec<Duration>,
+    flex_attrs: Vec<Duration>,
+    text: Vec<Duration>,
     labels: usize,
     roots: usize,
     rows: usize,
@@ -1190,6 +1202,8 @@ impl SnapshotArm {
             cleanup: Vec::with_capacity(frames),
             propagate: Vec::with_capacity(frames),
             index: Vec::with_capacity(frames),
+            flex_attrs: Vec::with_capacity(frames),
+            text: Vec::with_capacity(frames),
             labels: 0,
             roots: 0,
             rows: 0,
@@ -1214,6 +1228,8 @@ impl SnapshotArm {
             self.cleanup.push(profile.subscription_cleanup);
             self.propagate.push(profile.invalidation_propagate);
             self.index.push(profile.index);
+            self.flex_attrs.push(profile.flex_attrs);
+            self.text.push(profile.text_measure);
             self.labels += labels;
             self.roots += roots;
             self.rows += rows;
@@ -1234,6 +1250,8 @@ impl SnapshotArm {
         report(&format!("{label} subscription cleanup"), &mut self.cleanup);
         report(&format!("{label} invalidate: propagate"), &mut self.propagate);
         report(&format!("{label} index walk"), &mut self.index);
+        report(&format!("{label} measure: flex attrs"), &mut self.flex_attrs);
+        report(&format!("{label} measure: skia paragraph"), &mut self.text);
         let frames = self.layout.len();
         assert_eq!(self.labels, frames, "one label reader per frame");
         assert_eq!(self.roots, 0, "label restarts must not enter the root");

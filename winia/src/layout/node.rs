@@ -172,6 +172,18 @@ pub use hit::*;
 pub use intrinsic::*;
 pub use measure::*;
 
+/// Charge the flex attribute scan to the layout profile (benchmark builds only).
+#[cfg(feature = "bench-internals")]
+pub(crate) fn add_flex_attrs(elapsed: std::time::Duration) {
+    measure::add_flex_attrs(elapsed);
+}
+
+/// Charge a Skia paragraph layout to the layout profile (benchmark builds only).
+#[cfg(feature = "bench-internals")]
+pub(crate) fn add_text_measure(elapsed: std::time::Duration) {
+    measure::add_text_measure(elapsed);
+}
+
 #[cfg(test)]
 mod intrinsic_tests;
 mod modifier_node_tests;
