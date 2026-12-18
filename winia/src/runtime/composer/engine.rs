@@ -198,6 +198,9 @@ pub struct Composer {
     /// How many skipped subtrees the last `materialize` claimed in place, instead of re-encoding them
     /// into descriptors (`SlotTable::try_claim_skipped_subtree`). Test-visible so the tests can tell
     /// "the fast path ran" from "it bailed" — the two are deliberately indistinguishable in the tree.
+    /// The newest request epoch a successful compose pass covered. A request that lands while the
+    /// pass runs is strictly newer and stays outstanding for the next pass.
+    pub(crate) acknowledged_request_epoch: u64,
     #[cfg(test)]
     pub(crate) skip_claims: usize,
     /// Subtrees whose in-place claim was rejected this frame (see `skip_claims`).
@@ -394,6 +397,7 @@ impl Composer {
             reused_nodes: crate::layout::node::NodeMarks::default(),
             subcompositions: Vec::new(),
             subcomposition_cache: HashMap::new(),
+            acknowledged_request_epoch: 0,
             #[cfg(test)]
             skip_claims: 0,
             #[cfg(test)]
@@ -1397,6 +1401,7 @@ impl Composer {
         // Consume only invalidations that currently have compose dependencies.
         // Layout-only IDs stay queued for layout() to consume.
         let compose_ids: HashSet<StateId> = self.slot_deps.keys().copied().collect();
+        let request_epoch_at_start = self.pending_states.request_epoch();
         let mut pending_batch = PendingBatchGuard::new(
             self.pending_states.clone(),
             self.pending_states
@@ -1576,6 +1581,9 @@ impl Composer {
             !self.slot_deps.contains_key(&id) && !self.layout_deps.contains_key(&id)
         });
         pending_batch.commit();
+        // Acknowledge exactly the requests this pass drained: a write that landed while the pass ran
+        // bumped the epoch past this snapshot and stays outstanding for the next one.
+        self.acknowledged_request_epoch = request_epoch_at_start;
         dependency_transaction.commit();
         compose_runtime_transaction.commit();
         // Publish only after shared-source detachment and reclamation are complete.

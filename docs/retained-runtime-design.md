@@ -12,6 +12,9 @@ dependency graph moved, and a prune and dirty-key walk on the pre-mixed hasher t
 An all-skipped tree keeps its reuse index across composes without a layout in between: one descriptor
 claims the existing root and the distinct claimed count equals the index size, so the map is moved out of
 the removal path and republished after the commit without a refill walk (`a_claimed_root_keeps_its_index_between_layouts`).
+A per-composer request epoch is bumped by every enqueue. A compose pass snapshots it before draining,
+and records it as acknowledged only when the pass commits, so a write that lands during the pass leaves
+a newer request outstanding.
 
 Open: the ordered change list (section 4), request epochs and owner ordering (section 5), separate
 measure and place read frames (section 6), the remaining journal categories (section 7), cached

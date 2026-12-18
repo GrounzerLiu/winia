@@ -65,6 +65,10 @@ pub(crate) struct ComposerSubscription {
     signals: Mutex<HashMap<StateId, Weak<StateSignal>>>,
     /// Once a Composer drops, no in-flight read may create a new subscription.
     closed: std::sync::atomic::AtomicBool,
+    /// Monotonic per-composer request clock. Every enqueue bumps it; a composer records the value
+    /// it drained and acknowledges only up to it after a successful pass, so a write that lands
+    /// during the pass leaves a newer request outstanding.
+    request_epoch: std::sync::atomic::AtomicU64,
 }
 
 static NEXT_SUBSCRIPTION_ID: AtomicU64 = AtomicU64::new(1);
@@ -76,6 +80,7 @@ impl ComposerSubscription {
             pending: Mutex::new(Vec::new()),
             signals: Mutex::new(HashMap::new()),
             closed: std::sync::atomic::AtomicBool::new(false),
+            request_epoch: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -162,7 +167,14 @@ impl ComposerSubscription {
         if !pending.contains(&state_id) {
             pending.push(state_id);
         }
+        self.request_epoch.fetch_add(1, Ordering::AcqRel);
         true
+    }
+
+    /// The newest request epoch this subscription has seen. A pass snapshots it before draining and
+    /// acknowledges that value on commit: anything enqueued during the pass is strictly newer.
+    pub(crate) fn request_epoch(&self) -> u64 {
+        self.request_epoch.load(Ordering::Acquire)
     }
 
     pub(crate) fn drain(&self) -> Vec<StateId> {

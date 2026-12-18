@@ -7288,4 +7288,41 @@ mod cleanup_tests {
             "the panicking cleanup runs first (LIFO) and the other two still run"
         );
     }
+
+    #[test]
+    fn a_write_during_compose_keeps_a_newer_request_epoch_outstanding() {
+        let mut composer = Composer::new();
+        let counter: State<i32> = State::new(0);
+        let writer = counter.clone();
+        let reader = counter.clone();
+        let write_during_pass = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flag = write_during_pass.clone();
+        let build = move |ctx: &mut ComposeCtx| {
+            let value = reader.get();
+            if flag.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                writer.set(value + 1);
+            }
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new().size(10.0, 10.0));
+            ctx.end_node();
+        };
+        composer.compose(build.clone());
+        assert_eq!(counter.get(), 1, "the write during the pass landed");
+        assert!(
+            composer.acknowledged_request_epoch < composer.pending_states.request_epoch(),
+            "a request enqueued while the pass ran is not covered by that pass's snapshot"
+        );
+        assert!(
+            composer.pending_states.pending_ids().contains(&counter.signal_id()),
+            "the state stays queued for the next pass"
+        );
+        composer.compose(build);
+        assert_eq!(counter.get(), 1);
+        assert_eq!(
+            composer.acknowledged_request_epoch,
+            composer.pending_states.request_epoch(),
+            "a quiet pass acknowledges exactly the epoch it drained"
+        );
+        assert!(!composer.pending_states.pending_ids().contains(&counter.signal_id()));
+    }
 }
