@@ -5,6 +5,57 @@ mod core_tests {
     use super::*;
 
     #[test]
+    fn position_callback_bring_into_view_runs_in_the_same_layout_pass() {
+        use crate::layout::BringIntoViewRequester;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mut composer = Composer::new();
+        let requester = BringIntoViewRequester::new();
+        let callback_requester = requester.clone();
+        let scroll = crate::modifier::ScrollState::new();
+        let callback_scroll = scroll.clone();
+        let requested = std::sync::Arc::new(AtomicBool::new(false));
+        let callback_requested = requested.clone();
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new()
+                    .size(100.0, 100.0)
+                    .vertical_scroll(callback_scroll),
+                crate::layout::BoxLayout::new(),
+            );
+            let child = ctx.next_key();
+            ctx.start_leaf(
+                child,
+                Modifier::new()
+                    .size(100.0, 300.0)
+                    .bring_into_view_requester(&callback_requester)
+                    .on_placed(move |_| {
+                        if !callback_requested.swap(true, Ordering::Relaxed) {
+                            callback_requester.bring_into_view();
+                        }
+                    }),
+            );
+            ctx.end_node();
+            ctx.end_node();
+        });
+
+        composer.layout(crate::layout::Constraints::new(0.0, 500.0, 0.0, 500.0));
+
+        assert!(requested.load(Ordering::Relaxed));
+        assert!(
+            !requester.has_pending_requests(),
+            "a request submitted by a position callback must be served in the same pass"
+        );
+        assert_eq!(
+            crate::animation::animation_target::<f32>(scroll.offset.state_id()),
+            Some(200.0),
+            "the callback request must also reveal the child"
+        );
+    }
+
+    #[test]
     fn position_callbacks_add_the_overlay_origin() {
         // An overlay composer is painted under its layer origin; a callback inside it must still
         // report window coordinates, or an anchored menu measures itself against the wrong point.
@@ -1438,7 +1489,11 @@ fn text_patch_updates_one_leaf_without_relinking_siblings() {
     assert_eq!(leaf.last_text.as_ref().unwrap().0, "a much longer label");
     assert!(leaf.measured_size.width > old_width);
     assert_eq!(work, (1, 0), "text writes and child attachments");
-    assert_eq!(DESC_BUILDS.get(), 1, "only the parent needs a full descriptor");
+    assert_eq!(
+        DESC_BUILDS.get(),
+        1,
+        "only the parent needs a full descriptor"
+    );
 }
 
 #[test]
@@ -1604,7 +1659,11 @@ fn text_patch_mixed_siblings_keep_links_and_refresh_callback() {
         let root = ctx.next_key();
         ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
         for i in 0..100 {
-            let label = if i == 1 && version > 1 { "longer label" } else { "i" };
+            let label = if i == 1 && version > 1 {
+                "longer label"
+            } else {
+                "i"
+            };
             crate::components::Text::new(label).build(ctx);
         }
         let seen = calls.clone();
@@ -1629,7 +1688,11 @@ fn text_patch_mixed_siblings_keep_links_and_refresh_callback() {
     assert_eq!(composer.layout_root().unwrap().children, children);
     assert!(composer.arena.nodes[children[1]].measured_size.width > old_width);
     assert_eq!((TEXT_WRITES.get(), CHILD_LINKS.get()), (2, 0));
-    assert_eq!(DESC_BUILDS.get(), 2, "only the parent and callback need descriptors");
+    assert_eq!(
+        DESC_BUILDS.get(),
+        2,
+        "only the parent and callback need descriptors"
+    );
 }
 
 #[test]
@@ -1692,7 +1755,11 @@ fn a_claimed_root_keeps_its_index_between_layouts() {
         composer.compose(build);
         assert_eq!(composer.skip_claims, 1);
     }
-    assert_eq!(REFILL_VISITS.get(), 0, "repeated skips must not refill the index");
+    assert_eq!(
+        REFILL_VISITS.get(),
+        0,
+        "repeated skips must not refill the index"
+    );
     assert_eq!(composer.prev_node_by_key, original);
 
     composer.compose(|_| {});

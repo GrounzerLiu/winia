@@ -956,6 +956,234 @@ fn independent_phases(rows: usize) {
     forced.report();
 }
 
+/// Detailed layout accounting for the one-row label-restart scene. The policy
+/// fields are nested-inclusive across the frame but mutually exclusive with
+/// each other; ancestor policies do not charge descendant policy time twice.
+#[cfg(feature = "bench-internals")]
+struct DetailedLayoutSamples {
+    tree: IndependentTree,
+    recompose: Vec<Duration>,
+    layout: Vec<Duration>,
+    profiles: Vec<winia::layout::LayoutPhaseProfile>,
+    labels: usize,
+    roots: usize,
+    rows: usize,
+}
+
+#[cfg(feature = "bench-internals")]
+impl DetailedLayoutSamples {
+    fn new(rows: usize, frames: usize) -> Self {
+        let mut tree = IndependentTree::new(rows);
+        tree.frame();
+        let _ = tree.composer.bench_take_layout_profile();
+        take_labels_run();
+        take_roots_run();
+        take_rows_run();
+        Self {
+            tree,
+            recompose: Vec::with_capacity(frames),
+            layout: Vec::with_capacity(frames),
+            profiles: Vec::with_capacity(frames),
+            labels: 0,
+            roots: 0,
+            rows: 0,
+        }
+    }
+
+    fn frame(&mut self, frame: usize, record: bool) {
+        let row = self.tree.states.len() / 2;
+        self.tree.states[row].set((frame + 1) as i64);
+        let compose_start = Instant::now();
+        black_box(self.tree.recompose_only());
+        let compose_elapsed = compose_start.elapsed();
+        let start = Instant::now();
+        self.tree.layout_only();
+        let elapsed = start.elapsed();
+        let profile = self.tree.composer.bench_take_layout_profile();
+        let labels = take_labels_run();
+        let roots = take_roots_run();
+        let rows = take_rows_run();
+        if record {
+            self.recompose.push(compose_elapsed);
+            self.layout.push(elapsed);
+            self.profiles.push(profile);
+            self.labels += labels;
+            self.roots += roots;
+            self.rows += rows;
+        }
+    }
+
+    fn report(mut self) {
+        fn report_times(name: &str, times: &mut [Duration]) {
+            times.sort_unstable();
+            let p50 = times[times.len() / 2].as_secs_f64() * 1e6;
+            let p95 = times[(times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+            println!("  {name:<25} p50 {p50:>10.3} us  p95 {p95:>10.3} us");
+        }
+        fn report_phase(
+            name: &str,
+            profiles: &[winia::layout::LayoutPhaseProfile],
+            select: impl Fn(&winia::layout::LayoutPhaseProfile) -> Duration,
+        ) {
+            let mut times: Vec<Duration> = profiles.iter().map(select).collect();
+            report_times(name, &mut times);
+        }
+
+        println!(
+            "\n--- detailed one-row layout phases ({} rows) ---",
+            self.tree.states.len()
+        );
+        report_times("recompose API", &mut self.recompose);
+        report_times("layout API", &mut self.layout);
+        report_phase("layout body", &self.profiles, |p| p.total);
+        report_phase("transaction snapshot", &self.profiles, |p| p.transaction);
+        report_phase("invalidation propagation", &self.profiles, |p| {
+            p.invalidation
+        });
+        report_phase("recursive measure+place", &self.profiles, |p| {
+            p.measure_place
+        });
+        report_phase("  exclusive policy measure", &self.profiles, |p| {
+            p.policy_measure
+        });
+        report_phase("  exclusive policy place", &self.profiles, |p| {
+            p.policy_place
+        });
+        report_phase("subcomposition adoption", &self.profiles, |p| p.adoption);
+        report_phase("index and dirty bubbling", &self.profiles, |p| p.index);
+        report_phase("dependencies and selection", &self.profiles, |p| {
+            p.reconcile
+        });
+        report_phase("commit and cache pruning", &self.profiles, |p| p.commit);
+        report_phase("callbacks and publication", &self.profiles, |p| p.callbacks);
+        report_phase("unattributed body time", &self.profiles, |p| {
+            p.total.saturating_sub(
+                p.transaction
+                    + p.invalidation
+                    + p.measure_place
+                    + p.adoption
+                    + p.index
+                    + p.reconcile
+                    + p.commit
+                    + p.callbacks,
+            )
+        });
+        let profile_frames = self.profiles.len();
+        let total_frames = self.layout.len();
+        let measured: u64 = self.profiles.iter().map(|p| p.real_measures).sum();
+        let arena_slots: usize = self.profiles.iter().map(|p| p.arena_slots).sum();
+        println!("  {total_frames} measured frames after 100 warmup frames");
+        println!(
+            "  per frame: {:.2} real measure call(s), {:.2} arena slot(s)",
+            measured as f64 / profile_frames as f64,
+            arena_slots as f64 / profile_frames as f64,
+        );
+        println!(
+            "  counters: {} root(s), {} row(s), {} label reader(s) in total",
+            self.roots, self.rows, self.labels,
+        );
+        assert_eq!(self.labels, total_frames);
+        assert_eq!(profile_frames, total_frames);
+        assert_eq!(self.recompose.len(), total_frames);
+        assert_eq!(self.roots, 0, "label restarts must not enter the root");
+        assert_eq!(self.rows, 0, "label restarts must not enter row bodies");
+        assert!(measured > 0, "layout after text updates must measure nodes");
+    }
+}
+
+#[cfg(feature = "bench-internals")]
+fn detailed_layout_phases(rows: usize) {
+    const FRAMES: usize = 400;
+    let mut samples = DetailedLayoutSamples::new(rows, FRAMES);
+    for frame in 0..(100 + FRAMES) {
+        samples.frame(frame, frame >= 100);
+    }
+    samples.report();
+}
+
+/// Compare both relocation walkers on the same tree with alternating call order.
+#[cfg(feature = "bench-internals")]
+fn relocation_walk_benchmark(rows: usize) {
+    use winia::layout::BringIntoViewRequester;
+    use winia::layout::node::LayoutNode;
+    use winia::layout::relocation::{
+        bench_process_bring_into_view, process_bring_into_view_clone_children,
+    };
+
+    const WARMUP: usize = 100;
+    const SAMPLES: usize = 500;
+    let requester = BringIntoViewRequester::new();
+    let mut nodes = Vec::with_capacity(1 + rows * 5);
+    nodes.push(LayoutNode::leaf(Modifier::new()));
+    for row in 0..rows {
+        let row_idx = nodes.len();
+        nodes.push(LayoutNode::leaf(Modifier::new()));
+        nodes[0].children.push(row_idx);
+        let container_idx = nodes.len();
+        nodes.push(LayoutNode::leaf(Modifier::new()));
+        nodes[row_idx].children.push(container_idx);
+        for child in 0..3 {
+            let modifier = if row == rows / 2 && child == 1 {
+                Modifier::new().bring_into_view_requester(&requester)
+            } else {
+                Modifier::new()
+            };
+            let leaf_idx = nodes.len();
+            nodes.push(LayoutNode::leaf(modifier));
+            nodes[container_idx].children.push(leaf_idx);
+        }
+    }
+    assert_eq!(nodes.len(), 1 + rows * 5);
+
+    for queued in [false, true] {
+        let mut clone_times = Vec::with_capacity(SAMPLES);
+        let mut index_times = Vec::with_capacity(SAMPLES);
+        for round in 0..(WARMUP + SAMPLES) {
+            for clone_children in [round % 2 == 0, round % 2 != 0] {
+                if queued {
+                    requester.bring_into_view();
+                    assert!(requester.bench_has_pending_requests());
+                }
+                let start = Instant::now();
+                if clone_children {
+                    process_bring_into_view_clone_children(black_box(&mut nodes), 0);
+                } else {
+                    bench_process_bring_into_view(black_box(&mut nodes), 0);
+                }
+                let elapsed = start.elapsed();
+                assert!(!requester.bench_has_pending_requests());
+                if round >= WARMUP {
+                    if clone_children {
+                        clone_times.push(elapsed);
+                    } else {
+                        index_times.push(elapsed);
+                    }
+                }
+            }
+        }
+        assert_eq!(clone_times.len(), SAMPLES);
+        assert_eq!(index_times.len(), SAMPLES);
+        println!(
+            "\n--- relocation walk: {} ({rows} rows, {} nodes, {SAMPLES} samples/arm, {WARMUP} warmup pairs) ---",
+            if queued {
+                "one queued request"
+            } else {
+                "empty queue"
+            },
+            nodes.len()
+        );
+        for (name, times) in [
+            ("clone children", &mut clone_times),
+            ("index children", &mut index_times),
+        ] {
+            times.sort_unstable();
+            let p50 = times[times.len() / 2].as_secs_f64() * 1e6;
+            let p95 = times[(times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+            println!("  {name:<20} p50 {p50:>10.3} us  p95 {p95:>10.3} us");
+        }
+    }
+}
+
 /// A synthetic overlay-like tree used to isolate origin-only layout.
 #[cfg(feature = "bench-internals")]
 struct OriginTree {
@@ -1068,6 +1296,122 @@ fn origin_layout_benchmark(rows: usize) {
     callback.report(WARMUP + FRAMES);
 }
 
+/// Compare the child-list traversal choices through a real ordinary layout with a queued request.
+#[cfg(feature = "bench-internals")]
+struct RequesterLayoutTree {
+    composer: Composer,
+    requester: winia::layout::BringIntoViewRequester,
+    scroll: winia::modifier::ScrollState,
+    rows: usize,
+    times: Vec<Duration>,
+    callback_times: Vec<Duration>,
+}
+
+#[cfg(feature = "bench-internals")]
+impl RequesterLayoutTree {
+    fn new(rows: usize, frames: usize, clone_children: bool) -> Self {
+        let mut composer = Composer::new();
+        let requester = winia::layout::BringIntoViewRequester::new();
+        let attached = requester.clone();
+        let scroll = winia::modifier::ScrollState::new();
+        let root_scroll = scroll.clone();
+        composer.compose(winia::app_root!(move |ctx: &mut ComposeCtx| {
+            Column::new()
+                .modifier(Modifier::new().vertical_scroll(root_scroll.clone()))
+                .build(ctx, |ctx| {
+                    for row in 0..rows {
+                        Column::new().build(ctx, |ctx| {
+                            for child in 0..3 {
+                                let modifier = if row == rows / 2 && child == 1 {
+                                    Modifier::new().bring_into_view_requester(&attached)
+                                } else {
+                                    Modifier::new()
+                                };
+                                Text::new(format!("row {row:07} child {child}"))
+                                    .modifier(modifier)
+                                    .build(ctx);
+                            }
+                        });
+                    }
+                });
+        }));
+        composer.bench_set_relocation_clone_children(clone_children);
+        composer.layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+        Self {
+            composer,
+            requester,
+            scroll,
+            rows,
+            times: Vec::with_capacity(frames),
+            callback_times: Vec::with_capacity(frames),
+        }
+    }
+
+    fn frame(&mut self, frame: usize, record: bool) {
+        self.requester.bring_into_view();
+        self.composer.bench_set_screen_origin(if frame % 2 == 0 {
+            (5.0, 7.0)
+        } else {
+            (0.0, 7.0)
+        });
+        let start = Instant::now();
+        self.composer
+            .layout(Constraints::new(0.0, 400.0, 0.0, 400.0));
+        let elapsed = start.elapsed();
+        assert!(!self.requester.bench_has_pending_requests());
+        assert!(winia::animation::has_animation_for_state(
+            self.scroll.offset.state_id()
+        ));
+        let profile = self.composer.bench_take_layout_profile();
+        assert!(profile.transaction > Duration::ZERO);
+        assert_eq!(
+            profile.arena_slots,
+            1 + self.rows * 4,
+            "one scrolling root, 800 row containers, and three text leaves per row",
+        );
+        if record {
+            self.times.push(elapsed);
+            self.callback_times.push(profile.callbacks);
+        }
+    }
+
+    fn report(&mut self, label: &str) {
+        self.times.sort_unstable();
+        self.callback_times.sort_unstable();
+        let p50 = self.times[self.times.len() / 2].as_secs_f64() * 1e6;
+        let p95 = self.times[(self.times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+        let callback_p50 = self.callback_times[self.callback_times.len() / 2].as_secs_f64() * 1e6;
+        let callback_p95 = self.callback_times[(self.callback_times.len() * 95).div_ceil(100) - 1]
+            .as_secs_f64()
+            * 1e6;
+        println!(
+            "  {label:<20} total p50 {p50:>9.3} us  p95 {p95:>9.3} us  callbacks p50 {callback_p50:>9.3} us  p95 {callback_p95:>9.3} us"
+        );
+    }
+}
+
+#[cfg(feature = "bench-internals")]
+fn requester_layout_benchmark(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 500;
+    let mut clone = RequesterLayoutTree::new(rows, FRAMES, true);
+    let mut index = RequesterLayoutTree::new(rows, FRAMES, false);
+    for frame in 0..(WARMUP + FRAMES) {
+        if frame % 2 == 0 {
+            clone.frame(frame, frame >= WARMUP);
+            index.frame(frame, frame >= WARMUP);
+        } else {
+            index.frame(frame, frame >= WARMUP);
+            clone.frame(frame, frame >= WARMUP);
+        }
+    }
+    println!(
+        "\n--- ordinary layout with one queued request ({rows} rows, 3201 nodes, {FRAMES} frames, {WARMUP} warmup) ---"
+    );
+    clone.report("clone children");
+    index.report("index children");
+}
+
 fn collections() -> Vec<Result> {
     let mut out = Vec::new();
     for len in [100usize, 1000, 10_000] {
@@ -1148,6 +1492,21 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "layout-origin") {
         origin_layout_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-phases") {
+        detailed_layout_phases(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "relocation-walk") {
+        relocation_walk_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-requesters") {
+        requester_layout_benchmark(800);
         return;
     }
     if args.iter().any(|a| a == "container") {

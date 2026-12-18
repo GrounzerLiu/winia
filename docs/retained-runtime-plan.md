@@ -173,6 +173,26 @@ still scans modifiers and walks the tree where needed. A queued bring-into-view 
 the guard takes the ordinary path. These results apply to this synthetic origin-only workload, not to
 text changes, layout invalidations, or end-to-end window frames.
 
+## P4 follow-up: serve reveal requests without cloning child lists
+
+The walk that consumes queued bring-into-view requests visits each node twice — once to locate the
+target, once to reveal it — and each visit cloned the node's child list before recursing. It now
+indexes the arena in place: `walk<const CLONE_CHILDREN: bool>` keeps one traversal body,
+`process_bring_into_view` instantiates it with `false`, and the clone variant exists only under
+`bench-internals` so a same-build comparison stays possible. The request-handling assertions are shared:
+`child_list_traversals_serve_the_same_request` checks that both arms resolve the same target offset and
+drain the queue, and `position_callback_bring_into_view_runs_in_the_same_layout_pass` pins that a request
+queued from a position callback is consumed in the same pass and starts the scroll animation.
+
+Measured on the same machine, three release runs each: the isolated walker (`-- relocation-walk`) on a
+4001-node tree with 500 samples per arm, and a real layout (`-- layout-requesters`) with 800 rows, a
+scrolling root and one queued request per frame. The walker falls from 67.9 to 32.4 µs p50; the real
+frame falls from 274.8–286.3 to 256.2–266.2 µs p50, and the difference sits almost entirely in the
+callback phase where the request is dispatched (63.8–64.0 to 45.3–46.3 µs). Details and the p95 values
+are in [the benchmark notes](benchmarks.md#a-queued-bring-into-view-request-no-longer-clones-child-lists).
+
+Rollback is the const generic: instantiate the production call with `true` and delete the bench arm.
+No other code changes with the flag.
 
 ## Verification and rollback
 

@@ -1606,6 +1606,56 @@ The forced pass is a control, not an ordinary fallback. For the separate origin-
 [the P4 implementation notes](retained-runtime-plan.md#p4-first-slice-origin-only-layout).
 
 
+### Layout phase breakdown and bring-into-view traversal
+
+Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- layout-phases` to measure one changed label in an 800-row tree. Each release run uses 100 warmup frames and 400 measured frames of the detailed arm. Every frame performs one label restart, then a full `Composer::layout`; the harness checks 400 label readers, zero root or row executions, four real measure calls per frame, and 4001 physical arena slots. There is no drawing or GPU submission.
+
+| Phase, initial three-run breakdown | p50 range | p95 range |
+| --- | ---: | ---: |
+| Recompose API | 64.2–65.2 µs | 69.5–70.5 µs |
+| Layout API | 381.8–385.2 µs | 399.4–414.4 µs |
+| Transaction snapshot | 53.1–54.6 µs | 58.2–59.6 µs |
+| Invalidation propagation | 65.3–65.7 µs | 69.9–70.9 µs |
+| Recursive measure and placement | 93.2–94.4 µs | 100.5–103.7 µs |
+| Exclusive policy measure | 32.8–33.0 µs | 36.6–38.0 µs |
+| Exclusive policy placement | 0.6–0.7 µs | 0.7–0.8 µs |
+| Subcomposition adoption | 0.0–0.0 µs | 0.1–0.1 µs |
+| Index and dirty bubbling | 86.6–87.2 µs | 91.7–94.3 µs |
+| Dependencies and selection | 54.6–55.5 µs | 59.3–63.5 µs |
+| Commit and cache pruning | 18.3–18.6 µs | 19.3–23.2 µs |
+| Callbacks and publication | 7.3–7.4 µs | 8.3–9.8 µs |
+
+Placement is performed inside the recursive measurement walk, rather than in a separate whole-tree phase. The policy timers exclude nested policy measure/place time, so their totals do not count descendants twice. Other phase intervals partition the layout body; small timer and bookkeeping costs are included in the reported phases.
+
+The callback-dispatch phase checks whether any modifier carries a position callback and whether any carries a bring-into-view requester. A merged single-scan variant of those two passes was measured in three interleaved comparisons: legacy versus single-scan layout API p50 values were 382.6/382.1, 382.7/381.8 and 387.5/385.2 µs, and dispatch p50 values were 7.4/7.4, 7.3/7.3 and 7.5/7.4 µs. Both differences sit inside run-to-run variation, and with only one feature present the merged pass performs an extra check rather than fewer, so the experiment was reverted; production keeps the two separate `any` passes.
+
+The benchmark-only phase profiler is enabled by `bench-internals`; it is not present in default builds. `position_callback_bring_into_view_runs_in_the_same_layout_pass` pins the semantics these phases rely on: a request queued from a position callback is consumed in the same layout pass and starts a scroll animation toward the requested offset.
+
+### A queued bring-into-view request no longer clones child lists
+
+Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- layout-requesters`.
+
+The walk that consumes queued bring-into-view requests visits the tree once to find the target and again to reveal it, and each visit used to clone the node's child list before recursing. The production path indexes the arena in place instead (`walk<const CLONE_CHILDREN: bool>`, with the clone arm kept behind `bench-internals` for comparison). Both arms pass the same request-handling assertions: the queue drains, the target offset resolves, and the scroll animation starts.
+
+The isolated walker benchmark `relocation-walk` traverses a 4001-node tree with 100 warmup frames and 500 samples per arm:
+
+| Arm | Empty queue p50 / p95 | One queued request p50 / p95 |
+| --- | ---: | ---: |
+| Clone children | 67.9 / 74.7 µs | 67.7 / 73.5 µs |
+| Index children | 32.4 / 38.0 µs | 32.4 / 38.2 µs |
+
+In a real layout the request is dispatched inside the callback-dispatch phase, so that is where the difference appears. `layout-requesters` builds 800 rows (3201 arena slots) under a scrolling root, attaches the requester to one nested row, queues one request per frame, and alternates the screen origin. Three release runs, 100 warmup frames and 500 measured frames per arm:
+
+| Run | Clone total p50 / p95 | Index total p50 / p95 | Clone callbacks p50 / p95 | Index callbacks p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 278.8 / 309.8 µs | 258.0 / 291.4 µs | 63.8 / 69.3 µs | 45.3 / 50.1 µs |
+| 2 | 274.8 / 305.7 µs | 256.2 / 285.8 µs | 64.0 / 69.1 µs | 46.3 / 50.0 µs |
+| 3 | 286.3 / 313.4 µs | 266.2 / 292.0 µs | 63.8 / 68.3 µs | 46.2 / 49.7 µs |
+
+The 18–21 µs total difference is almost entirely the callback phase (17.5–18.5 µs); the remaining phases of this frame are unchanged. Dispatching a queued request therefore costs about 46 µs of callback work here, down from about 64 µs.
+
+Two artifacts are worth recording. An earlier version of this benchmark queued the request on the root `Column` and reported its numbers as an origin-only comparison; the requester's own tick state lands in `slot_deps`/`pending_ids`, so the origin-only fast path refuses the frame and an ordinary layout runs instead. The label and the measurements above were corrected for that. Separately, `child_list_traversals_serve_the_same_request` compares the two arms under `bench-internals`; the production arm is the index path, and the default tests cover request consumption without the clone arm compiled in.
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the

@@ -70,8 +70,14 @@ impl BringIntoViewRequester {
         std::mem::take(&mut *self.0.requests.lock().unwrap())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench-internals"))]
     pub(crate) fn has_pending_requests(&self) -> bool {
+        !self.0.requests.lock().unwrap().is_empty()
+    }
+
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_has_pending_requests(&self) -> bool {
         !self.0.requests.lock().unwrap().is_empty()
     }
 }
@@ -140,10 +146,25 @@ fn chain_to(
 /// Serve every queued request in the tree, after layout produced final positions.
 pub(crate) fn process_bring_into_view(nodes: &mut [LayoutNode], root: usize) {
     let mut ancestors: Vec<(usize, f32, f32)> = Vec::new();
-    walk(nodes, root, 0.0, 0.0, &mut ancestors);
+    walk::<false>(nodes, root, 0.0, 0.0, &mut ancestors);
 }
 
-fn walk(
+/// Use the original child-list cloning path for a same-build internal benchmark.
+#[cfg(feature = "bench-internals")]
+#[doc(hidden)]
+pub fn process_bring_into_view_clone_children(nodes: &mut [LayoutNode], root: usize) {
+    let mut ancestors: Vec<(usize, f32, f32)> = Vec::new();
+    walk::<true>(nodes, root, 0.0, 0.0, &mut ancestors);
+}
+
+/// Exercise the production traversal in the internal benchmark.
+#[cfg(feature = "bench-internals")]
+#[doc(hidden)]
+pub fn bench_process_bring_into_view(nodes: &mut [LayoutNode], root: usize) {
+    process_bring_into_view(nodes, root);
+}
+
+fn walk<const CLONE_CHILDREN: bool>(
     nodes: &mut [LayoutNode],
     idx: usize,
     x: f32,
@@ -173,10 +194,19 @@ fn walk(
 
     let (sx, sy) = scroll_offset_for_node(&nodes[idx]);
     ancestors.push((idx, x, y));
-    let children = nodes[idx].children.clone();
-    for child in children {
-        let (px, py) = (nodes[child].position.x, nodes[child].position.y);
-        walk(nodes, child, x + px - sx, y + py - sy, ancestors);
+    if CLONE_CHILDREN {
+        let children = nodes[idx].children.clone();
+        for child in children {
+            let (px, py) = (nodes[child].position.x, nodes[child].position.y);
+            walk::<CLONE_CHILDREN>(nodes, child, x + px - sx, y + py - sy, ancestors);
+        }
+    } else {
+        let child_count = nodes[idx].children.len();
+        for ordinal in 0..child_count {
+            let child = nodes[idx].children[ordinal];
+            let (px, py) = (nodes[child].position.x, nodes[child].position.y);
+            walk::<CLONE_CHILDREN>(nodes, child, x + px - sx, y + py - sy, ancestors);
+        }
     }
     ancestors.pop();
 }
@@ -360,6 +390,28 @@ mod tests {
         let before = requester.0.tick.peek();
         requester.bring_into_view();
         assert_eq!(requester.0.tick.peek(), before + 1);
+    }
+
+    #[cfg(feature = "bench-internals")]
+    #[test]
+    fn child_list_traversals_serve_the_same_request() {
+        let _guard = crate::animation::tests::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for clone_children in [true, false] {
+            crate::animation::clear_all_animations();
+            let (mut nodes, state, requester) = fixture();
+            requester.bring_into_view_rect(0.0, 0.0, 100.0, 50.0);
+            if clone_children {
+                process_bring_into_view_clone_children(&mut nodes, 0);
+            } else {
+                process_bring_into_view(&mut nodes, 0);
+            }
+            let target: Option<f32> = crate::animation::animation_target(state.offset.state_id());
+            assert_eq!(target, Some(250.0));
+            assert!(!requester.has_pending_requests());
+        }
+        crate::animation::clear_all_animations();
     }
 }
 

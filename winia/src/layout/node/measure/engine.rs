@@ -66,7 +66,7 @@ impl FlightMeasureFrame {
 // The measure counter (tests use it to prove the constant-folding and layout-invalidation paths
 // really skip or run a measure). Thread-local, so parallel cargo test threads cannot disturb each
 // other — a global Atomic would leak counts between tests and break their assertions.
-#[cfg(test)]
+#[cfg(any(test, feature = "bench-internals"))]
 thread_local! {
     pub(crate) static MEASURE_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -240,7 +240,7 @@ pub(crate) fn measure_node_inner(
 
     // Only a real measure counts (a constant-fold hit does not, which is what lets the tests verify
     // the folding path).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench-internals"))]
     MEASURE_COUNT.with(|c| c.set(c.get() + 1));
     // A real measure may change the painted content even when the box is unchanged. The item
     // exit-picture cache uses this epoch to invalidate a stale ghost.
@@ -839,8 +839,14 @@ pub(crate) fn measure_node_inner(
         if let Some(sub) = nodes[idx].subcomposed_child {
             children.retain(|&c| c != sub);
         }
+        #[cfg(feature = "bench-internals")]
+        let policy_timer = crate::layout::node::PolicyProfileGuard::start(
+            crate::layout::node::PolicyPhase::Measure,
+        );
         let (size, placements) =
             policies[pidx].measure(nodes, policies, &children, inner_constraints);
+        #[cfg(feature = "bench-internals")]
+        drop(policy_timer);
         // After measuring, sync a lazy list's content height/width into the node fields (the render
         // pass's reverse translate and apply_scroll_delta depend on them). `measure_node` reads the
         // previous frame's value at the top, so a 0 on the first frame makes a reverseLayout translate
@@ -854,7 +860,12 @@ pub(crate) fn measure_node_inner(
             nodes[idx].scroll_content_width = v;
         }
         // apply positions
+        #[cfg(feature = "bench-internals")]
+        let policy_timer =
+            crate::layout::node::PolicyProfileGuard::start(crate::layout::node::PolicyPhase::Place);
         policies[pidx].place(nodes, &children, &placements);
+        #[cfg(feature = "bench-internals")]
+        drop(policy_timer);
         // ── Alignment-line inheritance ──
         //
         // A container reports the lines its children report, shifted into its own coordinates, with

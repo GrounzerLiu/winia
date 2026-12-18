@@ -128,6 +128,10 @@ pub struct Composer {
     pub(super) last_layout_constraints: Option<Constraints>,
     /// The window origin the last pass reported to position callbacks (an overlay move re-fires them).
     pub(super) last_layout_origin: Option<(f32, f32)>,
+    #[cfg(feature = "bench-internals")]
+    last_layout_profile: crate::layout::node::LayoutPhaseProfile,
+    #[cfg(feature = "bench-internals")]
+    bench_relocation_clone_children: bool,
     /// Set by the shared-element writers when a flight attaches its layout override for the
     /// FIRST time (the node had none). The override can only be attached after layout —
     /// resolving a flight needs the target's measured rect — so the pass that just ran told
@@ -339,6 +343,10 @@ impl Composer {
             layout_valid: false,
             last_layout_constraints: None,
             last_layout_origin: None,
+            #[cfg(feature = "bench-internals")]
+            last_layout_profile: crate::layout::node::LayoutPhaseProfile::default(),
+            #[cfg(feature = "bench-internals")]
+            bench_relocation_clone_children: false,
             removed_slot_keys: HashSet::new(),
             pending_states,
             pending_params: Vec::new(),
@@ -1572,6 +1580,19 @@ impl Composer {
         self.screen_origin = origin;
     }
 
+    /// Take the most recent full layout's phase timings for the internal benchmark.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_take_layout_profile(&mut self) -> crate::layout::node::LayoutPhaseProfile {
+        std::mem::take(&mut self.last_layout_profile)
+    }
+
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_relocation_clone_children(&mut self, enabled: bool) {
+        self.bench_relocation_clone_children = enabled;
+    }
+
     /// Read-only access to the measure policy pool (used by measure_node)
     pub fn arena_policies(&self) -> &[Box<dyn MeasurePolicy>] {
         &self.arena.policies
@@ -1579,6 +1600,8 @@ impl Composer {
 
     /// Runs measure + place over the whole layout tree, caching the measurements for reuse next frame
     pub fn layout(&mut self, root_constraints: Constraints) {
+        #[cfg(feature = "bench-internals")]
+        let mut profile = crate::layout::node::LayoutClock::start();
         // Measure callbacks can read State and invoke another Composer. Keep
         // their active slot/group/statement context isolated as well.
         let _runtime_frame = begin_runtime_frame();
@@ -1626,6 +1649,8 @@ impl Composer {
             }
         }
         let mut layout_transaction = LayoutTransaction::new(self);
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::Transaction);
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
         self.consume_layout_pending();
@@ -1640,6 +1665,8 @@ impl Composer {
             );
         }
         self.layout_dirty_keys.clear();
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::Invalidation);
         // Materialization happens only at the end of compose (full separation: the tree is built as soon as composition completes) — layout only measures.
         // Calling layout alone (no compose) leaves the tree empty — measure is a no-op (harmless)
         // Begin layout-phase dependency recording (State::get in measure → two-phase routing)
@@ -1659,6 +1686,8 @@ impl Composer {
                 root_idx,
                 root_constraints,
             );
+            #[cfg(feature = "bench-internals")]
+            profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
             self.arena.nodes[root_idx].measured_size = _size;
             let parked = std::mem::take(&mut self.subcompositions);
             crate::layout::subcompose::adopt_parked(
@@ -1667,6 +1696,8 @@ impl Composer {
                 parked,
                 &mut self.subcomposition_cache,
             );
+            #[cfg(feature = "bench-internals")]
+            profile.mark(crate::layout::node::LayoutPhase::Adoption);
             // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) + dirty bubbling
             self.prev_node_by_key.clear();
             crate::runtime::materialize::collect_layout_index(
@@ -1679,6 +1710,8 @@ impl Composer {
             // No root means every old layout dependency is stale.
             self.prev_node_by_key.clear();
         }
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::Index);
 
         let recorded = crate::runtime::state::take_deps();
         let measured_keys = take_layout_measure_keys();
@@ -1752,11 +1785,15 @@ impl Composer {
         self.pending_states.drain_matching(|id| {
             !self.slot_deps.contains_key(&id) && !self.layout_deps.contains_key(&id)
         });
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::Reconcile);
         // Normal layout completion restores the outer dependency frame. A panic
         // before this point drops the guard and rolls back partial subscriptions.
         dependency_frame.commit();
         layout_transaction.commit();
         self.prune_subcomposition_cache();
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::Commit);
         self.dispatch_layout_callbacks();
         // Merge any labels staged on this composer during a successful layout. A nested
         // subcomposition owns its own label registry.
@@ -1764,6 +1801,11 @@ impl Composer {
         self.layout_valid = true;
         self.last_layout_constraints = Some(root_constraints);
         self.last_layout_origin = Some(self.screen_origin);
+        #[cfg(feature = "bench-internals")]
+        {
+            profile.mark(crate::layout::node::LayoutPhase::Callbacks);
+            self.last_layout_profile = profile.finish(self.arena.nodes.len());
+        }
     }
 
     /// Rebuild every selection registrar's offset table from the layout tree, in READING order.
@@ -1922,6 +1964,16 @@ impl Composer {
             .iter()
             .any(|node| node.modifier.has_bring_into_view_requester());
         if has_requests {
+            #[cfg(feature = "bench-internals")]
+            if self.bench_relocation_clone_children {
+                crate::layout::relocation::process_bring_into_view_clone_children(
+                    &mut self.arena.nodes,
+                    root,
+                );
+            } else {
+                crate::layout::relocation::process_bring_into_view(&mut self.arena.nodes, root);
+            }
+            #[cfg(not(feature = "bench-internals"))]
             crate::layout::relocation::process_bring_into_view(&mut self.arena.nodes, root);
         }
     }
