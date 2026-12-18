@@ -23,6 +23,19 @@ pub struct Placement {
     pub position: Offset,
 }
 
+/// Applies one placement to a child node: its position inside the parent and the size the parent
+/// gave it. Built-in policies write placements through this single entry.
+///
+/// The measure engine records the children's geometry pre-images before invoking a policy, so
+/// this write is covered by the rollback journal, including for custom policies that assign the
+/// fields directly.
+#[inline]
+pub fn apply_placement(nodes: &mut [LayoutNode], child: usize, placement: &Placement) {
+    let node = &mut nodes[child];
+    node.position = placement.position;
+    node.measured_size = placement.size;
+}
+
 // ── Arrangement ──
 
 /// Main-axis arrangement (Compose's Arrangement).

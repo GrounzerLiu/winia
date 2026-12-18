@@ -1072,8 +1072,7 @@ impl MeasurePolicy for GridLayout {
 
     fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], placements: &[Placement]) {
         for (i, &child) in children.iter().enumerate() {
-            nodes[child].position = placements[i].position;
-            nodes[child].measured_size = placements[i].size;
+            crate::layout::node::apply_placement(nodes, child, &placements[i]);
         }
     }
 }

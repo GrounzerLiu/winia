@@ -144,8 +144,7 @@ impl MeasurePolicy for RowLayout {
 
     fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], placements: &[Placement]) {
         for (i, &c) in children.iter().enumerate() {
-            nodes[c].position = placements[i].position;
-            nodes[c].measured_size = placements[i].size;
+            crate::layout::node::apply_placement(nodes, c, &placements[i]);
         }
     }
 

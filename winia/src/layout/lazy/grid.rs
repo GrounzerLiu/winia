@@ -423,8 +423,7 @@ impl MeasurePolicy for LineLayout {
     fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], placements: &[Placement]) {
         for (i, &child) in children.iter().enumerate() {
             if let Some(placement) = placements.get(i) {
-                nodes[child].position = placement.position;
-                nodes[child].measured_size = placement.size;
+                crate::layout::node::apply_placement(nodes, child, placement);
             }
         }
     }

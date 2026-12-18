@@ -559,8 +559,7 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
             self.state.item_animations.set_anchor_delta(delta);
         }
         for (i, &c) in children.iter().enumerate() {
-            nodes[c].position = placements[i].position;
-            nodes[c].measured_size = placements[i].size;
+            crate::layout::node::apply_placement(nodes, c, &placements[i]);
             nodes[c].item_paint = None;
             let global = self.globals.get(i).copied().unwrap_or(i);
             let key = self.keys.get(global).copied().unwrap_or(global as u64);

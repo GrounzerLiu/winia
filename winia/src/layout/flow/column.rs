@@ -149,8 +149,7 @@ impl MeasurePolicy for FlowColumnLayout {
         self.item_animations.begin_frame();
         let mut seen = std::collections::HashSet::new();
         for (i, &c) in children.iter().enumerate() {
-            nodes[c].position = placements[i].position;
-            nodes[c].measured_size = placements[i].size;
+            crate::layout::node::apply_placement(nodes, c, &placements[i]);
             nodes[c].item_paint = None;
             let key = if nodes[c].slot_key != 0 {
                 nodes[c].slot_key

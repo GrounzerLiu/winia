@@ -37,6 +37,10 @@ state's old value on its first write in the pass (the measure engine for plain s
 and the lazy list and staggered-grid policies). Production rollback restores these limits through
 the raw backchannel writer, so undoing a failed pass does not notify readers, and the pass-start
 whole-tree scan for scroll states now runs only in the oracle arm.
+Built-in policy placement writes (child position plus measured size) go through the single entry
+`layout::node::apply_placement`; the measure engine still records the children's geometry
+pre-images before calling any policy, so custom policies that assign the fields directly remain
+covered.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

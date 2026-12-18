@@ -97,8 +97,7 @@ mod tests {
         fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], placements: &[Placement]) {
             for (index, &child) in children.iter().enumerate() {
                 if let Some(placement) = placements.get(index) {
-                    nodes[child].position = placement.position;
-                    nodes[child].measured_size = placement.size;
+                    crate::layout::node::apply_placement(nodes, child, placement);
                 }
             }
         }

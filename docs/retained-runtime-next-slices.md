@@ -156,3 +156,12 @@ asserts rollback restored 80 and kept the failed write queued, then retries and 
 run in journal and oracle modes. `-- geometry-journal` A/B three runs: transaction p50 22.0/21.9/
 21.2 µs for the oracle arm (geometry capture plus the scroll scan) versus 4.9/5.0/4.8 µs journal
 only; round 23's journal arm measured 9.6–9.9 µs, so removing the scan accounts for about 4.8 µs.
+
+Round 25 unified placement application behind `layout::node::apply_placement(nodes, child,
+placement)`, which writes the child's position and measured size. Eleven built-in policy loops now
+call it: Column, Row, BoxLayout, Grid, FlowRow, FlowColumn, Flexbox, the custom layout adapter, Lazy
+list, lazy grid and staggered grid. The engine still records every child's geometry pre-image before
+a policy's `place`, so the journal covers direct field writes by custom policies too; the
+subcomposition `sized_by_content` write is a parent size calculation, not a placement, and its
+pre-image is already the parent record made at adoption. Behavior is unchanged: 514 layout tests and
+the full suite pass.

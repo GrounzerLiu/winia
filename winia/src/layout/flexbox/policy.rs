@@ -667,8 +667,7 @@ impl MeasurePolicy for FlexBoxLayout {
             let Some(placement) = placements.get(index) else {
                 continue;
             };
-            nodes[*child].position = placement.position;
-            nodes[*child].measured_size = placement.size;
+            crate::layout::node::apply_placement(nodes, *child, placement);
             nodes[*child].item_paint = None;
             // The item's identity is its composition key, so a flex container needs no extra API to
             // animate: SlotKey is what a keyed loop (or a plain call site) already produced.
