@@ -1509,6 +1509,18 @@ fn independent_label_falls_back_inside_a_lazy_list() {
         !composer.layout_deps.contains_key(&rows[2].signal_id()),
         "after the first layout the row state is not a layout read"
     );
+    // Section 3.4 evidence: the list's own measurement bookkeeping left a state pending.
+    // `known_total` is one of them; after the first layout its reader is not an independent
+    // label, so the next row write joins a batch the fast path cannot restart.
+    let pending_after_layout = composer.pending_states.pending_ids();
+    assert!(
+        pending_after_layout.contains(&list.known_total.signal_id()),
+        "the lazy list wrote known_total during layout and it is still pending"
+    );
+    assert!(
+        !composer.independent_labels.is_empty(),
+        "the rows staged independent label readers"
+    );
     labels.store(0, Ordering::Relaxed);
     roots.set(0);
     rows[2].set(7);

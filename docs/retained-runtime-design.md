@@ -145,13 +145,14 @@ is generally composed during measurement was incorrect.
 
 The current implementation publishes registrations after composition and can also merge labels staged
 on the same composer during a successful layout. `independent_label_falls_back_inside_a_lazy_list`
-observes a root pass after a lazy-item state change. After the first layout the changed row state is
-not in `layout_deps` (asserted in the test), so that fallback is not caused by a layout read.
-Instrumenting `try_restart_independent_labels` showed the refusal at the reader check: the state's
-compose reader scope is not among the registered independent-label scopes. After the fallback pass a
-second row write still took the root path, and the pending queue held two ids after that write. No
-steady-state hit has been observed. The cause is the reader-scope registration, not a lazy-list
-bookkeeping write.
+observes a root pass after a lazy-item state change. After the first layout all seventeen composed
+row states have only independent-label readers (probe: 17 states, 17 readers inside the label set, 0
+outside) and the changed row state is not in `layout_deps` (asserted in the test). The fallback is
+instead caused by the list's own measurement bookkeeping: after that layout the pending queue already
+holds four state ids, one of them `known_total` (asserted), each with a compose reader that is not an
+independent label (probe). The row write joins that batch, so `try_restart_independent_labels` refuses
+at the reader check. After the fallback pass a second row write still took the root path, and the
+pending queue held two ids after that write. No steady-state hit has been demonstrated.
 
 ## 4. Incremental application of output
 
