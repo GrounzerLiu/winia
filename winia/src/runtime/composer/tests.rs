@@ -3182,6 +3182,17 @@ fn test_layout_dependency_panic_rolls_back_new_subscription() {
         "panic-only signal must not remain subscribed"
     );
     assert!(
+        !composer
+            .layout_slot_reads
+            .values()
+            .any(|reads| reads.contains(&panic_state.signal_id())),
+        "the forward layout-read map must roll back to the entries the frame started with"
+    );
+    assert!(
+        composer.layout_slot_reads_undo.is_empty(),
+        "a rolled-back frame must consume its pre-image log"
+    );
+    assert!(
         composer.pending_states.pending_ids().contains(&stable_id),
         "the consumed layout invalidation must be retained for retry"
     );

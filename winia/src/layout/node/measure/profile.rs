@@ -10,6 +10,15 @@ use std::time::{Duration, Instant};
 #[doc(hidden)]
 pub struct LayoutPhaseProfile {
     pub transaction: Duration,
+    /// The node geometry capture inside `LayoutTransaction::new` (a subset of `transaction`).
+    pub transaction_nodes: Duration,
+    /// The map, queue and scroll-limit clones inside `LayoutTransaction::new` (also a subset).
+    pub transaction_maps: Duration,
+    /// Sizes the transaction snapshot had to copy, for attributing `transaction_maps`.
+    pub layout_slot_reads_len: usize,
+    pub layout_deps_len: usize,
+    pub layout_dirty_keys_len: usize,
+    pub pending_len: usize,
     pub invalidation: Duration,
     pub measure_place: Duration,
     pub adoption: Duration,
@@ -68,6 +77,18 @@ impl LayoutClock {
             LayoutPhase::Callbacks => &mut self.profile.callbacks,
         };
         *destination += elapsed;
+    }
+
+    pub(crate) fn set_transaction_split(&mut self, nodes: Duration, maps: Duration) {
+        self.profile.transaction_nodes = nodes;
+        self.profile.transaction_maps = maps;
+    }
+
+    pub(crate) fn set_transaction_sizes(&mut self, slot_reads: usize, deps: usize, dirty: usize, pending: usize) {
+        self.profile.layout_slot_reads_len = slot_reads;
+        self.profile.layout_deps_len = deps;
+        self.profile.layout_dirty_keys_len = dirty;
+        self.profile.pending_len = pending;
     }
 
     pub(crate) fn finish(mut self, arena_slots: usize) -> LayoutPhaseProfile {

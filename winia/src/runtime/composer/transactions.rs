@@ -1,5 +1,7 @@
 use super::engine::PendingLabel;
 use super::*;
+#[cfg(feature = "bench-internals")]
+use std::time::{Duration, Instant};
 
 pub(super) struct ComposeRuntimeSnapshot {
     pub(super) slot_table: SlotTableRuntimeSnapshot,
@@ -61,7 +63,9 @@ pub(super) struct LayoutTransactionSnapshot {
     pub(super) pending: Vec<StateId>,
     pub(super) layout_dirty_keys: HashSet<u64>,
     pub(super) prev_node_by_key: crate::layout::node::NodeIndex,
-    pub(super) layout_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
+    /// The deep clone the transaction used to keep. `None` means the frame logged pre-images
+    /// into `layout_slot_reads_undo` instead; `Some` is the benchmark comparison arm.
+    pub(super) layout_slot_reads: Option<crate::layout::node::SlotKeyMap<HashSet<StateId>>>,
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) removed_slot_keys: HashSet<u64>,
@@ -112,6 +116,12 @@ pub(super) struct LayoutTransaction {
     pub(super) composer: *mut Composer,
     pub(super) snapshot: Option<LayoutTransactionSnapshot>,
     pub(super) committed: bool,
+    /// Split of this transaction's own cost, for the benchmark only.
+    #[cfg(feature = "bench-internals")]
+    pub(super) bench_split: (Duration, Duration),
+    /// Sizes of the structures the snapshot copied, for the benchmark only.
+    #[cfg(feature = "bench-internals")]
+    pub(super) bench_sizes: (usize, usize, usize, usize),
 }
 
 impl LayoutTransaction {
@@ -133,6 +143,8 @@ impl LayoutTransaction {
     pub(super) fn new(composer: &mut Composer) -> Self {
         // Capture geometry and both scroll axes before measurement. Reset only old marks;
         // the composer applies pending layout invalidations after this snapshot.
+        #[cfg(feature = "bench-internals")]
+        let capture_start = Instant::now();
         let reset_marks = composer.arena.root.is_some();
         let mut node_state = Vec::with_capacity(composer.arena.nodes.len());
         let mut scroll_limits = Vec::new();
@@ -161,14 +173,42 @@ impl LayoutTransaction {
                 node.layout_dirty = false;
             }
         }
+        #[cfg(feature = "bench-internals")]
+        let nodes_elapsed = capture_start.elapsed();
+        #[cfg(feature = "bench-internals")]
+        let maps_start = Instant::now();
 
-        Self {
+        // Production keeps pre-images of the entries the frame rewrites. The deep clone stays
+        // reachable under `bench-internals` so one release binary can compare both arms.
+        let layout_slot_reads = {
+            #[cfg(feature = "bench-internals")]
+            {
+                if composer.bench_layout_snapshot_clone {
+                    Some(composer.layout_slot_reads.clone())
+                } else {
+                    None
+                }
+            }
+            #[cfg(not(feature = "bench-internals"))]
+            {
+                None
+            }
+        };
+        #[cfg(feature = "bench-internals")]
+        let snapshot_sizes = (
+            composer.layout_slot_reads.len(),
+            composer.layout_deps.len(),
+            composer.layout_dirty_keys.len(),
+            composer.pending_states.pending_ids().len(),
+        );
+
+        let mut transaction = Self {
             composer: composer as *mut Composer,
             snapshot: Some(LayoutTransactionSnapshot {
                 pending: composer.pending_states.pending_ids(),
                 layout_dirty_keys: composer.layout_dirty_keys.clone(),
                 prev_node_by_key: std::mem::take(&mut composer.prev_node_by_key),
-                layout_slot_reads: composer.layout_slot_reads.clone(),
+                layout_slot_reads,
                 layout_deps: composer.layout_deps.clone(),
                 layout_signal_handles: composer.layout_signal_handles.clone(),
                 removed_slot_keys: composer.removed_slot_keys.clone(),
@@ -181,7 +221,27 @@ impl LayoutTransaction {
                 scroll_limits,
             }),
             committed: false,
+            #[cfg(feature = "bench-internals")]
+            bench_split: (Duration::ZERO, Duration::ZERO),
+            #[cfg(feature = "bench-internals")]
+            bench_sizes: (0, 0, 0, 0),
+        };
+        #[cfg(feature = "bench-internals")]
+        {
+            transaction.bench_split = (nodes_elapsed, maps_start.elapsed());
+            transaction.bench_sizes = snapshot_sizes;
         }
+        transaction
+    }
+
+    #[cfg(feature = "bench-internals")]
+    pub(super) fn bench_transaction_split(&self) -> (Duration, Duration) {
+        self.bench_split
+    }
+
+    #[cfg(feature = "bench-internals")]
+    pub(super) fn bench_transaction_sizes(&self) -> (usize, usize, usize, usize) {
+        self.bench_sizes
     }
 
     pub(super) fn commit(&mut self) {
@@ -198,7 +258,26 @@ impl LayoutTransaction {
         composer.pending_states.restore_pending(&snapshot.pending);
         composer.layout_dirty_keys = snapshot.layout_dirty_keys;
         composer.prev_node_by_key = snapshot.prev_node_by_key;
-        composer.layout_slot_reads = snapshot.layout_slot_reads;
+        match snapshot.layout_slot_reads {
+            Some(reads) => {
+                composer.layout_slot_reads = reads;
+            }
+            None => {
+                // Replay in reverse so the earliest pre-image of a key is applied last and wins.
+                let undo = std::mem::take(&mut composer.layout_slot_reads_undo);
+                for (slot_key, previous) in undo.into_iter().rev() {
+                    match previous {
+                        Some(reads) => {
+                            composer.layout_slot_reads.insert(slot_key, reads);
+                        }
+                        None => {
+                            composer.layout_slot_reads.remove(&slot_key);
+                        }
+                    }
+                }
+            }
+        }
+        composer.layout_slot_reads_undo.clear();
         composer.layout_deps = snapshot.layout_deps;
         composer.layout_signal_handles = snapshot.layout_signal_handles;
         composer.removed_slot_keys = snapshot.removed_slot_keys;

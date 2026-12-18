@@ -1037,6 +1037,12 @@ impl DetailedLayoutSamples {
         report_times("layout API", &mut self.layout);
         report_phase("layout body", &self.profiles, |p| p.total);
         report_phase("transaction snapshot", &self.profiles, |p| p.transaction);
+        report_phase("  node geometry capture", &self.profiles, |p| {
+            p.transaction_nodes
+        });
+        report_phase("  transaction map clones", &self.profiles, |p| {
+            p.transaction_maps
+        });
         report_phase("invalidation propagation", &self.profiles, |p| {
             p.invalidation
         });
@@ -1070,6 +1076,26 @@ impl DetailedLayoutSamples {
         });
         let profile_frames = self.profiles.len();
         let total_frames = self.layout.len();
+        let sizes = |p: &winia::layout::LayoutPhaseProfile| {
+            (
+                p.layout_slot_reads_len,
+                p.layout_deps_len,
+                p.layout_dirty_keys_len,
+                p.pending_len,
+            )
+        };
+        let n = self.profiles.len().max(1) as f64;
+        let sums = self.profiles.iter().fold((0usize, 0usize, 0usize, 0usize), |acc, p| {
+            let s = sizes(p);
+            (acc.0 + s.0, acc.1 + s.1, acc.2 + s.2, acc.3 + s.3)
+        });
+        println!(
+            "  snapshot sizes per frame: {} slot-read entries, {} layout_dep states, {} dirty keys, {} pending ids",
+            sums.0 as f64 / n,
+            sums.1 as f64 / n,
+            sums.2 as f64 / n,
+            sums.3 as f64 / n,
+        );
         let measured: u64 = self.profiles.iter().map(|p| p.real_measures).sum();
         let arena_slots: usize = self.profiles.iter().map(|p| p.arena_slots).sum();
         println!("  {total_frames} measured frames after 100 warmup frames");
@@ -1100,6 +1126,106 @@ fn detailed_layout_phases(rows: usize) {
     }
     samples.report();
 }
+
+/// Same-build comparison of the layout transaction's rollback strategy.
+///
+/// Both arms run the same one-row scene in the same process, alternating call order per frame: one
+/// keeps the old deep clone of the forward layout-read map, the other keeps a pre-image log of the
+/// entries the frame rewrites.
+#[cfg(feature = "bench-internals")]
+struct SnapshotArm {
+    tree: IndependentTree,
+    layout: Vec<Duration>,
+    transaction: Vec<Duration>,
+    body: Vec<Duration>,
+    labels: usize,
+    roots: usize,
+    rows: usize,
+}
+
+#[cfg(feature = "bench-internals")]
+impl SnapshotArm {
+    fn new(rows: usize, frames: usize, clone_snapshot: bool) -> Self {
+        let mut tree = IndependentTree::new(rows);
+        tree.composer.bench_set_layout_snapshot_clone(clone_snapshot);
+        tree.frame();
+        let _ = tree.composer.bench_take_layout_profile();
+        take_labels_run();
+        take_roots_run();
+        take_rows_run();
+        Self {
+            tree,
+            layout: Vec::with_capacity(frames),
+            transaction: Vec::with_capacity(frames),
+            body: Vec::with_capacity(frames),
+            labels: 0,
+            roots: 0,
+            rows: 0,
+        }
+    }
+
+    fn frame(&mut self, frame: usize, record: bool) {
+        let row = self.tree.states.len() / 2;
+        self.tree.states[row].set((frame + 1) as i64);
+        black_box(self.tree.recompose_only());
+        let start = Instant::now();
+        self.tree.layout_only();
+        let elapsed = start.elapsed();
+        let profile = self.tree.composer.bench_take_layout_profile();
+        let labels = take_labels_run();
+        let roots = take_roots_run();
+        let rows = take_rows_run();
+        if record {
+            self.layout.push(elapsed);
+            self.transaction.push(profile.transaction);
+            self.body.push(profile.total);
+            self.labels += labels;
+            self.roots += roots;
+            self.rows += rows;
+        }
+        assert!(profile.real_measures > 0, "the row's text must be measured");
+    }
+
+    fn report(&mut self, label: &str) {
+        fn report(name: &str, times: &mut [Duration]) {
+            times.sort_unstable();
+            let p50 = times[times.len() / 2].as_secs_f64() * 1e6;
+            let p95 = times[(times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+            println!("  {name:<30} p50 {p50:>9.2} us  p95 {p95:>9.2} us");
+        }
+        report(&format!("{label} transaction"), &mut self.transaction);
+        report(&format!("{label} layout body"), &mut self.body);
+        report(&format!("{label} layout API"), &mut self.layout);
+        let frames = self.layout.len();
+        assert_eq!(self.labels, frames, "one label reader per frame");
+        assert_eq!(self.roots, 0, "label restarts must not enter the root");
+        assert_eq!(self.rows, 0, "label restarts must not enter row bodies");
+    }
+}
+
+#[cfg(feature = "bench-internals")]
+fn layout_snapshot_benchmark(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 400;
+    let mut arms = [
+        SnapshotArm::new(rows, FRAMES, true),
+        SnapshotArm::new(rows, FRAMES, false),
+    ];
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        let order: [usize; 2] = if frame % 2 == 0 { [0, 1] } else { [1, 0] };
+        for index in order {
+            arms[index].frame(frame, record);
+        }
+    }
+    let rows = arms[0].tree.states.len();
+    println!("\n--- layout snapshot: deep clone vs pre-image log ({rows} rows, one row changes per frame) ---");
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating call order");
+    for (index, name) in [(0usize, "deep clone"), (1, "pre-image log")] {
+        arms[index].report(name);
+    }
+}
+
 
 /// Compare both relocation walkers on the same tree with alternating call order.
 #[cfg(feature = "bench-internals")]
@@ -1507,6 +1633,11 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "layout-requesters") {
         requester_layout_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-snapshot") {
+        layout_snapshot_benchmark(800);
         return;
     }
     if args.iter().any(|a| a == "container") {

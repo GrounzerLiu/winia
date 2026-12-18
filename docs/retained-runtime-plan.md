@@ -193,6 +193,23 @@ are in [the benchmark notes](benchmarks.md#a-queued-bring-into-view-request-no-l
 
 Rollback is the const generic: instantiate the production call with `true` and delete the bench arm.
 No other code changes with the flag.
+## P4 follow-up: a layout pass no longer copies the forward read map
+
+`LayoutTransaction::new` deep-cloned `layout_slot_reads` on every pass: 1600 entries in a 800-row tree
+(the row scope and its label), of which a one-row frame rewrites one or two. Sub-phase timers put the
+clone at 44.4–47.5 µs of a 59.6–63.7 µs transaction, against 15.2 µs for the arena-wide node capture —
+so the map, not the geometry, was the transaction's bill.
+
+The map is now captured as pre-images. Every writer goes through `Composer::set_layout_slot_read`, which
+records the entry it overwrites; rollback replays the log in reverse, so the earliest pre-image of a key
+is applied last and a key written twice in one frame needs no dedup set. All four writers are in
+`Composer::layout`, so the log is a composer field (nested composers stay isolated) and the commit path
+clears it once. The deep-clone arm remains compiled under `bench-internals`; `-- layout-snapshot` runs
+both arms in one process, and the transaction fell from 88–112 µs to 29–38 µs there, with the layout
+body 98–103 µs lower because the clone arm also drops 1600 sets inside the pass.
+
+Rollback is the old behaviour by construction: restoring `snapshot.layout_slot_reads` instead of replaying
+the log. `docs/benchmarks.md` records the split, the sizes and the three comparison runs.
 
 ## Verification and rollback
 

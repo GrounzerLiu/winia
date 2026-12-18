@@ -1631,6 +1631,53 @@ The callback-dispatch phase checks whether any modifier carries a position callb
 
 The benchmark-only phase profiler is enabled by `bench-internals`; it is not present in default builds. `position_callback_bring_into_view_runs_in_the_same_layout_pass` pins the semantics these phases rely on: a request queued from a position callback is consumed in the same layout pass and starts a scroll animation toward the requested offset.
 
+
+### The transaction snapshot was copying a read map the frame does not touch
+
+The phase table's "transaction snapshot" row is itself a bucket. `LayoutTransaction::new` captures the
+geometry of every arena node and clones the maps a failed pass has to restore, so two timers inside it
+report the split (`-- layout-phases` prints them as nested rows). At 4001 slots and 400 measured frames
+they read:
+
+| Sub-phase | p50 | p95 |
+| --- | ---: | ---: |
+| Node geometry capture | 15.2 µs | 17.0 µs |
+| Map and queue clones | 44.4–47.5 µs | 51.5–58.4 µs |
+
+inside a transaction of 59.6–63.7 µs. The arena-wide capture — the item the design notes assumed was the
+transaction's cost — is the smaller half. The sizes the same run prints name the rest: the forward
+layout-read map held **1600 entries per frame**, `layout_deps` 1 state, the dirty-key set 1 and the
+pending batch 0. Two entries per row, the row scope and its label, so the deep clone allocated and copied
+1600 `HashSet`s that a one-row frame never rewrites; it rewrites one or two.
+
+The forward map is now captured as pre-images. `Composer::set_layout_slot_read` records the entry it is
+about to overwrite, and a panic replays the log in reverse: the earliest pre-image of a key is applied
+last and wins, which is why the log needs no per-frame dedup set. All four writers of the map live in
+`Composer::layout`, so the log is a composer field rather than a thread-local, and nested composers stay
+isolated. A successful pass clears the log; a rollback consumes it.
+
+`-- layout-snapshot` compares both arms in one process: the same 800-row scene twice, 100 warmup frames
+and 400 measured frames per arm, alternating call order so thermal drift hits both equally.
+
+| Run | Deep clone transaction p50 / p95 | Pre-image log transaction p50 / p95 | Deep clone body p50 / p95 | Pre-image log body p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 94.7 / 130.8 µs | 29.3 / 47.9 µs | 555.6 / 693.7 µs | 457.2 / 578.3 µs |
+| 2 | 88.1 / 129.0 µs | 31.9 / 49.5 µs | 560.0 / 695.5 µs | 476.0 / 585.3 µs |
+| 3 | 112.5 / 180.8 µs | 38.4 / 81.8 µs | 657.6 / 928.7 µs | 554.5 / 787.5 µs |
+
+The transaction difference is 59–74 µs, and the layout body difference is larger, 98–103 µs, because the
+deep-clone arm also drops 1600 sets inside the pass. That drop is charged to "commit and cache pruning",
+which the single-arm runs put at 1.0–1.1 µs after the change against 18.3–18.6 µs in the table above.
+Those single-arm totals are not comparable to that table: the session behind it measured a 442 µs body,
+and re-running the same arm here gives 509.9–528.6 µs with every other phase 20–30% higher, so the
+same-build comparison above is the only clean measurement of the change. The deep-clone arm stays
+compiled under `bench-internals` for a future comparison; production has only the pre-image log.
+
+Rollback coverage: `test_layout_dependency_panic_rolls_back_new_subscription` now also asserts that the
+forward read map holds no panic-only signal after the unwind and that the pre-image log was consumed.
+The forward-map tests that predate this change (rootless clear, removed slot, untouched cached slot
+keeping its reads) pass unchanged.
+
 ### A queued bring-into-view request no longer clones child lists
 
 Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- layout-requesters`.
