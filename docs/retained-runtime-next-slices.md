@@ -55,6 +55,10 @@ stores its placements in `placements_cache` (the one case a placement-only pass 
 other measure clears the cache instead of cloning the placement list. Tests:
 `a_place_only_invalidation_replays_place_without_measuring` asserts the recipe exists after the
 first layout, and `a_policy_that_does_not_read_state_in_place_keeps_no_recipe` pins the empty case.
+`a_placement_only_replay_matches_a_full_measure` is the differential oracle for section 6: after a
+replay served an offset change with the measure counter at 1, setting a state that measure reads
+forces the full path (counter 2) and the child position, child size and root size equal the replay
+result.
 
 ## A. Two read frames for measurement and placement (section 6)
 

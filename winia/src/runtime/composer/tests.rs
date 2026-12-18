@@ -7626,4 +7626,117 @@ mod cleanup_tests {
             "the measurement read set is untouched"
         );
     }
+
+    #[test]
+    fn a_placement_only_replay_matches_a_full_measure() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct PlaceOffsetVersioned {
+            state: State<f32>,
+            version: State<f32>,
+            measured: Arc<AtomicUsize>,
+            placed: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for PlaceOffsetVersioned {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.measured.fetch_add(1, Ordering::Relaxed);
+                let _ = self.version.get();
+                let mut placements = Vec::new();
+                for &child in children {
+                    let (size, _) = crate::layout::node::measure_node(
+                        nodes,
+                        policies,
+                        child,
+                        Constraints::new(0.0, 50.0, 0.0, 20.0),
+                    );
+                    placements.push(Placement {
+                        size,
+                        position: crate::unit::Offset::ZERO,
+                    });
+                }
+                (Size::new(100.0, 100.0), placements)
+            }
+            fn place(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                children: &[usize],
+                placements: &[Placement],
+            ) {
+                self.placed.fetch_add(1, Ordering::Relaxed);
+                let y = self.state.get();
+                for (i, &child) in children.iter().enumerate() {
+                    nodes[child].position =
+                        crate::unit::Offset::new(placements[i].position.x, y);
+                }
+            }
+        }
+
+        let measured = Arc::new(AtomicUsize::new(0));
+        let placed = Arc::new(AtomicUsize::new(0));
+        let offset = State::new(0.0f32);
+        let version = State::new(0.0f32);
+        let mut composer = Composer::new();
+        let (offset_for_compose, version_for_compose) = (offset.clone(), version.clone());
+        let (measured_for_compose, placed_for_compose) = (measured.clone(), placed.clone());
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new(),
+                PlaceOffsetVersioned {
+                    state: offset_for_compose.clone(),
+                    version: version_for_compose.clone(),
+                    measured: measured_for_compose.clone(),
+                    placed: placed_for_compose.clone(),
+                },
+            );
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root_idx].children[0];
+        assert_eq!(measured.load(Ordering::Relaxed), 1);
+
+        offset.set(30.0);
+        composer.layout(bounds);
+        let replay_x = composer.arena.nodes[child].position.x;
+        let replay_y = composer.arena.nodes[child].position.y;
+        let replay_child_size = composer.arena.nodes[child].measured_size;
+        let replay_root_size = composer.arena.nodes[root_idx].measured_size;
+        assert_eq!(replay_y, 30.0);
+        assert_eq!(
+            measured.load(Ordering::Relaxed), 1,
+            "the offset change was served by the replay alone"
+        );
+
+        // A state read inside measure forces the ordinary path for the same tree.
+        version.set(1.0);
+        composer.layout(bounds);
+        assert_eq!(
+            measured.load(Ordering::Relaxed), 2,
+            "a measurement read forces a full measure"
+        );
+        assert_eq!(composer.arena.nodes[child].position.x, replay_x);
+        assert_eq!(
+            composer.arena.nodes[child].position.y, replay_y,
+            "replayed placement matches the full-measure placement"
+        );
+        assert_eq!(composer.arena.nodes[child].measured_size, replay_child_size);
+        assert_eq!(composer.arena.nodes[root_idx].measured_size, replay_root_size);
+        assert_eq!(placed.load(Ordering::Relaxed), 3);
+    }
 }
