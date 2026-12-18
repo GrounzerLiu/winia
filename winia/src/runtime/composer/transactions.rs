@@ -295,6 +295,17 @@ impl LayoutTransaction {
             }
         }
         composer.layout_slot_reads_undo.clear();
+        let place_undo = std::mem::take(&mut composer.place_slot_reads_undo);
+        for (slot_key, previous) in place_undo.into_iter().rev() {
+            match previous {
+                Some(reads) => {
+                    composer.place_slot_reads.insert(slot_key, reads);
+                }
+                None => {
+                    composer.place_slot_reads.remove(&slot_key);
+                }
+            }
+        }
         composer.layout_deps = snapshot.layout_deps;
         composer.layout_signal_handles = snapshot.layout_signal_handles;
         composer.removed_slot_keys = snapshot.removed_slot_keys;

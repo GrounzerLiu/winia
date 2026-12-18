@@ -124,6 +124,11 @@ pub struct Composer {
     /// Pre-images of `layout_slot_reads` entries this frame overwrote. Replayed in reverse on a
     /// panic instead of deep-cloning the whole map when layout starts.
     pub(super) layout_slot_reads_undo: Vec<(u64, Option<HashSet<StateId>>)>,
+    /// Forward read graph for reads made only while a policy placed its children. Kept beside the
+    /// merged layout graph so a future pass can invalidate placement without re-measuring.
+    pub(super) place_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
+    /// Pre-images of `place_slot_reads` entries this frame overwrote, replayed on rollback.
+    pub(super) place_slot_reads_undo: Vec<(u64, Option<HashSet<StateId>>)>,
     /// Layout invalidation keys collected by this frame's pending consumption (cleared once `layout()` applies them).
     /// The coordinator (shared_transition's flight writer) seeds the flight endpoints'
     /// slot_keys here every frame: `layout()` clears layout_dirty across the whole tree first, then re-marks ancestors by this set;
@@ -370,6 +375,8 @@ impl Composer {
             entered_compose_keys: crate::layout::node::SlotKeySet::default(),
             layout_slot_reads: crate::layout::node::SlotKeyMap::default(),
             layout_slot_reads_undo: Vec::new(),
+            place_slot_reads: crate::layout::node::SlotKeyMap::default(),
+            place_slot_reads_undo: Vec::new(),
             layout_deps: HashMap::new(),
             layout_dirty_keys: crate::layout::node::SlotKeySet::default(),
             layout_valid: false,
@@ -1093,6 +1100,25 @@ impl Composer {
             }
         }
         existed
+    }
+
+    /// Applies one change to the placement read graph with the same pre-image undo as
+    /// [`set_layout_slot_read`](Self::set_layout_slot_read).
+    pub(super) fn set_place_slot_read(
+        &mut self,
+        slot_key: u64,
+        reads: Option<HashSet<StateId>>,
+    ) {
+        let previous = self.place_slot_reads.get(&slot_key).cloned();
+        self.place_slot_reads_undo.push((slot_key, previous));
+        match reads {
+            Some(set) => {
+                self.place_slot_reads.insert(slot_key, set);
+            }
+            None => {
+                self.place_slot_reads.remove(&slot_key);
+            }
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -1837,6 +1863,8 @@ impl Composer {
             Arc::downgrade(&self.pending_states),
         );
         begin_layout_measure_tracking();
+        // A failed previous pass may have left place reads behind; this pass starts from a clean list.
+        let _ = crate::runtime::state::take_place_deps();
         // Subcomposing policies park their compositions while measuring; adopt them right after the
         // tree is measured and BEFORE the reuse index is rebuilt — an adopted subtree has to be in
         // that index, or the next frame's reuse path never sees it.
@@ -1917,7 +1945,9 @@ impl Composer {
             profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
         }
 
-        let recorded = crate::runtime::state::take_deps();
+        let mut recorded = crate::runtime::state::take_deps();
+        let place_recorded = crate::runtime::state::take_place_deps();
+        recorded.extend(place_recorded.iter().cloned());
         let measured_keys = take_layout_measure_keys();
         // A Composer with no root has no live layout readers. Clear the forward
         // graph before rebuilding the reverse index so direct layout() calls
@@ -1928,6 +1958,14 @@ impl Composer {
                 self.set_layout_slot_read(slot_key, None);
             }
             self.layout_deps.clear();
+        }
+        let mut place_reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
+            crate::layout::node::SlotKeyMap::default();
+        for (signal, slot_key) in &place_recorded {
+            place_reads_by_slot
+                .entry(*slot_key)
+                .or_default()
+                .insert(signal.id());
         }
         let mut reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
             crate::layout::node::SlotKeyMap::default();
@@ -1964,6 +2002,12 @@ impl Composer {
             };
             changed |= !same;
             self.set_layout_slot_read(slot_key, new_set);
+            let new_place = place_reads_by_slot
+                .remove(&slot_key)
+                .filter(|reads| !reads.is_empty());
+            if self.place_slot_reads.get(&slot_key) != new_place.as_ref() {
+                self.set_place_slot_read(slot_key, new_place);
+            }
         }
         // Compose confirmed removals before rebuilding the reverse index so a
         // dead slot cannot reappear from an old forward edge.
@@ -1971,6 +2015,9 @@ impl Composer {
         // this exact point anyway.
         for slot_key in std::mem::take(&mut self.removed_slot_keys) {
             changed |= self.set_layout_slot_read(slot_key, None);
+            if self.place_slot_reads.contains_key(&slot_key) {
+                self.set_place_slot_read(slot_key, None);
+            }
             self.layout_dirty_keys.remove(&slot_key);
         }
 
@@ -2010,6 +2057,7 @@ impl Composer {
         layout_transaction.commit();
         // The pass succeeded, so the pre-image log is dead; a later frame must not replay it.
         self.layout_slot_reads_undo.clear();
+        self.place_slot_reads_undo.clear();
         self.prune_subcomposition_cache();
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::Commit);

@@ -9,6 +9,11 @@ Progress: round 6 implemented steps 1 and 2 of slice A. `DepMode::Place` exists,
 the layout dependency sets and invalidation behaviour are unchanged. Step 3 (a `place_slot_reads` /
 `place_deps` graph) is next.
 
+Round 7 added the forward graph: `Composer::place_slot_reads` holds the placement reads per slot,
+with its own pre-image undo replayed on rollback. The layout pass drains the place buffer after the
+walk, merges it into the layout dependency set (unchanged invalidation) and records the per-slot
+place set. The reverse `place_deps` map and dirty classification are still open.
+
 ## A. Two read frames for measurement and placement (section 6)
 
 Today one dependency frame covers the whole layout: `begin_layout_deps_with_queue` in
