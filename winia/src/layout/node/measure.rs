@@ -15,3 +15,5 @@ pub use paragraph::compute_spacing;
 pub use policy::MeasurePolicy;
 #[cfg(feature = "bench-internals")]
 pub use profile::LayoutPhaseProfile;
+#[cfg(feature = "bench-internals")]
+pub use crate::runtime::materialize::BenchIndexWalk;

@@ -1156,6 +1156,7 @@ struct SnapshotArm {
     body: Vec<Duration>,
     cleanup: Vec<Duration>,
     propagate: Vec<Duration>,
+    index: Vec<Duration>,
     labels: usize,
     roots: usize,
     rows: usize,
@@ -1169,11 +1170,13 @@ impl SnapshotArm {
         clone_snapshot: bool,
         cleanup_every_frame: bool,
         std_dirty_hasher: bool,
+        force_index_rebuild: bool,
     ) -> Self {
         let mut tree = IndependentTree::new(rows);
         tree.composer.bench_set_layout_snapshot_clone(clone_snapshot);
         tree.composer.bench_set_cleanup_every_frame(cleanup_every_frame);
         tree.composer.bench_set_dirty_std_hasher(std_dirty_hasher);
+        tree.composer.bench_set_force_index_rebuild(force_index_rebuild);
         tree.frame();
         let _ = tree.composer.bench_take_layout_profile();
         take_labels_run();
@@ -1186,6 +1189,7 @@ impl SnapshotArm {
             body: Vec::with_capacity(frames),
             cleanup: Vec::with_capacity(frames),
             propagate: Vec::with_capacity(frames),
+            index: Vec::with_capacity(frames),
             labels: 0,
             roots: 0,
             rows: 0,
@@ -1209,6 +1213,7 @@ impl SnapshotArm {
             self.body.push(profile.total);
             self.cleanup.push(profile.subscription_cleanup);
             self.propagate.push(profile.invalidation_propagate);
+            self.index.push(profile.index);
             self.labels += labels;
             self.roots += roots;
             self.rows += rows;
@@ -1228,6 +1233,7 @@ impl SnapshotArm {
         report(&format!("{label} layout API"), &mut self.layout);
         report(&format!("{label} subscription cleanup"), &mut self.cleanup);
         report(&format!("{label} invalidate: propagate"), &mut self.propagate);
+        report(&format!("{label} index walk"), &mut self.index);
         let frames = self.layout.len();
         assert_eq!(self.labels, frames, "one label reader per frame");
         assert_eq!(self.roots, 0, "label restarts must not enter the root");
@@ -1237,13 +1243,58 @@ impl SnapshotArm {
 
 
 
+
+#[cfg(feature = "bench-internals")]
+fn index_walk_parts_benchmark(rows: usize) {
+    const SAMPLES: usize = 9;
+    const PASSES: usize = 200;
+    use winia::layout::node::BenchIndexWalk;
+
+    let mut tree = IndependentTree::new(rows);
+    tree.frame();
+    let root = tree
+        .composer
+        .bench_layout_root()
+        .expect("the first frame commits a layout root");
+    let nodes = tree.composer.arena_nodes();
+    let slots = nodes.len();
+
+    let arms: [(&str, bool, bool); 4] = [
+        ("child traversal only", false, false),
+        ("plus key insertion", true, false),
+        ("plus dirty bubbling", false, true),
+        ("full walk", true, true),
+    ];
+    let mut samples: Vec<Vec<Duration>> = vec![Vec::new(); arms.len()];
+    let mut walk = BenchIndexWalk::new(slots);
+    for sample in 0..SAMPLES {
+        for pass in 0..PASSES {
+            let arm = (sample * PASSES + pass) % arms.len();
+            let (_, insert, bubble) = arms[arm];
+            walk.clear();
+            let started = Instant::now();
+            let visited = walk.run(nodes, root, insert, bubble);
+            samples[arm].push(started.elapsed());
+            assert_eq!(visited, slots, "the walk must visit every arena slot");
+        }
+    }
+    println!("\n--- index walk parts ({slots} slots, {SAMPLES} samples x {PASSES} passes, alternating) ---");
+    for (index, (name, insert, bubble)) in arms.iter().enumerate() {
+        let mut values: Vec<Duration> = samples[index].clone();
+        values.sort();
+        let median = values[values.len() / 2];
+        let p95 = values[(values.len() * 95) / 100];
+        println!("  {name:<24} insert={insert:<5} bubble={bubble:<5} p50 {:8.1} us  p95 {:8.1} us", median.as_secs_f64() * 1e6, p95.as_secs_f64() * 1e6);
+    }
+}
+
 #[cfg(feature = "bench-internals")]
 fn layout_dirty_benchmark(rows: usize) {
     const WARMUP: usize = 100;
     const FRAMES: usize = 400;
     let mut arms = [
-        SnapshotArm::new(rows, FRAMES, false, false, false),
-        SnapshotArm::new(rows, FRAMES, false, false, true),
+        SnapshotArm::new(rows, FRAMES, false, false, false, false),
+        SnapshotArm::new(rows, FRAMES, false, false, true, false),
     ];
     for frame in 0..(WARMUP + FRAMES) {
         let record = frame >= WARMUP;
@@ -1261,12 +1312,35 @@ fn layout_dirty_benchmark(rows: usize) {
 }
 
 #[cfg(feature = "bench-internals")]
+fn layout_index_benchmark(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 400;
+    let mut arms = [
+        SnapshotArm::new(rows, FRAMES, false, false, false, false),
+        SnapshotArm::new(rows, FRAMES, false, false, false, true),
+    ];
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        let order: [usize; 2] = if frame % 2 == 0 { [0, 1] } else { [1, 0] };
+        for index in order {
+            arms[index].frame(frame, record);
+        }
+    }
+    let rows = arms[0].tree.states.len();
+    println!("\n--- reuse index: keep it when nothing moved vs rebuild every pass ({rows} rows, one row changes per frame) ---");
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating call order");
+    for (index, name) in [(0usize, "skip when unchanged"), (1, "rebuild every pass")] {
+        arms[index].report(name);
+    }
+}
+
+#[cfg(feature = "bench-internals")]
 fn layout_cleanup_benchmark(rows: usize) {
     const WARMUP: usize = 100;
     const FRAMES: usize = 400;
     let mut arms = [
-        SnapshotArm::new(rows, FRAMES, false, false, false),
-        SnapshotArm::new(rows, FRAMES, false, true, false),
+        SnapshotArm::new(rows, FRAMES, false, false, false, false),
+        SnapshotArm::new(rows, FRAMES, false, true, false, false),
     ];
     for frame in 0..(WARMUP + FRAMES) {
         let record = frame >= WARMUP;
@@ -1288,8 +1362,8 @@ fn layout_snapshot_benchmark(rows: usize) {
     const WARMUP: usize = 100;
     const FRAMES: usize = 400;
     let mut arms = [
-        SnapshotArm::new(rows, FRAMES, true, false, false),
-        SnapshotArm::new(rows, FRAMES, false, false, false),
+        SnapshotArm::new(rows, FRAMES, true, false, false, false),
+        SnapshotArm::new(rows, FRAMES, false, false, false, false),
     ];
     for frame in 0..(WARMUP + FRAMES) {
         let record = frame >= WARMUP;
@@ -1728,6 +1802,16 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "layout-dirty") {
         layout_dirty_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "index-walk-parts") {
+        index_walk_parts_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-index") {
+        layout_index_benchmark(800);
         return;
     }
     if args.iter().any(|a| a == "container") {

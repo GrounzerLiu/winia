@@ -71,6 +71,9 @@ pub(crate) struct DescNode {
 /// When descs is empty: a second compose in the same frame (prev was drained by the first materialization) keeps the existing tree;
 /// when content truly disappears (prev non-empty — a normal compose with no output) the tree is cleared (the old behavior — keeps a stale tree from rendering on).
 pub(crate) fn materialize(composer: &mut Composer) -> Option<NodeIndex> {
+    // A materialization pass is the one place child lists and slot keys are rewritten, so the reuse
+    // index has to be rebuilt after it.
+    crate::layout::node::mark_structure_changed();
     let mut descs = Vec::new();
     let claims = composer.slot_table.collect_desc_tree(
         &mut descs,
@@ -316,7 +319,7 @@ fn patch_leaves(composer: &mut Composer, updates: Vec<LeafUpdate>, children: Vec
                     TEXT_WRITES.set(TEXT_WRITES.get() + 1);
                     node.modifier = modifier;
                     node.refresh_text_snapshot();
-                    node.dirty = true;
+                    node.mark_dirty();
                 }
                 node.dirty |= dirty;
                 if let Some(color) = color {
@@ -481,10 +484,10 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
                     if let Some(snap) = &prev.last_text
                         && !crate::layout::node::text_content_matches(&node.modifier, snap)
                     {
-                        node.dirty = true;
+                        node.mark_dirty();
                     }
                 } else {
-                    node.dirty = true;
+                    node.mark_dirty();
                 }
                 node.refresh_text_snapshot();
                 let idx = composer.arena.alloc(node);
@@ -622,7 +625,7 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
             // node per frame), and it is gated on the text flags so a node with no text — the vast
             // majority in a box tree — never walks its modifier here at all.
             if !dirty && !n.text_snapshot_matches() {
-                n.dirty = true;
+                n.mark_dirty();
             }
             idx
         } else {
@@ -753,7 +756,7 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
         .iter()
         .any(|&child| composer.arena.nodes[child].dirty)
     {
-        composer.arena.nodes[index].dirty = true;
+        composer.arena.nodes[index].mark_dirty();
     }
     Some(index)
 }
@@ -804,10 +807,98 @@ fn collect_layout_index_rec(
         let c = arena.nodes[idx].children[i];
         collect_layout_index_rec(arena, c, Some(idx), depth + 1, keys);
         if arena.nodes[c].dirty {
-            arena.nodes[idx].dirty = true;
+            arena.nodes[idx].mark_dirty();
         }
     }
     insert_reuse_key(arena, idx, parent, depth, keys);
+}
+
+
+/// Push a dirty child up to its parent without touching the reuse index.
+///
+/// The index walk does both jobs, and they depend on different facts: the map depends on the tree
+/// SHAPE, the bubbling depends on which nodes are dirty. On a frame that changed a label, the shape
+/// is untouched while one node became dirty, so rebuilding the map (49 µs of the walk's 77 µs at
+/// 4001 slots) buys nothing and this pass does only the bubble.
+pub(crate) fn collect_layout_bubble(nodes: &mut [crate::layout::node::LayoutNode], idx: usize) {
+    fn rec(nodes: &mut [crate::layout::node::LayoutNode], idx: usize) {
+        let child_count = nodes[idx].children.len();
+        for i in 0..child_count {
+            let c = nodes[idx].children[i];
+            rec(nodes, c);
+            if nodes[c].dirty {
+                nodes[idx].dirty = true;
+            }
+        }
+    }
+    rec(nodes, idx);
+}
+
+/// Benchmark-only view of the index walk, so one release process can price its three parts
+/// (child traversal, key insertion, dirty bubbling) against the same arena.
+#[cfg(feature = "bench-internals")]
+#[doc(hidden)]
+pub struct BenchIndexWalk {
+    keys: NodeIndex,
+}
+
+#[cfg(feature = "bench-internals")]
+impl BenchIndexWalk {
+    pub fn new(capacity: usize) -> Self {
+        let mut keys = NodeIndex::default();
+        keys.reserve(capacity);
+        Self { keys }
+    }
+
+    pub fn clear(&mut self) {
+        self.keys.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Walk the tree the way `collect_layout_index` does, with either part switched off, and
+    /// return the number of nodes visited.
+    pub fn run(
+        &mut self,
+        nodes: &[crate::layout::node::LayoutNode],
+        root_idx: usize,
+        insert: bool,
+        bubble: bool,
+    ) -> usize {
+        fn rec(
+            nodes: &[crate::layout::node::LayoutNode],
+            idx: usize,
+            insert: bool,
+            bubble: bool,
+            keys: &mut NodeIndex,
+        ) -> (bool, usize) {
+            let mut child_dirty = false;
+            let mut visited = 1;
+            for i in 0..nodes[idx].children.len() {
+                let c = nodes[idx].children[i];
+                let (dirty, count) = rec(nodes, c, insert, bubble, keys);
+                child_dirty |= dirty;
+                visited += count;
+            }
+            if insert {
+                keys.insert(nodes[idx].slot_key, NodeHandle::capture(nodes, idx));
+            }
+            let dirty = if bubble {
+                child_dirty || nodes[idx].dirty
+            } else {
+                child_dirty
+            };
+            (dirty, visited)
+        }
+        let (_, visited) = rec(nodes, root_idx, insert, bubble, &mut self.keys);
+        visited
+    }
 }
 
 /// Collect the slot_key → index map for every node in the arena tree (used by Phase D node reuse).

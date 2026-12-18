@@ -20,7 +20,13 @@ pub(super) struct IndependentLabel {
     pub(super) read: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
-
+/// How many passes kept the reuse index instead of rebuilding it. Test-only: the skip is otherwise
+/// invisible, and a test that claims to exercise it has to be able to see that it did.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INDEX_SKIPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static INDEX_BUBBLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 // ── Composer ──
 
 /// The composition engine.
@@ -145,6 +151,9 @@ pub struct Composer {
     /// Runs the dirty-key walk against a std-hashed set for a same-build benchmark comparison.
     #[cfg(feature = "bench-internals")]
     pub(super) bench_dirty_std_hasher: bool,
+    /// Rebuilds the reuse index on every pass, for the same-build comparison against the skip.
+    #[cfg(feature = "bench-internals")]
+    pub(super) bench_force_index_rebuild: bool,
     /// Set by the shared-element writers when a flight attaches its layout override for the
     /// FIRST time (the node had none). The override can only be attached after layout —
     /// resolving a flight needs the target's measured rect — so the pass that just ran told
@@ -173,6 +182,12 @@ pub struct Composer {
     pub(super) pending_next: usize,
     /// Reuse candidates captured from the last tree. Validate before accessing an arena slot.
     pub(crate) prev_node_by_key: crate::layout::node::NodeIndex,
+    /// Structure epoch at the moment `prev_node_by_key` was last rebuilt. Equality means the walk
+    /// would reproduce the same map, so the pass keeps the one it holds.
+    index_structure_epoch: u64,
+    /// Dirty epoch at the moment the last bubble ran. Equality means no node became dirty since, so
+    /// the parent chain is already refreshed.
+    index_dirty_epoch: u64,
     /// Node indices already reused this frame (skipped when freeing — avoids recursing into this frame's tree and forming a cycle)
     pub(crate) reused_nodes: crate::layout::node::NodeMarks,
     /// Subcompositions parked during the current layout pass, waiting for adoption
@@ -367,11 +382,15 @@ impl Composer {
             bench_cleanup_every_frame: false,
             #[cfg(feature = "bench-internals")]
             bench_dirty_std_hasher: false,
+            #[cfg(feature = "bench-internals")]
+            bench_force_index_rebuild: false,
             removed_slot_keys: HashSet::new(),
             pending_states,
             pending_params: Vec::new(),
             pending_next: 0,
             prev_node_by_key: crate::layout::node::SlotKeyMap::default(),
+            index_structure_epoch: 0,
+            index_dirty_epoch: 0,
             reused_nodes: crate::layout::node::NodeMarks::default(),
             subcompositions: Vec::new(),
             subcomposition_cache: HashMap::new(),
@@ -1191,6 +1210,28 @@ impl Composer {
         self.debug_assert_dependency_graphs();
     }
 
+    /// Prove that a skipped index rebuild would have produced the map this composer already holds.
+    ///
+    /// The skip trades a walk for a claim about the tree; this is the claim's witness. It runs in
+    /// tests and benchmark builds only, where the extra walk is affordable.
+    #[cfg(test)]
+    fn debug_assert_reuse_index(&mut self, root_idx: usize) {
+        let mut scratch = crate::layout::node::NodeIndex::default();
+        crate::runtime::materialize::collect_layout_index(&mut self.arena, root_idx, &mut scratch);
+        assert_eq!(
+            scratch.len(),
+            self.prev_node_by_key.len(),
+            "a skipped index rebuild must keep the same key count"
+        );
+        for (key, handle) in &scratch {
+            assert_eq!(
+                self.prev_node_by_key.get(key),
+                Some(handle),
+                "a skipped index rebuild lost slot {key:#x}"
+            );
+        }
+    }
+
     fn cleanup_signal_subscriptions(&mut self) {
         let mut live_ids = crate::runtime::state::StateIdSet::default();
         for state_ids in self.compose_slot_reads.values() {
@@ -1606,6 +1647,13 @@ impl Composer {
     }
 
     /// Read-only access to the arena node pool (for arena-based traversal)
+    /// The committed layout root, for benchmark walks that replay the index pass.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_layout_root(&self) -> Option<usize> {
+        self.arena.root
+    }
+
     pub fn arena_nodes(&self) -> &[LayoutNode] {
         &self.arena.nodes
     }
@@ -1659,6 +1707,13 @@ impl Composer {
     #[doc(hidden)]
     pub fn bench_set_dirty_std_hasher(&mut self, enabled: bool) {
         self.bench_dirty_std_hasher = enabled;
+    }
+
+    /// Force the reuse index to rebuild on every pass, for the same-build comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_force_index_rebuild(&mut self, enabled: bool) {
+        self.bench_force_index_rebuild = enabled;
     }
 
     /// Read-only access to the measure policy pool (used by measure_node)
@@ -1794,26 +1849,61 @@ impl Composer {
             );
             #[cfg(feature = "bench-internals")]
             profile.mark(crate::layout::node::LayoutPhase::Adoption);
-            // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) + dirty bubbling
-            self.prev_node_by_key.clear();
+            // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) +
+            // dirty bubbling. The walk is a pure function of the tree shape and of which nodes are
+            // dirty, so a pass in which neither moved reproduces the map it already holds — and that
+            // is the common incremental frame (49 µs of the walk's 77 µs is key insertion).
+            let (structure, dirty) = crate::layout::node::change_epochs();
+            let mut rebuild = structure != self.index_structure_epoch;
             #[cfg(feature = "bench-internals")]
-            profile.mark(crate::layout::node::LayoutPhase::IndexClear);
-            crate::runtime::materialize::collect_layout_index(
-                &mut self.arena,
-                root_idx,
-                &mut self.prev_node_by_key,
-            );
+            let rebuild = {
+                let forced = self.bench_force_index_rebuild;
+                rebuild || forced
+            };
+            if rebuild {
+                // Hand the old map to the transaction so a rollback can put it back; taking it also
+                // empties the composer's slot, which is what the rebuild wants.
+                layout_transaction.capture_reuse_index(std::mem::take(&mut self.prev_node_by_key));
+                #[cfg(feature = "bench-internals")]
+                profile.mark(crate::layout::node::LayoutPhase::IndexClear);
+                crate::runtime::materialize::collect_layout_index(
+                    &mut self.arena,
+                    root_idx,
+                    &mut self.prev_node_by_key,
+                );
+                self.index_structure_epoch = structure;
+                self.index_dirty_epoch = dirty;
+                #[cfg(feature = "bench-internals")]
+                profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
+            } else if dirty != self.index_dirty_epoch {
+                // The shape is the same, so the map still describes the tree; only the parent chain of
+                // the newly dirty nodes has to be refreshed.
+                crate::runtime::materialize::collect_layout_bubble(&mut self.arena.nodes, root_idx);
+                self.index_dirty_epoch = dirty;
+                #[cfg(test)]
+                INDEX_BUBBLES.with(|count| count.set(count.get() + 1));
+                #[cfg(feature = "bench-internals")]
+                profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
+            }
+            // Test-only: the check rebuilds the map it just kept, which would hide the very saving a
+            // benchmark pass is trying to measure.
+            #[cfg(test)]
+            if !rebuild {
+                INDEX_SKIPS.with(|count| count.set(count.get() + 1));
+                self.debug_assert_reuse_index(root_idx);
+            }
         } else {
             self.subcompositions.clear();
             // No root means every old layout dependency is stale.
-            self.prev_node_by_key.clear();
+            layout_transaction.capture_reuse_index(std::mem::take(&mut self.prev_node_by_key));
+            // Force the next real pass to rebuild rather than trust a map that described this tree.
+            self.index_structure_epoch = 0;
+            self.index_dirty_epoch = 0;
             #[cfg(feature = "bench-internals")]
             profile.mark(crate::layout::node::LayoutPhase::IndexClear);
             #[cfg(feature = "bench-internals")]
             profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
         }
-        #[cfg(feature = "bench-internals")]
-        profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
 
         let recorded = crate::runtime::state::take_deps();
         let measured_keys = take_layout_measure_keys();
@@ -2333,7 +2423,7 @@ impl Composer {
                     if let Some(content) = node.modifier.plain_label_content_mut() {
                         *content = value.clone();
                         node.refresh_text_snapshot();
-                        node.dirty = true;
+                        node.mark_dirty();
                         patched = Some(node.slot_key);
                     }
                 }

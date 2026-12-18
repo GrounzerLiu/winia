@@ -62,7 +62,12 @@ impl Drop for ComposeRuntimeTransaction {
 pub(super) struct LayoutTransactionSnapshot {
     pub(super) pending: Vec<StateId>,
     pub(super) layout_dirty_keys: crate::layout::node::SlotKeySet,
-    pub(super) prev_node_by_key: crate::layout::node::NodeIndex,
+    /// The reuse index this pass is about to rebuild, taken so a rollback can put it back.
+    ///
+    /// `None` means the pass kept the index (its structure and dirty epochs did not move, so the walk
+    /// would have reproduced the same map): the composer still owns its map, and a rollback has
+    /// nothing to restore.
+    pub(super) prev_node_by_key: Option<crate::layout::node::NodeIndex>,
     /// The deep clone the transaction used to keep. `None` means the frame logged pre-images
     /// into `layout_slot_reads_undo` instead; `Some` is the benchmark comparison arm.
     pub(super) layout_slot_reads: Option<crate::layout::node::SlotKeyMap<HashSet<StateId>>>,
@@ -207,7 +212,7 @@ impl LayoutTransaction {
             snapshot: Some(LayoutTransactionSnapshot {
                 pending: composer.pending_states.pending_ids(),
                 layout_dirty_keys: composer.layout_dirty_keys.clone(),
-                prev_node_by_key: std::mem::take(&mut composer.prev_node_by_key),
+                prev_node_by_key: None,
                 layout_slot_reads,
                 layout_deps: composer.layout_deps.clone(),
                 layout_signal_handles: composer.layout_signal_handles.clone(),
@@ -244,6 +249,16 @@ impl LayoutTransaction {
         self.bench_sizes
     }
 
+    /// Hand the reuse index to the snapshot before this pass rebuilds it.
+    ///
+    /// A pass that keeps the index calls nothing: the map stays with the composer, which is also why
+    /// the snapshot starts empty instead of taking the map on every frame.
+    pub(super) fn capture_reuse_index(&mut self, index: crate::layout::node::NodeIndex) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.prev_node_by_key = Some(index);
+        }
+    }
+
     pub(super) fn commit(&mut self) {
         self.committed = true;
         self.snapshot = None;
@@ -257,7 +272,9 @@ impl LayoutTransaction {
 
         composer.pending_states.restore_pending(&snapshot.pending);
         composer.layout_dirty_keys = snapshot.layout_dirty_keys;
-        composer.prev_node_by_key = snapshot.prev_node_by_key;
+        if let Some(index) = snapshot.prev_node_by_key {
+            composer.prev_node_by_key = index;
+        }
         match snapshot.layout_slot_reads {
             Some(reads) => {
                 composer.layout_slot_reads = reads;
@@ -300,7 +317,7 @@ impl LayoutTransaction {
                 node.subcomposed = state.subcomposed;
                 // Force a complete retry. This is safer than restoring a
                 // partially rebuilt paragraph or measurement cache.
-                node.dirty = true;
+                node.mark_dirty();
                 node.layout_dirty = false;
                 node.cached_constraints = None;
                 if let Ok(mut paragraph) = node.cached_paragraph.try_borrow_mut() {

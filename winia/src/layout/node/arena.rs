@@ -445,6 +445,16 @@ pub struct LayoutNode {
 }
 
 impl LayoutNode {
+    /// Mark this node as needing a re-measure, and record that something was dirtied.
+    ///
+    /// Every production `dirty = true` goes through here. The epoch is what lets a layout pass skip
+    /// rebuilding the reuse index: a pass in which nothing was dirtied and the tree kept its shape
+    /// would rebuild the same map and bubble the same flags.
+    pub(crate) fn mark_dirty(&mut self) {
+        self.dirty = true;
+        mark_node_dirtied();
+    }
+
     /// Reports `line` at `value` px from this node's top edge — the measure side of an alignment
     /// line. Whoever measures the node calls this; a line has one position per measurement.
     pub fn set_alignment_line(&mut self, line: AlignmentLine, value: f32) {
@@ -720,6 +730,39 @@ impl Default for LayoutNode {
 
 // ── NodeArena: the layout-tree node pool (an index tree whose nodes survive recomposition) ──
 
+// ── Change epochs: a cheap proof that the reuse index still describes the tree ──
+
+thread_local! {
+    static STRUCTURE_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+    static DIRTY_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+/// Record that the node graph may have changed shape (allocation, removal, adoption, a
+/// materialization pass).
+///
+/// The layout pass rebuilds `prev_node_by_key` from the arena on every frame, and that rebuild is the
+/// largest single item left in an incremental layout (77 µs at 4001 slots, 49 of it key insertion).
+/// The rebuild is a pure function of the tree shape and of which nodes are dirty, so a pass that
+/// cannot have changed either reproduces the same map. These epochs are that proof.
+pub(crate) fn mark_structure_changed() {
+    STRUCTURE_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+}
+
+/// Record that a node became dirty. Clearing a flag does not bump: bubbling a cleared child is a
+/// no-op, so a measured node leaving the dirty set does not invalidate a finished bubble.
+pub(crate) fn mark_node_dirtied() {
+    DIRTY_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+}
+
+/// The current `(structure, dirty)` pair. Equality means no rebuild is needed.
+pub(crate) fn change_epochs() -> (u64, u64) {
+    (
+        STRUCTURE_EPOCH.with(|epoch| epoch.get()),
+        DIRTY_EPOCH.with(|epoch| epoch.get()),
+    )
+}
+
+
 /// The hasher for maps keyed by `slot_key`.
 ///
 /// Every key in these maps has already been through the composer's `mix_key` (fnv with two multiplies)
@@ -915,6 +958,7 @@ impl NodeArena {
 
     /// Allocates or reuses a slot (the free list first) and returns its index.
     pub fn alloc(&mut self, node: LayoutNode) -> usize {
+        mark_structure_changed();
         if let Some(idx) = self.free.pop() {
             self.nodes[idx] = node;
             idx
@@ -941,6 +985,7 @@ impl NodeArena {
     }
 
     pub(crate) fn free_node_skip(&mut self, idx: usize, skip: &NodeMarks, visited: &mut NodeMarks) {
+        mark_structure_changed();
         if !visited.insert(idx) {
             return;
         }

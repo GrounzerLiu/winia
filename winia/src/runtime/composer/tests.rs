@@ -55,6 +55,71 @@ mod core_tests {
         );
     }
 
+
+    /// A layout pass that neither composed nor dirtied anything keeps the reuse index it published.
+    ///
+    /// The index is a pure function of the tree shape and of the dirty set, and every pass used to
+    /// rebuild it — 77 µs at 4001 slots on an incremental frame, 49 µs of that key insertion. The
+    /// debug cross-check inside `layout` rebuilds into a scratch map and compares, so a skip that
+    /// would have changed the map fails here instead of surfacing later as a wrong reuse.
+    #[test]
+    fn a_layout_without_a_compose_keeps_the_reuse_index() {
+        fn snapshot(composer: &Composer) -> Vec<(u64, usize)> {
+            let mut entries: Vec<(u64, usize)> = composer
+                .prev_node_by_key
+                .iter()
+                .map(|(key, handle)| (*key, handle.resolve(&composer.arena.nodes).unwrap_or(usize::MAX)))
+                .collect();
+            entries.sort_unstable();
+            entries
+        }
+
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new().size(200.0, 200.0),
+                crate::layout::BoxLayout::new(),
+            );
+            for _ in 0..3 {
+                let leaf = ctx.next_key();
+                ctx.start_leaf(leaf, Modifier::new().size(10.0, 10.0));
+                ctx.end_node();
+            }
+            ctx.end_node();
+        });
+        let constraints = crate::layout::Constraints::new(0.0, 400.0, 0.0, 400.0);
+        composer.layout(constraints);
+
+        let before = snapshot(&composer);
+        assert_eq!(before.len(), 4, "one root and three leaves are indexed");
+
+        // A frame that only changed a label: one node became dirty, the shape did not move.
+        let dirty_key = composer.arena.nodes[1].slot_key;
+        composer.arena.nodes[1].mark_dirty();
+        composer.layout_dirty_keys.insert(dirty_key);
+
+        let skips = super::engine::INDEX_SKIPS.with(|count| count.get());
+        let bubbles = super::engine::INDEX_BUBBLES.with(|count| count.get());
+        composer.layout(constraints);
+        assert_eq!(
+            super::engine::INDEX_SKIPS.with(|count| count.get()),
+            skips + 1,
+            "an unchanged shape must keep the reuse index instead of rebuilding it"
+        );
+        assert_eq!(
+            super::engine::INDEX_BUBBLES.with(|count| count.get()),
+            bubbles + 1,
+            "a newly dirty node still has to bubble to its parent"
+        );
+        assert_eq!(
+            snapshot(&composer),
+            before,
+            "the kept index must still describe the tree"
+        );
+    }
+
     #[test]
     fn position_callbacks_add_the_overlay_origin() {
         // An overlay composer is painted under its layer origin; a callback inside it must still
