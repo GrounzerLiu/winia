@@ -184,6 +184,12 @@ pub(crate) fn add_text_measure(elapsed: std::time::Duration) {
     measure::add_text_measure(elapsed);
 }
 
+/// Charge the flex phase loop and placement building to the layout profile.
+#[cfg(feature = "bench-internals")]
+pub(crate) fn add_flex_phases(elapsed: std::time::Duration) {
+    measure::add_flex_phases(elapsed);
+}
+
 #[cfg(test)]
 mod intrinsic_tests;
 mod modifier_node_tests;

@@ -18,4 +18,4 @@ pub use profile::LayoutPhaseProfile;
 #[cfg(feature = "bench-internals")]
 pub use crate::runtime::materialize::BenchIndexWalk;
 #[cfg(feature = "bench-internals")]
-pub(crate) use profile::{add_flex_attrs, add_text_measure};
+pub(crate) use profile::{add_flex_attrs, add_flex_phases, add_text_measure};

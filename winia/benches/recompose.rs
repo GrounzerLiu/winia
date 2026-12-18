@@ -1169,6 +1169,7 @@ struct SnapshotArm {
     index: Vec<Duration>,
     flex_attrs: Vec<Duration>,
     text: Vec<Duration>,
+    flex_body: Vec<Duration>,
     labels: usize,
     roots: usize,
     rows: usize,
@@ -1204,6 +1205,7 @@ impl SnapshotArm {
             index: Vec::with_capacity(frames),
             flex_attrs: Vec::with_capacity(frames),
             text: Vec::with_capacity(frames),
+            flex_body: Vec::with_capacity(frames),
             labels: 0,
             roots: 0,
             rows: 0,
@@ -1230,6 +1232,7 @@ impl SnapshotArm {
             self.index.push(profile.index);
             self.flex_attrs.push(profile.flex_attrs);
             self.text.push(profile.text_measure);
+            self.flex_body.push(profile.flex_body);
             self.labels += labels;
             self.roots += roots;
             self.rows += rows;
@@ -1252,6 +1255,7 @@ impl SnapshotArm {
         report(&format!("{label} index walk"), &mut self.index);
         report(&format!("{label} measure: flex attrs"), &mut self.flex_attrs);
         report(&format!("{label} measure: skia paragraph"), &mut self.text);
+        report(&format!("{label} measure: flex body"), &mut self.flex_body);
         let frames = self.layout.len();
         assert_eq!(self.labels, frames, "one label reader per frame");
         assert_eq!(self.roots, 0, "label restarts must not enter the root");
