@@ -203,11 +203,15 @@ impl LayoutTransaction {
             if geometry_oracle {
                 node_state.push(LayoutNodeTransactionState::capture(idx, node));
             }
-            if let Some(scroll) = node.modifier.vertical_scroll_state() {
-                scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
-            }
-            if let Some(scroll) = node.modifier.horizontal_scroll_state() {
-                scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
+            if geometry_oracle {
+                // The oracle arm keeps the old whole-tree scan; production collects only the
+                // limits a writer actually touches, through `record_scroll_limit_preimage`.
+                if let Some(scroll) = node.modifier.vertical_scroll_state() {
+                    scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
+                }
+                if let Some(scroll) = node.modifier.horizontal_scroll_state() {
+                    scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
+                }
             }
             if reset_marks {
                 node.layout_dirty = false;
@@ -309,7 +313,7 @@ impl LayoutTransaction {
             return;
         };
         let composer = unsafe { &mut *self.composer };
-        let geometry_entries =
+        let journal_entries =
             super::geometry_journal::end_geometry_journal(self.geometry_journal, true);
 
         composer.pending_states.restore_pending(&snapshot.pending);
@@ -375,9 +379,22 @@ impl LayoutTransaction {
                         && pre.scroll_reverse == original.scroll_reverse
                         && pre.subcomposed == original.subcomposed
                 };
-                for pre in &geometry_entries {
+                for pre in &journal_entries.geometry {
                     if let Some(original) = snapshot.node_state.get(pre.idx) {
                         debug_assert!(same(pre, original), "geometry journal pre-image out of date");
+                    }
+                }
+                for pre in &journal_entries.scroll_limits {
+                    if let Some((_, value)) = snapshot
+                        .scroll_limits
+                        .iter()
+                        .find(|(state, _)| state.state_id() == pre.state_id())
+                    {
+                        debug_assert_eq!(
+                            pre.previous(),
+                            *value,
+                            "scroll-limit journal pre-image out of date"
+                        );
                     }
                 }
             }
@@ -389,7 +406,7 @@ impl LayoutTransaction {
         } else {
             // Production rollback: the first-write journal alone restores geometry, with no
             // per-node capture at pass start.
-            for pre in geometry_entries.into_iter().rev() {
+            for pre in journal_entries.geometry.into_iter().rev() {
                 if let Some(node) = composer.arena.nodes.get_mut(pre.idx) {
                     pre.restore(node);
                 }
@@ -406,8 +423,16 @@ impl LayoutTransaction {
                 *paragraph = None;
             }
         }
-        for (state, value) in snapshot.scroll_limits {
-            state.set(value);
+        if snapshot.geometry_oracle {
+            for (state, value) in snapshot.scroll_limits {
+                state.as_raw().set_backchannel(value);
+            }
+        } else {
+            // Scroll limits are restored silently: a rollback must not enqueue a reader for the
+            // value the failed pass replaced. Production captured only the limits actually written.
+            for pre in journal_entries.scroll_limits.into_iter().rev() {
+                pre.restore();
+            }
         }
     }
 }

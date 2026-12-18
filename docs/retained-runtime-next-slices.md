@@ -140,3 +140,19 @@ through the gateway now. The nine-field rollback test runs both arms and the eng
 test runs the default journal path. Same-binary `-- geometry-journal` A/B over 800 rows: transaction
 p50 18.2–18.5 to 9.6–9.9 µs, layout API p50 143.9–146.8 to 133.5–136.1 µs across three clean runs
 (one further run had a system-load spike in the layout total while the transaction still halved).
+
+Round 24 converted the scroll-limit category. `record_scroll_limit_preimage` records a
+`State<f32>`'s old value the first time this pass writes it; calls sit in front of the
+`fling_limit.set` in the measure engine (vertical and horizontal plain scroll containers), the lazy
+list policy (both its own limit and `LazyListState.fling_limit`) and the staggered-grid policy. The
+journal frame now also returns these entries to rollback, which restores them through
+`set_backchannel` (no notify, no wake), while the oracle arm still compares them with the old
+whole-tree capture. `LayoutTransaction::new` no longer calls `vertical_scroll_state` /
+`horizontal_scroll_state` for every node in production: that scan is oracle-only. The existing
+`layout_preparation_resets_marks_and_rolls_back_both_scroll_limits` writes through the gateway; the
+new `a_failed_layout_restores_the_scroll_limit_and_the_retry_rewrites_it` measures a real scroll
+column against viewport 60 after a baseline at 20, panics after the engine wrote the new limit (40),
+asserts rollback restored 80 and kept the failed write queued, then retries and observes 40. Both
+run in journal and oracle modes. `-- geometry-journal` A/B three runs: transaction p50 22.0/21.9/
+21.2 µs for the oracle arm (geometry capture plus the scroll scan) versus 4.9/5.0/4.8 µs journal
+only; round 23's journal arm measured 9.6–9.9 µs, so removing the scan accounts for about 4.8 µs.

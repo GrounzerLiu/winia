@@ -1829,6 +1829,31 @@ the journal alone and once with the oracle capture, and
 `a_layout_panic_after_a_real_child_measure_restores_engine_written_scroll_fields` runs on the
 default journal path.
 
+### Scroll limits leave the pass-start scan
+
+The same `-- geometry-journal` command now compares two arms that differ in both snapshot costs:
+the oracle arm keeps the per-node geometry capture and the whole-tree scan for scroll states, while
+the journal arm records only states a writer actually touches. Three more runs on the 800-row tree:
+
+| Run | Oracle-capture arm: layout API p50 / transaction p50 | Journal-only arm: layout API p50 / transaction p50 |
+| --- | ---: | ---: |
+| 1 | 172.60 / 22.00 µs | 154.90 / 4.90 µs |
+| 2 | 175.60 / 21.90 µs | 156.90 / 5.00 µs |
+| 3 | 170.00 / 21.20 µs | 151.50 / 4.80 µs |
+
+Round 23's journal arm measured a 9.6–9.9 µs transaction p50; the new journal arm measures
+4.8–5.0 µs. The whole-tree `vertical_scroll_state` / `horizontal_scroll_state` scan that the journal
+arm no longer runs accounts for about 4.8 µs. Absolute layout times were higher in this session
+(the single-arm `layout-phases` run reported a 159.0 µs layout API and a 114.5 µs measure+place
+phase, against 136.9 and 97.3 µs at the end of round 23) and the oracle arm is correspondingly
+higher than round 23's capture arm, so only the same-binary differences are read.
+
+A scroll-limit write-back is recorded by `record_scroll_limit_preimage` before the measure engine
+sets a plain scroll container's limit, and before the lazy list and staggered-grid policies set
+theirs. Rollback restores the old limit through `set_backchannel`, without notifying readers;
+`a_failed_layout_restores_the_scroll_limit_and_the_retry_rewrites_it` checks the value, the still
+queued retry notification and the next successful pass.
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the

@@ -29,8 +29,14 @@ measure engine, policy boundaries, placement-only replay, root size write, subco
 and `free_node` call `record_geometry_preimage` before they change geometry. A node is recorded at
 most once per pass and folded nodes are never recorded. Production rollback restores geometry from
 these journal entries alone; `LayoutTransaction::new` no longer captures one geometry state per arena
-slot. The old pass-start capture survives only behind the test-only `geometry_snapshot_oracle`
-switch, where rollback compares every journal entry with it and restores from it.
+slot. The old pass-start capture survives only behind the `geometry_snapshot_oracle` oracle switch
+(tests and the bench comparison arm), where rollback compares every journal entry with it and
+restores from it.
+The scroll-limit category shares that frame: `record_scroll_limit_preimage` stores a `fling_limit`
+state's old value on its first write in the pass (the measure engine for plain scroll containers,
+and the lazy list and staggered-grid policies). Production rollback restores these limits through
+the raw backchannel writer, so undoing a failed pass does not notify readers, and the pass-start
+whole-tree scan for scroll states now runs only in the oracle arm.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

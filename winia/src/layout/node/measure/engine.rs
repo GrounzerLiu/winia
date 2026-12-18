@@ -1066,6 +1066,7 @@ pub(crate) fn measure_node_inner(
                 let node_h = (size.height + pad_y).min(viewport_height + pad_y);
                 let max_off = (content_h - node_h).max(0.0);
                 if let Some(ss) = nodes[idx].modifier.vertical_scroll_state() {
+                    crate::runtime::composer::record_scroll_limit_preimage(&ss.fling_limit);
                     ss.fling_limit.set(max_off);
                     // A restored offset can point past a SHORTER list than the one that was saved
                     // (a saveable position outliving its content). Compose clamps during measure;
@@ -1095,6 +1096,7 @@ pub(crate) fn measure_node_inner(
                 let node_w = (size.width + pad_x).min(viewport_width + pad_x);
                 let max_off = (content_w - node_w).max(0.0);
                 if let Some(ss) = nodes[idx].modifier.horizontal_scroll_state() {
+                    crate::runtime::composer::record_scroll_limit_preimage(&ss.fling_limit);
                     ss.fling_limit.set(max_off);
                     // Same clamp as the vertical case above.
                     if ss.offset.peek() > max_off {

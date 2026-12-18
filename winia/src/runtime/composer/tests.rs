@@ -3262,7 +3262,11 @@ fn layout_preparation_resets_marks_and_rolls_back_both_scroll_limits() {
     {
         let _uncommitted = LayoutTransaction::new(&mut composer);
         assert!(!composer.layout_root().unwrap().layout_dirty);
+        // Scroll-limit writers record their pre-image before changing the state; rollback replays
+        // those entries silently instead of copying every scroll state at pass start.
+        crate::runtime::composer::record_scroll_limit_preimage(&vertical.fling_limit);
         vertical.fling_limit.set(5.0);
+        crate::runtime::composer::record_scroll_limit_preimage(&horizontal.fling_limit);
         horizontal.fling_limit.set(8.0);
     }
     assert_eq!(vertical.fling_limit.peek(), 50.0);
@@ -7999,5 +8003,121 @@ mod cleanup_tests {
             composer.arena.nodes[child].scroll_viewport_height, 20.0,
             "the journal alone restores the engine-written scroll viewport"
         );
+    }
+
+    #[test]
+    fn a_failed_layout_restores_the_scroll_limit_and_the_retry_rewrites_it() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Debug)]
+        struct ViewportPolicy {
+            armed: Arc<AtomicBool>,
+            viewport: Arc<std::sync::atomic::AtomicU32>,
+        }
+        impl MeasurePolicy for ViewportPolicy {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                let viewport = self.viewport.load(Ordering::Relaxed) as f32;
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 200.0, 0.0, viewport),
+                );
+                if self.armed.load(Ordering::Relaxed) {
+                    panic!("after the scroll limit write-back");
+                }
+                (
+                    Size::new(200.0, 20.0),
+                    vec![Placement { size, position: crate::unit::Offset::ZERO }],
+                )
+            }
+            fn place(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _children: &[usize],
+                _placements: &[Placement],
+            ) {
+            }
+        }
+
+        fn build(
+            ctx: &mut crate::runtime::composer::ComposeCtx,
+            scroll: &crate::modifier::ScrollState,
+            armed: &Arc<AtomicBool>,
+            viewport: &Arc<std::sync::atomic::AtomicU32>,
+        ) {
+            // A composition reader of the limit gives the failed write-back a notification target.
+            let _ = scroll.fling_limit.get();
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new(),
+                ViewportPolicy { armed: armed.clone(), viewport: viewport.clone() },
+            );
+            let scroll_node = ctx.next_key();
+            ctx.start_container(
+                scroll_node,
+                Modifier::new().vertical_scroll(scroll.clone()),
+                crate::layout::BoxLayout::new(),
+            );
+            let child = ctx.next_key();
+            ctx.start_leaf(child, Modifier::new().size(100.0, 100.0));
+            ctx.end_node();
+            ctx.end_node();
+            ctx.end_node();
+        }
+
+        for oracle in [false, true] {
+            let scroll = crate::modifier::ScrollState::new();
+            let armed = Arc::new(AtomicBool::new(false));
+            let viewport = Arc::new(std::sync::atomic::AtomicU32::new(20));
+            let mut composer = Composer::new();
+            composer.geometry_snapshot_oracle = oracle;
+            let scroll_for_build = scroll.clone();
+            let armed_for_build = armed.clone();
+            let viewport_for_build = viewport.clone();
+            composer.compose(|ctx| build(ctx, &scroll_for_build, &armed_for_build, &viewport_for_build));
+            let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+            composer.layout(bounds);
+            assert_eq!(scroll.fling_limit.peek(), 80.0, "content 100 minus viewport 20");
+            viewport.store(60, Ordering::Relaxed);
+            let scroll_for_build = scroll.clone();
+            let armed_for_build = armed.clone();
+            let viewport_for_build = viewport.clone();
+            assert!(composer.recompose(|ctx| build(ctx, &scroll_for_build, &armed_for_build, &viewport_for_build)));
+            assert_eq!(scroll.fling_limit.peek(), 80.0, "recomposition alone does not write the limit");
+
+            armed.store(true, Ordering::Relaxed);
+            let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
+            let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
+            assert!(panicked, "the armed policy must stop the layout pass");
+            assert_eq!(
+                scroll.fling_limit.peek(),
+                80.0,
+                "the failed pass wrote 40 (content 100 minus viewport 60); rollback restores 80"
+            );
+            assert!(
+                composer.pending_states.pending_ids().contains(&scroll.fling_limit.state_id()),
+                "the failed write stays queued so the next pass retries it"
+            );
+            // The retry succeeds: the same component now lays out against the larger viewport.
+            armed.store(false, Ordering::Relaxed);
+            let scroll_for_build = scroll.clone();
+            let armed_for_build = armed.clone();
+            let viewport_for_build = viewport.clone();
+            composer.recompose(|ctx| build(ctx, &scroll_for_build, &armed_for_build, &viewport_for_build));
+            composer.layout(larger);
+            assert_eq!(scroll.fling_limit.peek(), 40.0, "content 100 minus viewport 60");
+        }
     }
 }

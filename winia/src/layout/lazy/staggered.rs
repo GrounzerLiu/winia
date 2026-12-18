@@ -251,6 +251,7 @@ impl<A: LazyAxis> MeasurePolicy for StaggeredPolicy<A> {
         self.content_height.set(extent);
         // The INPUT path (drag, wheel, fling) reads `ScrollState::fling_limit`, not a channel of our
         // own: writing a private Backchannel left the real limit untouched.
+        crate::runtime::composer::record_scroll_limit_preimage(&self.state.fling_limit);
         self.state.fling_limit.set(max_off);
         if viewport > 0.0 {
             let current = self.state.offset.peek();

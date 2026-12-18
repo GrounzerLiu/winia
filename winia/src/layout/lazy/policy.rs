@@ -310,7 +310,9 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
         }
         // Fling limit written back — both the input path's `ScrollState::fling` and the
         // programmatic `LazyListState::fling` read it.
+        crate::runtime::composer::record_scroll_limit_preimage(&self.fling_limit);
         self.fling_limit.set(max_off);
+        crate::runtime::composer::record_scroll_limit_preimage(&self.state.fling_limit);
         self.state.fling_limit.set(max_off);
         // The viewport is what a pager divides a pixel offset by; write it beside the limit.
         if self.state.viewport_main.peek() != vh {

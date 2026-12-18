@@ -312,7 +312,7 @@ mod geometry_journal;
 mod slot_table;
 mod transactions;
 
-pub(crate) use geometry_journal::record_geometry_preimage;
+pub(crate) use geometry_journal::{record_geometry_preimage, record_scroll_limit_preimage};
 
 #[cfg(target_os = "android")]
 pub use ctx::AndroidUi;
