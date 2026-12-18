@@ -22,6 +22,15 @@ holds placement reads; the reverse `layout_deps` table is their union, rebuilt w
 not in measure for that slot. The layout pass folds those keys into `layout_dirty_keys`, so the
 ordinary measurement path still runs; both transaction snapshots carry the new set and map.
 
+Round 10 looked at what a real placement-only path needs. `measure_node_inner` calls
+`policies[pidx].measure(...)`, receives `(size, placements)`, calls `place(...)` with that local vec
+and drops it. Nothing keeps the placements, so a second pass that skips measure has no recipe to
+place with. A placement-only path therefore starts by caching `Vec<Placement>` per node (a side map
+keyed by node index in the Composer, cleared on rollback; `Placement` is `Clone`), reusing it in
+`measure_node_inner` when the node is place-dirty, its constraints equal the cached ones and the
+policy version and alignment-line inputs are unchanged. Unknown policies stay on the conservative
+measure path. Nothing of this cache exists yet.
+
 ## A. Two read frames for measurement and placement (section 6)
 
 Today one dependency frame covers the whole layout: `begin_layout_deps_with_queue` in
