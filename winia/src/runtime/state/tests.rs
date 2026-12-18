@@ -917,3 +917,25 @@ fn a_foreign_thread_write_is_not_folded_into_an_open_batch() {
         "and only once in total"
     );
 }
+
+#[test]
+fn place_reads_land_in_their_own_buffer() {
+    let state = State::new(0i32);
+    let mut frame = begin_layout_deps_with_queue(std::sync::Weak::new());
+    let _ = state.get();
+    {
+        let _place = begin_place_reads();
+        let _ = state.get();
+    }
+    let place = take_place_deps();
+    assert_eq!(place.len(), 1, "the read inside placement went to the place buffer");
+    let measured = take_deps();
+    assert_eq!(
+        measured.len(),
+        1,
+        "the measure buffer saw only the read made before placement"
+    );
+    assert_eq!(measured[0].0.id(), state.signal_id());
+    assert_eq!(place[0].0.id(), state.signal_id());
+    frame.commit();
+}

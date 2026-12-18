@@ -1,7 +1,13 @@
 # Retained runtime: next slices and where they attach
 
 Working notes for the open items of [the design](retained-runtime-design.md). Each slice names the
-code it touches and how it will be judged. Written in goal round 5; nothing here is implemented yet.
+code it touches and how it will be judged. Written in goal round 5.
+
+Progress: round 6 implemented steps 1 and 2 of slice A. `DepMode::Place` exists, a place-mode guard
+(`begin_place_reads`) wraps `policies[pidx].place(...)`, and those reads land in a separate buffer
+(`take_place_deps`). They are still appended to the active layout buffer right after placement, so
+the layout dependency sets and invalidation behaviour are unchanged. Step 3 (a `place_slot_reads` /
+`place_deps` graph) is next.
 
 ## A. Two read frames for measurement and placement (section 6)
 

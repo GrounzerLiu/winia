@@ -889,7 +889,15 @@ pub(crate) fn measure_node_inner(
         #[cfg(feature = "bench-internals")]
         let policy_timer =
             crate::layout::node::PolicyProfileGuard::start(crate::layout::node::PolicyPhase::Place);
-        policies[pidx].place(nodes, &children, &placements);
+        let place_reads = {
+            let _place = crate::runtime::state::begin_place_reads();
+            policies[pidx].place(nodes, &children, &placements);
+            drop(_place);
+            crate::runtime::state::take_place_deps()
+        };
+        // Keep the merged layout dependency set unchanged for now: the separate buffer is the
+        // classification this pass adds.
+        crate::runtime::state::extend_current_deps(place_reads);
         #[cfg(feature = "bench-internals")]
         drop(policy_timer);
         // ── Alignment-line inheritance ──

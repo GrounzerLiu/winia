@@ -17,6 +17,8 @@ pub(crate) enum DepMode {
     None,
     Compose,
     Layout,
+    /// Reads made while a policy places its children; collected separately from measure reads.
+    Place,
 }
 
 pub(crate) struct DependencyFrame {
@@ -42,6 +44,8 @@ thread_local! {
     /// Current dependency recorder. The matching stack stores the outer frame.
     static DEP_BUFFER: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
     static DEP_MODE: std::cell::Cell<DepMode> = const { std::cell::Cell::new(DepMode::None) };
+    /// Reads recorded under `DepMode::Place`, kept apart from the measure buffer.
+    static PLACE_BUFFER: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
     static RECORDER_QUEUE: std::cell::RefCell<Option<Weak<ComposerSubscription>>> = const { std::cell::RefCell::new(None) };
     static DEPENDENCY_FRAME_STACK: std::cell::RefCell<Vec<DependencyFrame>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -140,6 +144,39 @@ pub(crate) fn begin_layout_deps_with_queue(
     push_dependency_frame(DepMode::Layout, Some(queue))
 }
 
+/// Switches dependency recording to `DepMode::Place` for its lifetime and restores the previous
+/// mode on drop. Unlike a dependency frame it swaps no buffer or recorder: the place buffer is a
+/// separate list that the caller drains with [`take_place_deps`].
+pub(crate) struct PlaceReadsGuard {
+    previous: DepMode,
+}
+
+impl Drop for PlaceReadsGuard {
+    fn drop(&mut self) {
+        DEP_MODE.with(|m| m.set(self.previous));
+        if std::thread::panicking() {
+            // A failed place must not leave half a read set for the next layout pass.
+            PLACE_BUFFER.with(|b| b.borrow_mut().clear());
+        }
+    }
+}
+
+pub(crate) fn begin_place_reads() -> PlaceReadsGuard {
+    PlaceReadsGuard {
+        previous: DEP_MODE.with(|m| m.replace(DepMode::Place)),
+    }
+}
+
+/// Takes the reads recorded under `DepMode::Place` since the last take.
+pub(crate) fn take_place_deps() -> Vec<(Arc<StateSignal>, u64)> {
+    PLACE_BUFFER.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+/// Appends reads to the active compose/layout buffer, keeping them in that phase's dependency set.
+pub(crate) fn extend_current_deps(deps: Vec<(Arc<StateSignal>, u64)>) {
+    DEP_BUFFER.with(|b| b.borrow_mut().extend(deps));
+}
+
 /// Begin a read-tracking frame that subscribes nothing: reads still land in the buffer for
 /// [`take_deps`], but no recorder queue is attached, so `State::get` only records.
 ///
@@ -210,10 +247,15 @@ pub(crate) fn record_dep(
     signal: Arc<StateSignal>,
     slot_key: u64,
 ) -> Option<(Arc<ComposerSubscription>, u64)> {
-    if DEP_MODE.with(|m| m.get()) == DepMode::None {
+    let mode = DEP_MODE.with(|m| m.get());
+    if mode == DepMode::None {
         return None;
     }
-    DEP_BUFFER.with(|b| b.borrow_mut().push((signal.clone(), slot_key)));
+    if mode == DepMode::Place {
+        PLACE_BUFFER.with(|b| b.borrow_mut().push((signal.clone(), slot_key)));
+    } else {
+        DEP_BUFFER.with(|b| b.borrow_mut().push((signal.clone(), slot_key)));
+    }
 
     // Do not hold a TLS RefCell borrow while tracking or subscribing. Those
     // operations may invoke code that reads State again.
