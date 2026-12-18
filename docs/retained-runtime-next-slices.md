@@ -49,6 +49,13 @@ A real measure clears `place_dirty`. Test `a_place_only_invalidation_replays_pla
 checks measure count stays 1, place runs once more, the position follows the new state and the
 measurement read set stays untouched.
 
+Round 13 keeps the recipe only where it can be used. `measure_node_inner` compares
+`place_read_count()` before and after `place`; only a policy whose placement actually reads state
+stores its placements in `placements_cache` (the one case a placement-only pass can hit), and every
+other measure clears the cache instead of cloning the placement list. Tests:
+`a_place_only_invalidation_replays_place_without_measuring` asserts the recipe exists after the
+first layout, and `a_policy_that_does_not_read_state_in_place_keeps_no_recipe` pins the empty case.
+
 ## A. Two read frames for measurement and placement (section 6)
 
 Today one dependency frame covers the whole layout: `begin_layout_deps_with_queue` in

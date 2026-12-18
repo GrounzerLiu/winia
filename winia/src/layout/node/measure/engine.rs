@@ -916,8 +916,6 @@ pub(crate) fn measure_node_inner(
         );
         let (size, placements) =
             policies[pidx].measure(nodes, policies, &children, inner_constraints);
-        // Keep the recipe: a placement-only pass replays `place` with it instead of measuring.
-        nodes[idx].placements_cache = placements.clone();
         #[cfg(feature = "bench-internals")]
         drop(policy_timer);
         // After measuring, sync a lazy list's content height/width into the node fields (the render
@@ -938,9 +936,17 @@ pub(crate) fn measure_node_inner(
             crate::layout::node::PolicyProfileGuard::start(crate::layout::node::PolicyPhase::Place);
         // Placement reads go to their own buffer; the layout pass drains it after the walk and
         // merges it into the layout dependency graph, so invalidation is unchanged for now.
+        let place_reads_before = crate::runtime::state::place_read_count();
         let _place = crate::runtime::state::begin_place_reads();
         policies[pidx].place(nodes, &children, &placements);
         drop(_place);
+        // Keep the recipe only when placement itself reads state: that is the only case a
+        // placement-only pass can use it, and every other node avoids the clone.
+        if crate::runtime::state::place_read_count() > place_reads_before {
+            nodes[idx].placements_cache = placements.clone();
+        } else {
+            nodes[idx].placements_cache.clear();
+        }
         #[cfg(feature = "bench-internals")]
         drop(policy_timer);
         // ── Alignment-line inheritance ──

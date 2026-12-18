@@ -167,6 +167,11 @@ pub(crate) fn begin_place_reads() -> PlaceReadsGuard {
     }
 }
 
+/// How many placement reads have been recorded since the last take.
+pub(crate) fn place_read_count() -> usize {
+    PLACE_BUFFER.with(|b| b.borrow().len())
+}
+
 /// Takes the reads recorded under `DepMode::Place` since the last take.
 pub(crate) fn take_place_deps() -> Vec<(Arc<StateSignal>, u64)> {
     PLACE_BUFFER.with(|b| std::mem::take(&mut *b.borrow_mut()))

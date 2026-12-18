@@ -7486,7 +7486,7 @@ mod cleanup_tests {
     }
 
     #[test]
-    fn a_policy_measure_keeps_its_placement_recipe_on_the_node() {
+    fn a_policy_that_does_not_read_state_in_place_keeps_no_recipe() {
         let mut composer = Composer::new();
         composer.compose(|ctx| {
             let root = ctx.next_key();
@@ -7501,18 +7501,10 @@ mod cleanup_tests {
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
         let root_idx = composer.layout_root_idx().unwrap();
         let root = &composer.arena.nodes[root_idx];
-        assert_eq!(root.placements_cache.len(), 3, "one placement per child");
-        for (i, &child) in root.children.iter().enumerate() {
-            assert_eq!(
-                root.placements_cache[i].position,
-                composer.arena.nodes[child].position,
-                "recipe entry {i} is the placement the policy applied"
-            );
-        }
-        let leaf_idx = root.children[1];
+        assert_eq!(root.children.len(), 3);
         assert!(
-            composer.arena.nodes[leaf_idx].placements_cache.is_empty(),
-            "a leaf without a policy has no recipe"
+            root.placements_cache.is_empty(),
+            "a policy whose place reads no state cannot be place-only invalidated, so no recipe is kept"
         );
     }
 
@@ -7598,6 +7590,11 @@ mod cleanup_tests {
         assert_eq!(measured.load(Ordering::Relaxed), 1);
         let placed_once = placed.load(Ordering::Relaxed);
         let root_key = composer.arena.nodes[root_idx].slot_key;
+        assert_eq!(
+            composer.arena.nodes[root_idx].placements_cache.len(),
+            1,
+            "a policy that reads state in place keeps its recipe"
+        );
 
         offset.set(30.0);
         composer.layout(bounds);
