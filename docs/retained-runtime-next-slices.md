@@ -175,3 +175,12 @@ trees keep the old path. `-- flex-unweighted` is a same-binary A/B: one arm forc
 through a bench-only toggle. Clean runs: flex body p50 48.30 → 47.00 and 48.60 → 46.90 µs; layout
 API p50 147.20 → 144.90 and 148.40 → 145.00 µs. One noisy run (layout API 190.80 vs 162.00 µs) is
 not used. Full lib suite: 2804 passed.
+
+Round 27 pinned an input that the constraints-only fold check does not compare directly: a tracked
+ambient layout direction. `an_ambient_direction_change_reflows_reused_row_children` composes a
+100px-wide `Row` with 20px and 30px leaves under a `direction::provided` value read from a `State`,
+and checks the children sit at x = 0 / 20 in LTR. Setting the state to Rtl recomposes and lays out
+to x = 80 / 50 with the identical root `children` list (reused nodes), and switching back to Ltr
+restores 0 / 20. The `State` read re-runs the provider and the row, so the descriptor's dirty bit
+carries the change; the direction is still not stored in a measure record alongside the constraints
+(that remains part of `geometry-records`).

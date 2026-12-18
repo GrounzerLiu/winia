@@ -8120,4 +8120,42 @@ mod cleanup_tests {
             assert_eq!(scroll.fling_limit.peek(), 40.0, "content 100 minus viewport 60");
         }
     }
+
+    #[test]
+    fn an_ambient_direction_change_reflows_reused_row_children() {
+        use crate::layout::{LayoutDirection, Row};
+        fn build(ctx: &mut crate::runtime::composer::ComposeCtx, direction: &State<LayoutDirection>) {
+            let dir = direction.get();
+            ctx.provide(&[crate::layout::direction::provided(dir)], |ctx| {
+                Row::new().modifier(Modifier::new().fill_max_width()).build(ctx, |ctx| {
+                    let first = ctx.next_key();
+                    ctx.start_leaf(first, Modifier::new().size(20.0, 10.0));
+                    ctx.end_node();
+                    let second = ctx.next_key();
+                    ctx.start_leaf(second, Modifier::new().size(30.0, 10.0));
+                    ctx.end_node();
+                });
+            });
+        }
+        let direction = State::new(LayoutDirection::Ltr);
+        let mut composer = Composer::new();
+        composer.compose(|ctx| build(ctx, &direction));
+        let bounds = Constraints::new(0.0, 100.0, 0.0, 100.0);
+        composer.layout(bounds);
+        let root = composer.layout_root_idx().unwrap();
+        let children = composer.arena.nodes[root].children.clone();
+        let positions = |composer: &Composer| {
+            children.iter().map(|&c| composer.arena.nodes[c].position.x).collect::<Vec<_>>()
+        };
+        assert_eq!(positions(&composer), vec![0.0, 20.0], "LTR packs the first child at the start edge");
+        direction.set(LayoutDirection::Rtl);
+        assert!(composer.recompose(|ctx| build(ctx, &direction)));
+        composer.layout(bounds);
+        assert_eq!(composer.arena.nodes[root].children, children, "the row and its children are reused");
+        assert_eq!(positions(&composer), vec![80.0, 50.0], "RTL mirrors the two placements in the 100px row");
+        direction.set(LayoutDirection::Ltr);
+        assert!(composer.recompose(|ctx| build(ctx, &direction)));
+        composer.layout(bounds);
+        assert_eq!(positions(&composer), vec![0.0, 20.0], "switching back restores the LTR placements");
+    }
 }
