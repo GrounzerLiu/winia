@@ -1366,8 +1366,24 @@ impl PerWindow {
     /// `recompose_layout_render` so the same handler can run it again after `layout()` — see the
     /// same-frame convergence there.
     pub(crate) fn recompose_until_stable(&mut self) -> bool {
+        // A composition that keeps invalidating itself must not pin the frame thread in an
+        // unbounded convergence loop. Once the budget is spent the remaining requests stay queued;
+        // the writes that enqueued them already asked the window for a frame, so the next frame
+        // continues from here.
+        const MAX_COMPOSE_PASSES_PER_FRAME: u32 = 16;
         let mut any_composed = false;
+        let mut passes: u32 = 0;
         loop {
+            if passes >= MAX_COMPOSE_PASSES_PER_FRAME {
+                if self.composer.has_pending_states() {
+                    #[cfg(debug_assertions)]
+                    eprintln!(
+                        "[recompose] pass budget exhausted with {} state(s) pending; yielding to the next frame",
+                        self.composer.pending_state_count()
+                    );
+                }
+                break;
+            }
             let did_compose = self.composer.recompose(|ctx| {
                 // Window-size states: Reactive (notifying, for dependents) +
                 // Backchannel (per-frame sync without notify). First frame
@@ -1390,6 +1406,7 @@ impl PerWindow {
                 (self.content)(ctx);
             });
             any_composed |= did_compose;
+            passes += 1;
             self.restore_focus_by_slot_key();
             // If new notifications were queued during composition, handle them with another pass.
             if !did_compose && !self.composer.has_pending_states() {

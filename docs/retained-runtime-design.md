@@ -15,6 +15,8 @@ the removal path and republished after the commit without a refill walk (`a_clai
 A per-composer request epoch is bumped by every enqueue. A compose pass snapshots it before draining,
 and records it as acknowledged only when the pass commits, so a write that lands during the pass leaves
 a newer request outstanding.
+The window composition convergence loop spends at most sixteen passes per frame; when the budget is
+spent the remaining requests stay queued for the next frame instead of spinning this one.
 
 Open: the ordered change list (section 4), request epochs and owner ordering (section 5), separate
 measure and place read frames (section 6), the remaining journal categories (section 7), cached
