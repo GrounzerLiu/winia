@@ -153,6 +153,10 @@ pub struct Composer {
     /// and for the same-build benchmark while the other snapshot categories stay unconverted.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_layout_snapshot_clone: bool,
+    /// Test oracle: a rollback restores node geometry from the first-write journal instead of
+    /// the whole-arena snapshot, proving the journal alone covers the converted writers.
+    #[cfg(test)]
+    pub(super) geometry_journal_only: bool,
     /// Forces the per-frame subscription prune for a same-build benchmark comparison.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_cleanup_every_frame: bool,
@@ -392,6 +396,8 @@ impl Composer {
             bench_relocation_clone_children: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_layout_snapshot_clone: false,
+            #[cfg(test)]
+            geometry_journal_only: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_cleanup_every_frame: false,
             #[cfg(feature = "bench-internals")]
@@ -1937,6 +1943,7 @@ impl Composer {
             );
             #[cfg(feature = "bench-internals")]
             profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
+            crate::runtime::composer::record_geometry_preimage(&self.arena.nodes, root_idx);
             self.arena.nodes[root_idx].measured_size = _size;
             let parked = std::mem::take(&mut self.subcompositions);
             crate::layout::subcompose::adopt_parked(

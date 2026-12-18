@@ -203,6 +203,9 @@ pub(crate) fn measure_node(
         MEASURE_FOLDS.with(|c| c.set(c.get() + 1));
         return (nodes[idx].measured_size, Vec::new());
     }
+    // The wrapper also clears `subcomposed` below, so the pre-image is recorded before either path
+    // touches the node (idempotent with the recording inside `measure_node_inner`).
+    crate::runtime::composer::record_geometry_preimage(nodes, idx);
     let _measuring = crate::layout::subcompose::MeasuringNodeGuard::enter(nodes, idx);
     let out = measure_node_inner(nodes, policies, idx, constraints);
     // A folded node keeps its flag. Adoption marks only direct owners measured this pass.
@@ -234,6 +237,10 @@ fn replay_place_from_recipe(
         children.retain(|&c| c != sub);
     }
     let placements = std::mem::take(&mut nodes[idx].placements_cache);
+    crate::runtime::composer::record_geometry_preimage(nodes, idx);
+    for &child in &children {
+        crate::runtime::composer::record_geometry_preimage(nodes, child);
+    }
     let place_frame = crate::runtime::state::begin_place_reads();
     policies[pidx].place(nodes, &children, &placements);
     drop(place_frame);
@@ -307,6 +314,8 @@ pub(crate) fn measure_node_inner(
         return (nodes[idx].measured_size, Vec::new());
     }
 
+    // First-write geometry pre-image for every field this pass (or a policy it calls) can change.
+    crate::runtime::composer::record_geometry_preimage(nodes, idx);
     // A real measure refreshes the recipe, so an old placement-only flag is satisfied.
     nodes[idx].place_dirty = false;
     // Only a real measure counts (a constant-fold hit does not, which is what lets the tests verify
@@ -910,6 +919,9 @@ pub(crate) fn measure_node_inner(
         if let Some(sub) = nodes[idx].subcomposed_child {
             children.retain(|&c| c != sub);
         }
+        for &child in &children {
+            crate::runtime::composer::record_geometry_preimage(nodes, child);
+        }
         #[cfg(feature = "bench-internals")]
         let policy_timer = crate::layout::node::PolicyProfileGuard::start(
             crate::layout::node::PolicyPhase::Measure,
@@ -937,6 +949,9 @@ pub(crate) fn measure_node_inner(
         // Placement reads go to their own buffer; the layout pass drains it after the walk and
         // merges it into the layout dependency graph, so invalidation is unchanged for now.
         let place_reads_before = crate::runtime::state::place_read_count();
+        for &child in &children {
+            crate::runtime::composer::record_geometry_preimage(nodes, child);
+        }
         let _place = crate::runtime::state::begin_place_reads();
         policies[pidx].place(nodes, &children, &placements);
         drop(_place);

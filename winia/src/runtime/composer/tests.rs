@@ -7892,6 +7892,9 @@ mod cleanup_tests {
         assert!(baseline.8, "the baseline is subcomposed");
 
         let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
+        // Prove the converted writers recorded every pre-image: rollback restores geometry from
+        // the first-write journal alone, not from the whole-arena snapshot.
+        composer.geometry_journal_only = true;
         arm.store(true, Ordering::Relaxed);
         let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
         assert!(panicked, "the armed policy must stop the layout pass");
@@ -7904,5 +7907,95 @@ mod cleanup_tests {
         assert_eq!(node.scroll_content_width, baseline.6, "content width");
         assert_eq!(node.scroll_reverse, baseline.7, "scroll_reverse");
         assert_eq!(node.subcomposed, baseline.8, "subcomposed");
+    }
+
+    #[test]
+    fn a_layout_panic_after_a_real_child_measure_restores_engine_written_scroll_fields() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Debug)]
+        struct PanicAfterChildMeasure {
+            armed: Arc<AtomicBool>,
+        }
+        impl MeasurePolicy for PanicAfterChildMeasure {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                if self.armed.load(Ordering::Relaxed) {
+                    // A taller viewport: the scroll modifier's viewport height is written by the
+                    // measure engine, not by this policy.
+                    let _ = crate::layout::node::measure_node(
+                        nodes,
+                        policies,
+                        children[0],
+                        Constraints::new(0.0, 40.0, 0.0, 60.0),
+                    );
+                    assert_eq!(nodes[children[0]].scroll_viewport_height, 60.0);
+                    panic!("after a real child measure");
+                }
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 40.0, 0.0, 20.0),
+                );
+                (
+                    Size::new(100.0, 100.0),
+                    vec![Placement { size, position: crate::unit::Offset::ZERO }],
+                )
+            }
+            fn place(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _children: &[usize],
+                _placements: &[Placement],
+            ) {
+            }
+        }
+
+        let armed = Arc::new(AtomicBool::new(false));
+        let mut composer = Composer::new();
+        let armed_for_compose = armed.clone();
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new(),
+                PanicAfterChildMeasure { armed: armed_for_compose.clone() },
+            );
+            let scroll = ctx.next_key();
+            ctx.start_leaf(
+                scroll,
+                Modifier::new().vertical_scroll(crate::modifier::ScrollState::new()),
+            );
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root_idx].children[0];
+        assert_eq!(
+            composer.arena.nodes[child].scroll_viewport_height, 20.0,
+            "the baseline viewport height comes from the first measure"
+        );
+
+        composer.geometry_journal_only = true;
+        armed.store(true, Ordering::Relaxed);
+        let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
+        let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
+        assert!(panicked, "the armed policy must stop the layout pass");
+        assert_eq!(
+            composer.arena.nodes[child].scroll_viewport_height, 20.0,
+            "the journal alone restores the engine-written scroll viewport"
+        );
     }
 }

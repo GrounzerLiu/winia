@@ -23,6 +23,12 @@ Placement reads go to their own map (`place_slot_reads`) and every `place` call 
 `DepMode::Place`; a state read only by placement classifies as place-dirty. When the node is clean
 and its constraints match, `measure_node` replays `place` from the cached placement recipe without
 measuring, and the policy's measurement reads stay as they were (section 6 first cut).
+Section 7's geometry category records first-write pre-images: `geometry_journal` keeps a
+stamped frame per layout transaction (a nested subcomposition layout pushes its own frame), and the
+measure engine, policy boundaries and subcomposition adoption call `record_geometry_preimage`
+before they change geometry. A node is recorded at most once per pass and folded nodes are never
+recorded. The whole-arena snapshot stays the rollback oracle and debug rollback checks each journal
+entry against the snapshot pre-image; a test-only switch restores geometry from the journal alone.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

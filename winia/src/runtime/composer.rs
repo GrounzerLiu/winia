@@ -308,8 +308,11 @@ fn take_layout_measure_keys() -> HashSet<u64> {
 
 mod ctx;
 mod engine;
+mod geometry_journal;
 mod slot_table;
 mod transactions;
+
+pub(crate) use geometry_journal::record_geometry_preimage;
 
 #[cfg(target_os = "android")]
 pub use ctx::AndroidUi;

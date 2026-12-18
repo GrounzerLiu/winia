@@ -113,6 +113,35 @@ pub(super) struct LayoutNodeTransactionState {
     pub(super) subcomposed: bool,
 }
 
+impl LayoutNodeTransactionState {
+    pub(super) fn capture(idx: usize, node: &crate::layout::node::LayoutNode) -> Self {
+        Self {
+            idx,
+            focused: node.focused,
+            measured_size: node.measured_size,
+            position: node.position,
+            scroll_viewport_height: node.scroll_viewport_height,
+            scroll_viewport_width: node.scroll_viewport_width,
+            scroll_content_height: node.scroll_content_height,
+            scroll_content_width: node.scroll_content_width,
+            scroll_reverse: node.scroll_reverse,
+            subcomposed: node.subcomposed,
+        }
+    }
+
+    pub(super) fn restore(&self, node: &mut crate::layout::node::LayoutNode) {
+        node.focused = self.focused;
+        node.measured_size = self.measured_size;
+        node.position = self.position;
+        node.scroll_viewport_height = self.scroll_viewport_height;
+        node.scroll_viewport_width = self.scroll_viewport_width;
+        node.scroll_content_height = self.scroll_content_height;
+        node.scroll_content_width = self.scroll_content_width;
+        node.scroll_reverse = self.scroll_reverse;
+        node.subcomposed = self.subcomposed;
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static PREP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -122,6 +151,9 @@ pub(super) struct LayoutTransaction {
     pub(super) composer: *mut Composer,
     pub(super) snapshot: Option<LayoutTransactionSnapshot>,
     pub(super) committed: bool,
+    /// Frame id of this pass in `geometry_journal`; the frame records first-write geometry
+    /// pre-images while the snapshot above stays the rollback oracle.
+    pub(super) geometry_journal: u64,
     /// Split of this transaction's own cost, for the benchmark only.
     #[cfg(feature = "bench-internals")]
     pub(super) bench_split: (Duration, Duration),
@@ -157,18 +189,7 @@ impl LayoutTransaction {
         for (idx, node) in composer.arena.nodes.iter_mut().enumerate() {
             #[cfg(test)]
             PREP_VISITS.set(PREP_VISITS.get() + 1);
-            node_state.push(LayoutNodeTransactionState {
-                idx,
-                focused: node.focused,
-                measured_size: node.measured_size,
-                position: node.position,
-                scroll_viewport_height: node.scroll_viewport_height,
-                scroll_viewport_width: node.scroll_viewport_width,
-                scroll_content_height: node.scroll_content_height,
-                scroll_content_width: node.scroll_content_width,
-                scroll_reverse: node.scroll_reverse,
-                subcomposed: node.subcomposed,
-            });
+            node_state.push(LayoutNodeTransactionState::capture(idx, node));
             if let Some(scroll) = node.modifier.vertical_scroll_state() {
                 scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
             }
@@ -208,6 +229,7 @@ impl LayoutTransaction {
             composer.pending_states.pending_ids().len(),
         );
 
+        let geometry_journal = super::geometry_journal::begin_geometry_journal();
         let mut transaction = Self {
             composer: composer as *mut Composer,
             snapshot: Some(LayoutTransactionSnapshot {
@@ -228,6 +250,7 @@ impl LayoutTransaction {
                 scroll_limits,
             }),
             committed: false,
+            geometry_journal,
             #[cfg(feature = "bench-internals")]
             bench_split: (Duration::ZERO, Duration::ZERO),
             #[cfg(feature = "bench-internals")]
@@ -264,6 +287,7 @@ impl LayoutTransaction {
     pub(super) fn commit(&mut self) {
         self.committed = true;
         self.snapshot = None;
+        let _ = super::geometry_journal::end_geometry_journal(self.geometry_journal, false);
     }
 
     unsafe fn rollback(&mut self) {
@@ -271,6 +295,8 @@ impl LayoutTransaction {
             return;
         };
         let composer = unsafe { &mut *self.composer };
+        let geometry_entries =
+            super::geometry_journal::end_geometry_journal(self.geometry_journal, true);
 
         composer.pending_states.restore_pending(&snapshot.pending);
         composer.layout_dirty_keys = snapshot.layout_dirty_keys;
@@ -318,17 +344,36 @@ impl LayoutTransaction {
         composer.arena.free = snapshot.free_nodes;
         composer.arena.free_policies = snapshot.free_policies;
 
+        #[cfg(test)]
+        let journal_only = composer.geometry_journal_only;
+        #[cfg(not(test))]
+        let journal_only = false;
+        #[cfg(debug_assertions)]
+        if !journal_only {
+            // The snapshot is still the oracle. A journal entry that differs from the pass-start
+            // snapshot means a writer changed geometry before recording its pre-image.
+            let same = |pre: &LayoutNodeTransactionState, original: &LayoutNodeTransactionState| {
+                pre.measured_size == original.measured_size
+                    && pre.position == original.position
+                    && pre.focused == original.focused
+                    && pre.scroll_viewport_height == original.scroll_viewport_height
+                    && pre.scroll_viewport_width == original.scroll_viewport_width
+                    && pre.scroll_content_height == original.scroll_content_height
+                    && pre.scroll_content_width == original.scroll_content_width
+                    && pre.scroll_reverse == original.scroll_reverse
+                    && pre.subcomposed == original.subcomposed
+            };
+            for pre in &geometry_entries {
+                if let Some(original) = snapshot.node_state.get(pre.idx) {
+                    debug_assert!(same(pre, original), "geometry journal pre-image out of date");
+                }
+            }
+        }
         for state in snapshot.node_state {
             if let Some(node) = composer.arena.nodes.get_mut(state.idx) {
-                node.focused = state.focused;
-                node.measured_size = state.measured_size;
-                node.position = state.position;
-                node.scroll_viewport_height = state.scroll_viewport_height;
-                node.scroll_viewport_width = state.scroll_viewport_width;
-                node.scroll_content_height = state.scroll_content_height;
-                node.scroll_content_width = state.scroll_content_width;
-                node.scroll_reverse = state.scroll_reverse;
-                node.subcomposed = state.subcomposed;
+                if !journal_only {
+                    state.restore(node);
+                }
                 // Force a complete retry. This is safer than restoring a
                 // partially rebuilt paragraph or measurement cache.
                 node.mark_dirty();
@@ -336,6 +381,14 @@ impl LayoutTransaction {
                 node.cached_constraints = None;
                 if let Ok(mut paragraph) = node.cached_paragraph.try_borrow_mut() {
                     *paragraph = None;
+                }
+            }
+        }
+        if journal_only {
+            // Test-only oracle path: the first-write journal alone restores geometry.
+            for pre in geometry_entries.into_iter().rev() {
+                if let Some(node) = composer.arena.nodes.get_mut(pre.idx) {
+                    pre.restore(node);
                 }
             }
         }

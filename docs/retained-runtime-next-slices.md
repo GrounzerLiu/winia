@@ -109,3 +109,22 @@ fields, both scroll content fields, `scroll_reverse` and `subcomposed` and then 
 every one of those fields equals its pre-pass value. An unchanged-constraints `layout()` call folds
 before reaching the policy, so the test changes the root constraints to force the pass. This is the
 comparison point a gateway must keep passing after each converted writer.
+
+Round 21 added the geometry journal itself (`winia/src/runtime/composer/geometry_journal.rs`).
+A layout transaction pushes a frame stamped with a fresh id; `record_geometry_preimage(nodes, idx)`
+stores the node's nine geometry fields the first time the frame sees that index and does nothing
+for later calls. Stamps are per-frame ids, so ending a frame needs no O(arena) clearing; frames
+nest because a subcomposed layout runs its own composer's layout inside the outer measurement.
+The measure engine records a node after its fold check and records the children before a policy's
+`measure` or `place` runs, the place-only replay records the same set, the engine records the root
+before writing `measured_size` after the root measure, and subcomposition adoption records its
+parent before setting `subcomposed` (and later the parent size). The snapshot remains the rollback
+oracle: in debug builds rollback compares every journal entry with the snapshot pre-image and
+fails if a writer recorded after changing a field. A test-only `Composer::geometry_journal_only`
+switch restores geometry from the journal instead of the snapshot; with it set,
+`a_layout_panic_restores_every_geometry_field_of_the_snapshot` and the new
+`a_layout_panic_after_a_real_child_measure_restores_engine_written_scroll_fields` pass
+(journal records: policy-written fields of a child; engine-written `scroll_viewport_height` of a
+child measured with taller constraints before the panic). Composer 144, layout 514 and the full
+lib suite 2802 passed plus one wall-clock shared-transition test that passed alone and in two
+full module runs (95 tests each).

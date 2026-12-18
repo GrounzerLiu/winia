@@ -264,6 +264,8 @@ pub(crate) fn adopt_parked(
             continue;
         };
         // Mark the policy that parked the entry, never its measuring ancestors.
+        // Adoption also resizes the parent (`sized_by_content`), so capture its pre-image first.
+        crate::runtime::composer::record_geometry_preimage(&arena.nodes, parent);
         arena.nodes[parent].subcomposed = true;
         let sized_by_content = entry.sized_by_content();
         let mut inner = entry.into_composer();
