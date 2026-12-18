@@ -7325,4 +7325,72 @@ mod cleanup_tests {
         );
         assert!(!composer.pending_states.pending_ids().contains(&counter.signal_id()));
     }
+
+    /// Checks the section 2 ownership invariant: walking the children lists from the root reaches
+    /// each live node exactly once, and every non-root live node names its structural parent
+    /// through `parent_slot_key`.
+    fn assert_structural_ownership(composer: &Composer, context: &str) {
+        let nodes = &composer.arena.nodes;
+        let Some(root) = composer.arena.root else {
+            return;
+        };
+        let mut reaches = vec![0u32; nodes.len()];
+        let mut stack = vec![root];
+        while let Some(idx) = stack.pop() {
+            reaches[idx] += 1;
+            stack.extend(nodes[idx].children.iter().copied());
+        }
+        for (idx, count) in reaches.iter().enumerate() {
+            assert!(
+                *count <= 1,
+                "{context}: node {idx} is reached {count} times from the root"
+            );
+        }
+        for (idx, node) in nodes.iter().enumerate() {
+            if reaches[idx] == 0 || idx == root {
+                continue;
+            }
+            let Some(parent_key) = node.parent_slot_key else {
+                panic!("{context}: live node {idx} has no parent_slot_key");
+            };
+            let parents: Vec<usize> = (0..nodes.len())
+                .filter(|&p| reaches[p] > 0 && nodes[p].children.contains(&idx))
+                .collect();
+            assert_eq!(parents.len(), 1, "{context}: node {idx} must have one structural parent");
+            assert_eq!(
+                nodes[parents[0]].slot_key, parent_key,
+                "{context}: node {idx} names the wrong parent"
+            );
+        }
+    }
+
+    #[test]
+    fn structural_ownership_survives_insert_move_and_remove() {
+        let mut composer = Composer::new();
+        let order: State<Vec<u32>> = State::new(vec![1, 2, 3]);
+        let source = order.clone();
+        let build = move |ctx: &mut ComposeCtx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+            for id in source.get() {
+                ctx.key(id, |ctx| {
+                    let leaf = ctx.next_key();
+                    ctx.start_leaf(leaf, Modifier::new().size(40.0, 10.0));
+                    ctx.end_node();
+                });
+            }
+            ctx.end_node();
+        };
+        composer.compose(build.clone());
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        assert_structural_ownership(&composer, "initial");
+        order.set(vec![3, 1, 4]);
+        composer.compose(build.clone());
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        assert_structural_ownership(&composer, "after a move and an insert");
+        order.set(vec![4]);
+        composer.compose(build);
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        assert_structural_ownership(&composer, "after removals");
+    }
 }
