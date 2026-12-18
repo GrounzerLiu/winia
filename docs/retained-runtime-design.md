@@ -41,6 +41,8 @@ Built-in policy placement writes (child position plus measured size) go through 
 `layout::node::apply_placement`; the measure engine still records the children's geometry
 pre-images before calling any policy, so custom policies that assign the fields directly remain
 covered.
+Flex measurement counts weighted children during its first pass and, when there are none, skips its
+`allocated_main` allocation, the second measurement pass and the weighted-space sum.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

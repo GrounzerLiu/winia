@@ -8,6 +8,29 @@ use super::constraints::Constraints;
 use super::node::*;
 use crate::unit::Size;
 
+/// Same-binary benchmark switch: make layouts without weighted children run the second pass anyway.
+#[cfg(feature = "bench-internals")]
+thread_local! {
+    static BENCH_ALWAYS_RUN_WEIGHTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "bench-internals")]
+pub(crate) fn bench_set_always_runs_weighted_passes(enabled: bool) {
+    BENCH_ALWAYS_RUN_WEIGHTED.with(|slot| slot.set(enabled));
+}
+
+#[inline]
+fn runs_weighted_passes(weighted_count: usize) -> bool {
+    #[cfg(feature = "bench-internals")]
+    {
+        weighted_count > 0 || BENCH_ALWAYS_RUN_WEIGHTED.with(|slot| slot.get())
+    }
+    #[cfg(not(feature = "bench-internals"))]
+    {
+        weighted_count > 0
+    }
+}
+
 // ── FlexAxis trait ──
 
 /// The main/cross-axis mapping. Every method is an associated function, so monomorphisation makes
@@ -262,7 +285,6 @@ pub(crate) fn measure_flex<A: FlexAxis>(
     // layout override replaces that return with the placeholder size the parent was
     // told, which would otherwise let a weighted hero shrink to its natural width
     // mid-flight while a trailing sibling slides over it.
-    let mut allocated_main: Vec<Option<f32>> = vec![None; n];
     let mut total_fixed_main: f32 = 0.0;
     // The gaps charged to the non-weighted children so far, each capped at what the axis had left
     // when it was charged — Compose's `fixedSpace` accumulation. `last_gap` is Compose's
@@ -273,10 +295,12 @@ pub(crate) fn measure_flex<A: FlexAxis>(
     let mut last_gap: f32 = 0.0;
     let mut max_cross: f32 = 0.0;
     let mut total_weight: f32 = 0.0;
+    let mut weighted_count: usize = 0;
 
     for (i, &c) in children.iter().enumerate() {
         if let Some(w) = weight_of(nodes, c) {
             total_weight += w;
+            weighted_count += 1;
             continue;
         }
         // Every preceding NON-WEIGHTED child charges its gap, whatever it measured — Compose adds
@@ -301,6 +325,15 @@ pub(crate) fn measure_flex<A: FlexAxis>(
         last_gap = spacing.min((main_remaining - size_main).max(0.0));
         charged_spacing += last_gap;
     }
+    // Weighted children remember the main slot their parent allocated so placement can reuse it.
+    // Without any weighted child both this vector and the whole second measurement pass below
+    // are skipped.
+    let measure_weighted = runs_weighted_passes(weighted_count);
+    let mut allocated_main: Vec<Option<f32>> = if measure_weighted {
+        vec![None; n]
+    } else {
+        Vec::new()
+    };
 
     // What is left over
     //
@@ -325,10 +358,6 @@ pub(crate) fn measure_flex<A: FlexAxis>(
     };
     // Gaps among the weighted children; the gaps next to a non-weighted one are already in
     // `charged_spacing` (`RowColumnMeasurePolicy.kt:163`).
-    let weighted_count = children
-        .iter()
-        .filter(|&&c| weight_of(nodes, c).is_some())
-        .count();
     if weighted_count == 0 {
         charged_spacing -= last_gap;
     }
@@ -337,6 +366,9 @@ pub(crate) fn measure_flex<A: FlexAxis>(
     let remaining = (target_main - fixed_space - arrangement_spacing_total).max(0.0);
 
     // ── Phase 2: the weighted children ──
+    // A layout without weights has nothing to measure here: skipping this pass also skips the
+    // per-child weight scan it would do only to hit `continue` every time.
+    if measure_weighted {
     for (i, &c) in children.iter().enumerate() {
         if let Some(w) = weight_of(nodes, c) {
             // `remaining * (w / total_weight)`, not `remaining * w / total_weight`: two finite
@@ -370,6 +402,7 @@ pub(crate) fn measure_flex<A: FlexAxis>(
             child_sizes[i] = size;
         }
     }
+    }
 
     // ── Phase 3: the size and the layout ──
     //
@@ -380,7 +413,7 @@ pub(crate) fn measure_flex<A: FlexAxis>(
     // Summing `spacing * (n - 1)` instead (what this did) inflates an over-full container: 50 + 40
     // with a 60 dp gap in a 100 dp column reported 110, where Compose caps the gap at 50 and
     // reports 100. The upper clamp was hiding it until the size stopped being coerced.
-    let weighted_space = {
+    let weighted_space = if measure_weighted {
         let measured: f32 = allocated_main
             .iter()
             .enumerate()
@@ -393,6 +426,8 @@ pub(crate) fn measure_flex<A: FlexAxis>(
             f32::MAX
         };
         (measured + arrangement_spacing_total).clamp(0.0, cap)
+    } else {
+        0.0
     };
     let total_content_main = fixed_space + weighted_space;
 
@@ -482,7 +517,11 @@ pub(crate) fn measure_flex<A: FlexAxis>(
             A::cross_size(*child_size)
         };
         // A weighted child keeps its allocated slot (see `allocated_main`).
-        let child_main = allocated_main[i].unwrap_or_else(|| A::main_size(*child_size));
+        let child_main = allocated_main
+            .get(i)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| A::main_size(*child_size));
         let cross_offset = match line {
             // `beforeCrossAxisAlignmentLine - alignmentLinePosition`: every line-aligned child's
             // line lands on the same cross-axis position.

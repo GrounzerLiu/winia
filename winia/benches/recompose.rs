@@ -1477,6 +1477,80 @@ fn geometry_journal_benchmark(rows: usize) {
 }
 
 
+/// Compare flex layout that runs phase 2 without weighted children with one that skips it.
+#[cfg(feature = "bench-internals")]
+fn flex_unweighted_benchmark(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 400;
+    struct Arm {
+        tree: IndependentTree,
+        force: bool,
+        layout: Vec<Duration>,
+        flex_body: Vec<Duration>,
+    }
+    fn make_arm(rows: usize, frames: usize, force: bool) -> Arm {
+        let mut tree = IndependentTree::new(rows);
+        tree.composer.bench_set_flex_weighted_pass(force);
+        tree.frame();
+        let _ = tree.composer.bench_take_layout_profile();
+        take_labels_run();
+        take_roots_run();
+        take_rows_run();
+        Arm {
+            tree,
+            force,
+            layout: Vec::with_capacity(frames),
+            flex_body: Vec::with_capacity(frames),
+        }
+    }
+    impl Arm {
+        fn frame(&mut self, frame: usize, record: bool) {
+            let row = self.tree.states.len() / 2;
+            self.tree.states[row].set((frame + 1) as i64);
+            black_box(self.tree.recompose_only());
+            self.tree.composer.bench_set_flex_weighted_pass(self.force);
+            let start = Instant::now();
+            self.tree.layout_only();
+            let elapsed = start.elapsed();
+            let profile = self.tree.composer.bench_take_layout_profile();
+            take_labels_run();
+            take_roots_run();
+            take_rows_run();
+            if record {
+                self.layout.push(elapsed);
+                self.flex_body.push(profile.flex_body);
+            }
+            assert!(profile.real_measures > 0, "the row's text must be measured");
+        }
+    }
+    let mut arms = [make_arm(rows, FRAMES, true), make_arm(rows, FRAMES, false)];
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        let order: [usize; 2] = if frame % 2 == 0 { [0, 1] } else { [1, 0] };
+        for index in order {
+            arms[index].frame(frame, record);
+        }
+    }
+    arms[0].tree.composer.bench_set_flex_weighted_pass(false);
+    println!(
+        "\n--- flex unweighted passes: run them vs skip them ({} rows) ---",
+        arms[0].tree.states.len()
+    );
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating call order");
+    for (i, name) in ["runs phase 2", "skips phase 2"].into_iter().enumerate() {
+        let arm = &mut arms[i];
+        for (label, times) in [
+            ("layout API", &mut arm.layout),
+            ("flex body", &mut arm.flex_body),
+        ] {
+            times.sort_unstable();
+            let p50 = times[times.len() / 2].as_secs_f64() * 1e6;
+            let p95 = times[(times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+            println!("  {name:<16} {label:<12} p50 {p50:>9.2} us  p95 {p95:>9.2} us");
+        }
+    }
+}
+
 /// Compare both relocation walkers on the same tree with alternating call order.
 #[cfg(feature = "bench-internals")]
 fn relocation_walk_benchmark(rows: usize) {
@@ -1893,6 +1967,11 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "geometry-journal") {
         geometry_journal_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "flex-unweighted") {
+        flex_unweighted_benchmark(800);
         return;
     }
     #[cfg(feature = "bench-internals")]

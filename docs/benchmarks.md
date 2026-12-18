@@ -1854,6 +1854,31 @@ theirs. Rollback restores the old limit through `set_backchannel`, without notif
 `a_failed_layout_restores_the_scroll_limit_and_the_retry_rewrites_it` checks the value, the still
 queued retry notification and the next successful pass.
 
+### A flex layout without weights skips the weighted pass
+
+Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- flex-unweighted`.
+
+`measure_flex` used to allocate `allocated_main: Vec<Option<f32>>` for every child, then make a
+second pass over all children only to find that none carries a `weight` modifier, and a third pass
+over `allocated_main` for the weighted-space sum. It now counts weighted children during the first
+pass and, when that count is zero, skips the allocation, the second pass and the weighted-space
+sum. Weighted trees run the same code as before.
+
+Same-binary A/B on the 800-row independent tree (100 warmup + 400 measured frames per arm,
+alternating call order; the "runs phase 2" arm restores the old behavior through
+`bench_set_flex_weighted_pass`):
+
+| Run | Runs phase 2: layout API / flex body p50 | Skips phase 2: layout API / flex body p50 |
+| --- | ---: | ---: |
+| 1 | 147.20 / 48.30 µs | 144.90 / 47.00 µs |
+| 2 | 148.40 / 48.60 µs | 145.00 / 46.90 µs |
+
+In these two clean runs the layout API drops by 2.3–3.4 µs and the flex body by 1.3–1.7 µs. A
+third run was noisy (layout API 190.80 vs 162.00 µs, flex body 56.30 vs 53.30 µs) and is not used.
+A pre/post pair of single-arm `layout-snapshot` runs agrees in direction (flex body 53.50 µs
+before, 49.40–50.80 µs over three runs after) but mixes builds, so only the same-binary table is
+read for the result.
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the

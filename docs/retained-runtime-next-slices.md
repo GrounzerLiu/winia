@@ -165,3 +165,13 @@ a policy's `place`, so the journal covers direct field writes by custom policies
 subcomposition `sized_by_content` write is a parent size calculation, not a placement, and its
 pre-image is already the parent record made at adoption. Behavior is unchanged: 514 layout tests and
 the full suite pass.
+
+Round 26 cut the per-child overhead of `measure_flex` for layouts without weights. The first pass
+now counts weighted children while it already reads each weight; when the count is zero,
+`allocated_main` is not allocated, the second pass (which previously walked every child only to
+`continue`) does not run, and the weighted-space sum is zero instead of walking the allocation
+vector. Placement reads the allocation through `.get(i)` so an empty vector is valid. Weighted
+trees keep the old path. `-- flex-unweighted` is a same-binary A/B: one arm forces the old passes
+through a bench-only toggle. Clean runs: flex body p50 48.30 → 47.00 and 48.60 → 46.90 µs; layout
+API p50 147.20 → 144.90 and 148.40 → 145.00 µs. One noisy run (layout API 190.80 vs 162.00 µs) is
+not used. Full lib suite: 2804 passed.

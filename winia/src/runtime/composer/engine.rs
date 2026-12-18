@@ -1752,6 +1752,13 @@ impl Composer {
         self.bench_relocation_clone_children = enabled;
     }
 
+    /// Run flex phase 2 even without weighted children, for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_flex_weighted_pass(&mut self, enabled: bool) {
+        crate::layout::flex::bench_set_always_runs_weighted_passes(enabled);
+    }
+
     /// Keep the per-node geometry capture for a same-build benchmark comparison.
     #[cfg(feature = "bench-internals")]
     #[doc(hidden)]
