@@ -245,6 +245,11 @@ pub struct LayoutNode {
     /// measurement that produced it; an unchanged node is folded by `measure_node` and keeps its
     /// lines. Usually empty, and an empty `Vec` does not allocate.
     pub alignment_lines: Vec<(AlignmentLine, f32)>,
+    /// The placement recipe the measure policy returned on its last real measure: one entry per
+    /// child, in the order handed to `place`. Kept so a placement-only pass can replay `place`
+    /// without measuring again. Deliberately outside the panic snapshot: a rollback marks nodes
+    /// dirty, so a stale recipe is overwritten by the retry's measure before it could be read.
+    pub(crate) placements_cache: Vec<Placement>,
     /// The size of the CONTENT inside a node whose own `Modifier::minimum_interactive_size` grew the
     /// box, as `(width, height)`. Kept as a field rather than read back from the
     /// `MinimumInteractive*AlignmentLine`s because a container MERGES its children's alignment lines
@@ -561,6 +566,7 @@ impl LayoutNode {
             measured_size: Size::ZERO,
             position: Offset::ZERO,
             alignment_lines: Vec::new(),
+            placements_cache: Vec::new(),
             minimum_interactive_content: None,
             minimum_interactive_painted: None,
             content_shift: None,
@@ -672,6 +678,7 @@ impl Default for LayoutNode {
             measured_size: Size::ZERO,
             position: Offset::ZERO,
             alignment_lines: Vec::new(),
+            placements_cache: Vec::new(),
             minimum_interactive_content: None,
             minimum_interactive_painted: None,
             content_shift: None,

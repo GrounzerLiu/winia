@@ -7484,4 +7484,35 @@ mod cleanup_tests {
             "the layout pass records the placement read again"
         );
     }
+
+    #[test]
+    fn a_policy_measure_keeps_its_placement_recipe_on_the_node() {
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+            for _ in 0..3 {
+                let leaf = ctx.next_key();
+                ctx.start_leaf(leaf, Modifier::new().size(40.0, 10.0));
+                ctx.end_node();
+            }
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        let root_idx = composer.layout_root_idx().unwrap();
+        let root = &composer.arena.nodes[root_idx];
+        assert_eq!(root.placements_cache.len(), 3, "one placement per child");
+        for (i, &child) in root.children.iter().enumerate() {
+            assert_eq!(
+                root.placements_cache[i].position,
+                composer.arena.nodes[child].position,
+                "recipe entry {i} is the placement the policy applied"
+            );
+        }
+        let leaf_idx = root.children[1];
+        assert!(
+            composer.arena.nodes[leaf_idx].placements_cache.is_empty(),
+            "a leaf without a policy has no recipe"
+        );
+    }
 }

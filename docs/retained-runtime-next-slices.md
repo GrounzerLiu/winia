@@ -29,7 +29,14 @@ place with. A placement-only path therefore starts by caching `Vec<Placement>` p
 keyed by node index in the Composer, cleared on rollback; `Placement` is `Clone`), reusing it in
 `measure_node_inner` when the node is place-dirty, its constraints equal the cached ones and the
 policy version and alignment-line inputs are unchanged. Unknown policies stay on the conservative
-measure path. Nothing of this cache exists yet.
+measure path.
+
+Round 11 added the cache: `LayoutNode::placements_cache: Vec<Placement>` is filled with the policy's
+returned placements on every real measure (currently cloned once per measure, a cost to remove when
+the reuse path lands). It is deliberately outside the panic snapshot: a rollback marks nodes dirty,
+so a stale recipe is overwritten before it could be read. Test
+`a_policy_measure_keeps_its_placement_recipe_on_the_node` checks the per-child positions and that a
+policy-less leaf has no recipe. The reuse path is next.
 
 ## A. Two read frames for measurement and placement (section 6)
 

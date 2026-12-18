@@ -871,6 +871,8 @@ pub(crate) fn measure_node_inner(
         );
         let (size, placements) =
             policies[pidx].measure(nodes, policies, &children, inner_constraints);
+        // Keep the recipe: a placement-only pass replays `place` with it instead of measuring.
+        nodes[idx].placements_cache = placements.clone();
         #[cfg(feature = "bench-internals")]
         drop(policy_timer);
         // After measuring, sync a lazy list's content height/width into the node fields (the render
