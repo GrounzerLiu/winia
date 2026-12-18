@@ -1,0 +1,18 @@
+# Lifetime protocol: test evidence
+
+This note maps each row of the lifetime table in [the design](retained-runtime-design.md) section 2 to
+the tests that pin it today, and names what is still only exercised indirectly. It was written while
+auditing the table; no production behaviour changed with it.
+
+| Event | Contract | Evidence | Gap |
+| --- | --- | --- | --- |
+| Skip | Keep outputs, state, reads and callbacks; preserve independently dirty descendants | `runtime::composer::tests::a_claimed_root_keeps_its_index_between_layouts` (an all-skipped tree keeps its node links and reuse index across composes); `independent_label_in_skipped_group_keeps_its_reader` (a skipped group keeps a label reader that is restarted independently) | No single test asserts that a skipped subtree keeps its callbacks *and* its non-label reads; those follow from the same slot payload, not from a dedicated assertion. |
+| Keyed move under the same owner | Keep matching records; reorder output without disposal | `runtime::composer::tests::a_keyed_sibling_that_moves_keeps_its_slots`; `text_patch_falls_back_for_keyed_moves_insertions_and_removals` (a move falls back to structural collection rather than patching leaves) | Revalidation of parent constraints after the move is covered by layout tests, not by this row. |
+| Ordinary removal | Detach, invalidate handles, unsubscribe, cancel input and focus references, dispose once after commit | `test_compose_read_removal_unsubscribes_stale_state`; `test_removed_read_notification_during_compose_is_dropped`; `test_layout_slot_reads_remove_removed_slot`; `a_partial_claim_reclaims_only_the_removed_sibling`; `layout::node::modifier_node_tests::detach_runs_before_on_remove_on_both_paths` | "Dispose once after commit" has no single named test that asserts the call count across a failed pass; the removal tests above assert the observable dependencies instead. |
+| Explicit movable content | Transfer ownership as a unit; refresh inherited context; rebind subscriptions before retiring old routing | `runtime::movable::an_inlined_payload_is_a_child_of_the_invoking_component`, `handles_remembered_in_a_loop_survive_being_invoked_deeper_down`, `removing_and_reinserting_a_child_preserves_only_surviving_state`, `a_keyed_remember_inside_movable_content_survives_a_resize_of_its_host`, `state_survives_a_move_between_parents` | "Rebind subscriptions before retiring old routing" is covered by the state-survival tests, not by an explicit ordering assertion. |
+| Shared transition exit | Transfer paint ownership to the transition root; exclude from normal hit testing; release paint once | `components::shared_transition::modifiers::flight_cancel_on_dispose_and_close`; the shared transition tests under `components::shared_transition::tier0_tests` | Hit-test exclusion during a flight is exercised through the shared-transition suite, not by a row-specific unit test. |
+| Parked subcomposition | Keep its own identity domain until adoption commits | `layout::box_with_constraints::a_parked_subcomposition_is_not_reused_by_another_composer`; `layout::subcompose::a_recycled_parent_rejects_an_old_parked_subtree` | None known. |
+
+Reading the table: the first column is the design event, the second the contract sentence from the design,
+the third the named tests that would fail if the behaviour regressed, and the fourth anything the audit
+could not tie to a named assertion. The gaps are about assertion shape, not observed failures.

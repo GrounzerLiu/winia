@@ -15,6 +15,8 @@ the removal path and republished after the commit without a refill walk (`a_clai
 A per-composer request epoch is bumped by every enqueue. A compose pass snapshots it before draining,
 and records it as acknowledged only when the pass commits, so a write that lands during the pass leaves
 a newer request outstanding.
+The section 2 lifetime table is mapped to named tests (and its remaining assertion gaps) in
+[the lifetime audit](retained-runtime-lifetime.md).
 The window composition convergence loop spends at most sixteen passes per frame; when the budget is
 spent the remaining requests stay queued for the next frame instead of spinning this one.
 
