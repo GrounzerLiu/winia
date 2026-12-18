@@ -1155,6 +1155,7 @@ struct SnapshotArm {
     transaction: Vec<Duration>,
     body: Vec<Duration>,
     cleanup: Vec<Duration>,
+    propagate: Vec<Duration>,
     labels: usize,
     roots: usize,
     rows: usize,
@@ -1162,10 +1163,17 @@ struct SnapshotArm {
 
 #[cfg(feature = "bench-internals")]
 impl SnapshotArm {
-    fn new(rows: usize, frames: usize, clone_snapshot: bool, cleanup_every_frame: bool) -> Self {
+    fn new(
+        rows: usize,
+        frames: usize,
+        clone_snapshot: bool,
+        cleanup_every_frame: bool,
+        std_dirty_hasher: bool,
+    ) -> Self {
         let mut tree = IndependentTree::new(rows);
         tree.composer.bench_set_layout_snapshot_clone(clone_snapshot);
         tree.composer.bench_set_cleanup_every_frame(cleanup_every_frame);
+        tree.composer.bench_set_dirty_std_hasher(std_dirty_hasher);
         tree.frame();
         let _ = tree.composer.bench_take_layout_profile();
         take_labels_run();
@@ -1177,6 +1185,7 @@ impl SnapshotArm {
             transaction: Vec::with_capacity(frames),
             body: Vec::with_capacity(frames),
             cleanup: Vec::with_capacity(frames),
+            propagate: Vec::with_capacity(frames),
             labels: 0,
             roots: 0,
             rows: 0,
@@ -1199,6 +1208,7 @@ impl SnapshotArm {
             self.transaction.push(profile.transaction);
             self.body.push(profile.total);
             self.cleanup.push(profile.subscription_cleanup);
+            self.propagate.push(profile.invalidation_propagate);
             self.labels += labels;
             self.roots += roots;
             self.rows += rows;
@@ -1217,6 +1227,7 @@ impl SnapshotArm {
         report(&format!("{label} layout body"), &mut self.body);
         report(&format!("{label} layout API"), &mut self.layout);
         report(&format!("{label} subscription cleanup"), &mut self.cleanup);
+        report(&format!("{label} invalidate: propagate"), &mut self.propagate);
         let frames = self.layout.len();
         assert_eq!(self.labels, frames, "one label reader per frame");
         assert_eq!(self.roots, 0, "label restarts must not enter the root");
@@ -1225,13 +1236,37 @@ impl SnapshotArm {
 }
 
 
+
+#[cfg(feature = "bench-internals")]
+fn layout_dirty_benchmark(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 400;
+    let mut arms = [
+        SnapshotArm::new(rows, FRAMES, false, false, false),
+        SnapshotArm::new(rows, FRAMES, false, false, true),
+    ];
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        let order: [usize; 2] = if frame % 2 == 0 { [0, 1] } else { [1, 0] };
+        for index in order {
+            arms[index].frame(frame, record);
+        }
+    }
+    let rows = arms[0].tree.states.len();
+    println!("\n--- dirty-key walk: pre-mixed hasher vs std hasher ({rows} rows, one row changes per frame) ---");
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating call order");
+    for (index, name) in [(0usize, "pre-mixed set"), (1, "std set")] {
+        arms[index].report(name);
+    }
+}
+
 #[cfg(feature = "bench-internals")]
 fn layout_cleanup_benchmark(rows: usize) {
     const WARMUP: usize = 100;
     const FRAMES: usize = 400;
     let mut arms = [
-        SnapshotArm::new(rows, FRAMES, false, false),
-        SnapshotArm::new(rows, FRAMES, false, true),
+        SnapshotArm::new(rows, FRAMES, false, false, false),
+        SnapshotArm::new(rows, FRAMES, false, true, false),
     ];
     for frame in 0..(WARMUP + FRAMES) {
         let record = frame >= WARMUP;
@@ -1253,8 +1288,8 @@ fn layout_snapshot_benchmark(rows: usize) {
     const WARMUP: usize = 100;
     const FRAMES: usize = 400;
     let mut arms = [
-        SnapshotArm::new(rows, FRAMES, true, false),
-        SnapshotArm::new(rows, FRAMES, false, false),
+        SnapshotArm::new(rows, FRAMES, true, false, false),
+        SnapshotArm::new(rows, FRAMES, false, false, false),
     ];
     for frame in 0..(WARMUP + FRAMES) {
         let record = frame >= WARMUP;
@@ -1688,6 +1723,11 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "layout-cleanup") {
         layout_cleanup_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-dirty") {
+        layout_dirty_benchmark(800);
         return;
     }
     if args.iter().any(|a| a == "container") {

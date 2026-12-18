@@ -227,6 +227,17 @@ predicate form so that set can be used directly.
 289.5–296.8 µs, and the every-frame arm still shows ~21 µs of cleanup against the 54.7 µs the SipHash
 version cost. Numbers and the split are in [the benchmark notes](benchmarks.md#subscription-cleanup-ran-every-frame-and-rebuilt-its-live-set-with-siphash).
 
+## P4 follow-up: the dirty-key set uses the pre-mixed hasher
+
+`apply_layout_dirty` walks every node once per pass and asks whether that node's slot key is dirty —
+3201 lookups against a std `HashSet<u64>` for a set that usually holds one key. The walk was 59.0 µs
+of the 70.7 µs invalidation phase.
+
+`layout_dirty_keys` is now `SlotKeySet` (the `SlotKeyHasher` the key maps already use), and the walk
+takes the membership test as a predicate so a single binary can compare it against the std arm. The
+same-build comparison is 59.8–60.0 µs down to 33.2–33.6 µs per pass; numbers in
+[the benchmark notes](benchmarks.md#the-dirty-key-walk-asked-a-hash-lookup-per-node).
+
 ## Verification and rollback
 
 - Count actual loop visits in tests, not inferred time. Distinguish arena slots (including free slots) from reachable nodes. Check initial layout, identical constraints, resize, stale flags, scroll limits and rollback.

@@ -1633,6 +1633,31 @@ The benchmark-only phase profiler is enabled by `bench-internals`; it is not pre
 
 
 
+
+### The dirty-key walk asked a hash lookup per node
+
+With the cleanup split out, the phase table's "invalidation propagation" read 70.7 µs: 11.7 µs to
+consume the pending invalidations and **59.0 µs to propagate them to ancestors**. `apply_layout_dirty`
+visits every node once — a child that is dirty drags its parent with it — and asks, per node,
+`dirty_keys.contains(&slot_key)`: 3201 lookups against a std `HashSet<u64>` on a pass that usually
+holds one key.
+
+These are the same identities the slot-key maps already hash: keys that have been through the
+composer's `mix_key`, never attacker-supplied. `layout_dirty_keys` is now `SlotKeySet`, on
+`SlotKeyHasher`, and `apply_layout_dirty` takes the membership test as a predicate so the std arm
+stays compiled under `bench-internals` for the comparison.
+
+`-- layout-dirty` runs both arms in one process (800 rows, one row changes per frame, 100 warmup
+frames, 400 measured frames per arm, alternating call order):
+
+| Run | Pre-mixed set: propagate p50 / p95 | std set: propagate p50 / p95 | Body, pre-mixed / std |
+| --- | ---: | ---: | ---: |
+| 1 | 33.6 / 38.8 µs | 60.0 / 66.7 µs | 270.5 / 297.4 µs |
+| 2 | 33.2 / 40.3 µs | 59.8 / 64.9 µs | 272.7 / 299.2 µs |
+
+The walk itself costs about 10 ns per node; the hashing was more than half of its time. Expressed as
+a share of the pass, the change is 26–27 µs of a 297 µs layout.
+
 ### Subscription cleanup ran every frame, and rebuilt its live set with SipHash
 
 The phase table's "dependencies and selection" row was another bucket. Its nested rows at 4001 slots

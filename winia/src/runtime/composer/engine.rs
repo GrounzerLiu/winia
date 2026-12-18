@@ -122,7 +122,7 @@ pub struct Composer {
     /// The coordinator (shared_transition's flight writer) seeds the flight endpoints'
     /// slot_keys here every frame: `layout()` clears layout_dirty across the whole tree first, then re-marks ancestors by this set;
     /// without seeding, a folded parent would never be descended into (per-frame re-measurement could never happen).
-    pub(crate) layout_dirty_keys: HashSet<u64>,
+    pub(crate) layout_dirty_keys: crate::layout::node::SlotKeySet,
     /// Whether the last layout pass still describes the tree: composition and any layout
     /// invalidation clear it, and `layout()` returns early while it holds. A frame that only
     /// repaints (the caret blink, a hover colour) must not pay the measure walk.
@@ -142,6 +142,9 @@ pub struct Composer {
     /// Forces the per-frame subscription prune for a same-build benchmark comparison.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_cleanup_every_frame: bool,
+    /// Runs the dirty-key walk against a std-hashed set for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    pub(super) bench_dirty_std_hasher: bool,
     /// Set by the shared-element writers when a flight attaches its layout override for the
     /// FIRST time (the node had none). The override can only be attached after layout —
     /// resolving a flight needs the target's measured rect — so the pass that just ran told
@@ -350,7 +353,7 @@ impl Composer {
             layout_slot_reads: crate::layout::node::SlotKeyMap::default(),
             layout_slot_reads_undo: Vec::new(),
             layout_deps: HashMap::new(),
-            layout_dirty_keys: HashSet::new(),
+            layout_dirty_keys: crate::layout::node::SlotKeySet::default(),
             layout_valid: false,
             last_layout_constraints: None,
             last_layout_origin: None,
@@ -362,6 +365,8 @@ impl Composer {
             bench_layout_snapshot_clone: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_cleanup_every_frame: false,
+            #[cfg(feature = "bench-internals")]
+            bench_dirty_std_hasher: false,
             removed_slot_keys: HashSet::new(),
             pending_states,
             pending_params: Vec::new(),
@@ -1649,6 +1654,13 @@ impl Composer {
         self.bench_cleanup_every_frame = enabled;
     }
 
+    /// Price the std hasher on the dirty-key walk for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_dirty_std_hasher(&mut self, enabled: bool) {
+        self.bench_dirty_std_hasher = enabled;
+    }
+
     /// Read-only access to the measure policy pool (used by measure_node)
     pub fn arena_policies(&self) -> &[Box<dyn MeasurePolicy>] {
         &self.arena.policies
@@ -1723,6 +1735,25 @@ impl Composer {
         if let Some(root_idx) = self.arena.root
             && !self.layout_dirty_keys.is_empty()
         {
+            #[cfg(feature = "bench-internals")]
+            let slow_keys = self.bench_dirty_std_hasher.then(|| {
+                self.layout_dirty_keys.iter().copied().collect::<std::collections::HashSet<u64>>()
+            });
+            #[cfg(feature = "bench-internals")]
+            if let Some(slow_keys) = &slow_keys {
+                crate::layout::node::apply_layout_dirty_std(
+                    &mut self.arena.nodes,
+                    root_idx,
+                    slow_keys,
+                );
+            } else {
+                crate::layout::node::apply_layout_dirty(
+                    &mut self.arena.nodes,
+                    root_idx,
+                    &self.layout_dirty_keys,
+                );
+            }
+            #[cfg(not(feature = "bench-internals"))]
             crate::layout::node::apply_layout_dirty(
                 &mut self.arena.nodes,
                 root_idx,

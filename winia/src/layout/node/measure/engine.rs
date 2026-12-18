@@ -24,14 +24,34 @@ use super::*;
 pub(crate) fn apply_layout_dirty(
     nodes: &mut [LayoutNode],
     root_idx: usize,
+    dirty_keys: &crate::layout::node::SlotKeySet,
+) {
+    walk_layout_dirty(nodes, root_idx, &|key: &u64| dirty_keys.contains(key));
+}
+
+/// The same walk against a std-hashed key set, which production no longer uses. Kept under
+/// `bench-internals` so one release binary can price the hasher on the real walk.
+#[cfg(feature = "bench-internals")]
+#[doc(hidden)]
+pub fn apply_layout_dirty_std(
+    nodes: &mut [LayoutNode],
+    root_idx: usize,
     dirty_keys: &std::collections::HashSet<u64>,
+) {
+    walk_layout_dirty(nodes, root_idx, &|key: &u64| dirty_keys.contains(key));
+}
+
+fn walk_layout_dirty(
+    nodes: &mut [LayoutNode],
+    root_idx: usize,
+    hit_key: &impl Fn(&u64) -> bool,
 ) {
     pub(crate) fn walk(
         nodes: &mut [LayoutNode],
         idx: usize,
-        dirty_keys: &std::collections::HashSet<u64>,
+        hit_key: &impl Fn(&u64) -> bool,
     ) -> bool {
-        let hit = dirty_keys.contains(&nodes[idx].slot_key);
+        let hit = hit_key(&nodes[idx].slot_key);
         if hit {
             nodes[idx].layout_dirty = true;
         }
@@ -41,7 +61,7 @@ pub(crate) fn apply_layout_dirty(
         let n = nodes[idx].children.len();
         for i in 0..n {
             let child = nodes[idx].children[i];
-            if walk(nodes, child, dirty_keys) {
+            if walk(nodes, child, hit_key) {
                 child_hit = true;
             }
         }
@@ -50,7 +70,7 @@ pub(crate) fn apply_layout_dirty(
         }
         hit || child_hit
     }
-    walk(nodes, root_idx, dirty_keys);
+    walk(nodes, root_idx, hit_key);
 }
 
 impl FlightMeasureFrame {

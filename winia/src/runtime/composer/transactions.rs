@@ -61,7 +61,7 @@ impl Drop for ComposeRuntimeTransaction {
 /// the invalidation batch for a retry.
 pub(super) struct LayoutTransactionSnapshot {
     pub(super) pending: Vec<StateId>,
-    pub(super) layout_dirty_keys: HashSet<u64>,
+    pub(super) layout_dirty_keys: crate::layout::node::SlotKeySet,
     pub(super) prev_node_by_key: crate::layout::node::NodeIndex,
     /// The deep clone the transaction used to keep. `None` means the frame logged pre-images
     /// into `layout_slot_reads_undo` instead; `Some` is the benchmark comparison arm.
@@ -336,7 +336,7 @@ pub(super) struct ComposeDependencySnapshot {
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) pending: Vec<StateId>,
-    pub(super) layout_dirty_keys: HashSet<u64>,
+    pub(super) layout_dirty_keys: crate::layout::node::SlotKeySet,
     pub(super) removed_slot_keys: HashSet<u64>,
 }
 
