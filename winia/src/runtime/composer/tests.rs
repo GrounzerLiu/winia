@@ -7393,4 +7393,65 @@ mod cleanup_tests {
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
         assert_structural_ownership(&composer, "after removals");
     }
+
+    #[test]
+    fn a_policy_read_in_place_lands_in_the_place_read_set() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+
+        #[derive(Debug)]
+        struct ReadsInPlace {
+            state: State<i32>,
+        }
+        impl MeasurePolicy for ReadsInPlace {
+            fn measure(
+                &self,
+                _n: &mut Vec<LayoutNode>,
+                _p: &[Box<dyn MeasurePolicy>],
+                _c: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                (Size::new(50.0, 20.0), Vec::new())
+            }
+            fn place(&self, _n: &mut Vec<LayoutNode>, _c: &[usize], _p: &[Placement]) {
+                let _ = self.state.get();
+            }
+        }
+
+        let mut composer = Composer::new();
+        let read = State::new(0i32);
+        let policy_state = read.clone();
+        composer.compose(|ctx| {
+            let key = ctx.next_key();
+            ctx.start_container(
+                key,
+                Modifier::new(),
+                ReadsInPlace {
+                    state: policy_state.clone(),
+                },
+            );
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        let root = composer.layout_root_idx().unwrap();
+        let slot_key = composer.arena.nodes[root].slot_key;
+        assert!(
+            composer
+                .place_slot_reads
+                .get(&slot_key)
+                .is_some_and(|reads| reads.contains(&read.signal_id())),
+            "the read made inside place is recorded against the placing slot"
+        );
+        assert!(
+            composer
+                .layout_slot_reads
+                .get(&slot_key)
+                .is_some_and(|reads| reads.contains(&read.signal_id())),
+            "and it is still merged into the layout graph, so invalidation is unchanged"
+        );
+        assert!(
+            composer.place_slot_reads.values().all(|reads| reads.len() == 1),
+            "no other slot has place reads"
+        );
+    }
 }

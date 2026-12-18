@@ -12,7 +12,9 @@ the layout dependency sets and invalidation behaviour are unchanged. Step 3 (a `
 Round 7 added the forward graph: `Composer::place_slot_reads` holds the placement reads per slot,
 with its own pre-image undo replayed on rollback. The layout pass drains the place buffer after the
 walk, merges it into the layout dependency set (unchanged invalidation) and records the per-slot
-place set. The reverse `place_deps` map and dirty classification are still open.
+place set. Round 8 added the integration test: a custom `MeasurePolicy` whose `place` reads a
+`State` lands in `place_slot_reads` for its own slot while still appearing in the layout graph. The
+reverse `place_deps` map and dirty classification are still open.
 
 ## A. Two read frames for measurement and placement (section 6)
 
