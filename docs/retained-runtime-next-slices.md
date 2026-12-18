@@ -1,0 +1,46 @@
+# Retained runtime: next slices and where they attach
+
+Working notes for the open items of [the design](retained-runtime-design.md). Each slice names the
+code it touches and how it will be judged. Written in goal round 5; nothing here is implemented yet.
+
+## A. Two read frames for measurement and placement (section 6)
+
+Today one dependency frame covers the whole layout: `begin_layout_deps_with_queue` in
+`winia/src/runtime/composer/engine.rs` opens `DepMode::Layout`, and every read made while measuring or
+placing lands in the same `layout_slot_reads` map. The reconcile step (same file, the loop over
+`measured_keys`) replaces the entry of a slot that ran measure and leaves folded slots alone.
+
+Plan:
+
+1. Add `DepMode::Place` beside `Compose` and `Layout` in `winia/src/runtime/state/deps.rs`, with its
+   own buffer and `take` helper so a place read cannot be mistaken for a measure read.
+2. In `measure_node_inner` (`winia/src/layout/node/measure/engine.rs`) open a nested place frame
+   around `policies[pidx].place(...)` (and around the default-leaf placement). Reads recorded there
+   go to `place_slot_reads` / `place_deps`; every other read keeps going to the measure maps.
+3. Invalidation: a state that only appears in `place_deps` marks its slots as place-dirty instead of
+   layout-dirty. First cut: a place-dirty slot still runs the ordinary measure path (classification
+   only, no behaviour change). Acceptance: existing layout tests pass and a new test shows a state
+   read only inside a policy's `place` is recorded in `place_deps` and not in `layout_slot_reads`.
+4. Then the placement-only path: when a slot is place-dirty with unchanged constraints and a valid
+   measure cache, re-run `place` on the cached placements and publish geometry; measure is skipped.
+   Acceptance: measure-call counter stays flat for a placement-only change, and geometry matches the
+   full-path result for the same tree.
+
+Risk: a policy that reads state in `place` and lets that value leak into `measure` would be classified
+wrongly. The nested frame restores the outer mode on drop, so a read after `place` returns is a
+measure read again.
+
+## B. Geometry journal (section 7)
+
+`LayoutTransaction::new` still captures one `LayoutNodeTransactionState` per arena slot (about
+56 bytes each; measured 18-19 us at 4001 nodes). The design converts writers to a first-write journal
+one category at a time, keeping the snapshot as the oracle.
+
+First category: geometry (`measured_size`, `position`, `focused`, the four scroll fields,
+`scroll_reverse`, `subcomposed`). Introduce one gateway (`record_geometry(idx)` before a write) and a
+journal vector stamped with the transaction id; rollback replays it in reverse. While converting,
+the snapshot still runs and a debug assertion compares the restored state after both restores.
+
+Open question before writing code: writes outside a transaction (`app/scroll.rs`, `overscroll.rs`)
+use the same fields but are not rolled back today, so the gateway has to be a no-op when no
+transaction is active rather than journaling unconditionally.
