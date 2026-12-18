@@ -1801,7 +1801,7 @@ impl Composer {
                     root_idx,
                     slow_keys,
                 );
-            } else {
+            } else if !self.propagate_layout_dirty_up_parents(root_idx) {
                 crate::layout::node::apply_layout_dirty(
                     &mut self.arena.nodes,
                     root_idx,
@@ -1809,11 +1809,15 @@ impl Composer {
                 );
             }
             #[cfg(not(feature = "bench-internals"))]
-            crate::layout::node::apply_layout_dirty(
-                &mut self.arena.nodes,
-                root_idx,
-                &self.layout_dirty_keys,
-            );
+            {
+                if !self.propagate_layout_dirty_up_parents(root_idx) {
+                    crate::layout::node::apply_layout_dirty(
+                        &mut self.arena.nodes,
+                        root_idx,
+                        &self.layout_dirty_keys,
+                    );
+                }
+            }
         }
         self.layout_dirty_keys.clear();
         #[cfg(feature = "bench-internals")]
@@ -2242,6 +2246,48 @@ impl Composer {
     /// Move layout-only invalidations into layout_dirty_keys without consuming
     /// an ID that also requires composition. This makes direct layout() calls
     /// correct while preserving a mixed compose/layout notification for compose().
+    /// Mark the layout-dirty ancestors of every dirty key by following `parent_slot_key` up to the
+    /// root, resolving each key through the reuse index. Returns false when a key or one of its
+    /// parents cannot be resolved to a node of the current tree (a fresh node the index does not
+    /// know yet, a detached subtree); the caller then runs the full walk, which is idempotent over
+    /// whatever this pass already marked.
+    fn propagate_layout_dirty_up_parents(&mut self, root_idx: usize) -> bool {
+        let keys: Vec<u64> = self.layout_dirty_keys.iter().copied().collect();
+        for key in keys {
+            let Some(mut idx) = self
+                .prev_node_by_key
+                .get(&key)
+                .and_then(|handle| handle.resolve_slot(&self.arena.nodes, key))
+            else {
+                return false;
+            };
+            loop {
+                self.arena.nodes[idx].layout_dirty = true;
+                if idx == root_idx {
+                    break;
+                }
+                let Some(parent_key) = self.arena.nodes[idx].parent_slot_key else {
+                    return false;
+                };
+                let Some(parent_idx) = self
+                    .prev_node_by_key
+                    .get(&parent_key)
+                    .and_then(|handle| handle.resolve_slot(&self.arena.nodes, parent_key))
+                else {
+                    return false;
+                };
+                // A slot key can be reassigned (a node keeps its index but moves to a new key),
+                // which would leave `parent_slot_key` pointing at whoever holds the old key now.
+                // Only the node whose child list contains this index is the real parent.
+                if parent_idx == idx || !self.arena.nodes[parent_idx].children.contains(&idx) {
+                    return false;
+                }
+                idx = parent_idx;
+            }
+        }
+        true
+    }
+
     fn consume_layout_pending(&mut self) {
         let compose_ids: HashSet<StateId> = self.slot_deps.keys().copied().collect();
         let layout_ids: HashSet<StateId> = self.layout_deps.keys().copied().collect();

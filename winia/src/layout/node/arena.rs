@@ -338,6 +338,9 @@ pub struct LayoutNode {
     pub(crate) scroll_content_width: f32,
     /// The parent's id, set by `add_child` (keyboard events bubble with it).
     pub(crate) parent_id: Option<u64>,
+    /// The parent's slot key, set by `add_child`. Lets layout invalidation walk from a dirty key up
+    /// to the root instead of scanning the whole arena.
+    pub(crate) parent_slot_key: Option<u64>,
     /// The last `(x, y, width, height)` reported to this node's position callbacks, in window
     /// coordinates. `None` means "never reported", so the first placement always fires.
     pub(crate) last_global_position: Option<(f32, f32, f32, f32)>,
@@ -583,6 +586,7 @@ impl LayoutNode {
             scroll_content_width: 0.0,
             scroll_reverse: false,
             parent_id: None,
+            parent_slot_key: None,
             last_global_position: None,
             focus_reported: Some(crate::focus::FocusState::default()),
             attached_modifier_nodes: Vec::new(),
@@ -696,6 +700,7 @@ impl Default for LayoutNode {
             scroll_content_width: 0.0,
             scroll_reverse: false,
             parent_id: None,
+            parent_slot_key: None,
             last_global_position: None,
             focus_reported: Some(crate::focus::FocusState::default()),
             attached_modifier_nodes: Vec::new(),
@@ -1040,6 +1045,7 @@ impl NodeArena {
     pub fn add_child(&mut self, parent: usize, child_idx: usize) {
         self.nodes[parent].children.push(child_idx);
         self.nodes[child_idx].parent_id = Some(self.nodes[parent].id);
+        self.nodes[child_idx].parent_slot_key = Some(self.nodes[parent].slot_key);
     }
 
     pub fn get(&self, idx: usize) -> &LayoutNode {

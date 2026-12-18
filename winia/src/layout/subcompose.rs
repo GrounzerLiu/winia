@@ -300,6 +300,7 @@ fn adopt_one(
         node.children = node.children.iter().map(|&c| c + node_base).collect();
         node.measure_policy = node.measure_policy.map(|p| p + policy_base);
         node.parent_id = None;
+        node.parent_slot_key = None;
         arena.nodes.push(node);
         reused.insert(node_base + i);
     }
