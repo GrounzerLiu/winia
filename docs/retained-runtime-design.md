@@ -144,9 +144,14 @@ subcomposition is a separate path, with its own composer. The previous claim tha
 is generally composed during measurement was incorrect.
 
 The current implementation publishes registrations after composition and can also merge labels staged
-on the same composer during a successful layout. One initial-frame test observes a root pass after a lazy-item state
-change, but does not identify its cause or show the steady-state hit rate. In particular it does not
-prove that lazy-list bookkeeping writes cause the fallback, or that every lazy list must fall back.
+on the same composer during a successful layout. `independent_label_falls_back_inside_a_lazy_list`
+observes a root pass after a lazy-item state change. After the first layout the changed row state is
+not in `layout_deps` (asserted in the test), so that fallback is not caused by a layout read.
+Instrumenting `try_restart_independent_labels` showed the refusal at the reader check: the state's
+compose reader scope is not among the registered independent-label scopes. After the fallback pass a
+second row write still took the root path, and the pending queue held two ids after that write. No
+steady-state hit has been observed. The cause is the reader-scope registration, not a lazy-list
+bookkeeping write.
 
 ## 4. Incremental application of output
 

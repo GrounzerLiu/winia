@@ -1505,14 +1505,20 @@ fn independent_label_falls_back_inside_a_lazy_list() {
         labels.load(Ordering::Relaxed) > 0,
         "the lazy list must compose some items before this test means anything"
     );
+    assert!(
+        !composer.layout_deps.contains_key(&rows[2].signal_id()),
+        "after the first layout the row state is not a layout read"
+    );
     labels.store(0, Ordering::Relaxed);
     roots.set(0);
     rows[2].set(7);
     let composed = composer.recompose(build);
     composer.layout(bounds);
     assert!(composed, "the write has to schedule something");
-    // This only records the initial-frame behavior. It does not establish the cause or show
-    // whether a settled list can restart a label independently.
+    // This records the first-write behavior. The probe showed the refusal is at the reader check:
+    // the state's compose reader scope is not one of the registered independent-label scopes
+    // (the state is not in layout_deps). Repeated writes were also observed to take the root
+    // pass; a steady-state hit is not demonstrated. See docs/retained-runtime-design.md section 3.4.
     assert_eq!(
         roots.get(),
         1,
