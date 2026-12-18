@@ -19,10 +19,15 @@ The section 2 lifetime table is mapped to named tests (and its remaining asserti
 [the lifetime audit](retained-runtime-lifetime.md).
 The window composition convergence loop spends at most sixteen passes per frame; when the budget is
 spent the remaining requests stay queued for the next frame instead of spinning this one.
+Placement reads go to their own map (`place_slot_reads`) and every `place` call runs inside
+`DepMode::Place`; a state read only by placement classifies as place-dirty. When the node is clean
+and its constraints match, `measure_node` replays `place` from the cached placement recipe without
+measuring, and the policy's measurement reads stay as they were (section 6 first cut).
 
-Open: the ordered change list (section 4), request epochs and owner ordering (section 5), separate
-measure and place read frames (section 6), the remaining journal categories (section 7), cached
-drawing (section 8) and the dual-fixture replay (section 10).
+Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
+implemented), the rest of the section 6 geometry records (incoming constraints, policy version,
+clip and transform inputs), the remaining journal categories (section 7), cached drawing (section 8)
+and the dual-fixture replay (section 10).
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 
