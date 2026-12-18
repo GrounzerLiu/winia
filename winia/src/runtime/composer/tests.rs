@@ -7515,4 +7515,118 @@ mod cleanup_tests {
             "a leaf without a policy has no recipe"
         );
     }
+
+    #[test]
+    fn a_place_only_invalidation_replays_place_without_measuring() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct PlaceOffset {
+            state: State<f32>,
+            measured: Arc<AtomicUsize>,
+            placed: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for PlaceOffset {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.measured.fetch_add(1, Ordering::Relaxed);
+                let mut placements = Vec::new();
+                for &child in children {
+                    let (size, _) = crate::layout::node::measure_node(
+                        nodes,
+                        policies,
+                        child,
+                        Constraints::new(0.0, 50.0, 0.0, 20.0),
+                    );
+                    placements.push(Placement {
+                        size,
+                        position: crate::unit::Offset::ZERO,
+                    });
+                }
+                (Size::new(100.0, 100.0), placements)
+            }
+            fn place(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                children: &[usize],
+                placements: &[Placement],
+            ) {
+                self.placed.fetch_add(1, Ordering::Relaxed);
+                let y = self.state.get();
+                for (i, &child) in children.iter().enumerate() {
+                    nodes[child].position =
+                        crate::unit::Offset::new(placements[i].position.x, y);
+                }
+            }
+        }
+
+        let measured = Arc::new(AtomicUsize::new(0));
+        let placed = Arc::new(AtomicUsize::new(0));
+        let offset = State::new(0.0f32);
+        let mut composer = Composer::new();
+        let (state_for_compose, measured_for_compose, placed_for_compose) =
+            (offset.clone(), measured.clone(), placed.clone());
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new(),
+                PlaceOffset {
+                    state: state_for_compose.clone(),
+                    measured: measured_for_compose.clone(),
+                    placed: placed_for_compose.clone(),
+                },
+            );
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root_idx].children[0];
+        assert_eq!(composer.arena.nodes[child].position.y, 0.0);
+        assert_eq!(measured.load(Ordering::Relaxed), 1);
+        let placed_once = placed.load(Ordering::Relaxed);
+        let root_key = composer.arena.nodes[root_idx].slot_key;
+
+        offset.set(30.0);
+        composer.layout(bounds);
+        assert_eq!(
+            composer.arena.nodes[child].position.y, 30.0,
+            "place replayed with the cached recipe reads the new offset"
+        );
+        assert_eq!(
+            measured.load(Ordering::Relaxed), 1,
+            "the placement-only pass did not measure again"
+        );
+        assert_eq!(
+            placed.load(Ordering::Relaxed),
+            placed_once + 1,
+            "place ran exactly once more"
+        );
+        assert!(
+            composer
+                .place_slot_reads
+                .get(&root_key)
+                .is_some_and(|reads| reads.contains(&offset.signal_id())),
+            "the placement read is still recorded after the replay"
+        );
+        assert!(
+            !composer
+                .layout_slot_reads
+                .get(&root_key)
+                .is_some_and(|reads| reads.contains(&offset.signal_id())),
+            "the measurement read set is untouched"
+        );
+    }
 }

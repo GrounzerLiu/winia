@@ -38,6 +38,17 @@ so a stale recipe is overwritten before it could be read. Test
 `a_policy_measure_keeps_its_placement_recipe_on_the_node` checks the per-child positions and that a
 policy-less leaf has no recipe. The reuse path is next.
 
+Round 12 added the reuse path. A place-only invalidation now sets `LayoutNode::place_dirty` on the
+node (through the reuse index; unresolvable keys fall back to the ordinary path) and marks only its
+ancestors `layout_dirty` so the walk descends; the node itself stays out of the layout-dirty set.
+`measure_node` checks `place_dirty` before the fold check and, when the node is clean, constraints
+match and it has a policy, calls `replay_place_from_recipe`: the active slot key is switched without
+recording a measured key, `place` runs with the cached placements inside a place read frame, and
+the slot is reported through `PLACE_ONLY_KEYS` so the layout pass replaces only its placement reads.
+A real measure clears `place_dirty`. Test `a_place_only_invalidation_replays_place_without_measuring`
+checks measure count stays 1, place runs once more, the position follows the new state and the
+measurement read set stays untouched.
+
 ## A. Two read frames for measurement and placement (section 6)
 
 Today one dependency frame covers the whole layout: `begin_layout_deps_with_queue` in

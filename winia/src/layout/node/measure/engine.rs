@@ -181,6 +181,18 @@ pub(crate) fn measure_node(
     // changed (`dirty` from the descriptor), and that is what re-measures it — folding an unchanged one
     // is what keeps an idle frame cheap. `layout_dirty` still forces it, which is how a state read
     // during the measurement (`first_measure`, the flight override) reaches it.
+    // A placement-only invalidation with a valid measurement: replay `place` with the recipe
+    // the last real measure returned instead of measuring again. This must run before the fold
+    // check below, which would otherwise swallow the dirty flag without placing anything.
+    if nodes[idx].place_dirty
+        && !nodes[idx].dirty
+        && !nodes[idx].layout_dirty
+        && nodes[idx].cached_constraints == Some(constraints)
+        && let Some(pidx) = nodes[idx].measure_policy
+    {
+        replay_place_from_recipe(nodes, policies, pidx, idx);
+        return (nodes[idx].measured_size, Vec::new());
+    }
     #[cfg(any(test, feature = "bench-internals"))]
     MEASURE_CALLS.with(|c| c.set(c.get() + 1));
     if !nodes[idx].dirty
@@ -196,6 +208,37 @@ pub(crate) fn measure_node(
     // A folded node keeps its flag. Adoption marks only direct owners measured this pass.
     nodes[idx].subcomposed = false;
     out
+}
+
+/// Replays `place` with the cached placement recipe, skipping measurement. The active slot key is
+/// switched without recording it as measured, so the node keeps its measurement read set; only its
+/// placement reads are replaced by the caller.
+fn replay_place_from_recipe(
+    nodes: &mut Vec<LayoutNode>,
+    policies: &[Box<dyn MeasurePolicy>],
+    pidx: usize,
+    idx: usize,
+) {
+    struct UntrackedSlotKeyGuard(u64);
+    impl Drop for UntrackedSlotKeyGuard {
+        fn drop(&mut self) {
+            crate::runtime::composer::set_active_slot_key_untracked(self.0);
+        }
+    }
+    let displaced = crate::runtime::composer::active_slot_key();
+    crate::runtime::composer::set_active_slot_key_untracked(nodes[idx].slot_key);
+    let _restore = UntrackedSlotKeyGuard(displaced);
+    nodes[idx].place_dirty = false;
+    let mut children = nodes[idx].children.clone();
+    if let Some(sub) = nodes[idx].subcomposed_child {
+        children.retain(|&c| c != sub);
+    }
+    let placements = std::mem::take(&mut nodes[idx].placements_cache);
+    let place_frame = crate::runtime::state::begin_place_reads();
+    policies[pidx].place(nodes, &children, &placements);
+    drop(place_frame);
+    nodes[idx].placements_cache = placements;
+    crate::runtime::composer::note_place_only_key(nodes[idx].slot_key);
 }
 
 /// Compose's `AspectRatioNode.findSize` (`AspectRatio.kt:163-232`): build the four candidates from
@@ -264,6 +307,8 @@ pub(crate) fn measure_node_inner(
         return (nodes[idx].measured_size, Vec::new());
     }
 
+    // A real measure refreshes the recipe, so an old placement-only flag is satisfied.
+    nodes[idx].place_dirty = false;
     // Only a real measure counts (a constant-fold hit does not, which is what lets the tests verify
     // the folding path).
     #[cfg(any(test, feature = "bench-internals"))]

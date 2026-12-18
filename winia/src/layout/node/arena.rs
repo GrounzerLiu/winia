@@ -312,6 +312,9 @@ pub struct LayoutNode {
     /// A layout-level invalidation (the two-stage dependency: a layout animation value re-measures
     /// without recomposing; cleared once measured).
     pub(crate) layout_dirty: bool,
+    /// Only the placement depends on the invalidated state: the measurement is still valid and
+    /// `place` can replay the cached `placements_cache` recipe.
+    pub(crate) place_dirty: bool,
     /// The constraints of the last measure (lets a constant layout skip re-measuring).
     pub(crate) cached_constraints: Option<Constraints>,
     /// The layout direction, snapshotted during composition (an explicit modifier beats the
@@ -578,6 +581,7 @@ impl LayoutNode {
             on_remove: None,
             dirty: true,
             layout_dirty: false,
+            place_dirty: false,
             cached_constraints: None,
             subcomposed: false,
             subcomposed_child: None,
@@ -693,6 +697,7 @@ impl Default for LayoutNode {
             on_remove: None,
             dirty: true,
             layout_dirty: false,
+            place_dirty: false,
             cached_constraints: None,
             subcomposed: false,
             subcomposed_child: None,

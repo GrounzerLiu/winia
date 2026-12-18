@@ -61,6 +61,7 @@ struct RuntimeFrame {
     group_stack: Vec<u64>,
     stmt_stack: Vec<(u32, u32)>,
     measured_layout_keys: Option<HashSet<u64>>,
+    placed_only_keys: Option<HashSet<u64>>,
 }
 
 /// Restores the surrounding runtime context on normal return and panic.
@@ -78,6 +79,8 @@ thread_local! {
     static RUNTIME_FRAME_STACK: RefCell<Vec<RuntimeFrame>> = const { RefCell::new(Vec::new()) };
     /// Set only while layout measurement is traversing nodes.
     static MEASURED_LAYOUT_KEYS: RefCell<Option<HashSet<u64>>> = const { RefCell::new(None) };
+    /// Slot keys of nodes that replayed `place` from their cached recipe this layout pass.
+    static PLACED_ONLY_KEYS: RefCell<Option<HashSet<u64>>> = const { RefCell::new(None) };
     /// Set by a `MeasurePolicy` that needs the frame to compose again after this layout.
     static COMPOSE_AFTER_LAYOUT: Cell<bool> = const { Cell::new(false) };
 }
@@ -118,6 +121,8 @@ fn begin_runtime_frame() -> RuntimeFrameGuard {
         stmt_stack: STMT_STACK.with(|stmts| std::mem::take(&mut *stmts.borrow_mut())),
         measured_layout_keys: MEASURED_LAYOUT_KEYS
             .with(|keys| std::mem::replace(&mut *keys.borrow_mut(), None)),
+        placed_only_keys: PLACED_ONLY_KEYS
+            .with(|keys| std::mem::replace(&mut *keys.borrow_mut(), None)),
     };
     RUNTIME_FRAME_STACK.with(|frames| frames.borrow_mut().push(previous));
     RuntimeFrameGuard { id, active: true }
@@ -141,6 +146,7 @@ fn restore_runtime_frame(id: u64) -> bool {
     GROUP_STACK.with(|groups| *groups.borrow_mut() = previous.group_stack);
     STMT_STACK.with(|stmts| *stmts.borrow_mut() = previous.stmt_stack);
     MEASURED_LAYOUT_KEYS.with(|keys| *keys.borrow_mut() = previous.measured_layout_keys);
+    PLACED_ONLY_KEYS.with(|keys| *keys.borrow_mut() = previous.placed_only_keys);
     true
 }
 
@@ -268,6 +274,28 @@ pub(crate) fn set_active_slot_key(key: u64) {
 /// when it returns — see `ActiveSlotKeyGuard` there for why a parent's post-child read needs that.
 pub(crate) fn active_slot_key() -> u64 {
     ACTIVE_SLOT_KEY.with(|c| c.get())
+}
+
+/// Sets the active slot key without recording the key as measured. Used by a placement-only pass,
+/// which must not replace the slot's measurement reads.
+pub(crate) fn set_active_slot_key_untracked(key: u64) {
+    ACTIVE_SLOT_KEY.with(|c| c.set(key));
+}
+
+pub(crate) fn begin_place_only_tracking() {
+    PLACED_ONLY_KEYS.with(|keys| *keys.borrow_mut() = Some(HashSet::new()));
+}
+
+pub(crate) fn take_place_only_keys() -> HashSet<u64> {
+    PLACED_ONLY_KEYS.with(|keys| keys.borrow_mut().take().unwrap_or_default())
+}
+
+pub(crate) fn note_place_only_key(key: u64) {
+    PLACED_ONLY_KEYS.with(|keys| {
+        if let Some(keys) = keys.borrow_mut().as_mut() {
+            keys.insert(key);
+        }
+    });
 }
 
 fn begin_layout_measure_tracking() {

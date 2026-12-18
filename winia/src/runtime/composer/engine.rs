@@ -1841,11 +1841,40 @@ impl Composer {
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
         self.consume_layout_pending();
-        // Classification only for now: a placement-only invalidation still takes the ordinary
-        // measurement path, so its keys join the layout-dirty set here.
-        self.layout_dirty_keys
-            .extend(self.place_dirty_keys.iter().copied());
-        self.place_dirty_keys.clear();
+        // A placement-only invalidation marks the node itself: its size is unchanged, so no
+        // ancestor is dirtied. A key the reuse index cannot resolve falls back to the ordinary
+        // measurement path.
+        if !self.place_dirty_keys.is_empty() {
+            let place_keys: Vec<u64> = self.place_dirty_keys.iter().copied().collect();
+            for key in place_keys {
+                match self
+                    .prev_node_by_key
+                    .get(&key)
+                    .and_then(|handle| handle.resolve_slot(&self.arena.nodes, key))
+                {
+                    Some(idx) => {
+                        self.arena.nodes[idx].place_dirty = true;
+                        // The walk only reaches a node through its ancestors: mark them layout
+                        // dirty so their measure runs and calls into this node, which then skips
+                        // measurement. Failing to resolve an ancestor falls back to the ordinary
+                        // path for the key.
+                        let Some(root_idx) = self.arena.root else {
+                            self.layout_dirty_keys.insert(key);
+                            continue;
+                        };
+                        if idx != root_idx
+                            && !self.mark_place_dirty_ancestors(root_idx, idx)
+                        {
+                            self.layout_dirty_keys.insert(key);
+                        }
+                    }
+                    None => {
+                        self.layout_dirty_keys.insert(key);
+                    }
+                }
+            }
+            self.place_dirty_keys.clear();
+        }
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::ConsumeInvalidation);
         // The transaction cleared stale marks. Propagate current invalidations to ancestors.
@@ -1891,6 +1920,7 @@ impl Composer {
             Arc::downgrade(&self.pending_states),
         );
         begin_layout_measure_tracking();
+        crate::runtime::composer::begin_place_only_tracking();
         // A failed previous pass may have left place reads behind; this pass starts from a clean list.
         let _ = crate::runtime::state::take_place_deps();
         // Subcomposing policies park their compositions while measuring; adopt them right after the
@@ -1978,6 +2008,7 @@ impl Composer {
         let recorded = crate::runtime::state::take_deps();
         let place_recorded = crate::runtime::state::take_place_deps();
         let measured_keys = take_layout_measure_keys();
+        let placed_only_keys = crate::runtime::composer::take_place_only_keys();
         // A Composer with no root has no live layout readers. Clear the forward
         // graph before rebuilding the reverse index so direct layout() calls
         // cannot retain subscriptions after the tree disappeared.
@@ -2035,6 +2066,16 @@ impl Composer {
             };
             changed |= !same;
             self.set_layout_slot_read(slot_key, new_set);
+            let new_place = place_reads_by_slot
+                .remove(&slot_key)
+                .filter(|reads| !reads.is_empty());
+            if self.place_slot_reads.get(&slot_key) != new_place.as_ref() {
+                place_changed = true;
+                self.set_place_slot_read(slot_key, new_place);
+            }
+        }
+        // Slots that replayed `place` from their recipe replace only their placement reads.
+        for slot_key in placed_only_keys {
             let new_place = place_reads_by_slot
                 .remove(&slot_key)
                 .filter(|reads| !reads.is_empty());
@@ -2378,6 +2419,34 @@ impl Composer {
             }
         }
         true
+    }
+
+    /// Marks the ancestors of a placement-only dirty node layout-dirty so the measure walk
+    /// descends to it (the node itself keeps `place_dirty`, without a measure flag). Returns false
+    /// when a parent link cannot be resolved, in which case the caller falls back to the ordinary
+    /// invalidation path.
+    fn mark_place_dirty_ancestors(&mut self, root_idx: usize, idx: usize) -> bool {
+        let mut cur = idx;
+        loop {
+            if cur == root_idx {
+                return true;
+            }
+            let Some(parent_key) = self.arena.nodes[cur].parent_slot_key else {
+                return false;
+            };
+            let Some(parent_idx) = self
+                .prev_node_by_key
+                .get(&parent_key)
+                .and_then(|handle| handle.resolve_slot(&self.arena.nodes, parent_key))
+            else {
+                return false;
+            };
+            if parent_idx == cur || !self.arena.nodes[parent_idx].children.contains(&cur) {
+                return false;
+            }
+            self.arena.nodes[parent_idx].layout_dirty = true;
+            cur = parent_idx;
+        }
     }
 
     pub(super) fn consume_layout_pending(&mut self) {
