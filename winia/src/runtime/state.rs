@@ -38,6 +38,15 @@ impl StateId {
     }
 }
 
+/// A set of `StateId`s on the pre-mixed hasher the slot-key maps already use.
+///
+/// The live-reader set is rebuilt from every slot read on each frame that prunes subscriptions,
+/// and it holds on the order of a thousand ids at 800 rows. SipHash spent most of that frame's
+/// 55 µs subscription cleanup on u64 identities that are neither sequential nor attacker-supplied
+/// (`docs/benchmarks.md`).
+pub(crate) type StateIdSet =
+    std::collections::HashSet<StateId, std::hash::BuildHasherDefault<crate::layout::node::SlotKeyHasher>>;
+
 /// Per-Composer invalidation queue. State creation is intentionally ownerless;
 /// a Composer subscribes when its compose/layout code reads a State.
 pub(crate) struct ComposerSubscription {
@@ -118,13 +127,19 @@ impl ComposerSubscription {
     /// a panic. Keep the tracking lock through removal so a concurrent read cannot
     /// re-add a signal before its old subscription is removed.
     pub(crate) fn retain_signals(&self, live_ids: &std::collections::HashSet<StateId>) {
+        self.retain_signals_where(|id| live_ids.contains(id));
+    }
+
+    /// [`retain_signals`](Self::retain_signals) with the predicate supplied directly, so a caller
+    /// holding a [`StateIdSet`] does not have to rebuild a std-hashed set for this one call.
+    pub(crate) fn retain_signals_where<F: Fn(&StateId) -> bool>(&self, keep: F) {
         let mut signals = self.signals.lock();
         let mut removed = Vec::new();
         signals.retain(|id, weak| {
             let Some(signal) = weak.upgrade() else {
                 return false;
             };
-            if live_ids.contains(id) {
+            if keep(id) {
                 true
             } else {
                 removed.push(signal);

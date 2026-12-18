@@ -211,6 +211,22 @@ body 98–103 µs lower because the clone arm also drops 1600 sets inside the pa
 Rollback is the old behaviour by construction: restoring `snapshot.layout_slot_reads` instead of replaying
 the log. `docs/benchmarks.md` records the split, the sizes and the three comparison runs.
 
+## P4 follow-up: prune subscriptions only when the graph moved
+
+The subscription prune (`cleanup_signal_subscriptions`) ran on every layout pass and rebuilt its
+live-id set with the std hasher. Sub-phase timers put it at 54.7 µs of a 58.8 µs "dependencies and
+selection" phase, which the phase table had read as one item.
+
+It now runs only when the passed graph actually moved: the forward map changed, a read was recorded
+for a slot that never measured (those reads are dropped, so their signals must go), or the pass is
+rootless. A failed pass is already restored by its dependency-frame guard. The live set moved to
+`StateIdSet`, which uses the pre-mixed `SlotKeyHasher` instead of SipHash, and `retain_signals` grew a
+predicate form so that set can be used directly.
+
+`-- layout-cleanup` compares both arms in one process: the layout body falls from 312.4–324.1 µs to
+289.5–296.8 µs, and the every-frame arm still shows ~21 µs of cleanup against the 54.7 µs the SipHash
+version cost. Numbers and the split are in [the benchmark notes](benchmarks.md#subscription-cleanup-ran-every-frame-and-rebuilt-its-live-set-with-siphash).
+
 ## Verification and rollback
 
 - Count actual loop visits in tests, not inferred time. Distinguish arena slots (including free slots) from reachable nodes. Check initial layout, identical constraints, resize, stale flags, scroll limits and rollback.

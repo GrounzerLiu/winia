@@ -26,6 +26,15 @@ pub struct LayoutPhaseProfile {
     pub reconcile: Duration,
     pub commit: Duration,
     pub callbacks: Duration,
+    /// Sub-splits of the three phases that remain large; each also adds into its parent.
+    pub invalidation_consume: Duration,
+    pub invalidation_propagate: Duration,
+    pub index_clear: Duration,
+    pub index_walk: Duration,
+    pub deps_record: Duration,
+    pub deps_apply: Duration,
+    pub selection_reindex: Duration,
+    pub subscription_cleanup: Duration,
     pub policy_measure: Duration,
     pub policy_place: Duration,
     pub total: Duration,
@@ -36,10 +45,18 @@ pub struct LayoutPhaseProfile {
 pub(crate) enum LayoutPhase {
     Transaction,
     Invalidation,
+    ConsumeInvalidation,
+    PropagateInvalidation,
     MeasurePlace,
     Adoption,
     Index,
+    IndexClear,
+    IndexWalk,
     Reconcile,
+    DepsRecord,
+    DepsApply,
+    SelectionReindex,
+    SubscriptionCleanup,
     Commit,
     Callbacks,
 }
@@ -69,14 +86,38 @@ impl LayoutClock {
         let destination = match phase {
             LayoutPhase::Transaction => &mut self.profile.transaction,
             LayoutPhase::Invalidation => &mut self.profile.invalidation,
+            LayoutPhase::ConsumeInvalidation => &mut self.profile.invalidation_consume,
+            LayoutPhase::PropagateInvalidation => &mut self.profile.invalidation_propagate,
             LayoutPhase::MeasurePlace => &mut self.profile.measure_place,
             LayoutPhase::Adoption => &mut self.profile.adoption,
             LayoutPhase::Index => &mut self.profile.index,
+            LayoutPhase::IndexClear => &mut self.profile.index_clear,
+            LayoutPhase::IndexWalk => &mut self.profile.index_walk,
             LayoutPhase::Reconcile => &mut self.profile.reconcile,
+            LayoutPhase::DepsRecord => &mut self.profile.deps_record,
+            LayoutPhase::DepsApply => &mut self.profile.deps_apply,
+            LayoutPhase::SelectionReindex => &mut self.profile.selection_reindex,
+            LayoutPhase::SubscriptionCleanup => &mut self.profile.subscription_cleanup,
             LayoutPhase::Commit => &mut self.profile.commit,
             LayoutPhase::Callbacks => &mut self.profile.callbacks,
         };
         *destination += elapsed;
+        // The fine-grained phases are subsets of the coarse ones; keep the parent in step so the
+        // table and the unattributed-time row stay meaningful.
+        let parent = match phase {
+            LayoutPhase::ConsumeInvalidation | LayoutPhase::PropagateInvalidation => {
+                Some(&mut self.profile.invalidation)
+            }
+            LayoutPhase::IndexClear | LayoutPhase::IndexWalk => Some(&mut self.profile.index),
+            LayoutPhase::DepsRecord
+            | LayoutPhase::DepsApply
+            | LayoutPhase::SelectionReindex
+            | LayoutPhase::SubscriptionCleanup => Some(&mut self.profile.reconcile),
+            _ => None,
+        };
+        if let Some(parent) = parent {
+            *parent += elapsed;
+        }
     }
 
     pub(crate) fn set_transaction_split(&mut self, nodes: Duration, maps: Duration) {

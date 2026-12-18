@@ -181,7 +181,7 @@ impl LayoutTransaction {
         // Production keeps pre-images of the entries the frame rewrites. The deep clone stays
         // reachable under `bench-internals` so one release binary can compare both arms.
         let layout_slot_reads = {
-            #[cfg(feature = "bench-internals")]
+            #[cfg(any(test, feature = "bench-internals"))]
             {
                 if composer.bench_layout_snapshot_clone {
                     Some(composer.layout_slot_reads.clone())
@@ -189,7 +189,7 @@ impl LayoutTransaction {
                     None
                 }
             }
-            #[cfg(not(feature = "bench-internals"))]
+            #[cfg(not(any(test, feature = "bench-internals")))]
             {
                 None
             }

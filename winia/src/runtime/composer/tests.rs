@@ -3213,6 +3213,136 @@ fn test_layout_dependency_panic_rolls_back_new_subscription() {
     );
 }
 
+/// The rollback oracle from the design document (`Replacing the whole-arena snapshot later`): while
+/// the whole-arena snapshot still covers the other categories, the pre-image journal must restore
+/// exactly what the snapshot would have for the one category it converted (dependency publication).
+///
+/// The acceptance row is "Transaction rollback": a panic inside a measure callback after the forward
+/// read map was rewritten. Both strategies run in one process; state ids are canonicalised by rank
+/// because each run creates its own states.
+#[test]
+fn journal_rollback_matches_the_snapshot_oracle() {
+    use std::panic::AssertUnwindSafe;
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Observed {
+        forward: Vec<(u64, Vec<u64>)>,
+        reverse: Vec<(u64, Vec<u64>)>,
+        handles: Vec<u64>,
+        pending: Vec<u64>,
+    }
+
+    fn observe(composer: &Composer) -> Observed {
+        let mut all: Vec<u64> = Vec::new();
+        for reads in composer.layout_slot_reads.values() {
+            all.extend(reads.iter().map(|id| id.raw()));
+        }
+        all.extend(composer.layout_deps.keys().map(|id| id.raw()));
+        all.extend(composer.layout_signal_handles.keys().map(|id| id.raw()));
+        all.extend(composer.pending_states.pending_ids().iter().map(|id| id.raw()));
+        all.sort_unstable();
+        all.dedup();
+        let rank = |id: StateId| all.binary_search(&id.raw()).unwrap_or_default() as u64;
+
+        let mut forward: Vec<(u64, Vec<u64>)> = composer
+            .layout_slot_reads
+            .iter()
+            .map(|(slot_key, reads)| {
+                let mut ranks: Vec<u64> = reads.iter().map(|id| rank(*id)).collect();
+                ranks.sort_unstable();
+                (*slot_key, ranks)
+            })
+            .collect();
+        forward.sort_unstable();
+        let mut reverse: Vec<(u64, Vec<u64>)> = composer
+            .layout_deps
+            .iter()
+            .map(|(state_id, slot_keys)| {
+                let mut keys: Vec<u64> = slot_keys.iter().copied().collect();
+                keys.sort_unstable();
+                (rank(*state_id), keys)
+            })
+            .collect();
+        reverse.sort_unstable();
+        let mut handles: Vec<u64> = composer
+            .layout_signal_handles
+            .keys()
+            .map(|id| rank(*id))
+            .collect();
+        handles.sort_unstable();
+        let mut pending: Vec<u64> = composer
+            .pending_states
+            .pending_ids()
+            .iter()
+            .map(|id| rank(*id))
+            .collect();
+        pending.sort_unstable();
+
+        Observed {
+            forward,
+            reverse,
+            handles,
+            pending,
+        }
+    }
+
+    fn run(oracle: bool) -> Observed {
+        let mut composer = Composer::new();
+        composer.bench_layout_snapshot_clone = oracle;
+        let stable = State::new(10.0f32);
+        let panic_state = State::new(20.0f32);
+        let should_panic = Arc::new(AtomicBool::new(true));
+        let constraints = crate::layout::constraints::Constraints::new(0.0, 500.0, 0.0, 500.0);
+
+        composer.compose(|ctx| {
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new().width(&stable).height(10.0));
+            ctx.end_node();
+        });
+        composer.layout(constraints);
+
+        let panic_signal = panic_state.clone();
+        let panic_flag = should_panic.clone();
+        composer.compose(|ctx| {
+            let key = ctx.next_key();
+            ctx.start_leaf(
+                key,
+                Modifier::new()
+                    .width(move || {
+                        let _ = panic_signal.get();
+                        if panic_flag.load(AtomicOrdering::Relaxed) {
+                            panic!("layout dependency panic");
+                        }
+                        20.0
+                    })
+                    .height(10.0),
+            );
+            ctx.end_node();
+        });
+        stable.as_raw().set_animating(11.0);
+        let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            composer.layout(constraints);
+        }));
+        assert!(failed.is_err(), "the measure callback must panic");
+        assert!(!composer.layout_slot_reads.is_empty());
+        observe(&composer)
+    }
+
+    let journal = run(false);
+    let oracle = run(true);
+    assert_eq!(journal.forward.len(), 1, "one slot holds a committed read");
+    assert_eq!(
+        journal.forward.first().map(|(_, reads)| reads.len()),
+        Some(1),
+        "the panic-only read must be rolled back"
+    );
+    assert_eq!(journal.forward, oracle.forward, "forward layout-read map");
+    assert_eq!(journal.reverse, oracle.reverse, "reverse layout dependencies");
+    assert_eq!(journal.handles, oracle.handles, "live layout signal handles");
+    assert_eq!(journal.pending, oracle.pending, "retained pending batch");
+}
+
 /// A panic while measuring must leave the reuse index as it was.
 ///
 /// `LayoutTransaction` MOVES `prev_node_by_key` into its snapshot before layout rebuilds it (it used to

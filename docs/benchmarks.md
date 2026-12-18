@@ -1632,6 +1632,40 @@ The callback-dispatch phase checks whether any modifier carries a position callb
 The benchmark-only phase profiler is enabled by `bench-internals`; it is not present in default builds. `position_callback_bring_into_view_runs_in_the_same_layout_pass` pins the semantics these phases rely on: a request queued from a position callback is consumed in the same layout pass and starts a scroll animation toward the requested offset.
 
 
+
+### Subscription cleanup ran every frame, and rebuilt its live set with SipHash
+
+The phase table's "dependencies and selection" row was another bucket. Its nested rows at 4001 slots
+split 58.8 µs into 0.3 µs for recording reads, 0.4 µs for applying the forward map, 3.4 µs for
+reindexing selection registrars and **54.7 µs for `cleanup_signal_subscriptions`** — the prune that
+keeps the composer's subscription set equal to the live readers.
+
+Two separate items were inside that 54.7 µs.
+
+1. The prune builds a live-id set by folding every slot read (about 1600 ids in this scene) and then
+   answers membership for every subscribed signal. That set was a std `HashSet` and paid SipHash on
+   u64 identities that are neither sequential nor attacker-supplied. It is now `StateIdSet`, on the
+   same `SlotKeyHasher` the slot-key maps already use, and `retain_signals` gained a predicate form
+   (`retain_signals_where`) so a caller holding that set does not convert it back for the call.
+2. The prune ran on every layout pass. A pass whose dependency graph did not move leaves the
+   subscription set equal to the live set, so the prune cannot remove anything. It now runs only
+   when the forward layout map moved (`changed`), when a read was recorded for a slot that never
+   measured (those reads are dropped below the loop, so their signals must be pruned), or when the
+   pass is rootless and clears the graph wholesale. A failed pass needs no help: its dependency-frame
+   guard restores the queue to the signal set it had before the pass.
+
+`-- layout-cleanup` runs both arms in one process on the same 800-row scene (one row changes per
+frame, 100 warmup frames, 400 measured frames per arm, alternating call order):
+
+| Run | Prune when moved: body p50 / p95 | Every frame: body p50 / p95 | Cleanup, moved / every frame |
+| --- | ---: | ---: | ---: |
+| 1 | 296.8 / 331.8 µs | 324.1 / 367.5 µs | 0.1 / 21.2 µs |
+| 2 | 289.5 / 318.8 µs | 312.4 / 346.2 µs | 0.1 / 20.9 µs |
+
+The every-frame arm still pays about 21 µs where the same code with SipHash paid 54.7 µs in the
+phase-table run, so the hasher alone is worth roughly 34 µs on the passes that do prune. Skipping the
+prune takes the scene from a 346.9 µs layout body to 289.5–296.8 µs.
+
 ### The transaction snapshot was copying a read map the frame does not touch
 
 The phase table's "transaction snapshot" row is itself a bucket. `LayoutTransaction::new` captures the

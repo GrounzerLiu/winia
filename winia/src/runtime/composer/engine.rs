@@ -135,8 +135,13 @@ pub struct Composer {
     last_layout_profile: crate::layout::node::LayoutPhaseProfile,
     #[cfg(feature = "bench-internals")]
     bench_relocation_clone_children: bool,
-    #[cfg(feature = "bench-internals")]
+    /// Selects the deep-clone snapshot. Kept for the design document's rollback oracle in tests
+    /// and for the same-build benchmark while the other snapshot categories stay unconverted.
+    #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_layout_snapshot_clone: bool,
+    /// Forces the per-frame subscription prune for a same-build benchmark comparison.
+    #[cfg(any(test, feature = "bench-internals"))]
+    pub(super) bench_cleanup_every_frame: bool,
     /// Set by the shared-element writers when a flight attaches its layout override for the
     /// FIRST time (the node had none). The override can only be attached after layout —
     /// resolving a flight needs the target's measured rect — so the pass that just ran told
@@ -353,8 +358,10 @@ impl Composer {
             last_layout_profile: crate::layout::node::LayoutPhaseProfile::default(),
             #[cfg(feature = "bench-internals")]
             bench_relocation_clone_children: false,
-            #[cfg(feature = "bench-internals")]
+            #[cfg(any(test, feature = "bench-internals"))]
             bench_layout_snapshot_clone: false,
+            #[cfg(any(test, feature = "bench-internals"))]
+            bench_cleanup_every_frame: false,
             removed_slot_keys: HashSet::new(),
             pending_states,
             pending_params: Vec::new(),
@@ -1180,7 +1187,7 @@ impl Composer {
     }
 
     fn cleanup_signal_subscriptions(&mut self) {
-        let mut live_ids = HashSet::new();
+        let mut live_ids = crate::runtime::state::StateIdSet::default();
         for state_ids in self.compose_slot_reads.values() {
             live_ids.extend(state_ids.iter().copied());
         }
@@ -1212,7 +1219,7 @@ impl Composer {
         for signal in removed.values() {
             signal.unsubscribe(self.pending_states.id());
         }
-        self.pending_states.retain_signals(&live_ids);
+        self.pending_states.retain_signals_where(|id| live_ids.contains(id));
     }
 
     pub(super) fn capture_compose_runtime(&self) -> ComposeRuntimeSnapshot {
@@ -1635,6 +1642,13 @@ impl Composer {
         self.bench_layout_snapshot_clone = enabled;
     }
 
+    /// Force the per-frame subscription prune for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_cleanup_every_frame(&mut self, enabled: bool) {
+        self.bench_cleanup_every_frame = enabled;
+    }
+
     /// Read-only access to the measure policy pool (used by measure_node)
     pub fn arena_policies(&self) -> &[Box<dyn MeasurePolicy>] {
         &self.arena.policies
@@ -1703,6 +1717,8 @@ impl Composer {
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
         self.consume_layout_pending();
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::ConsumeInvalidation);
         // The transaction cleared stale marks. Propagate current invalidations to ancestors.
         if let Some(root_idx) = self.arena.root
             && !self.layout_dirty_keys.is_empty()
@@ -1715,7 +1731,7 @@ impl Composer {
         }
         self.layout_dirty_keys.clear();
         #[cfg(feature = "bench-internals")]
-        profile.mark(crate::layout::node::LayoutPhase::Invalidation);
+        profile.mark(crate::layout::node::LayoutPhase::PropagateInvalidation);
         // Materialization happens only at the end of compose (full separation: the tree is built as soon as composition completes) — layout only measures.
         // Calling layout alone (no compose) leaves the tree empty — measure is a no-op (harmless)
         // Begin layout-phase dependency recording (State::get in measure → two-phase routing)
@@ -1749,6 +1765,8 @@ impl Composer {
             profile.mark(crate::layout::node::LayoutPhase::Adoption);
             // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) + dirty bubbling
             self.prev_node_by_key.clear();
+            #[cfg(feature = "bench-internals")]
+            profile.mark(crate::layout::node::LayoutPhase::IndexClear);
             crate::runtime::materialize::collect_layout_index(
                 &mut self.arena,
                 root_idx,
@@ -1758,9 +1776,13 @@ impl Composer {
             self.subcompositions.clear();
             // No root means every old layout dependency is stale.
             self.prev_node_by_key.clear();
+            #[cfg(feature = "bench-internals")]
+            profile.mark(crate::layout::node::LayoutPhase::IndexClear);
+            #[cfg(feature = "bench-internals")]
+            profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
         }
         #[cfg(feature = "bench-internals")]
-        profile.mark(crate::layout::node::LayoutPhase::Index);
+        profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
 
         let recorded = crate::runtime::state::take_deps();
         let measured_keys = take_layout_measure_keys();
@@ -1785,6 +1807,8 @@ impl Composer {
                 .entry(signal.id())
                 .or_insert_with(|| signal.clone());
         }
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::DepsRecord);
 
         // Replace only slots that actually ran measure. A cached slot is absent
         // from measured_keys and therefore keeps its last successful reads.
@@ -1820,19 +1844,33 @@ impl Composer {
         if changed {
             self.rebuild_layout_reverse_deps();
         }
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::DepsApply);
+        // Only a frame whose dependency graph moved can leave a subscription the graph does not
+        // hold: a frame that changed nothing leaves the queue's signal set equal to the live set.
+        // A failed frame is restored by its dependency-frame guard, a rootless pass clears the
+        // graph wholesale, and reads recorded for a slot that never measured are dropped below —
+        // that last case is the one a leftover read set reports.
+        let graph_moved = changed || !reads_by_slot.is_empty() || self.arena.root.is_none();
+        #[cfg(feature = "bench-internals")]
+        let graph_moved = graph_moved || self.bench_cleanup_every_frame;
 
         // Selection registration lives on the nodes, not in composition: a text that Skips never
         // re-registers, so the table can only be ordered/pruned from the tree. Do it here, after the
         // walk, where every live node is known and document order is the arena's child order.
         self.reindex_selection_registrars();
+        #[cfg(feature = "bench-internals")]
+        profile.mark(crate::layout::node::LayoutPhase::SelectionReindex);
 
-        self.cleanup_signal_subscriptions();
+        if graph_moved {
+            self.cleanup_signal_subscriptions();
+        }
         self.debug_assert_dependency_graphs();
         self.pending_states.drain_matching(|id| {
             !self.slot_deps.contains_key(&id) && !self.layout_deps.contains_key(&id)
         });
         #[cfg(feature = "bench-internals")]
-        profile.mark(crate::layout::node::LayoutPhase::Reconcile);
+        profile.mark(crate::layout::node::LayoutPhase::SubscriptionCleanup);
         // Normal layout completion restores the outer dependency frame. A panic
         // before this point drops the guard and rolls back partial subscriptions.
         dependency_frame.commit();

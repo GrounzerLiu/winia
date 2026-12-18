@@ -1046,6 +1046,12 @@ impl DetailedLayoutSamples {
         report_phase("invalidation propagation", &self.profiles, |p| {
             p.invalidation
         });
+        report_phase("  invalidate: consume", &self.profiles, |p| {
+            p.invalidation_consume
+        });
+        report_phase("  invalidate: propagate", &self.profiles, |p| {
+            p.invalidation_propagate
+        });
         report_phase("recursive measure+place", &self.profiles, |p| {
             p.measure_place
         });
@@ -1057,8 +1063,18 @@ impl DetailedLayoutSamples {
         });
         report_phase("subcomposition adoption", &self.profiles, |p| p.adoption);
         report_phase("index and dirty bubbling", &self.profiles, |p| p.index);
+        report_phase("  index: clear", &self.profiles, |p| p.index_clear);
+        report_phase("  index: walk", &self.profiles, |p| p.index_walk);
         report_phase("dependencies and selection", &self.profiles, |p| {
             p.reconcile
+        });
+        report_phase("  deps: record", &self.profiles, |p| p.deps_record);
+        report_phase("  deps: apply", &self.profiles, |p| p.deps_apply);
+        report_phase("  selection reindex", &self.profiles, |p| {
+            p.selection_reindex
+        });
+        report_phase("  subscription cleanup", &self.profiles, |p| {
+            p.subscription_cleanup
         });
         report_phase("commit and cache pruning", &self.profiles, |p| p.commit);
         report_phase("callbacks and publication", &self.profiles, |p| p.callbacks);
@@ -1138,6 +1154,7 @@ struct SnapshotArm {
     layout: Vec<Duration>,
     transaction: Vec<Duration>,
     body: Vec<Duration>,
+    cleanup: Vec<Duration>,
     labels: usize,
     roots: usize,
     rows: usize,
@@ -1145,9 +1162,10 @@ struct SnapshotArm {
 
 #[cfg(feature = "bench-internals")]
 impl SnapshotArm {
-    fn new(rows: usize, frames: usize, clone_snapshot: bool) -> Self {
+    fn new(rows: usize, frames: usize, clone_snapshot: bool, cleanup_every_frame: bool) -> Self {
         let mut tree = IndependentTree::new(rows);
         tree.composer.bench_set_layout_snapshot_clone(clone_snapshot);
+        tree.composer.bench_set_cleanup_every_frame(cleanup_every_frame);
         tree.frame();
         let _ = tree.composer.bench_take_layout_profile();
         take_labels_run();
@@ -1158,6 +1176,7 @@ impl SnapshotArm {
             layout: Vec::with_capacity(frames),
             transaction: Vec::with_capacity(frames),
             body: Vec::with_capacity(frames),
+            cleanup: Vec::with_capacity(frames),
             labels: 0,
             roots: 0,
             rows: 0,
@@ -1179,6 +1198,7 @@ impl SnapshotArm {
             self.layout.push(elapsed);
             self.transaction.push(profile.transaction);
             self.body.push(profile.total);
+            self.cleanup.push(profile.subscription_cleanup);
             self.labels += labels;
             self.roots += roots;
             self.rows += rows;
@@ -1196,10 +1216,35 @@ impl SnapshotArm {
         report(&format!("{label} transaction"), &mut self.transaction);
         report(&format!("{label} layout body"), &mut self.body);
         report(&format!("{label} layout API"), &mut self.layout);
+        report(&format!("{label} subscription cleanup"), &mut self.cleanup);
         let frames = self.layout.len();
         assert_eq!(self.labels, frames, "one label reader per frame");
         assert_eq!(self.roots, 0, "label restarts must not enter the root");
         assert_eq!(self.rows, 0, "label restarts must not enter row bodies");
+    }
+}
+
+
+#[cfg(feature = "bench-internals")]
+fn layout_cleanup_benchmark(rows: usize) {
+    const WARMUP: usize = 100;
+    const FRAMES: usize = 400;
+    let mut arms = [
+        SnapshotArm::new(rows, FRAMES, false, false),
+        SnapshotArm::new(rows, FRAMES, false, true),
+    ];
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        let order: [usize; 2] = if frame % 2 == 0 { [0, 1] } else { [1, 0] };
+        for index in order {
+            arms[index].frame(frame, record);
+        }
+    }
+    let rows = arms[0].tree.states.len();
+    println!("\n--- subscription cleanup: moved-graph only vs every frame ({rows} rows, one row changes per frame) ---");
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating call order");
+    for (index, name) in [(0usize, "prune when moved"), (1, "prune every frame")] {
+        arms[index].report(name);
     }
 }
 
@@ -1208,8 +1253,8 @@ fn layout_snapshot_benchmark(rows: usize) {
     const WARMUP: usize = 100;
     const FRAMES: usize = 400;
     let mut arms = [
-        SnapshotArm::new(rows, FRAMES, true),
-        SnapshotArm::new(rows, FRAMES, false),
+        SnapshotArm::new(rows, FRAMES, true, false),
+        SnapshotArm::new(rows, FRAMES, false, false),
     ];
     for frame in 0..(WARMUP + FRAMES) {
         let record = frame >= WARMUP;
@@ -1638,6 +1683,11 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "layout-snapshot") {
         layout_snapshot_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "layout-cleanup") {
+        layout_cleanup_benchmark(800);
         return;
     }
     if args.iter().any(|a| a == "container") {
