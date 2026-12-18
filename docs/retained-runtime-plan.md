@@ -211,6 +211,17 @@ body 98–103 µs lower because the clone arm also drops 1600 sets inside the pa
 Rollback is the old behaviour by construction: restoring `snapshot.layout_slot_reads` instead of replaying
 the log. `docs/benchmarks.md` records the split, the sizes and the three comparison runs.
 
+Towards the remaining snapshot categories: a census of the node fields the transaction captures
+(measured_size, position, focused, both scroll viewports, both scroll content extents, reverse and
+subcomposed) counts about 25 production write sites, not the 233 a raw grep suggests — that figure was
+counting test modules. Two thirds of them are the same shape: a policy applying a placement
+(`nodes[c].position = placements[i].position; nodes[c].measured_size = placements[i].size;`) in
+column, row, box, flow, flexbox, grid, the lazy policies, custom and subcompose. The measure engine
+holds the rest. So a gateway plus a first-write journal is a bounded refactor, but its ceiling is the
+whole 13.9 µs node capture, it only pays out once every field is converted, and the journal adds a
+logged write on frames that measure every node. Convert it as a structural step, not as a frame-time
+win.
+
 ## P4 follow-up: prune subscriptions only when the graph moved
 
 The subscription prune (`cleanup_signal_subscriptions`) ran on every layout pass and rebuilt its
@@ -237,6 +248,19 @@ of the 70.7 µs invalidation phase.
 takes the membership test as a predicate so a single binary can compare it against the std arm. The
 same-build comparison is 59.8–60.0 µs down to 33.2–33.6 µs per pass; numbers in
 [the benchmark notes](benchmarks.md#the-dirty-key-walk-asked-a-hash-lookup-per-node).
+
+## P4 follow-up: the reuse index survives an unchanged shape
+
+`collect_layout_index` mixes two jobs: it rebuilds the `slot_key → NodeHandle` map, which depends on
+the tree's shape, and it bubbles child dirty flags to parents, which depends on which nodes are
+dirty. The walking itself was 77 µs at 4001 slots — 49 µs of it key insertion — on a frame that
+usually only dirtied one label.
+
+`mark_structure_changed` and `mark_node_dirtied` now record when those two facts move (allocation,
+node removal, `materialize`, `adopt_parked`, and `LayoutNode::mark_dirty`). A pass whose shape did not
+move keeps `prev_node_by_key` and runs `collect_layout_bubble`; the transaction takes the map only
+when a rebuild will run, which also stops the rebuild from allocating a fresh 4001-entry map every
+frame. Numbers in [the benchmark notes](benchmarks.md#the-reuse-index-only-rebuilds-when-the-tree-changed-shape).
 
 ## Verification and rollback
 

@@ -1,6 +1,18 @@
 # Winia retained runtime: design and migration specification
 
-**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for measurements. Layout preparation uses one snapshot walk. Subcomposition and ordinary node reuse validate allocation identities. Stable leaf groups retain their links and update plain labels individually. Independent restart covers plain labels that own their reads (section 3.3); cached drawing remains a proposal.
+**Status: staged implementation against `v2@2c33e9d`.** See the [delivery plan](retained-runtime-plan.md) for the
+delivery sequence and [the benchmark notes](benchmarks.md) for the numbers behind each claim.
+
+Implemented: one snapshot walk in layout preparation, with the forward read map kept as pre-images
+instead of being deep-cloned (one of the five journal categories in section 7 converted); allocation
+identity validation on subcomposition and ordinary node reuse; stable leaf groups that retain their
+links and update plain labels individually; independent restart for plain labels that own their reads
+(section 3.3); origin-only layout reuse (section 4.0); a subscription prune that runs only when the
+dependency graph moved, and a prune and dirty-key walk on the pre-mixed hasher the key maps use.
+
+Open: the ordered change list (section 4), request epochs and owner ordering (section 5), separate
+measure and place read frames (section 6), the remaining journal categories (section 7), cached
+drawing (section 8) and the dual-fixture replay (section 10).
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 

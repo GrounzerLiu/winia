@@ -1634,6 +1634,39 @@ The benchmark-only phase profiler is enabled by `bench-internals`; it is not pre
 
 
 
+### The reuse index only rebuilds when the tree changed shape
+
+`collect_layout_index` rebuilds `slot_key → NodeHandle` for the whole tree on every pass, and it mixes
+two jobs that depend on different facts: the map depends on the tree's **shape** (allocation,
+removal, adoption, a materialization pass), the dirty bubbling on **which nodes are dirty**. Each now
+has an epoch — `mark_structure_changed` and `mark_node_dirtied` record when those writes happen — and
+a pass whose shape epoch did not move keeps the map it holds, while a pass whose dirty epoch moved
+runs `collect_layout_bubble`: the same post-order walk without key insertion.
+
+Two costs went away together. The walk itself was 77 µs at 4001 slots, 49 µs of it key insertion; and
+because the transaction `std::mem::take`s the map before a pass, the rebuild also allocated a fresh
+4001-entry map every frame. The transaction now takes the map only when a rebuild is going to run.
+
+`-- layout-index` (800 rows, one row changes per frame, 100 warmup frames + 400 measured frames per
+arm, alternating call order):
+
+| Run | Index phase, kept / rebuilt | Layout body, kept / rebuilt |
+| --- | ---: | ---: |
+| 1 | 36.5 / 137.1 µs | 298.6 / 347.9 µs |
+| 2 | 24.9 / 103.4 µs | 211.6 / 290.5 µs |
+| 3 | 24.3 / 107.9 µs | 207.1 / 321.0 µs |
+
+The part split comes from `-- index-walk-parts` (4001 slots, 9 samples × 200 passes): child traversal
+24.0 µs, plus key insertion 72.8 µs, plus dirty bubbling 29.6 µs, full walk 77.3 µs. On a frame that
+changed a label the shape is untouched, so the 49 µs of insertion buys nothing; the bubbling it still
+needs is the 24 + 5.6 µs that remains.
+
+A skipped rebuild is a claim about the tree, so the claim has a witness: under `cargo test` the pass
+rebuilds into a scratch map and compares keys and handles, and
+`a_layout_without_a_compose_keeps_the_reuse_index` asserts both that the map was kept and that the
+bubble ran. The check is test-only on purpose — running it in a benchmark build would rebuild the map
+the change exists to avoid.
+
 ### The dirty-key walk asked a hash lookup per node
 
 With the cleanup split out, the phase table's "invalidation propagation" read 70.7 µs: 11.7 µs to
