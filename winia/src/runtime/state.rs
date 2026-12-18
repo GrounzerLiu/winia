@@ -206,18 +206,23 @@ impl ComposerSubscription {
 
     /// Atomically classify layout reads and remove only IDs that do not also
     /// require composition. Notifications arriving after this lock are next-batch.
+    /// Drain the pending queue: return the layout-only ids and keep only the compose readers.
+    ///
+    /// The two predicates answer "is this id read by composition / by layout" directly, so a
+    /// caller with maps at hand does not have to copy every registered id into two hash sets first.
+    /// With hundreds of registered readers that copy was the whole cost of the consume phase.
     pub(crate) fn drain_non_compose_collect_layout(
         &self,
-        compose_ids: &std::collections::HashSet<StateId>,
-        layout_ids: &std::collections::HashSet<StateId>,
+        is_compose: impl Fn(&StateId) -> bool,
+        is_layout: impl Fn(&StateId) -> bool,
     ) -> Vec<StateId> {
         let mut pending = self.pending.lock();
         let mut layout_pending = Vec::new();
-        pending.retain(|&state_id| {
-            if layout_ids.contains(&state_id) {
-                layout_pending.push(state_id);
+        pending.retain(|state_id| {
+            if is_layout(state_id) {
+                layout_pending.push(*state_id);
             }
-            compose_ids.contains(&state_id)
+            is_compose(state_id)
         });
         layout_pending
     }

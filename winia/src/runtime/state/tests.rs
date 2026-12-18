@@ -207,7 +207,10 @@ fn drain_non_compose_preserves_mixed_compose_pending() {
     let compose_ids = std::collections::HashSet::from([compose_state.signal_id()]);
     let layout_ids =
         std::collections::HashSet::from([compose_state.signal_id(), layout_state.signal_id()]);
-    let layout_pending = queue.drain_non_compose_collect_layout(&compose_ids, &layout_ids);
+    let layout_pending = queue.drain_non_compose_collect_layout(
+        |id| compose_ids.contains(id),
+        |id| layout_ids.contains(id),
+    );
 
     assert_eq!(
         layout_pending,

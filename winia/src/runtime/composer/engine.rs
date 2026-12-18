@@ -2289,11 +2289,10 @@ impl Composer {
     }
 
     fn consume_layout_pending(&mut self) {
-        let compose_ids: HashSet<StateId> = self.slot_deps.keys().copied().collect();
-        let layout_ids: HashSet<StateId> = self.layout_deps.keys().copied().collect();
-        let layout_pending = self
-            .pending_states
-            .drain_non_compose_collect_layout(&compose_ids, &layout_ids);
+        let layout_pending = self.pending_states.drain_non_compose_collect_layout(
+            |state_id| self.slot_deps.contains_key(state_id),
+            |state_id| self.layout_deps.contains_key(state_id),
+        );
         for state_id in layout_pending {
             if let Some(keys) = self.layout_deps.get(&state_id) {
                 self.layout_dirty_keys.extend(keys.iter().copied());
