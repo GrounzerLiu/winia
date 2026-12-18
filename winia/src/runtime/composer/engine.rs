@@ -134,6 +134,9 @@ pub struct Composer {
     /// slot_keys here every frame: `layout()` clears layout_dirty across the whole tree first, then re-marks ancestors by this set;
     /// without seeding, a folded parent would never be descended into (per-frame re-measurement could never happen).
     pub(crate) layout_dirty_keys: crate::layout::node::SlotKeySet,
+    /// Slots whose invalidation came only from reads made during placement. Classification only for
+    /// now: the layout pass folds them into `layout_dirty_keys` and they take the ordinary path.
+    pub(super) place_dirty_keys: crate::layout::node::SlotKeySet,
     /// Whether the last layout pass still describes the tree: composition and any layout
     /// invalidation clear it, and `layout()` returns early while it holds. A frame that only
     /// repaints (the caret blink, a hover colour) must not pay the measure walk.
@@ -379,6 +382,7 @@ impl Composer {
             place_slot_reads_undo: Vec::new(),
             layout_deps: HashMap::new(),
             layout_dirty_keys: crate::layout::node::SlotKeySet::default(),
+            place_dirty_keys: crate::layout::node::SlotKeySet::default(),
             layout_valid: false,
             last_layout_constraints: None,
             last_layout_origin: None,
@@ -1073,6 +1077,16 @@ impl Composer {
                     .insert(slot_key);
             }
         }
+        // Placement reads still invalidate the layout until a placement-only path exists, so the
+        // reverse table is the union of both forward graphs.
+        for (&slot_key, state_ids) in &self.place_slot_reads {
+            for &state_id in state_ids {
+                self.layout_deps
+                    .entry(state_id)
+                    .or_default()
+                    .insert(slot_key);
+            }
+        }
     }
 
     /// Apply one change to the forward layout-read map, keeping the entry's pre-image for rollback.
@@ -1139,6 +1153,14 @@ impl Composer {
 
         let mut expected_layout = HashMap::<StateId, HashSet<u64>>::new();
         for (&slot_key, state_ids) in &self.layout_slot_reads {
+            for &state_id in state_ids {
+                expected_layout
+                    .entry(state_id)
+                    .or_default()
+                    .insert(slot_key);
+            }
+        }
+        for (&slot_key, state_ids) in &self.place_slot_reads {
             for &state_id in state_ids {
                 expected_layout
                     .entry(state_id)
@@ -1779,6 +1801,7 @@ impl Composer {
         if self.layout_valid
             && !pending_layout
             && self.layout_dirty_keys.is_empty()
+            && self.place_dirty_keys.is_empty()
             && self.last_layout_constraints == Some(root_constraints)
         {
             if self.last_layout_origin == Some(self.screen_origin) {
@@ -1818,6 +1841,11 @@ impl Composer {
         // Layout can be called without a preceding compose; consume layout-only
         // invalidations here so measure sees the dirty path directly.
         self.consume_layout_pending();
+        // Classification only for now: a placement-only invalidation still takes the ordinary
+        // measurement path, so its keys join the layout-dirty set here.
+        self.layout_dirty_keys
+            .extend(self.place_dirty_keys.iter().copied());
+        self.place_dirty_keys.clear();
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::ConsumeInvalidation);
         // The transaction cleared stale marks. Propagate current invalidations to ancestors.
@@ -1945,9 +1973,10 @@ impl Composer {
             profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
         }
 
-        let mut recorded = crate::runtime::state::take_deps();
+        // Measurement reads and placement reads stay in separate forward graphs. The reverse
+        // `layout_deps` table is their union until a placement-only path exists.
+        let recorded = crate::runtime::state::take_deps();
         let place_recorded = crate::runtime::state::take_place_deps();
-        recorded.extend(place_recorded.iter().cloned());
         let measured_keys = take_layout_measure_keys();
         // A Composer with no root has no live layout readers. Clear the forward
         // graph before rebuilding the reverse index so direct layout() calls
@@ -1966,6 +1995,9 @@ impl Composer {
                 .entry(*slot_key)
                 .or_default()
                 .insert(signal.id());
+            self.layout_signal_handles
+                .entry(signal.id())
+                .or_insert_with(|| signal.clone());
         }
         let mut reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
             crate::layout::node::SlotKeyMap::default();
@@ -1990,6 +2022,7 @@ impl Composer {
         // rebuild. `cleanup_signal_subscriptions` still runs every frame — it is the one place that
         // prunes both graphs' subscriptions, and it runs with their union.
         let mut changed = false;
+        let mut place_changed = false;
         for slot_key in measured_keys {
             let new_set = match reads_by_slot.remove(&slot_key) {
                 Some(reads) if !reads.is_empty() => Some(reads),
@@ -2006,6 +2039,7 @@ impl Composer {
                 .remove(&slot_key)
                 .filter(|reads| !reads.is_empty());
             if self.place_slot_reads.get(&slot_key) != new_place.as_ref() {
+                place_changed = true;
                 self.set_place_slot_read(slot_key, new_place);
             }
         }
@@ -2016,12 +2050,13 @@ impl Composer {
         for slot_key in std::mem::take(&mut self.removed_slot_keys) {
             changed |= self.set_layout_slot_read(slot_key, None);
             if self.place_slot_reads.contains_key(&slot_key) {
+                place_changed = true;
                 self.set_place_slot_read(slot_key, None);
             }
             self.layout_dirty_keys.remove(&slot_key);
         }
 
-        if changed {
+        if changed || place_changed {
             self.rebuild_layout_reverse_deps();
         }
         #[cfg(feature = "bench-internals")]
@@ -2031,7 +2066,8 @@ impl Composer {
         // A failed frame is restored by its dependency-frame guard, a rootless pass clears the
         // graph wholesale, and reads recorded for a slot that never measured are dropped below —
         // that last case is the one a leftover read set reports.
-        let graph_moved = changed || !reads_by_slot.is_empty() || self.arena.root.is_none();
+        let graph_moved =
+            changed || place_changed || !reads_by_slot.is_empty() || self.arena.root.is_none();
         #[cfg(feature = "bench-internals")]
         let graph_moved = graph_moved || self.bench_cleanup_every_frame;
 
@@ -2344,14 +2380,28 @@ impl Composer {
         true
     }
 
-    fn consume_layout_pending(&mut self) {
+    pub(super) fn consume_layout_pending(&mut self) {
         let layout_pending = self.pending_states.drain_non_compose_collect_layout(
             |state_id| self.slot_deps.contains_key(state_id),
             |state_id| self.layout_deps.contains_key(state_id),
         );
         for state_id in layout_pending {
             if let Some(keys) = self.layout_deps.get(&state_id) {
-                self.layout_dirty_keys.extend(keys.iter().copied());
+                for &key in keys {
+                    let read_in_place = self
+                        .place_slot_reads
+                        .get(&key)
+                        .is_some_and(|reads| reads.contains(&state_id));
+                    let read_in_measure = self
+                        .layout_slot_reads
+                        .get(&key)
+                        .is_some_and(|reads| reads.contains(&state_id));
+                    if read_in_place && !read_in_measure {
+                        self.place_dirty_keys.insert(key);
+                    } else {
+                        self.layout_dirty_keys.insert(key);
+                    }
+                }
             }
         }
     }

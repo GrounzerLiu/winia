@@ -16,6 +16,12 @@ place set. Round 8 added the integration test: a custom `MeasurePolicy` whose `p
 `State` lands in `place_slot_reads` for its own slot while still appearing in the layout graph. The
 reverse `place_deps` map and dirty classification are still open.
 
+Round 9 separated the forward graphs (`layout_slot_reads` is measurement-only again, `place_slot_reads`
+holds placement reads; the reverse `layout_deps` table is their union, rebuilt when either changes).
+`consume_layout_pending` now marks a slot in `place_dirty_keys` when the state was read in place and
+not in measure for that slot. The layout pass folds those keys into `layout_dirty_keys`, so the
+ordinary measurement path still runs; both transaction snapshots carry the new set and map.
+
 ## A. Two read frames for measurement and placement (section 6)
 
 Today one dependency frame covers the whole layout: `begin_layout_deps_with_queue` in

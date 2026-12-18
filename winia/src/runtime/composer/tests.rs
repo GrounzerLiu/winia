@@ -7446,12 +7446,42 @@ mod cleanup_tests {
             composer
                 .layout_slot_reads
                 .get(&slot_key)
-                .is_some_and(|reads| reads.contains(&read.signal_id())),
-            "and it is still merged into the layout graph, so invalidation is unchanged"
+                .is_none(),
+            "a read made only inside place does not enter the measurement read graph"
+        );
+        assert!(
+            composer
+                .layout_deps
+                .get(&read.signal_id())
+                .is_some_and(|keys| keys.contains(&slot_key)),
+            "the reverse layout table is still the union, so invalidation is unchanged"
         );
         assert!(
             composer.place_slot_reads.values().all(|reads| reads.len() == 1),
             "no other slot has place reads"
+        );
+
+        read.set(1);
+        composer.consume_layout_pending();
+        assert!(
+            composer.place_dirty_keys.contains(&slot_key),
+            "the invalidation is classified as placement-only"
+        );
+        assert!(
+            !composer.layout_dirty_keys.contains(&slot_key),
+            "it is not classified as a measurement invalidation"
+        );
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        assert!(
+            composer.place_dirty_keys.is_empty(),
+            "the layout pass consumes the classified keys"
+        );
+        assert!(
+            composer
+                .place_slot_reads
+                .get(&slot_key)
+                .is_some_and(|reads| reads.contains(&read.signal_id())),
+            "the layout pass records the placement read again"
         );
     }
 }

@@ -62,6 +62,7 @@ impl Drop for ComposeRuntimeTransaction {
 pub(super) struct LayoutTransactionSnapshot {
     pub(super) pending: Vec<StateId>,
     pub(super) layout_dirty_keys: crate::layout::node::SlotKeySet,
+    pub(super) place_dirty_keys: crate::layout::node::SlotKeySet,
     /// The reuse index this pass is about to rebuild, taken so a rollback can put it back.
     ///
     /// `None` means the pass kept the index (its structure and dirty epochs did not move, so the walk
@@ -212,6 +213,7 @@ impl LayoutTransaction {
             snapshot: Some(LayoutTransactionSnapshot {
                 pending: composer.pending_states.pending_ids(),
                 layout_dirty_keys: composer.layout_dirty_keys.clone(),
+                place_dirty_keys: composer.place_dirty_keys.clone(),
                 prev_node_by_key: None,
                 layout_slot_reads,
                 layout_deps: composer.layout_deps.clone(),
@@ -272,6 +274,7 @@ impl LayoutTransaction {
 
         composer.pending_states.restore_pending(&snapshot.pending);
         composer.layout_dirty_keys = snapshot.layout_dirty_keys;
+        composer.place_dirty_keys = snapshot.place_dirty_keys;
         if let Some(index) = snapshot.prev_node_by_key {
             composer.prev_node_by_key = index;
         }
@@ -361,10 +364,12 @@ pub(super) struct ComposeDependencySnapshot {
     pub(super) slot_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) layout_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
+    pub(super) place_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) pending: Vec<StateId>,
     pub(super) layout_dirty_keys: crate::layout::node::SlotKeySet,
+    pub(super) place_dirty_keys: crate::layout::node::SlotKeySet,
     pub(super) removed_slot_keys: HashSet<u64>,
 }
 
@@ -385,10 +390,12 @@ impl ComposeDependencyTransaction {
                 slot_deps: composer.slot_deps.clone(),
                 signal_handles: composer.signal_handles.clone(),
                 layout_slot_reads: composer.layout_slot_reads.clone(),
+                place_slot_reads: composer.place_slot_reads.clone(),
                 layout_deps: composer.layout_deps.clone(),
                 layout_signal_handles: composer.layout_signal_handles.clone(),
                 pending: composer.pending_states.pending_ids(),
                 layout_dirty_keys: composer.layout_dirty_keys.clone(),
+                place_dirty_keys: composer.place_dirty_keys.clone(),
                 removed_slot_keys: composer.removed_slot_keys.clone(),
             }),
             committed: false,
@@ -409,9 +416,11 @@ impl ComposeDependencyTransaction {
         composer.slot_deps = snapshot.slot_deps;
         composer.signal_handles = snapshot.signal_handles;
         composer.layout_slot_reads = snapshot.layout_slot_reads;
+        composer.place_slot_reads = snapshot.place_slot_reads;
         composer.layout_deps = snapshot.layout_deps;
         composer.layout_signal_handles = snapshot.layout_signal_handles;
         composer.layout_dirty_keys = snapshot.layout_dirty_keys;
+        composer.place_dirty_keys = snapshot.place_dirty_keys;
         composer.removed_slot_keys = snapshot.removed_slot_keys;
 
         // Remove every live subscription created or retained by the failed
