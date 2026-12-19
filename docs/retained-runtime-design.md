@@ -424,6 +424,15 @@ An eager value such as `background(color.get())` reads during composition and re
 | Geometry parity | Resize, baseline-only change, RTL, nested scroll and overlay origin move | Same bounds, hit targets and position events as the reference |
 | Paint parity | Compare direct and cached output across opacity, clip, blur, eviction and device reset | No stale pixels, double paint or missing background |
 
+### Open-item dispositions
+
+| Item | Disposition | Evidence |
+| --- | --- | --- |
+| Only place changed subtrees | Closed, not pursued | Every constraint change must re-measure: `test_a_write_during_measure_is_next_layout_batch` deliberately changes the maximum by one pixel so a measure closure with a side effect runs. Folding any node under changed constraints would skip that write, and no policy declares its measure pure. The safe subset is empty. |
+| Paint boundary state machine | Deferred, needs a layer pipeline | The renderer draws one Skia surface per window. `NeedsRaster` and its siblings presuppose per-scope offscreen surfaces that do not exist, so a state machine now would be dead code. |
+| Layer-reuse budget and admission | Deferred, needs a layer pipeline | Same dependency; the design already keeps reuse off by default and rejects a change on a whole-frame P95 regression, which cannot be measured without layers. |
+| Layer pixel parity | Deferred, needs a layer pipeline | There is nothing to compare until cached layers exist. Reopen all three together with the first offscreen surface. |
+
 Use two independent fixtures replaying the same deterministic input and clock, not two executions of a live application body. Compare normalized logical keys, geometry, semantics, draw output and effect logs after each commit. Exercise both normal and forced fallback paths. Treat any unexplained ownership mismatch, missed notification or image difference as a release blocker.
 
 ### Migration order and cost model
