@@ -299,3 +299,15 @@ Round 43 made the layout direction part of the measurement record. `LayoutNode` 
 folds), flips `layout_direction` with unchanged constraints and asserts the third call measures,
 then checks the recorded direction. `layout::node::tests` 77 and `runtime::composer::tests` 154
 pass. `geometry-records` stays open for the policy version and the clip/transform records.
+
+Round 44 tried to close the policy-version record with a generation bumped whenever materialize
+hands a node a fresh policy object, and reverted it. Two tests caught the difference: a fresh policy
+instance appears on an unchanged recompose (`an_unchanged_box_does_not_recompose_its_content`
+counted a second content composition) and a growth step measured one node too often
+(`one_child_growing_shifts_only_the_tail_of_a_column`). Object identity therefore cannot stand in
+for a policy version: a policy that changes behaviour arrives with a dirty descriptor or a layout
+read that invalidates the node, and a policy that keeps its behaviour must stay foldable. No
+version field was added. The clip and transform data is modifier state that paint reads each frame;
+neither is a layout record. The task is closed on that reasoning: constraints and direction are
+recorded, policy version is not inferable from the object and is not needed, clip/transform belong
+to the draw phase.

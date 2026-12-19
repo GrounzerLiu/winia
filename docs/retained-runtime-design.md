@@ -339,7 +339,12 @@ The measurement cache is keyed by the constraints AND the layout direction the m
 produced under (`cached_layout_direction`). Every fold check compares both, and the layout early
 return refuses to reuse geometry when the root's cached direction is stale. A direction flip with
 unchanged constraints therefore re-measures instead of folding the mirrored placements away; the
-direction belongs to the measure record, not to composition-only invalidation.
+direction belongs to the measure record, not to composition-only invalidation. The policy version
+is deliberately NOT part of the cache key: materialize allocates a fresh policy object even for an
+unchanged descriptor, so object identity would force a measure on every frame (measured by two
+tests before the attempt was reverted). A policy whose behaviour changed reaches layout through the
+dirty descriptor or its layout reads; clip and transform are modifier state that paint reads and
+are not layout records.
 
 This is a reduction in preparation visits, not a sparse transaction. It still copies one record per arena slot. The dirty-path walk, measurement, post-order layout index, dependency reconciliation and drawing are outside this counter. The index walk also propagates dirty bits to parents. Keep it until another mechanism provides that guarantee.
 
