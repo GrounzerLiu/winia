@@ -278,3 +278,10 @@ caret-style draw-layer write already repaints without composing or measuring. Th
 composition, leaves `layout_dirty_keys` and `place_dirty_keys` empty, and does not rerun the build
 on the next `layout`. The placement half was already separate; the leaf is closed with that note
 rather than kept as an open item.
+
+Round 40 extended the source-level replay gate with side effects. Each row of the replay script now
+queues a `ctx.side_effect` that appends its id to a per-fixture log; the test clears the log before
+and compares it after every step alongside the normalized tree and the pending/reuse counts. This
+covers the "effects execute once, in the same order" half of the gate without standing up an
+independent process. A paint-command digest and an explicit animation clock remain open in the
+`replay-effects` task. `runtime::composer::replay_tests` passes.

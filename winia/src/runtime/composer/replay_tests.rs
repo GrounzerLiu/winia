@@ -1,5 +1,5 @@
 //! Two independent fixtures replay the same scripted inputs and must produce the same
-//! normalized tree (design section 10, first cut).
+//! normalized tree and publish the same side effects (design section 10).
 //!
 //! Each fixture owns its own `Composer` and its own state handles; only the script is shared.
 //! Arena indices are fixture-local, so the snapshot replaces them with preorder ordinals and
@@ -11,13 +11,21 @@ use super::Composer;
 use crate::layout::Constraints;
 use crate::modifier::Modifier;
 use crate::runtime::state::State;
+use std::sync::{Arc, Mutex};
 
-fn build(ctx: &mut super::ComposeCtx, order: &State<Vec<u32>>, scale: &State<f32>) {
+fn build(
+    ctx: &mut super::ComposeCtx,
+    order: &State<Vec<u32>>,
+    scale: &State<f32>,
+    effects: &Arc<Mutex<Vec<String>>>,
+) {
     let root = ctx.next_key();
     ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
     for id in order.get() {
         ctx.key(id, |ctx| {
             let height = scale.get();
+            let effects = effects.clone();
+            ctx.side_effect(move || effects.lock().unwrap().push(format!("effect {id}")));
             let leaf = ctx.next_key();
             ctx.start_leaf(leaf, Modifier::new().size(40.0, height));
             ctx.end_node();
@@ -30,6 +38,7 @@ struct Fixture {
     composer: Composer,
     order: State<Vec<u32>>,
     scale: State<f32>,
+    effects: Arc<Mutex<Vec<String>>>,
     started: bool,
 }
 
@@ -39,16 +48,21 @@ impl Fixture {
             composer: Composer::new(),
             order: State::new(vec![1, 2, 3]),
             scale: State::new(10.0),
+            effects: Arc::new(Mutex::new(Vec::new())),
             started: false,
         }
     }
 
-    fn step(&mut self, order: Vec<u32>, scale: f32, bounds: Constraints) {
+    /// Runs one scripted step and returns the side effects it published. Clearing first makes the
+    /// log describe this step only, which is what two fixtures compare.
+    fn step(&mut self, order: Vec<u32>, scale: f32, bounds: Constraints) -> Vec<String> {
+        self.effects.lock().unwrap().clear();
         self.order.set(order);
         self.scale.set(scale);
         let order = self.order.clone();
         let scale = self.scale.clone();
-        let build = move |ctx: &mut super::ComposeCtx| build(ctx, &order, &scale);
+        let effects = self.effects.clone();
+        let build = move |ctx: &mut super::ComposeCtx| build(ctx, &order, &scale, &effects);
         if self.started {
             self.composer.recompose(build);
         } else {
@@ -56,6 +70,7 @@ impl Fixture {
             self.started = true;
         }
         self.composer.layout(bounds);
+        self.effects.lock().unwrap().clone()
     }
 }
 
@@ -114,8 +129,15 @@ fn two_fixtures_replaying_one_script_produce_the_same_tree() {
         (vec![4], 20.0, Constraints::new(0.0, 150.0, 0.0, 150.0)),
     ];
     for (index, (order, scale, bounds)) in steps.into_iter().enumerate() {
-        first.step(order.clone(), scale, bounds);
-        second.step(order, scale, bounds);
+        let first_effects = first.step(order.clone(), scale, bounds);
+        let second_effects = second.step(order, scale, bounds);
+        assert_eq!(
+            first_effects, second_effects,
+            "step {index} must publish the same side effects"
+        );
+        if index == 0 {
+            assert!(!first_effects.is_empty(), "the first step must publish effects");
+        }
         let a = normalized_tree(&first.composer);
         let b = normalized_tree(&second.composer);
         assert_eq!(a, b, "step {index} must produce the same normalized tree");
