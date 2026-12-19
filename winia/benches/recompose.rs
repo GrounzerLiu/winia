@@ -1478,6 +1478,72 @@ fn geometry_journal_benchmark(rows: usize) {
 
 
 /// Compare flex layout that runs phase 2 without weighted children with one that skips it.
+/// Price the compose dependency snapshot (six eager map clones) against the same frame with it skipped.
+#[cfg(feature = "bench-internals")]
+fn compose_snapshot_benchmark(rows: usize) {
+    const WARMUP: usize = 50;
+    const FRAMES: usize = 200;
+    struct Arm {
+        tree: Tree,
+        compose: Vec<Duration>,
+        snapshot: Vec<Duration>,
+    }
+    fn make_arm(rows: usize, skip: bool) -> Arm {
+        let mut tree = Tree::new(rows, Kind::Text, false);
+        tree.tick_reads = true;
+        tree.composer.bench_set_skip_compose_deps_snapshot(skip);
+        tree.frame();
+        take_labels_run();
+        take_roots_run();
+        take_rows_run();
+        Arm {
+            tree,
+            compose: Vec::with_capacity(FRAMES),
+            snapshot: Vec::with_capacity(FRAMES),
+        }
+    }
+    impl Arm {
+        fn frame(&mut self, frame: usize, record: bool) {
+            self.tree.tick.set((frame + 1) as i64);
+            let start = Instant::now();
+            self.tree.compose_only();
+            let elapsed = start.elapsed();
+            let snapshot = self.tree.composer.bench_compose_snapshot_duration();
+            take_labels_run();
+            take_roots_run();
+            take_rows_run();
+            if record {
+                self.compose.push(elapsed);
+                self.snapshot.push(snapshot);
+            }
+        }
+    }
+    let mut arms = [make_arm(rows, false), make_arm(rows, true)];
+    for frame in 0..(WARMUP + FRAMES) {
+        let record = frame >= WARMUP;
+        let order: [usize; 2] = if frame % 2 == 0 { [0, 1] } else { [1, 0] };
+        for index in order {
+            arms[index].frame(frame, record);
+        }
+    }
+    println!(
+        "\n--- compose dependency snapshot: on vs skipped ({} rows, one root compose per frame) ---",
+        arms[0].tree.states.len()
+    );
+    println!("  {WARMUP} warmup frames, {FRAMES} measured frames per arm; alternating call order");
+    for (i, name) in ["snapshot built", "snapshot skipped"].into_iter().enumerate() {
+        let arm = &mut arms[i];
+        for (label, times) in [
+            ("recompose API", &mut arm.compose),
+            ("snapshot only", &mut arm.snapshot),
+        ] {
+            times.sort_unstable();
+            let p50 = times[times.len() / 2].as_secs_f64() * 1e6;
+            let p95 = times[(times.len() * 95).div_ceil(100) - 1].as_secs_f64() * 1e6;
+            println!("  {name:<20} {label:<14} p50 {p50:>9.2} us  p95 {p95:>9.2} us");
+        }
+    }
+}
 #[cfg(feature = "bench-internals")]
 fn layout_deps_snapshot_benchmark(rows: usize) {
     const WARMUP: usize = 100;
@@ -2040,6 +2106,11 @@ fn main() {
     #[cfg(feature = "bench-internals")]
     if args.iter().any(|a| a == "geometry-journal") {
         geometry_journal_benchmark(800);
+        return;
+    }
+    #[cfg(feature = "bench-internals")]
+    if args.iter().any(|a| a == "compose-snapshot") {
+        compose_snapshot_benchmark(800);
         return;
     }
     #[cfg(feature = "bench-internals")]

@@ -1184,6 +1184,35 @@ fn independent_label_restarts_only_its_reader() {
         );
     }
 
+    /// A label whose node is no longer reachable must not be patched: the batch falls back to the
+    /// root composition, which rebuilds the tree and the label registry.
+    #[test]
+    fn an_unreachable_label_target_falls_back_to_the_root() {
+        use crate::runtime::state::State;
+
+        let value = State::new(0u32);
+        let roots = std::cell::Cell::new(0);
+        let mut composer = Composer::new();
+        let build = |ctx: &mut ComposeCtx, roots: &std::cell::Cell<usize>| {
+            roots.set(roots.get() + 1);
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+            let read = value.clone();
+            ctx.independent_label(move || read.get().to_string());
+            ctx.end_node();
+        };
+        assert!(composer.recompose(|ctx| build(ctx, &roots)));
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 300.0));
+        // Detach the label node without touching the independent-label registry: a stale binding.
+        let root = composer.layout_root_idx().unwrap();
+        composer.arena.nodes[root].children.clear();
+        roots.set(0);
+        value.set(1);
+        // A patched orphan would return with the root untouched; the guard sends this batch back,
+        // so the root composition must run exactly once.
+        composer.recompose(|ctx| build(ctx, &roots));
+        assert_eq!(roots.get(), 1, "the fallback runs the root composition once");
+    }
     /// §3.2: a reader whose read crossed a write observed a value that is no longer current. The
     /// pass must not publish it; the write queued the state, and the retry reads the new value.
     #[test]
@@ -3304,6 +3333,43 @@ fn origin_only_reuses_geometry_and_publishes_positions() {
     );
 }
 
+#[test]
+fn a_root_direction_change_is_not_a_layout_cache_hit() {
+    use super::transactions::PREP_VISITS;
+    use crate::layout::{LayoutDirection, RowLayout};
+
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), RowLayout::new());
+        for _ in 0..2 {
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new().size(20.0, 10.0));
+            ctx.end_node();
+        }
+        ctx.end_node();
+    });
+    let bounds = Constraints::new(0.0, 500.0, 0.0, 500.0);
+    composer.layout(bounds);
+    let root = composer.layout_root_idx().unwrap();
+    let first = composer.arena.nodes[root].children[0];
+    assert_eq!(composer.arena.nodes[first].position.x, 0.0);
+
+    // The cache key is the only guard when a direction moves without a dirty flag (materialize
+    // normally marks the slot dirty; this test removes that help to exercise the guard itself).
+    composer.arena.nodes[root].layout_direction = LayoutDirection::Rtl;
+    PREP_VISITS.set(0);
+    composer.layout(bounds);
+
+    assert!(
+        PREP_VISITS.get() > 0,
+        "a root direction change must not reuse the cached tree"
+    );
+    assert_eq!(
+        composer.arena.nodes[root].cached_layout_direction,
+        Some(LayoutDirection::Rtl)
+    );
+}
 #[test]
 fn origin_change_with_pending_measurement_uses_the_normal_path() {
     use super::transactions::PREP_VISITS;

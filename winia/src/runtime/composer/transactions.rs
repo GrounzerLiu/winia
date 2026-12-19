@@ -574,9 +574,14 @@ pub(super) struct ComposeDependencyTransaction {
 
 impl ComposeDependencyTransaction {
     pub(super) fn new(composer: &Composer) -> Self {
-        Self {
-            composer: composer as *const Composer as *mut Composer,
-            snapshot: Some(ComposeDependencySnapshot {
+        #[cfg(any(test, feature = "bench-internals"))]
+        let skip = composer.bench_skip_compose_deps_snapshot;
+        #[cfg(not(any(test, feature = "bench-internals")))]
+        let skip = false;
+        let snapshot = if skip {
+            None
+        } else {
+            Some(ComposeDependencySnapshot {
                 compose_slot_reads: composer.compose_slot_reads.clone(),
                 slot_deps: composer.slot_deps.clone(),
                 signal_handles: composer.signal_handles.clone(),
@@ -588,7 +593,11 @@ impl ComposeDependencyTransaction {
                 layout_dirty_keys: composer.layout_dirty_keys.clone(),
                 place_dirty_keys: composer.place_dirty_keys.clone(),
                 removed_slot_keys: composer.removed_slot_keys.clone(),
-            }),
+            })
+        };
+        Self {
+            composer: composer as *const Composer as *mut Composer,
+            snapshot,
             committed: false,
         }
     }

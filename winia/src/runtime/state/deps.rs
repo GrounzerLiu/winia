@@ -184,10 +184,6 @@ pub(crate) fn take_place_deps() -> Vec<(Arc<StateSignal>, u64)> {
     PLACE_BUFFER.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
-/// Appends reads to the active compose/layout buffer, keeping them in that phase's dependency set.
-pub(crate) fn extend_current_deps(deps: Vec<(Arc<StateSignal>, u64)>) {
-    DEP_BUFFER.with(|b| b.borrow_mut().extend(deps));
-}
 
 /// Begin a read-tracking frame that subscribes nothing: reads still land in the buffer for
 /// [`take_deps`], but no recorder queue is attached, so `State::get` only records.

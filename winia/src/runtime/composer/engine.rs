@@ -157,6 +157,12 @@ pub struct Composer {
     /// when this pass rebuilds it.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_clone_layout_deps: bool,
+    /// Benchmark arm: skip the compose dependency snapshot, to price its clones in one binary.
+    #[cfg(any(test, feature = "bench-internals"))]
+    pub(super) bench_skip_compose_deps_snapshot: bool,
+    /// Time the last compose pass spent building the dependency snapshot.
+    #[cfg(feature = "bench-internals")]
+    bench_compose_snapshot: std::time::Duration,
     /// Oracle arm: keep the pass-start geometry capture and let rollback compare journal entries
     /// with it and restore from it. Off by default: production rollback restores geometry from the
     /// first-write journal alone, without the per-node capture. Bench builds toggle it for a
@@ -404,6 +410,10 @@ impl Composer {
             bench_layout_snapshot_clone: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_clone_layout_deps: false,
+            #[cfg(any(test, feature = "bench-internals"))]
+            bench_skip_compose_deps_snapshot: false,
+            #[cfg(feature = "bench-internals")]
+            bench_compose_snapshot: std::time::Duration::ZERO,
             #[cfg(any(test, feature = "bench-internals"))]
             geometry_snapshot_oracle: false,
             #[cfg(any(test, feature = "bench-internals"))]
@@ -1411,7 +1421,13 @@ impl Composer {
         let _runtime_frame = begin_runtime_frame();
         let mut compose_runtime_transaction = ComposeRuntimeTransaction::new(self);
         let _adaptive_context = crate::layout::adaptive::enter_context(self.adaptive.clone());
+        #[cfg(feature = "bench-internals")]
+        let compose_snapshot_started = std::time::Instant::now();
         let mut dependency_transaction = ComposeDependencyTransaction::new(self);
+        #[cfg(feature = "bench-internals")]
+        {
+            self.bench_compose_snapshot = compose_snapshot_started.elapsed();
+        }
         #[cfg(test)]
         {
             self.compose_clean_count = 0;
@@ -1784,6 +1800,20 @@ impl Composer {
     #[doc(hidden)]
     pub fn bench_set_clone_layout_deps(&mut self, enabled: bool) {
         self.bench_clone_layout_deps = enabled;
+    }
+
+    /// Skip the compose dependency snapshot for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_skip_compose_deps_snapshot(&mut self, enabled: bool) {
+        self.bench_skip_compose_deps_snapshot = enabled;
+    }
+
+    /// Duration the last compose pass spent building its dependency snapshot.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_compose_snapshot_duration(&self) -> std::time::Duration {
+        self.bench_compose_snapshot
     }
 
     /// Force the per-frame subscription prune for a same-build benchmark comparison.
@@ -2689,7 +2719,13 @@ impl Composer {
             let mut counter = 0;
             rank_in_document_order(&self.arena.nodes, root, &mut counter, &wanted, &mut ranks);
         }
-        targets.sort_by_key(|target| ranks.get(&target.1).copied().unwrap_or(usize::MAX));
+        // A target the preorder walk did not reach is a stale label: its node is no longer part of
+        // the committed tree, so patching it would publish text nobody draws. Send the batch back to
+        // the root composition, which rebuilds the tree and the label registry.
+        if ranks.len() != wanted.len() {
+            return false;
+        }
+        targets.sort_by_key(|target| ranks[&target.1]);
         let _pass = crate::runtime::state::begin_pass();
         let _runtime_frame = begin_runtime_frame();
         let mut dependency_frame = crate::runtime::state::begin_compose_deps_with_queue(

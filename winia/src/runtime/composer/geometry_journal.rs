@@ -1,6 +1,7 @@
 //! First-write pre-images for a layout transaction (design section 7).
 //!
-//! Four categories live here so far. A writer calls [`record_geometry_preimage`] before it changes a
+//! Four categories live here so far (geometry, child links, scroll limits, allocation). A writer
+//! calls [`record_geometry_preimage`] before it changes a
 //! node's geometry, [`record_child_links_preimage`] before it re-parents a subtree, and
 //! [`record_scroll_limit_preimage`] before it writes a scroll limit; the first call for a node or
 //! state in the active pass stores the old value, and later calls do nothing. The arena records
