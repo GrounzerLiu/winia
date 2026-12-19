@@ -55,7 +55,10 @@ is copied only when the pass actually rebuilds it, through `LayoutTransaction::c
 instead of at transaction start. A pass that leaves the read graph alone keeps the snapshot empty
 and rollback leaves the table alone; `bench_clone_layout_deps` keeps the old up-front clone as a
 same-binary benchmark arm. The handle maps (`layout_signal_handles`, `slot_deps`) and the compose
-snapshot still copy eagerly. A replaced
+snapshot still copy eagerly; a journal for the layout handle map was measured and reverted because
+the up-front `Arc` map copy was cheaper than the per-frame membership checks the journal needed.
+Reader kinds now use the phase vocabulary in code as well: `DepMode` names `Compose`, `Measure` and
+`Place`. The `Draw` reader frame is still open and belongs to the phase-read work. A replaced
 parked subtree is no longer freed in the middle of the pass: `adopt_one` defers it through
 `defer_node_free`, so the node and its content stay valid for a rollback to re-link. Rollback
 re-applies each link pre-image in reverse; commit frees the deferred nodes once the pass is durable

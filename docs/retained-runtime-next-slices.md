@@ -239,3 +239,16 @@ clear). Rollback restores it only when captured. `bench_clone_layout_deps` + the
 `a_lazy_layout_dependency_snapshot_restores_the_table_it_captured` proves the capture/restore pair;
 `runtime::composer::tests` 151 pass. The signal-handle maps and the compose-side snapshot still
 clone eagerly.
+
+Round 34 tried to convert the layout signal-handle map the same way and reverted the attempt. The
+journal recorded `Added`/`Removed` per handle and rollback replayed them in reverse; a same-binary
+A/B (`-- layout-handles-snapshot`, one row changes per frame) showed no gain: transaction p50 4.60 /
+4.40 / 4.60 µs with the up-front copy against 4.50 / 4.50 / 4.70 µs with the journal, and layout API
+130.20 / 127.40 / 130.00 against 130.50 / 127.20 / 129.60 µs. The 800-entry `Arc` map clone was cheap
+enough that the per-frame `contains_key` checks for the journal cancelled it, so the simpler code
+stays.
+
+The same round renamed `DepMode::Layout` to `DepMode::Measure`. The three phases that record reads now
+share the vocabulary of the design: `Compose`, `Measure` and `Place` (placement was already a
+separate buffer). The fourth reader kind, `Draw`, still has no frame of its own, so the old
+`reader-kinds` scope is retired into `phase-reads` rather than kept as a separate task.

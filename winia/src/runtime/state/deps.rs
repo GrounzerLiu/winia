@@ -16,7 +16,8 @@ use super::*;
 pub(crate) enum DepMode {
     None,
     Compose,
-    Layout,
+    /// Reads made while a node is measured (the engine, or a policy's `measure`).
+    Measure,
     /// Reads made while a policy places its children; collected separately from measure reads.
     Place,
 }
@@ -141,7 +142,7 @@ pub(crate) fn begin_compose_deps_with_queue(
 pub(crate) fn begin_layout_deps_with_queue(
     queue: Weak<ComposerSubscription>,
 ) -> DependencyFrameGuard {
-    push_dependency_frame(DepMode::Layout, Some(queue))
+    push_dependency_frame(DepMode::Measure, Some(queue))
 }
 
 /// Switches dependency recording to `DepMode::Place` for its lifetime and restores the previous
