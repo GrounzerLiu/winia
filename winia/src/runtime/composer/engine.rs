@@ -2665,6 +2665,31 @@ impl Composer {
             targets.push((scope_key, idx, label.read.clone(), label.value.clone()));
         }
 
+        // §5 owner queue: restart owners in document order (parent before child, stable across
+        // runs). `slot_deps` stores readers in a HashSet, so without this the batch would run in an
+        // arbitrary order and readers that write state would observe a different sequence per run.
+        fn rank_in_document_order(
+            nodes: &[crate::layout::node::LayoutNode],
+            idx: usize,
+            counter: &mut usize,
+            wanted: &HashSet<usize>,
+            ranks: &mut HashMap<usize, usize>,
+        ) {
+            if wanted.contains(&idx) {
+                ranks.insert(idx, *counter);
+            }
+            *counter += 1;
+            for &child in &nodes[idx].children {
+                rank_in_document_order(nodes, child, counter, wanted, ranks);
+            }
+        }
+        let wanted: HashSet<usize> = targets.iter().map(|target| target.1).collect();
+        let mut ranks = HashMap::with_capacity(wanted.len());
+        if let Some(root) = self.arena.root {
+            let mut counter = 0;
+            rank_in_document_order(&self.arena.nodes, root, &mut counter, &wanted, &mut ranks);
+        }
+        targets.sort_by_key(|target| ranks.get(&target.1).copied().unwrap_or(usize::MAX));
         let _pass = crate::runtime::state::begin_pass();
         let _runtime_frame = begin_runtime_frame();
         let mut dependency_frame = crate::runtime::state::begin_compose_deps_with_queue(

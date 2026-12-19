@@ -311,3 +311,12 @@ version field was added. The clip and transform data is modifier state that pain
 neither is a layout record. The task is closed on that reasoning: constraints and direction are
 recorded, policy version is not inferable from the object and is not needed, clip/transform belong
 to the draw phase.
+
+Round 46 implemented the ordering half of the §5 owner queue. `try_restart_independent_labels`
+resolves every target before touching the arena, then ranks them with one preorder walk and sorts;
+the reader run and the patch run therefore follow document order (parent before children) instead
+of the `HashSet` order of `slot_deps`. The new test
+`independent_labels_restart_in_document_order` queues the second label first, asserts the read log
+is `a, b`, that the root composition did not run, and that both texts were patched.
+`runtime::composer::tests` 155 pass. A general owner queue for container and multi-node bodies
+still depends on `owned-body-restart`.

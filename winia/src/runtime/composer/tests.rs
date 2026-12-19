@@ -1122,6 +1122,68 @@ fn independent_label_restarts_only_its_reader() {
         assert_eq!(builds.load(Ordering::Relaxed), 1);
     }
 
+
+    /// §5: owners restart in document order, not in the HashSet order of the dependency map. Both
+    /// states are queued with the second label written first, so only the ordering can produce the
+    /// stable `a, b` read log.
+    #[test]
+    fn independent_labels_restart_in_document_order() {
+        use crate::runtime::state::State;
+        use std::sync::Mutex;
+
+        fn build(
+            ctx: &mut ComposeCtx,
+            a: &State<u32>,
+            b: &State<u32>,
+            log: &Arc<Mutex<Vec<&'static str>>>,
+            roots: &std::cell::Cell<usize>,
+        ) {
+            roots.set(roots.get() + 1);
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+            let read_a = a.clone();
+            let log_a = log.clone();
+            ctx.independent_label(move || {
+                log_a.lock().unwrap().push("a");
+                read_a.get().to_string()
+            });
+            let read_b = b.clone();
+            let log_b = log.clone();
+            ctx.independent_label(move || {
+                log_b.lock().unwrap().push("b");
+                read_b.get().to_string()
+            });
+            ctx.end_node();
+        }
+
+        let a = State::new(0u32);
+        let b = State::new(0u32);
+        let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let roots = std::cell::Cell::new(0);
+        let mut composer = Composer::new();
+        assert!(composer.recompose(|ctx| build(ctx, &a, &b, &log, &roots)));
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 300.0));
+        log.lock().unwrap().clear();
+        roots.set(0);
+
+        b.set(2);
+        a.set(1);
+        assert!(composer.recompose(|ctx| build(ctx, &a, &b, &log, &roots)));
+        assert_eq!(roots.get(), 0, "the root composition must not run for labels only");
+        assert_eq!(*log.lock().unwrap(), vec!["a", "b"]);
+        let root = composer.layout_root_idx().unwrap();
+        let children = composer.arena.nodes[root].children.clone();
+        assert_eq!(children.len(), 2);
+        assert_eq!(
+            composer.arena.nodes[children[0]].last_text.as_ref().unwrap().0,
+            "1"
+        );
+        assert_eq!(
+            composer.arena.nodes[children[1]].last_text.as_ref().unwrap().0,
+            "2"
+        );
+    }
+
     /// §3.2: a reader whose read crossed a write observed a value that is no longer current. The
     /// pass must not publish it; the write queued the state, and the retry reads the new value.
     #[test]
