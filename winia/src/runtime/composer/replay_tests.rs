@@ -1,5 +1,5 @@
 //! Two independent fixtures replay the same scripted inputs and must produce the same
-//! normalized tree and publish the same side effects (design section 10).
+//! normalized tree, paint inputs and side effects (design section 10).
 //!
 //! Each fixture owns its own `Composer` and its own state handles; only the script is shared.
 //! Arena indices are fixture-local, so the snapshot replaces them with preorder ordinals and
@@ -90,13 +90,18 @@ fn normalized_tree(composer: &Composer) -> Vec<String> {
         }
         let node = &nodes[idx];
         out.push(format!(
-            "{mine}|key={:016x}|parent={parent:?}|pos={},{}|size={},{}|children={children:?}|sub={}",
+            "{mine}|key={:016x}|parent={parent:?}|pos={},{}|size={},{}|children={children:?}|sub={}|text={:?}|lines={:?}|recipe={}",
             node.slot_key,
             node.position.x.to_bits(),
             node.position.y.to_bits(),
             node.measured_size.width.to_bits(),
             node.measured_size.height.to_bits(),
             node.subcomposed,
+            // Paint reads these, so two fixtures that agree on geometry but disagree on the text
+            // snapshot, the alignment lines or the placement recipe would still paint differently.
+            node.last_text.as_ref().map(|text| text.0.as_str()),
+            node.alignment_lines,
+            node.placements_cache.len(),
         ));
         mine
     }

@@ -285,3 +285,9 @@ and compares it after every step alongside the normalized tree and the pending/r
 covers the "effects execute once, in the same order" half of the gate without standing up an
 independent process. A paint-command digest and an explicit animation clock remain open in the
 `replay-effects` task. `runtime::composer::replay_tests` passes.
+
+Round 42 widened the replay snapshot to the inputs paint actually reads: `last_text`, the alignment
+lines and the placement recipe length now sit in the normalized record beside slot key, position,
+size and child order. Two fixtures that agree on geometry but diverge on the text snapshot or the
+recipe (a paint that would differ between them) now fail the gate. A real command log, the
+animation clock and an independent process remain open on `replay-effects`.
