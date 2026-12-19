@@ -121,18 +121,37 @@ fn counters(composer: &Composer) -> (usize, usize, usize) {
     )
 }
 
-#[test]
-fn two_fixtures_replaying_one_script_produce_the_same_tree() {
-    let mut first = Fixture::new();
-    let mut second = Fixture::new();
+fn script() -> Vec<(Vec<u32>, f32, Constraints)> {
     let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
-    let steps: [(Vec<u32>, f32, Constraints); 5] = [
+    vec![
         (vec![1, 2, 3], 10.0, bounds),
         (vec![3, 1, 4], 10.0, bounds),
         (vec![3, 1, 4], 20.0, bounds),
         (vec![4, 2, 3, 1], 20.0, Constraints::new(0.0, 200.0, 0.0, 400.0)),
         (vec![4], 20.0, Constraints::new(0.0, 150.0, 0.0, 150.0)),
-    ];
+    ]
+}
+
+/// One line per script step: the normalized tree, the side effects and the bookkeeping counts.
+fn script_snapshot() -> Vec<String> {
+    let mut fixture = Fixture::new();
+    let mut out = Vec::new();
+    for (index, (order, scale, bounds)) in script().into_iter().enumerate() {
+        let effects = fixture.step(order, scale, bounds);
+        out.push(format!(
+            "step {index}: tree={:?} effects={effects:?} counters={:?}",
+            normalized_tree(&fixture.composer),
+            counters(&fixture.composer),
+        ));
+    }
+    out
+}
+
+#[test]
+fn two_fixtures_replaying_one_script_produce_the_same_tree() {
+    let mut first = Fixture::new();
+    let mut second = Fixture::new();
+    let steps = script();
     for (index, (order, scale, bounds)) in steps.into_iter().enumerate() {
         let first_effects = first.step(order.clone(), scale, bounds);
         let second_effects = second.step(order, scale, bounds);
@@ -154,3 +173,49 @@ fn two_fixtures_replaying_one_script_produce_the_same_tree() {
         assert!(!a.is_empty(), "step {index} must have laid out a tree");
     }
 }
+
+/// §10: an independent process replaying the same script must print the same snapshot. The child is
+/// this test binary re-entered with a filter and a marker env var, so the gate needs no extra
+/// fixture executable.
+#[test]
+fn two_processes_produce_the_same_replay_snapshot() {
+    const MARKER: &str = "WINIA_REPLAY|";
+    const CHILD: &str = "WINIA_REPLAY_CHILD";
+    const NAME: &str =
+        "runtime::composer::replay_tests::two_processes_produce_the_same_replay_snapshot";
+
+    if std::env::var(CHILD).is_ok() {
+        // End the harness's unterminated "test ... " line before the first marker.
+        println!();
+        for line in script_snapshot() {
+            println!("{MARKER}{line}");
+        }
+        return;
+    }
+
+    let exe = std::env::current_exe().expect("the test binary path");
+    let run = || -> Vec<String> {
+        let output = std::process::Command::new(&exe)
+            .args(["--exact", NAME, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("spawn the replay child");
+        assert!(
+            output.status.success(),
+            "child failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.rfind(MARKER).map(|at| &line[at + MARKER.len()..]))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let first = run();
+    let second = run();
+    assert!(!first.is_empty(), "the child printed a snapshot");
+    assert_eq!(first, second, "two processes must replay identically");
+    assert_eq!(first, script_snapshot(), "the child matches this process");
+}
+

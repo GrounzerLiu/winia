@@ -428,6 +428,13 @@ An eager value such as `background(color.get())` reads during composition and re
 
 | Item | Disposition | Evidence |
 | --- | --- | --- |
+The replay gate runs twice in one process and twice as independent processes. The process half
+re-enters the test binary with `--exact` and a marker environment variable, prints one snapshot line
+per script step (normalized tree, side effects, bookkeeping counts) and compares the two child runs
+with the in-process run. Composition determinism is therefore checked across process boundaries
+without a second fixture executable; literal paint commands stay with `render_snapshot` and
+`visual_matrix`, which own the renderer, and the composer fixtures carry no wall clock.
+
 Restart owners are queued in document order: the batch resolves every owner first, then sorts
 the targets by their preorder rank once per restart. A parent therefore restarts before its
 children, and a run that changed two owners always reads them in the same order even though

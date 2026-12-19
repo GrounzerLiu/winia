@@ -320,3 +320,13 @@ of the `HashSet` order of `slot_deps`. The new test
 is `a, b`, that the root composition did not run, and that both texts were patched.
 `runtime::composer::tests` 155 pass. A general owner queue for container and multi-node bodies
 still depends on `owned-body-restart`.
+
+Round 47 added the independent-process half of the replay gate. The new test
+`two_processes_produce_the_same_replay_snapshot` re-enters the test binary with `--exact` and
+`WINIA_REPLAY_CHILD=1`, has the child print one marker line per script step (normalized tree,
+side effects, counts) and compares two child runs against each other and against the in-process
+snapshot. No second fixture executable is needed. The first marker needed a leading newline because
+the harness leaves its "test ... " line unterminated under `--nocapture`; extraction uses the last
+marker on a line for the same reason. Literal paint commands remain covered by `render_snapshot`
+and `visual_matrix`, and the composer already compares every input paint reads; a wall clock is not
+part of the fixture. `runtime::composer::replay_tests` 2 pass.
