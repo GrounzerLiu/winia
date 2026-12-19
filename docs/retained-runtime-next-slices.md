@@ -291,3 +291,11 @@ lines and the placement recipe length now sit in the normalized record beside sl
 size and child order. Two fixtures that agree on geometry but diverge on the text snapshot or the
 recipe (a paint that would differ between them) now fail the gate. A real command log, the
 animation clock and an independent process remain open on `replay-effects`.
+
+Round 43 made the layout direction part of the measurement record. `LayoutNode` now stores
+`cached_layout_direction` beside `cached_constraints`; all three fold checks in `measure_node` and
+`measure_node_inner`, the root cache-hit guard and the rollback reset consult it. The new test
+`a_cached_measurement_is_not_used_under_another_direction` measures a sized leaf twice (second call
+folds), flips `layout_direction` with unchanged constraints and asserts the third call measures,
+then checks the recorded direction. `layout::node::tests` 77 and `runtime::composer::tests` 154
+pass. `geometry-records` stays open for the policy version and the clip/transform records.

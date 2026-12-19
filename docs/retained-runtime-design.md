@@ -335,6 +335,12 @@ For a weighted row, do not independently measure a child with stale constraints:
 
 The unchanged-frame guard stays ahead of `LayoutTransaction::new`. For a real layout the transaction reserves space for the node snapshot, visits each arena slot once, saves geometry and both scroll limits, then clears the old `layout_dirty` flag if a root exists. The composer drains layout-only notifications into the key set and propagates the current keys. The old flag is not a source of pending invalidations. A rootless pass retains its old flag behavior.
 
+The measurement cache is keyed by the constraints AND the layout direction the measurement was
+produced under (`cached_layout_direction`). Every fold check compares both, and the layout early
+return refuses to reuse geometry when the root's cached direction is stale. A direction flip with
+unchanged constraints therefore re-measures instead of folding the mirrored placements away; the
+direction belongs to the measure record, not to composition-only invalidation.
+
 This is a reduction in preparation visits, not a sparse transaction. It still copies one record per arena slot. The dirty-path walk, measurement, post-order layout index, dependency reconciliation and drawing are outside this counter. The index walk also propagates dirty bits to parents. Keep it until another mechanism provides that guarantee.
 
 ## 7. Commit and recovery

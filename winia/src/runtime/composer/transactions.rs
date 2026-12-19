@@ -517,6 +517,7 @@ impl LayoutTransaction {
             node.mark_dirty();
             node.layout_dirty = false;
             node.cached_constraints = None;
+            node.cached_layout_direction = None;
             if let Ok(mut paragraph) = node.cached_paragraph.try_borrow_mut() {
                 *paragraph = None;
             }

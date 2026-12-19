@@ -188,6 +188,7 @@ pub(crate) fn measure_node(
         && !nodes[idx].dirty
         && !nodes[idx].layout_dirty
         && nodes[idx].cached_constraints == Some(constraints)
+        && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
         && let Some(pidx) = nodes[idx].measure_policy
     {
         replay_place_from_recipe(nodes, policies, pidx, idx);
@@ -198,6 +199,7 @@ pub(crate) fn measure_node(
     if !nodes[idx].dirty
         && !nodes[idx].layout_dirty
         && nodes[idx].cached_constraints == Some(constraints)
+        && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
     {
         #[cfg(any(test, feature = "bench-internals"))]
         MEASURE_FOLDS.with(|c| c.set(c.get() + 1));
@@ -310,6 +312,7 @@ pub(crate) fn measure_node_inner(
     if !nodes[idx].dirty
         && !nodes[idx].layout_dirty
         && nodes[idx].cached_constraints == Some(constraints)
+        && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
     {
         return (nodes[idx].measured_size, Vec::new());
     }
@@ -1534,6 +1537,7 @@ pub(crate) fn measure_node_inner(
     nodes[idx].dirty = false;
     nodes[idx].layout_dirty = false;
     nodes[idx].cached_constraints = Some(constraints);
+    nodes[idx].cached_layout_direction = Some(nodes[idx].layout_direction);
     // Report the size (Compose's onSizeChanged) once the final size is settled. The constant-fold
     // early exit does not come through here — an unchanged size needs no report — and the element
     // deduplicates again.

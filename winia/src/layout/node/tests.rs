@@ -2079,3 +2079,32 @@ fn a_scroll_containers_padding_stays_hittable() {
         );
     }
 }
+
+/// §6: the measurement cache is keyed by constraints AND the direction the measurement was
+/// produced under. A node whose direction changed is not a cache hit, even when nothing marked
+/// it dirty and the constraints are identical.
+#[test]
+fn a_cached_measurement_is_not_used_under_another_direction() {
+    let mut nodes = vec![LayoutNode::new(Modifier::new().size(50.0, 20.0), None)];
+    let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
+    let before = MEASURE_COUNT.get();
+    measure_node(&mut nodes, &[], 0, constraints);
+    let first = MEASURE_COUNT.get();
+    assert_eq!(first, before + 1, "the first measure is real");
+
+    measure_node(&mut nodes, &[], 0, constraints);
+    assert_eq!(MEASURE_COUNT.get(), first, "same constraints and direction fold");
+
+    nodes[0].layout_direction = crate::layout::LayoutDirection::Rtl;
+    measure_node(&mut nodes, &[], 0, constraints);
+    assert!(
+        MEASURE_COUNT.get() > first,
+        "the direction is part of the measure record, so a flip re-measures"
+    );
+    assert_eq!(
+        nodes[0].cached_layout_direction,
+        Some(crate::layout::LayoutDirection::Rtl)
+        , "the record now names the direction the cached size belongs to"
+    );
+}
+

@@ -1833,7 +1833,16 @@ impl Composer {
         let pending_layout = pending_ids
             .iter()
             .any(|id| self.layout_deps.contains_key(id));
+        // A root whose cached measurement was produced under another layout direction is not a
+        // cache hit even when nothing else changed.
+        let root_direction_is_current = self.arena.root.is_none_or(|root| {
+            self.arena
+                .nodes
+                .get(root)
+                .is_some_and(|node| node.cached_layout_direction == Some(node.layout_direction))
+        });
         if self.layout_valid
+            && root_direction_is_current
             && !pending_layout
             && self.layout_dirty_keys.is_empty()
             && self.place_dirty_keys.is_empty()
@@ -1850,6 +1859,7 @@ impl Composer {
                     !node.dirty
                         && !node.layout_dirty
                         && node.cached_constraints == Some(root_constraints)
+                        && node.cached_layout_direction == Some(node.layout_direction)
                 })
             });
             if root_is_clean

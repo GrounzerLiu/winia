@@ -317,6 +317,9 @@ pub struct LayoutNode {
     pub(crate) place_dirty: bool,
     /// The constraints of the last measure (lets a constant layout skip re-measuring).
     pub(crate) cached_constraints: Option<Constraints>,
+    /// The layout direction the cached measurement was produced under. Part of the measure record:
+    /// a direction flip that leaves constraints unchanged must re-measure, not fold.
+    pub(crate) cached_layout_direction: Option<LayoutDirection>,
     /// The layout direction, snapshotted during composition (an explicit modifier beats the
     /// CompositionLocal default): measure and render use it to mirror padding start/end and to align
     /// text.
@@ -531,6 +534,7 @@ impl LayoutNode {
         self.measured_size = from.measured_size;
         self.flight_content_size = from.flight_content_size;
         self.cached_constraints = from.cached_constraints;
+        self.cached_layout_direction = from.cached_layout_direction;
         // Another layout product, so it travels with the rest: the measure writes it from the node's own
         // `minimum_interactive_size`, exactly like `measured_size`, and a stale one would inset the paint of
         // a node that has not measured yet this frame.
@@ -583,6 +587,7 @@ impl LayoutNode {
             layout_dirty: false,
             place_dirty: false,
             cached_constraints: None,
+            cached_layout_direction: None,
             subcomposed: false,
             subcomposed_child: None,
             subcomposed_measurements: Vec::new(),
@@ -699,6 +704,7 @@ impl Default for LayoutNode {
             layout_dirty: false,
             place_dirty: false,
             cached_constraints: None,
+            cached_layout_direction: None,
             subcomposed: false,
             subcomposed_child: None,
             subcomposed_measurements: Vec::new(),
