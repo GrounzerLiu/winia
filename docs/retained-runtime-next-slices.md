@@ -229,3 +229,13 @@ one entry per reachable node which resolves back to it. The new
 and then freed at commit, the second replaces it, and the helper passes after both passes (the old
 slot is on the free list exactly once and is no longer reachable). `runtime::composer::tests` and the
 structural test pass.
+
+Round 32 started the dependency-publication category with the cheapest map. `LayoutTransaction` no
+longer clones `layout_deps` in `new()`; the field is `Option` and `capture_layout_deps` fills it just
+before the only two writes that replace the table (`rebuild_layout_reverse_deps` and the rootless
+clear). Rollback restores it only when captured. `bench_clone_layout_deps` + the new
+`-- layout-deps-snapshot` entry compare both arms in one binary: transaction 4.10/4.00/4.00 vs
+3.60/3.50/3.40 µs, layout API 130.50/125.10/126.00 vs 128.20/123.60/124.50 µs. The new test
+`a_lazy_layout_dependency_snapshot_restores_the_table_it_captured` proves the capture/restore pair;
+`runtime::composer::tests` 151 pass. The signal-handle maps and the compose-side snapshot still
+clone eagerly.

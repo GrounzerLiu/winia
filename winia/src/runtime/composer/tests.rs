@@ -8340,4 +8340,34 @@ mod cleanup_tests {
         );
         assert!(composer.arena.nodes[root].children.is_empty());
     }
+
+    #[test]
+    fn a_lazy_layout_dependency_snapshot_restores_the_table_it_captured() {
+        let mut composer = Composer::new();
+        let width = State::new(40.0f32);
+        let read = width.clone();
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(&read, 10.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        assert!(
+            !composer.layout_deps.is_empty(),
+            "the size closure registered a measurement read"
+        );
+        let before = composer.layout_deps.clone();
+        let mut transaction =
+            crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
+        transaction.capture_layout_deps(&composer.layout_deps);
+        composer.layout_deps.clear();
+        unsafe { transaction.rollback_for_test() };
+        assert_eq!(
+            composer.layout_deps, before,
+            "rollback puts back exactly the table the capture took"
+        );
+    }
 }

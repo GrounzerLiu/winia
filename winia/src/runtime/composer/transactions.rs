@@ -72,7 +72,9 @@ pub(super) struct LayoutTransactionSnapshot {
     /// The deep clone the transaction used to keep. `None` means the frame logged pre-images
     /// into `layout_slot_reads_undo` instead; `Some` is the benchmark comparison arm.
     pub(super) layout_slot_reads: Option<crate::layout::node::SlotKeyMap<HashSet<StateId>>>,
-    pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
+    /// Captured only when this pass actually rebuilds the reverse table; a pass that leaves the
+    /// dependency graph alone never pays the copy.
+    pub(super) layout_deps: Option<HashMap<StateId, HashSet<u64>>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) removed_slot_keys: HashSet<u64>,
     pub(super) pending_labels: Vec<PendingLabel>,
@@ -255,7 +257,20 @@ impl LayoutTransaction {
                 place_dirty_keys: composer.place_dirty_keys.clone(),
                 prev_node_by_key: None,
                 layout_slot_reads,
-                layout_deps: composer.layout_deps.clone(),
+                layout_deps: {
+                    #[cfg(any(test, feature = "bench-internals"))]
+                    {
+                        if composer.bench_clone_layout_deps {
+                            Some(composer.layout_deps.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    #[cfg(not(any(test, feature = "bench-internals")))]
+                    {
+                        None
+                    }
+                },
                 layout_signal_handles: composer.layout_signal_handles.clone(),
                 removed_slot_keys: composer.removed_slot_keys.clone(),
                 pending_labels: composer.pending_labels.clone(),
@@ -318,6 +333,17 @@ impl LayoutTransaction {
         }
     }
 
+    /// Captures the reverse layout table before this pass rebuilds it. Called immediately before
+    /// the one write that replaces the table (or its wholesale clear), so a pass whose dependency
+    /// graph does not move keeps the snapshot empty and rollback leaves the table alone.
+    pub(super) fn capture_layout_deps(&mut self, deps: &HashMap<StateId, HashSet<u64>>) {
+        if let Some(snapshot) = &mut self.snapshot {
+            if snapshot.layout_deps.is_none() {
+                snapshot.layout_deps = Some(deps.clone());
+            }
+        }
+    }
+
     pub(super) fn commit(&mut self) {
         self.committed = true;
         self.snapshot = None;
@@ -375,10 +401,12 @@ impl LayoutTransaction {
                 }
             }
         }
-        composer.layout_deps = snapshot.layout_deps;
         composer.layout_signal_handles = snapshot.layout_signal_handles;
         composer.removed_slot_keys = snapshot.removed_slot_keys;
         composer.pending_labels = snapshot.pending_labels;
+        if let Some(layout_deps) = snapshot.layout_deps {
+            composer.layout_deps = layout_deps;
+        }
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
         // Re-link every parent the pass re-parented. The replaced node was deferred, not freed, so

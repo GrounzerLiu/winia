@@ -49,7 +49,13 @@ rollback replays the inverse of each op in reverse, so a slot allocated and free
 pass ends where it started. `LayoutTransaction::new` no longer clones the two free lists; the
 pass-start copies remain only in the oracle arm, where rollback asserts the journal reproduced them.
 The child-link category records a parent's `children`, `subcomposed_child` and `subcomposed` flag
-before a pass re-parents it (`adopt_parked` records it before the adoption sets the flag). A replaced
+before a pass re-parents it (`adopt_parked` records it before the adoption sets the flag).
+The dependency-publication category has its first piece: the reverse layout table (`layout_deps`)
+is copied only when the pass actually rebuilds it, through `LayoutTransaction::capture_layout_deps`,
+instead of at transaction start. A pass that leaves the read graph alone keeps the snapshot empty
+and rollback leaves the table alone; `bench_clone_layout_deps` keeps the old up-front clone as a
+same-binary benchmark arm. The handle maps (`layout_signal_handles`, `slot_deps`) and the compose
+snapshot still copy eagerly. A replaced
 parked subtree is no longer freed in the middle of the pass: `adopt_one` defers it through
 `defer_node_free`, so the node and its content stay valid for a rollback to re-link. Rollback
 re-applies each link pre-image in reverse; commit frees the deferred nodes once the pass is durable

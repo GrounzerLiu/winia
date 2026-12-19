@@ -1879,6 +1879,30 @@ A pre/post pair of single-arm `layout-snapshot` runs agrees in direction (flex b
 before, 49.40–50.80 µs over three runs after) but mixes builds, so only the same-binary table is
 read for the result.
 
+### The reverse layout table is copied only when a pass rebuilds it
+
+Run `cargo bench --locked -p winia --features bench-internals --bench recompose -- layout-deps-snapshot`.
+
+The layout transaction used to deep-clone `layout_deps` up front on every real pass. The table is
+only replaced when the forward read graph moved (`changed || place_changed`, which calls
+`rebuild_layout_reverse_deps`, or the rootless clear), so the copy now happens there, through
+`LayoutTransaction::capture_layout_deps`, and a pass that leaves the graph alone keeps the snapshot
+empty. Rollback restores the table only when the snapshot holds one. The benchmark compares the
+old up-front clone with the lazy capture in one binary through `bench_set_clone_layout_deps`, on
+the 800-row independent tree where one row's text changes per frame and the read set does not move
+(100 warmup + 400 measured frames per arm, alternating call order):
+
+| Run | Up-front clone: transaction / layout API p50 | Capture on rebuild: transaction / layout API p50 |
+| --- | ---: | ---: |
+| 1 | 4.10 / 130.50 µs | 3.60 / 128.20 µs |
+| 2 | 4.00 / 125.10 µs | 3.50 / 123.60 µs |
+| 3 | 4.00 / 126.00 µs | 3.40 / 124.50 µs |
+
+The transaction drops by 0.4–0.6 µs and the layout API by 1.5–2.5 µs in all three runs. The
+`layout body` medians move with the API (172.3 → 169.0, 134.4 → 131.8, 132.5 → 130.6 µs).
+`a_lazy_layout_dependency_snapshot_restores_the_table_it_captured` checks the capture and restore
+in isolation; `runtime::composer::tests` reports 151 passed.
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the

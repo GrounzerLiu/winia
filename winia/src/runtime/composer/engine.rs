@@ -153,6 +153,10 @@ pub struct Composer {
     /// and for the same-build benchmark while the other snapshot categories stay unconverted.
     #[cfg(any(test, feature = "bench-internals"))]
     pub(super) bench_layout_snapshot_clone: bool,
+    /// Benchmark arm: deep-clone the reverse layout table up front instead of capturing it only
+    /// when this pass rebuilds it.
+    #[cfg(any(test, feature = "bench-internals"))]
+    pub(super) bench_clone_layout_deps: bool,
     /// Oracle arm: keep the pass-start geometry capture and let rollback compare journal entries
     /// with it and restore from it. Off by default: production rollback restores geometry from the
     /// first-write journal alone, without the per-node capture. Bench builds toggle it for a
@@ -398,6 +402,8 @@ impl Composer {
             bench_relocation_clone_children: false,
             #[cfg(any(test, feature = "bench-internals"))]
             bench_layout_snapshot_clone: false,
+            #[cfg(any(test, feature = "bench-internals"))]
+            bench_clone_layout_deps: false,
             #[cfg(any(test, feature = "bench-internals"))]
             geometry_snapshot_oracle: false,
             #[cfg(any(test, feature = "bench-internals"))]
@@ -1773,6 +1779,13 @@ impl Composer {
         self.bench_layout_snapshot_clone = enabled;
     }
 
+    /// Select the up-front reverse-table clone for a same-build benchmark comparison.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_set_clone_layout_deps(&mut self, enabled: bool) {
+        self.bench_clone_layout_deps = enabled;
+    }
+
     /// Force the per-frame subscription prune for a same-build benchmark comparison.
     #[cfg(feature = "bench-internals")]
     #[doc(hidden)]
@@ -2040,6 +2053,7 @@ impl Composer {
             for slot_key in keys {
                 self.set_layout_slot_read(slot_key, None);
             }
+            layout_transaction.capture_layout_deps(&self.layout_deps);
             self.layout_deps.clear();
         }
         let mut place_reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
@@ -2121,6 +2135,7 @@ impl Composer {
         }
 
         if changed || place_changed {
+            layout_transaction.capture_layout_deps(&self.layout_deps);
             self.rebuild_layout_reverse_deps();
         }
         #[cfg(feature = "bench-internals")]
