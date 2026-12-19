@@ -58,7 +58,15 @@ same-binary benchmark arm. The handle maps (`layout_signal_handles`, `slot_deps`
 snapshot still copy eagerly; a journal for the layout handle map was measured and reverted because
 the up-front `Arc` map copy was cheaper than the per-frame membership checks the journal needed.
 Reader kinds now use the phase vocabulary in code as well: `DepMode` names `Compose`, `Measure` and
-`Place`. The `Draw` reader frame is still open and belongs to the phase-read work. A replaced
+`Place`. The `Draw` reader frame is still open and belongs to the phase-read work.
+
+Section 5's "if geometry is inconsistent: do not present a partial tree" is enforced at the commit
+boundary rather than by a per-frame validation walk. Layout is transactional: a panic rolls the
+pass back, and the rollback now also clears `layout_valid`, so the frame-level `catch_unwind` skips
+the picture and the next frame measures again instead of early-returning onto geometry the failed
+pass never committed. `a_failed_layout_keeps_the_next_frame_from_early_returning` proves both
+halves: the flag is false after the panic, and the retry reports a fresh measurement even with the
+same constraints the failed pass was given. A replaced
 parked subtree is no longer freed in the middle of the pass: `adopt_one` defers it through
 `defer_node_free`, so the node and its content stay valid for a rollback to re-link. Rollback
 re-applies each link pre-image in reverse; commit frees the deferred nodes once the pass is durable

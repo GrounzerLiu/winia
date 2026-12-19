@@ -252,3 +252,11 @@ The same round renamed `DepMode::Layout` to `DepMode::Measure`. The three phases
 share the vocabulary of the design: `Compose`, `Measure` and `Place` (placement was already a
 separate buffer). The fourth reader kind, `Draw`, still has no frame of its own, so the old
 `reader-kinds` scope is retired into `phase-reads` rather than kept as a separate task.
+
+Round 37 closed the §5 partial-tree rule. No per-frame validation walk was added: layout is already
+transactional and the frame boundary already drops the picture on a panic, so the missing piece was
+the flag. `LayoutTransaction::rollback` now sets `layout_valid = false`, which keeps the next frame
+from early-returning on the half-applied pass. The new test
+`a_failed_layout_keeps_the_next_frame_from_early_returning` arms a policy to panic in measure,
+asserts the flag is false after the catch, then lays out again with the same constraints and asserts
+the policy measured a second time. `runtime::composer::tests` 152 pass.

@@ -8370,4 +8370,91 @@ mod cleanup_tests {
             "rollback puts back exactly the table the capture took"
         );
     }
+
+    /// §5: a frame that could not finish layout must not be presented. Layout is transactional and
+    /// the window frame catches the panic, but the guard that matters here is `layout_valid`: the
+    /// failed pass must leave it false so the next frame re-measures instead of early-returning onto
+    /// geometry the pass never committed.
+    #[test]
+    fn a_failed_layout_keeps_the_next_frame_from_early_returning() {
+        use crate::layout::Placement;
+        use crate::prelude::Size;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        #[derive(Debug)]
+        struct ArmedPolicy {
+            arm: Arc<AtomicBool>,
+            measures: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for ArmedPolicy {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                if self.arm.load(Ordering::Relaxed) {
+                    panic!("armed measure");
+                }
+                self.measures.fetch_add(1, Ordering::Relaxed);
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 50.0, 0.0, 20.0),
+                );
+                (
+                    Size::new(100.0, 100.0),
+                    vec![Placement { size, position: crate::unit::Offset::ZERO }],
+                )
+            }
+            fn place(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                children: &[usize],
+                _placements: &[Placement],
+            ) {
+                nodes[children[0]].position = crate::unit::Offset::new(1.0, 2.0);
+            }
+        }
+
+        let arm = Arc::new(AtomicBool::new(false));
+        let measures = Arc::new(AtomicUsize::new(0));
+        let mut composer = Composer::new();
+        let policy = ArmedPolicy { arm: arm.clone(), measures: measures.clone() };
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), policy);
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        composer.layout(bounds);
+        assert!(composer.layout_valid, "the committed pass leaves the tree laid out");
+        let measured_before = measures.load(Ordering::Relaxed);
+        assert!(measured_before > 0, "the container measured its child");
+
+        arm.store(true, Ordering::Relaxed);
+        let larger = Constraints::new(0.0, 310.0, 0.0, 310.0);
+        let panicked = catch_unwind(AssertUnwindSafe(|| composer.layout(larger))).is_err();
+        assert!(panicked, "the armed policy must stop the layout pass");
+        assert!(
+            !composer.layout_valid,
+            "a failed pass must not claim the tree is laid out"
+        );
+
+        arm.store(false, Ordering::Relaxed);
+        // Same constraints the failed pass was given: only the `layout_valid` guard can force the
+        // retry, since the constraint comparison would otherwise let the pass early-return.
+        composer.layout(larger);
+        assert!(composer.layout_valid, "the retry commits the pass");
+        assert!(
+            measures.load(Ordering::Relaxed) > measured_before,
+            "the retry measured the tree again instead of presenting the failed pass"
+        );
+    }
 }

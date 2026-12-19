@@ -403,6 +403,10 @@ impl LayoutTransaction {
         }
         composer.layout_signal_handles = snapshot.layout_signal_handles;
         composer.removed_slot_keys = snapshot.removed_slot_keys;
+        // A failed pass has no committed geometry (§5 "do not present a partial tree"). The frame
+        // boundary skips the picture; this flag keeps the next frame from early-returning on the
+        // half-applied pass and forces it to measure again.
+        composer.layout_valid = false;
         composer.pending_labels = snapshot.pending_labels;
         if let Some(layout_deps) = snapshot.layout_deps {
             composer.layout_deps = layout_deps;
