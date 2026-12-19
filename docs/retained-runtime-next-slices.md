@@ -208,3 +208,14 @@ after a second pass commits, the same node is on the free list. `layout::subcomp
 1396 µs for a `frame (compose + layout), one row updated` at 800 rows, against the 1350 µs recorded
 in `benchmarks.md`, so deferring the free does not show a frame-time cost. The one deliberate
 behaviour difference: a replaced subtree's `on_remove` callbacks run at commit, not mid-measure.
+
+Round 30 added the first section 10 gate, `runtime::composer::replay_tests`:
+`two_fixtures_replaying_one_script_produce_the_same_tree` builds two independent composers, gives
+each its own `State<Vec<u32>>` order and `State<f32>` scale, and replays five steps (initial layout,
+keyed move plus insert, shared size change, second move under a 200x400 bounds, removal down to one
+row). After every step it snapshots the tree in preorder with arena indices replaced by ordinals and
+compares slot key, parent ordinal, position bits, size bits, child order and the `subcomposed` flag,
+then compares pending-id count, reuse-index size and arena size. `runtime::composer` reports 150
+passed. The gate deliberately does not yet capture draw commands, animation clocks, `on_remove` or
+other side effects, and it runs both fixtures in one process; those stages are tracked as
+`replay-effects`.

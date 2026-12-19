@@ -54,6 +54,13 @@ parked subtree is no longer freed in the middle of the pass: `adopt_one` defers 
 `defer_node_free`, so the node and its content stay valid for a rollback to re-link. Rollback
 re-applies each link pre-image in reverse; commit frees the deferred nodes once the pass is durable
 (the same frame, just after the commit point).
+The first section 10 gate is in place: `runtime::composer::replay_tests` drives two independent
+composers, each with its own state handles, through one scripted sequence (initial layout, keyed
+move plus insert, a shared size change, a second move under different bounds, a removal) and
+compares a normalized tree after every step. Arena indices are replaced by preorder ordinals;
+slot key, parent ordinal, position and size bits, child order and the subcomposed flag must match.
+Pending-id count, reuse-index size and arena size are compared as counts because state ids are
+process-global. Draw command logs, animation clocks and side-effect logs are not part of this cut.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

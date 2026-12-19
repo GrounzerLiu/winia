@@ -326,4 +326,6 @@ use slot_table::{NodeDesc, SlotTableRuntimeSnapshot};
 pub(crate) use slot_table::{SlotStatus, SlotTable};
 
 #[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
 mod tests;
