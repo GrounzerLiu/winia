@@ -330,3 +330,14 @@ the harness leaves its "test ... " line unterminated under `--nocapture`; extrac
 marker on a line for the same reason. Literal paint commands remain covered by `render_snapshot`
 and `visual_matrix`, and the composer already compares every input paint reads; a wall clock is not
 part of the fixture. `runtime::composer::replay_tests` 2 pass.
+
+Round 48 recorded the final dispositions for the three remaining proposals. `ScopeRecord` with
+`OutputRange` anchors and an ordered change list both presuppose a retained output stream that this
+runtime does not have: the arena tree is the output, materialize rebuilds each parent’s child vector
+with keyed reuse and patches leaves in place, so anchors or an op list would be a parallel
+representation. Owned-body restart presupposes a container body that is its own composition
+boundary; in this slot table a body read belongs to the enclosing scope, and the ordinary pass keeps
+clean groups Skipped, with the tested fallback to the root. The design’s section 2 guidance to reuse
+the child vector supports the first two; the third needs a per-scope replay model before it can be
+built. All three are closed as not pursued under this architecture, with reopen conditions recorded
+in section 10 rather than a half-built record.

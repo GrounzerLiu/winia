@@ -435,6 +435,19 @@ with the in-process run. Composition determinism is therefore checked across pro
 without a second fixture executable; literal paint commands stay with `render_snapshot` and
 `visual_matrix`, which own the renderer, and the composer fixtures carry no wall clock.
 
+Three proposals in section 2 and section 4 are deliberately not built, because the mechanism they
+replace does not exist here. `ScopeRecord`/`OutputRange` describe a retained output stream that is
+spliced by anchors; winia’s output is the arena tree itself, rebuilt by materialize with keyed reuse
+and patched leaf-first, so anchors would be a second representation of the child vector (section 2
+already says to reuse that vector). An ordered Insert/Patch/Move/Remove list has the same problem:
+structural change is applied by materialize’s child-vector rebuild, and the replay gate, the
+structural-parity tests and the lifetime audit are what verify it. A container body is not a
+separate composition boundary in this slot table: a read in a body belongs to the enclosing scope,
+and the ordinary pass composes the root while clean groups Skip. Restarting that body alone needs a
+per-scope replay model that does not exist; the fallback is covered by
+`independent_label_falls_back_when_a_container_reads_the_same_state`. Reopen each of the three only
+with the representation it needs: a separate output stream, or a scope-level recomposition model.
+
 Restart owners are queued in document order: the batch resolves every owner first, then sorts
 the targets by their preorder rank once per restart. A parent therefore restarts before its
 children, and a run that changed two owners always reads them in the same order even though
