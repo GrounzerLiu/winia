@@ -61,6 +61,12 @@ compares a normalized tree after every step. Arena indices are replaced by preor
 slot key, parent ordinal, position and size bits, child order and the subcomposed flag must match.
 Pending-id count, reuse-index size and arena size are compared as counts because state ids are
 process-global. Draw command logs, animation clocks and side-effect logs are not part of this cut.
+The section 2/7 invariant helper now also checks the arena against the allocator and the reuse index:
+a free slot is listed once and is unreachable from the root, and `prev_node_by_key` has exactly one
+entry per reachable node that resolves back to that node.
+`arena_invariants_survive_a_replaced_subcomposition` runs those checks across two subcomposition
+adoptions: the first adopted subtree is deferred, freed at commit and replaced by the second, and the
+old slot is on the free list exactly once and no longer reachable.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

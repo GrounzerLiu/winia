@@ -219,3 +219,13 @@ then compares pending-id count, reuse-index size and arena size. `runtime::compo
 passed. The gate deliberately does not yet capture draw commands, animation clocks, `on_remove` or
 other side effects, and it runs both fixtures in one process; those stages are tracked as
 `replay-effects`.
+
+Round 31 widened the arena invariant helper. `assert_structural_ownership` keeps its section 2 walk
+(each live node reached exactly once, one structural parent named by `parent_slot_key`) and now also
+checks that no free-list slot is reachable or listed twice, and that `prev_node_by_key` has exactly
+one entry per reachable node which resolves back to it. The new
+`arena_invariants_survive_a_replaced_subcomposition` drives a `SubBox` policy through
+`layout::subcompose::subcompose` twice under different bounds: the first adopted subtree is deferred
+and then freed at commit, the second replaces it, and the helper passes after both passes (the old
+slot is on the free list exactly once and is no longer reachable). `runtime::composer::tests` and the
+structural test pass.

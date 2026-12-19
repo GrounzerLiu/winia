@@ -7416,6 +7416,33 @@ mod cleanup_tests {
                 "{context}: node {idx} names the wrong parent"
             );
         }
+        // The allocator must not offer a slot that a live node still occupies, and it must not
+        // list one index twice.
+        let mut freed = std::collections::HashSet::new();
+        for &idx in &composer.arena.free {
+            assert!(freed.insert(idx), "{context}: slot {idx} is free twice");
+            assert_eq!(reaches[idx], 0, "{context}: free slot {idx} is still reachable");
+        }
+        // The reuse index describes exactly the live tree: one entry per reachable node, and each
+        // entry resolves back to the node that owns the key.
+        let live: Vec<usize> = (0..nodes.len()).filter(|&idx| reaches[idx] > 0).collect();
+        assert_eq!(
+            composer.prev_node_by_key.len(),
+            live.len(),
+            "{context}: the reuse index does not have one entry per live node"
+        );
+        for idx in live {
+            let key = nodes[idx].slot_key;
+            let resolved = composer
+                .prev_node_by_key
+                .get(&key)
+                .and_then(|handle| handle.resolve(nodes));
+            assert_eq!(
+                resolved,
+                Some(idx),
+                "{context}: key {key:016x} does not resolve back to node {idx}"
+            );
+        }
     }
 
     #[test]
@@ -7446,6 +7473,69 @@ mod cleanup_tests {
         composer.compose(build);
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
         assert_structural_ownership(&composer, "after removals");
+    }
+
+    #[test]
+    fn arena_invariants_survive_a_replaced_subcomposition() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+
+        #[derive(Debug)]
+        struct SubBox;
+        impl MeasurePolicy for SubBox {
+            fn measure(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _policies: &[Box<dyn MeasurePolicy>],
+                _children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                let size = crate::layout::subcompose::subcompose(constraints, |ctx| {
+                    let key = ctx.next_key();
+                    ctx.start_leaf(key, Modifier::new().size(25.0, 15.0));
+                    ctx.end_node();
+                });
+                (size, Vec::new())
+            }
+
+            fn place(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _children: &[usize],
+                _placements: &[Placement],
+            ) {
+            }
+        }
+
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+            let owner = ctx.next_key();
+            ctx.start_container(owner, Modifier::new(), SubBox);
+            ctx.end_node();
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
+        assert_structural_ownership(&composer, "after the first adoption");
+        let root = composer.arena.root.unwrap();
+        let owner = composer.arena.nodes[root].children[0];
+        let first = composer.arena.nodes[owner]
+            .subcomposed_child
+            .expect("the parked content was adopted");
+        assert!(composer.arena.nodes[owner].children.contains(&first));
+
+        composer.layout(Constraints::new(0.0, 250.0, 0.0, 300.0));
+        assert_structural_ownership(&composer, "after a replaced adoption");
+        let second = composer.arena.nodes[owner]
+            .subcomposed_child
+            .expect("the replacement was adopted");
+        assert_ne!(first, second, "the second layout adopts a new subtree");
+        assert_eq!(
+            composer.arena.free.iter().filter(|&&idx| idx == first).count(),
+            1,
+            "the replaced subtree is freed once the pass commits"
+        );
     }
 
     #[test]
