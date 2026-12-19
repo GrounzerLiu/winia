@@ -195,3 +195,16 @@ sequence in both arms (allocate, free, allocate again off the free list) and ass
 returns to its pass-start value and both lists are byte-for-byte restored. `runtime::composer::tests`
 148 and `layout::` 514 pass. A steady frame does not touch either list, so no new frame-time number is
 reported; the change is about the correctness of undoing a pass that did.
+
+Round 29 moved child links onto the journal. `adopt_parked` records the parent's `children`,
+`subcomposed_child` and `subcomposed` before it sets anything, and `adopt_one` now keeps the subtree
+it replaces instead of calling `arena.free_node` during measurement: `defer_node_free` parks its
+index in the transaction frame. A rollback re-applies the link pre-images in reverse, so the parent
+points at the intact old child again; a commit frees the deferred nodes right after the commit point.
+`a_rolled_back_pass_relinks_a_deferred_child_and_commit_frees_it` exercises both: after rollback the
+parent's `children` is the old child, its `slot_key` is unchanged and the free list has no new entry;
+after a second pass commits, the same node is on the free list. `layout::subcompose` 7,
+`runtime::composer::tests` 149 and `layout::` 514 pass. The `subcompose` scene still reports
+1396 µs for a `frame (compose + layout), one row updated` at 800 rows, against the 1350 µs recorded
+in `benchmarks.md`, so deferring the free does not show a frame-time cost. The one deliberate
+behaviour difference: a replaced subtree's `on_remove` callbacks run at commit, not mid-measure.

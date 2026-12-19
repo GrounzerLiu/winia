@@ -8200,4 +8200,54 @@ mod cleanup_tests {
             );
         }
     }
+
+    #[test]
+    fn a_rolled_back_pass_relinks_a_deferred_child_and_commit_frees_it() {
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let root_key = ctx.next_key();
+            ctx.start_container(root_key, Modifier::new(), crate::layout::ColumnLayout::new());
+            let child_key = ctx.next_key();
+            ctx.start_leaf(child_key, Modifier::new().size(10.0, 10.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        let root = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root].children[0];
+        let child_key = composer.arena.nodes[child].slot_key;
+        let before_nodes = composer.arena.nodes.len();
+        let before_free = composer.arena.free.clone();
+
+        let mut transaction =
+            crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
+        crate::runtime::composer::record_child_links_preimage(&composer.arena.nodes, root);
+        composer.arena.nodes[root].children.clear();
+        composer.arena.nodes[root].subcomposed_child = None;
+        assert!(crate::runtime::composer::defer_node_free(child));
+        unsafe { transaction.rollback_for_test() };
+        assert_eq!(composer.arena.nodes[root].children, vec![child], "rollback restores the links");
+        assert_eq!(
+            composer.arena.nodes[child].slot_key, child_key,
+            "the deferred child keeps its content"
+        );
+        assert_eq!(
+            composer.arena.free, before_free,
+            "a rolled-back replacement does not free the child"
+        );
+        assert_eq!(composer.arena.nodes.len(), before_nodes);
+
+        let mut transaction =
+            crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
+        crate::runtime::composer::record_child_links_preimage(&composer.arena.nodes, root);
+        composer.arena.nodes[root].children.clear();
+        composer.arena.nodes[root].subcomposed_child = None;
+        assert!(crate::runtime::composer::defer_node_free(child));
+        transaction.commit();
+        assert!(
+            composer.arena.free.contains(&child),
+            "commit frees the node the replacement detached"
+        );
+        assert!(composer.arena.nodes[root].children.is_empty());
+    }
 }

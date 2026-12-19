@@ -48,6 +48,12 @@ The allocation category records every arena free-list mutation (`record_node_fre
 rollback replays the inverse of each op in reverse, so a slot allocated and freed again within one
 pass ends where it started. `LayoutTransaction::new` no longer clones the two free lists; the
 pass-start copies remain only in the oracle arm, where rollback asserts the journal reproduced them.
+The child-link category records a parent's `children`, `subcomposed_child` and `subcomposed` flag
+before a pass re-parents it (`adopt_parked` records it before the adoption sets the flag). A replaced
+parked subtree is no longer freed in the middle of the pass: `adopt_one` defers it through
+`defer_node_free`, so the node and its content stay valid for a rollback to re-link. Rollback
+re-applies each link pre-image in reverse; commit frees the deferred nodes once the pass is durable
+(the same frame, just after the commit point).
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,

@@ -305,7 +305,7 @@ impl LayoutTransaction {
     /// Test-only entry point: production reaches `rollback` through the transaction guards.
     #[cfg(test)]
     pub(super) unsafe fn rollback_for_test(&mut self) {
-        self.rollback();
+        unsafe { self.rollback() };
     }
 
     /// Hand the reuse index to the snapshot before this pass rebuilds it.
@@ -321,7 +321,13 @@ impl LayoutTransaction {
     pub(super) fn commit(&mut self) {
         self.committed = true;
         self.snapshot = None;
-        let _ = super::geometry_journal::end_geometry_journal(self.geometry_journal, false);
+        let entries = super::geometry_journal::end_geometry_journal(self.geometry_journal, false);
+        // Nodes a replacement detached were kept intact for a possible rollback; the pass
+        // committed, so this is where they actually go away.
+        let composer = unsafe { &mut *self.composer };
+        for idx in entries.deferred_frees {
+            composer.arena.free_node(idx);
+        }
     }
 
     unsafe fn rollback(&mut self) {
@@ -375,6 +381,19 @@ impl LayoutTransaction {
         composer.pending_labels = snapshot.pending_labels;
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
+        // Re-link every parent the pass re-parented. The replaced node was deferred, not freed, so
+        // its index and content are still valid here.
+        for links in journal_entries.links.into_iter().rev() {
+            debug_assert!(
+                links.children.iter().all(|&c| c < snapshot.nodes_len),
+                "a child-link pre-image must only name nodes that existed before the pass"
+            );
+            if let Some(node) = composer.arena.nodes.get_mut(links.parent) {
+                node.children = links.children;
+                node.subcomposed_child = links.subcomposed_child;
+                node.subcomposed = links.subcomposed;
+            }
+        }
         // Undo the allocator from the journal: each freed slot is taken back off the list, each
         // slot the pass allocated is put back on. Reversing the write order is what makes an index
         // allocated and freed again within one pass end in its original position.

@@ -266,6 +266,8 @@ pub(crate) fn adopt_parked(
         // Mark the policy that parked the entry, never its measuring ancestors.
         // Adoption also resizes the parent (`sized_by_content`), so capture its pre-image first.
         crate::runtime::composer::record_geometry_preimage(&arena.nodes, parent);
+        // The pass is about to replace this parent's links; rollback needs the old ones.
+        crate::runtime::composer::record_child_links_preimage(&arena.nodes, parent);
         arena.nodes[parent].subcomposed = true;
         let sized_by_content = entry.sized_by_content();
         let mut inner = entry.into_composer();
@@ -314,7 +316,11 @@ fn adopt_one(
     if let Some(previous) = arena.nodes[parent].subcomposed_child.take() {
         arena.nodes[parent].children.retain(|&c| c != previous);
         if previous < arena.nodes.len() {
-            arena.free_node(previous);
+            // Keep the old subtree intact while the pass can still roll back: its links are the
+            // pre-image rollback restores. Commit frees it once the pass is durable.
+            if !crate::runtime::composer::defer_node_free(previous) {
+                arena.free_node(previous);
+            }
         }
     }
     let adopted_root = root + node_base;
