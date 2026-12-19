@@ -493,6 +493,10 @@ impl<T: 'static> RawState<T> {
         #[cfg(debug_assertions)]
         note_pass_read(&self.inner.signal);
         if let Some((queue, observed_revision)) = registration {
+            crate::runtime::state::deps::note_observed_revision(
+                self.inner.signal.clone(),
+                observed_revision,
+            );
             self.inner
                 .signal
                 .enqueue_if_changed(&queue, observed_revision);

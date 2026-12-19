@@ -2660,6 +2660,7 @@ impl Composer {
         let mut dependency_frame = crate::runtime::state::begin_compose_deps_with_queue(
             Arc::downgrade(&self.pending_states),
         );
+        let mut revision_checkpoint = crate::runtime::state::checkpoint_dependency_revisions();
         let previous_slot_key = crate::runtime::composer::active_slot_key();
         // Run every user reader before patching any node: an unwind must leave the whole batch
         // unpublished, not just restore its pending notifications.
@@ -2670,6 +2671,12 @@ impl Composer {
             updates.push((scope_key, idx, old_value, value));
         }
         crate::runtime::composer::set_active_slot_key(previous_slot_key);
+        // §3.2: a reader whose read crossed a write saw a value that is no longer current. Do not
+        // publish it; the write has already queued the state, and the restored batch retries.
+        if revision_checkpoint.first_signal_written_since().is_some() {
+            return false;
+        }
+        revision_checkpoint.commit();
         let recorded = crate::runtime::state::take_deps();
         dependency_frame.commit();
 

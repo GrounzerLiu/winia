@@ -1078,6 +1078,68 @@ fn independent_label_restarts_only_its_reader() {
     assert!(!composer.recompose(build));
 }
 
+    /// §3.2: a reader whose read crossed a write observed a value that is no longer current. The
+    /// pass must not publish it; the write queued the state, and the retry reads the new value.
+    #[test]
+    fn independent_label_read_that_crosses_a_write_retries_before_publishing() {
+        use crate::runtime::state::State;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mut composer = Composer::new();
+        let row = State::new(0usize);
+        let write_during_read = Arc::new(AtomicBool::new(false));
+        let build = {
+            let row = row.clone();
+            let write_during_read = write_during_read.clone();
+            move |ctx: &mut ComposeCtx| {
+                let root = ctx.next_key();
+                ctx.start_container(root, Modifier::new(), crate::layout::ColumnLayout::new());
+                let read_row = row.clone();
+                let flag = write_during_read.clone();
+                ctx.independent_label(move || {
+                    let value = read_row.get();
+                    if flag.load(Ordering::Relaxed) {
+                        read_row.set(value + 1);
+                    }
+                    value.to_string()
+                });
+                ctx.end_node();
+            }
+        };
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        assert!(composer.recompose(build));
+        composer.layout(bounds);
+        let child = composer.layout_root().unwrap().children[0];
+        assert_eq!(
+            composer.arena.nodes[child].last_text.as_ref().unwrap().0,
+            "0"
+        );
+
+        write_during_read.store(true, Ordering::Relaxed);
+        row.set(1);
+        assert!(
+            !composer.try_restart_independent_labels(),
+            "a read that crossed a write must not publish"
+        );
+        assert_eq!(
+            composer.arena.nodes[child].last_text.as_ref().unwrap().0,
+            "0",
+            "the failed pass leaves the committed text in place"
+        );
+
+        write_during_read.store(false, Ordering::Relaxed);
+        assert!(
+            composer.try_restart_independent_labels(),
+            "the queued retry runs and publishes"
+        );
+        assert_eq!(
+            composer.arena.nodes[child].last_text.as_ref().unwrap().0,
+            "2",
+            "the retry reads the value the crossed read wrote"
+        );
+    }
+
+
 #[test]
 fn independent_label_failed_compose_never_publishes_staged_reader() {
     use std::panic::{AssertUnwindSafe, catch_unwind};

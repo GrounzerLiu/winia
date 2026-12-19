@@ -25,6 +25,8 @@ pub(crate) enum DepMode {
 pub(crate) struct DependencyFrame {
     id: u64,
     buffer: Vec<(Arc<StateSignal>, u64)>,
+    /// The `(signal, revision)` observations made by the same frame, kept for the read recheck.
+    revisions: Vec<(Arc<StateSignal>, u64)>,
     mode: DepMode,
     recorder_queue: Option<Weak<ComposerSubscription>>,
 }
@@ -44,6 +46,8 @@ static NEXT_DEPENDENCY_FRAME_ID: AtomicU64 = AtomicU64::new(1);
 thread_local! {
     /// Current dependency recorder. The matching stack stores the outer frame.
     static DEP_BUFFER: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Revision observed for each read of the active frame, parallel to `DEP_BUFFER`.
+    static DEP_REVISIONS: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
     static DEP_MODE: std::cell::Cell<DepMode> = const { std::cell::Cell::new(DepMode::None) };
     /// Reads recorded under `DepMode::Place`, kept apart from the measure buffer.
     static PLACE_BUFFER: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -64,6 +68,7 @@ pub(crate) fn push_dependency_frame(
     let previous = DependencyFrame {
         id: frame_id,
         buffer: DEP_BUFFER.with(|b| std::mem::take(&mut *b.borrow_mut())),
+        revisions: DEP_REVISIONS.with(|r| std::mem::take(&mut *r.borrow_mut())),
         mode: DEP_MODE.with(|m| {
             let previous = m.get();
             m.set(mode);
@@ -97,6 +102,7 @@ pub(crate) fn restore_dependency_frame(frame_id: u64) -> bool {
     };
 
     DEP_BUFFER.with(|b| *b.borrow_mut() = previous.buffer);
+    DEP_REVISIONS.with(|r| *r.borrow_mut() = previous.revisions);
     DEP_MODE.with(|m| m.set(previous.mode));
     RECORDER_QUEUE.with(|q| *q.borrow_mut() = previous.recorder_queue);
     true
@@ -205,6 +211,7 @@ pub(crate) fn begin_no_deps_frame() -> DependencyFrameGuard {
 /// Finish recording and move the current buffer out without touching the outer frame.
 pub(crate) fn take_deps() -> Vec<(Arc<StateSignal>, u64)> {
     DEP_MODE.with(|m| m.set(DepMode::None));
+    DEP_REVISIONS.with(|r| r.borrow_mut().clear());
     DEP_BUFFER.with(|b| std::mem::take(&mut *b.borrow_mut()))
 }
 
@@ -271,6 +278,53 @@ pub(crate) fn record_dep(
     };
     let observed_revision = recorder.subscribe_signal(&signal);
     observed_revision.map(|revision| (recorder, revision))
+}
+
+/// Records the revision a tracked read observed. The read recheck uses it to tell a read that
+/// crossed a write from one that saw a stable value.
+pub(crate) fn note_observed_revision(signal: Arc<StateSignal>, revision: u64) {
+    if DEP_MODE.with(|m| m.get()) == DepMode::None {
+        return;
+    }
+    DEP_REVISIONS.with(|r| r.borrow_mut().push((signal, revision)));
+}
+
+/// Marks the start of a read run whose writes-after-read must be detected.
+pub(crate) struct DependencyRevisionCheckpoint {
+    length: usize,
+    committed: bool,
+}
+
+pub(crate) fn checkpoint_dependency_revisions() -> DependencyRevisionCheckpoint {
+    DependencyRevisionCheckpoint {
+        length: DEP_REVISIONS.with(|r| r.borrow().len()),
+        committed: false,
+    }
+}
+
+impl DependencyRevisionCheckpoint {
+    /// Reads made since the checkpoint that no longer see the revision they observed.
+    pub(crate) fn first_signal_written_since(&self) -> Option<StateId> {
+        DEP_REVISIONS.with(|r| {
+            r.borrow()
+                .iter()
+                .skip(self.length)
+                .find(|(signal, observed)| signal.revision() != *observed)
+                .map(|(signal, _)| signal.id())
+        })
+    }
+
+    pub(crate) fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for DependencyRevisionCheckpoint {
+    fn drop(&mut self) {
+        if !self.committed {
+            DEP_REVISIONS.with(|r| r.borrow_mut().truncate(self.length));
+        }
+    }
 }
 
 // ── Event-loop wake bridge ──

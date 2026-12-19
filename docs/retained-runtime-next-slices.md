@@ -260,3 +260,13 @@ from early-returning on the half-applied pass. The new test
 `a_failed_layout_keeps_the_next_frame_from_early_returning` arms a policy to panic in measure,
 asserts the flag is false after the catch, then lays out again with the same constraints and asserts
 the policy measured a second time. `runtime::composer::tests` 152 pass.
+
+Round 38 landed the §3.2 revision recheck for independent labels. `DependencyFrame` now carries the
+`(signal, revision)` pairs its reads observed (`DEP_REVISIONS`, restored with the frame on panic and
+cleared by `take_deps`); `note_observed_revision` fills them from `State::get_tracked`, and
+`checkpoint_dependency_revisions` rejects the label pass before patching any node when a read no
+longer sees the revision it observed. The uncommitted batch guard restores the drained ids, the
+write has already queued its signal, and the retry publishes the new value. The new test
+`independent_label_read_that_crosses_a_write_retries_before_publishing` reads `0`, writes `1`
+during the read, asserts the node still shows `0`, then retries without the write and asserts `2`.
+`runtime::composer::tests` 153 and `runtime::state` 51 pass.

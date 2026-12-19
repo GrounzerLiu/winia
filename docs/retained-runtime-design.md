@@ -60,6 +60,14 @@ the up-front `Arc` map copy was cheaper than the per-frame membership checks the
 Reader kinds now use the phase vocabulary in code as well: `DepMode` names `Compose`, `Measure` and
 `Place`. The `Draw` reader frame is still open and belongs to the phase-read work.
 
+Section 3.2's revision recheck now covers the one path that publishes user output without a compose
+pass: an independent label restart. `note_observed_revision` keeps the `(signal, revision)` pair of
+every tracked read in the frame, and `checkpoint_dependency_revisions` rejects the pass before any
+node is patched when a read no longer sees the revision it observed. The write that crossed the
+read has already queued its state, and the uncommitted `PendingBatchGuard` restores the batch, so
+the retry reads the new value. Compose passes keep the older, sufficient handshake:
+`enqueue_if_changed` queues the state after the read, so the next pass reruns the reader.
+
 Section 5's "if geometry is inconsistent: do not present a partial tree" is enforced at the commit
 boundary rather than by a per-frame validation walk. Layout is transactional: a panic rolls the
 pass back, and the rollback now also clears `layout_valid`, so the frame-level `catch_unwind` skips
