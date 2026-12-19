@@ -1078,6 +1078,50 @@ fn independent_label_restarts_only_its_reader() {
     assert!(!composer.recompose(build));
 }
 
+
+    /// §3: a draw-layer write is a repaint, not a recomposition or a measurement. `Visual::set`
+    /// asks for a paint directly, and `Visual::peek` is the untracked read paint uses, so no
+    /// `DepMode::Draw` frame is needed for the caret-style writes the design calls out.
+    #[test]
+    fn a_visual_write_requests_paint_without_composition_or_layout() {
+        use crate::runtime::state::Visual;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn build(
+            visual: Visual<i32>,
+            builds: Arc<AtomicUsize>,
+        ) -> impl Fn(&mut ComposeCtx) {
+            move |ctx: &mut ComposeCtx| {
+                builds.fetch_add(1, Ordering::Relaxed);
+                let _ = visual.peek();
+                let key = ctx.next_key();
+                ctx.start_leaf(key, Modifier::new().size(10.0, 10.0));
+                ctx.end_node();
+            }
+        }
+
+        let mut composer = Composer::new();
+        let visual = Visual::new(0i32);
+        let builds = Arc::new(AtomicUsize::new(0));
+        let bounds = Constraints::new(0.0, 100.0, 0.0, 100.0);
+        assert!(composer.recompose(build(visual.clone(), builds.clone())));
+        composer.layout(bounds);
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+
+        visual.set(1);
+        assert!(
+            !composer.recompose(build(visual.clone(), builds.clone())),
+            "a visual write queues no composition"
+        );
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+        assert!(
+            composer.layout_dirty_keys.is_empty() && composer.place_dirty_keys.is_empty(),
+            "a visual write marks no node for measurement"
+        );
+        composer.layout(bounds);
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+
     /// §3.2: a reader whose read crossed a write observed a value that is no longer current. The
     /// pass must not publish it; the write queued the state, and the retry reads the new value.
     #[test]

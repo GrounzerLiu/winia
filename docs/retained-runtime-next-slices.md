@@ -270,3 +270,11 @@ write has already queued its signal, and the retry publishes the new value. The 
 `independent_label_read_that_crosses_a_write_retries_before_publishing` reads `0`, writes `1`
 during the read, asserts the node still shows `0`, then retries without the write and asserts `2`.
 `runtime::composer::tests` 153 and `runtime::state` 51 pass.
+
+Round 39 closed the draw half of `phase-reads` without adding a `DepMode::Draw`. Paint reads
+`Visual` through `peek` (untracked) and `Visual::set` calls `request_paint_redraw`, so a
+caret-style draw-layer write already repaints without composing or measuring. The new test
+`a_visual_write_requests_paint_without_composition_or_layout` asserts a `Visual::set` queues no
+composition, leaves `layout_dirty_keys` and `place_dirty_keys` empty, and does not rerun the build
+on the next `layout`. The placement half was already separate; the leaf is closed with that note
+rather than kept as an open item.

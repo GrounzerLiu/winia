@@ -68,6 +68,13 @@ read has already queued its state, and the uncommitted `PendingBatchGuard` resto
 the retry reads the new value. Compose passes keep the older, sufficient handshake:
 `enqueue_if_changed` queues the state after the read, so the next pass reruns the reader.
 
+The draw side needs no read frame of its own in this codebase. Paint reads committed geometry and
+`Visual` channels through `peek`, which never registers a dependency; `Visual::set` bumps the visual
+epoch and calls `request_paint_redraw` instead of queueing composition. So the caret-style write the
+design uses as its example already costs one paint and no compose or measure. The placement reader
+is the separate frame that exists (`DepMode::Place`), and the three live phases are named
+`Compose`, `Measure` and `Place`.
+
 Section 5's "if geometry is inconsistent: do not present a partial tree" is enforced at the commit
 boundary rather than by a per-frame validation walk. Layout is transactional: a panic rolls the
 pass back, and the rollback now also clears `layout_valid`, so the frame-level `catch_unwind` skips
