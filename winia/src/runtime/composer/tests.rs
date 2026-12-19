@@ -8158,4 +8158,46 @@ mod cleanup_tests {
         composer.layout(bounds);
         assert_eq!(positions(&composer), vec![0.0, 20.0], "switching back restores the LTR placements");
     }
+
+    #[test]
+    fn a_rolled_back_layout_restores_the_arena_free_lists() {
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new().size(10.0, 10.0));
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        fn one_rollback(composer: &mut Composer, oracle: bool) {
+            composer.geometry_snapshot_oracle = oracle;
+            let mut transaction =
+                crate::runtime::composer::transactions::LayoutTransaction::new(composer);
+            let node = composer
+                .arena
+                .alloc(crate::layout::node::LayoutNode::new(Modifier::new(), None));
+            let policy = composer
+                .arena
+                .alloc_policy(Box::new(crate::layout::ColumnLayout::new()));
+            composer.arena.nodes[node].measure_policy = Some(policy);
+            composer.arena.free_node(node);
+            // Take the slot back off the free list, so rollback has to undo a pop as well as pushes.
+            let reused = composer
+                .arena
+                .alloc(crate::layout::node::LayoutNode::new(Modifier::new(), None));
+            assert_eq!(reused, node, "the freed slot is reused first");
+            unsafe { transaction.rollback_for_test() };
+        }
+        let before_nodes = composer.arena.nodes.len();
+        let before_free = composer.arena.free.clone();
+        let before_policies = composer.arena.free_policies.clone();
+        for oracle in [false, true] {
+            one_rollback(&mut composer, oracle);
+            assert_eq!(composer.arena.nodes.len(), before_nodes, "the pass's nodes are truncated");
+            assert_eq!(composer.arena.free, before_free, "the allocation journal restores the node list");
+            assert_eq!(
+                composer.arena.free_policies, before_policies,
+                "the allocation journal restores the policy list"
+            );
+        }
+    }
 }

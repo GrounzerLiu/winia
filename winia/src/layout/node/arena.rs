@@ -944,6 +944,7 @@ impl NodeArena {
     /// for `LayoutNode::measure_policy`.
     pub fn alloc_policy(&mut self, policy: Box<dyn MeasurePolicy>) -> usize {
         if let Some(idx) = self.free_policies.pop() {
+            crate::runtime::composer::record_policy_allocated(idx);
             self.policies[idx] = policy;
             idx
         } else {
@@ -956,6 +957,7 @@ impl NodeArena {
     /// leak guard).
     pub(crate) fn recycle_policy(&mut self, idx: usize) {
         if let Some(p) = self.nodes[idx].measure_policy.take() {
+            crate::runtime::composer::record_policy_freed(p);
             self.free_policies.push(p);
         }
     }
@@ -977,6 +979,7 @@ impl NodeArena {
     pub fn alloc(&mut self, node: LayoutNode) -> usize {
         mark_structure_changed();
         if let Some(idx) = self.free.pop() {
+            crate::runtime::composer::record_node_allocated(idx);
             self.nodes[idx] = node;
             idx
         } else {
@@ -1026,6 +1029,7 @@ impl NodeArena {
             f();
         }
         self.nodes[idx] = LayoutNode::default();
+        crate::runtime::composer::record_node_freed(idx);
         self.free.push(idx);
     }
 
@@ -1052,6 +1056,7 @@ impl NodeArena {
             f();
         }
         self.nodes[idx] = LayoutNode::default();
+        crate::runtime::composer::record_node_freed(idx);
         self.free.push(idx);
     }
 

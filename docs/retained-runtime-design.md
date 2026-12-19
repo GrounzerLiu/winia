@@ -43,6 +43,11 @@ pre-images before calling any policy, so custom policies that assign the fields 
 covered.
 Flex measurement counts weighted children during its first pass and, when there are none, skips its
 `allocated_main` allocation, the second measurement pass and the weighted-space sum.
+The allocation category records every arena free-list mutation (`record_node_freed`,
+`record_node_allocated`, and the policy pairs) as an `AllocationOp` in the transaction journal;
+rollback replays the inverse of each op in reverse, so a slot allocated and freed again within one
+pass ends where it started. `LayoutTransaction::new` no longer clones the two free lists; the
+pass-start copies remain only in the oracle arm, where rollback asserts the journal reproduced them.
 
 Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
 implemented), the rest of the section 6 geometry records (incoming constraints, policy version,
@@ -289,7 +294,7 @@ Composition and layout are separate commit boundaries. A successful composition 
 | --- | --- | --- |
 | Body or output validation | Discard provisional entries, reads, anchors and edits; unwind local/key stacks | Retain old subscriptions and merge pending revisions |
 | Partial application | Undo links, slot ownership, handle generations and callback replacements in reverse order | Retry from a consistent owner; never publish half a splice |
-| Measure or placement panic | Restore node geometry, scroll limits, parked children, previous reuse index and layout subscriptions | Drop untrustworthy measurement caches and force a fresh measure |
+| Measure or placement panic | Restore node geometry, scroll limits, arena free lists, parked children, previous reuse index and layout subscriptions | Drop untrustworthy measurement caches and force a fresh measure |
 | Effect after commit | Keep committed tree and mark the effect as already dispatched | Report the failure without replaying prior effects |
 | GPU resource failure | Drop affected surfaces, retain CPU output and redraw requests | Repaint directly or rebuild after device recovery |
 

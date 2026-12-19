@@ -1,10 +1,12 @@
 //! First-write pre-images for a layout transaction (design section 7).
 //!
-//! Two categories live here so far. A writer calls [`record_geometry_preimage`] before it changes a
+//! Three categories live here so far. A writer calls [`record_geometry_preimage`] before it changes a
 //! node's geometry, and [`record_scroll_limit_preimage`] before it writes a scroll limit; the first
 //! call for a node or state in the active pass stores the old value, and later calls do nothing.
-//! Outside a layout transaction both are no-ops, so scroll and focus routing that write outside
-//! layout are left alone. Rollback replays the entries in reverse and never notifies readers.
+//! The arena records every free-list mutation as an [`AllocationOp`] so rollback can undo the
+//! allocator without cloning both vectors up front. Outside a layout transaction all of these are
+//! no-ops, so scroll and focus routing that write outside layout are left alone. Rollback replays
+//! the entries in reverse and never notifies readers.
 //!
 //! A frame belongs to exactly one layout transaction. Subcomposition runs its own layout on a
 //! separate composer while the outer pass is still measuring, so frames form a stack: the inner
@@ -37,10 +39,21 @@ impl ScrollLimitPreimage {
     }
 }
 
+/// One free-list mutation in the order the arena performed it. Rollback replays the inverse of
+/// each op in reverse: a push is undone by a pop and a pop by a push of the same index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AllocationOp {
+    NodeFreed(usize),
+    NodeAllocated(usize),
+    PolicyFreed(usize),
+    PolicyAllocated(usize),
+}
+
 /// Pre-images collected by a rollback, newest write first.
 pub(super) struct GeometryJournalEntries {
     pub(super) geometry: Vec<LayoutNodeTransactionState>,
     pub(super) scroll_limits: Vec<ScrollLimitPreimage>,
+    pub(super) allocations: Vec<AllocationOp>,
 }
 
 struct Frame {
@@ -51,6 +64,8 @@ struct Frame {
     /// Scroll-limit states this frame already captured, and their pre-images in write order.
     limit_seen: HashSet<StateId>,
     limit_entries: Vec<ScrollLimitPreimage>,
+    /// Arena free-list operations in the order they happened.
+    allocations: Vec<AllocationOp>,
 }
 
 struct Journals {
@@ -82,11 +97,13 @@ pub(super) fn begin_geometry_journal() -> u64 {
             entries: Vec::new(),
             limit_seen: HashSet::new(),
             limit_entries: Vec::new(),
+            allocations: Vec::new(),
         });
         frame.id = id;
         frame.entries.clear();
         frame.limit_seen.clear();
         frame.limit_entries.clear();
+        frame.allocations.clear();
         // Stamps left by an earlier frame hold that frame's id, which is never this `id`.
         journals.frames.push(frame);
         id
@@ -132,6 +149,36 @@ pub(crate) fn record_scroll_limit_preimage(state: &State<f32>) {
     });
 }
 
+fn note_allocation(op: AllocationOp) {
+    JOURNALS.with(|cell| {
+        let mut journals = cell.borrow_mut();
+        let Some(frame) = journals.frames.last_mut() else {
+            return;
+        };
+        frame.allocations.push(op);
+    });
+}
+
+/// Records that the arena put `idx` back on its free list. No-op outside a layout transaction.
+pub(crate) fn record_node_freed(idx: usize) {
+    note_allocation(AllocationOp::NodeFreed(idx));
+}
+
+/// Records that the arena took `idx` off its free list. No-op outside a layout transaction.
+pub(crate) fn record_node_allocated(idx: usize) {
+    note_allocation(AllocationOp::NodeAllocated(idx));
+}
+
+/// Records that the arena put policy slot `idx` back on its free list.
+pub(crate) fn record_policy_freed(idx: usize) {
+    note_allocation(AllocationOp::PolicyFreed(idx));
+}
+
+/// Records that the arena took policy slot `idx` off its free list.
+pub(crate) fn record_policy_allocated(idx: usize) {
+    note_allocation(AllocationOp::PolicyAllocated(idx));
+}
+
 /// Ends the frame opened by [`begin_geometry_journal`]. With `keep_entries` the pre-images are
 /// returned for rollback; otherwise the frame's buffers are recycled for the next pass.
 pub(super) fn end_geometry_journal(
@@ -145,6 +192,7 @@ pub(super) fn end_geometry_journal(
             return GeometryJournalEntries {
                 geometry: Vec::new(),
                 scroll_limits: Vec::new(),
+                allocations: Vec::new(),
             };
         };
         debug_assert_eq!(frame.id, id, "journal frames end in order");
@@ -152,16 +200,19 @@ pub(super) fn end_geometry_journal(
             GeometryJournalEntries {
                 geometry: std::mem::take(&mut frame.entries),
                 scroll_limits: std::mem::take(&mut frame.limit_entries),
+                allocations: std::mem::take(&mut frame.allocations),
             }
         } else {
             GeometryJournalEntries {
                 geometry: Vec::new(),
                 scroll_limits: Vec::new(),
+                allocations: Vec::new(),
             }
         };
         frame.entries.clear();
         frame.limit_seen.clear();
         frame.limit_entries.clear();
+        frame.allocations.clear();
         journals.spare.push(frame);
         entries
     })

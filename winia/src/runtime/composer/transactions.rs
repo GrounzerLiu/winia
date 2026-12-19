@@ -261,8 +261,18 @@ impl LayoutTransaction {
                 pending_labels: composer.pending_labels.clone(),
                 root: composer.arena.root,
                 nodes_len: composer.arena.nodes.len(),
-                free_nodes: composer.arena.free.clone(),
-                free_policies: composer.arena.free_policies.clone(),
+                // The allocation journal restores these in production; the capture below is the
+                // rollback oracle that proves the journal reproduced it.
+                free_nodes: if geometry_oracle {
+                    composer.arena.free.clone()
+                } else {
+                    Vec::new()
+                },
+                free_policies: if geometry_oracle {
+                    composer.arena.free_policies.clone()
+                } else {
+                    Vec::new()
+                },
                 node_state,
                 geometry_oracle,
                 scroll_limits,
@@ -290,6 +300,12 @@ impl LayoutTransaction {
     #[cfg(feature = "bench-internals")]
     pub(super) fn bench_transaction_sizes(&self) -> (usize, usize, usize, usize) {
         self.bench_sizes
+    }
+
+    /// Test-only entry point: production reaches `rollback` through the transaction guards.
+    #[cfg(test)]
+    pub(super) unsafe fn rollback_for_test(&mut self) {
+        self.rollback();
     }
 
     /// Hand the reuse index to the snapshot before this pass rebuilds it.
@@ -359,8 +375,39 @@ impl LayoutTransaction {
         composer.pending_labels = snapshot.pending_labels;
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
-        composer.arena.free = snapshot.free_nodes;
-        composer.arena.free_policies = snapshot.free_policies;
+        // Undo the allocator from the journal: each freed slot is taken back off the list, each
+        // slot the pass allocated is put back on. Reversing the write order is what makes an index
+        // allocated and freed again within one pass end in its original position.
+        for op in journal_entries.allocations.into_iter().rev() {
+            match op {
+                super::geometry_journal::AllocationOp::NodeFreed(idx) => {
+                    let popped = composer.arena.free.pop();
+                    debug_assert_eq!(popped, Some(idx), "the journal must undo the free list in order");
+                }
+                super::geometry_journal::AllocationOp::NodeAllocated(idx) => {
+                    composer.arena.free.push(idx);
+                }
+                super::geometry_journal::AllocationOp::PolicyFreed(idx) => {
+                    let popped = composer.arena.free_policies.pop();
+                    debug_assert_eq!(popped, Some(idx), "the journal must undo the policy free list in order");
+                }
+                super::geometry_journal::AllocationOp::PolicyAllocated(idx) => {
+                    composer.arena.free_policies.push(idx);
+                }
+            }
+        }
+        if snapshot.geometry_oracle {
+            debug_assert_eq!(
+                composer.arena.free, snapshot.free_nodes,
+                "the allocation journal must reproduce the node free list"
+            );
+            debug_assert_eq!(
+                composer.arena.free_policies, snapshot.free_policies,
+                "the allocation journal must reproduce the policy free list"
+            );
+            composer.arena.free = snapshot.free_nodes;
+            composer.arena.free_policies = snapshot.free_policies;
+        }
 
         if snapshot.geometry_oracle {
             // Test oracle: compare every journal entry with the pass-start capture, then restore

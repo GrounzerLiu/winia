@@ -312,7 +312,10 @@ mod geometry_journal;
 mod slot_table;
 mod transactions;
 
-pub(crate) use geometry_journal::{record_geometry_preimage, record_scroll_limit_preimage};
+pub(crate) use geometry_journal::{
+    record_geometry_preimage, record_node_allocated, record_node_freed, record_policy_allocated,
+    record_policy_freed, record_scroll_limit_preimage,
+};
 
 #[cfg(target_os = "android")]
 pub use ctx::AndroidUi;

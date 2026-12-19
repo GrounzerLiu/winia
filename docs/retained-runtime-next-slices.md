@@ -184,3 +184,14 @@ to x = 80 / 50 with the identical root `children` list (reused nodes), and switc
 restores 0 / 20. The `State` read re-runs the provider and the row, so the descriptor's dirty bit
 carries the change; the direction is still not stored in a measure record alongside the constraints
 (that remains part of `geometry-records`).
+
+Round 28 moved the arena free lists onto the layout journal. `NodeArena::alloc`, `alloc_policy`,
+`recycle_policy`, `free_node` and `free_node_skip` now call `record_node_freed` /
+`record_node_allocated` (and the policy pair), which append an `AllocationOp` to the active journal
+frame. Rollback replays each op in reverse and only then lets the oracle arm compare the result with
+the pass-start vectors; `LayoutTransaction::new` clones `free` and `free_policies` only when
+`geometry_snapshot_oracle` is set. `a_rolled_back_layout_restores_the_arena_free_lists` runs the same
+sequence in both arms (allocate, free, allocate again off the free list) and asserts the node count
+returns to its pass-start value and both lists are byte-for-byte restored. `runtime::composer::tests`
+148 and `layout::` 514 pass. A steady frame does not touch either list, so no new frame-time number is
+reported; the change is about the correctness of undoing a pass that did.
