@@ -298,7 +298,7 @@ Round 43 made the layout direction part of the measurement record. `LayoutNode` 
 `a_cached_measurement_is_not_used_under_another_direction` measures a sized leaf twice (second call
 folds), flips `layout_direction` with unchanged constraints and asserts the third call measures,
 then checks the recorded direction. `layout::node::tests` 77 and `runtime::composer::tests` 154
-pass. `geometry-records` stays open for the policy version and the clip/transform records.
+pass. `geometry-records` was closed by the next round: the policy version is not inferable from the policy object, and clip/transform are paint inputs.
 
 Round 44 tried to close the policy-version record with a generation bumped whenever materialize
 hands a node a fresh policy object, and reverted it. Two tests caught the difference: a fresh policy

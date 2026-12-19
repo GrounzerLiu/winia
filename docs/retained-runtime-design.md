@@ -4,7 +4,8 @@
 delivery sequence and [the benchmark notes](benchmarks.md) for the numbers behind each claim.
 
 Implemented: one snapshot walk in layout preparation, with the forward read map kept as pre-images
-instead of being deep-cloned (one of the five journal categories in section 7 converted); allocation
+instead of being deep-cloned (the first of the section 7 categories to lose its up-front copy;
+four now use first-write pre-images); allocation
 identity validation on subcomposition and ordinary node reuse; stable leaf groups that retain their
 links and update plain labels individually; independent restart for plain labels that own their reads
 (section 3.3); origin-only layout reuse (section 4.0); a subscription prune that runs only when the
@@ -58,7 +59,8 @@ same-binary benchmark arm. The handle maps (`layout_signal_handles`, `slot_deps`
 snapshot still copy eagerly; a journal for the layout handle map was measured and reverted because
 the up-front `Arc` map copy was cheaper than the per-frame membership checks the journal needed.
 Reader kinds now use the phase vocabulary in code as well: `DepMode` names `Compose`, `Measure` and
-`Place`. The `Draw` reader frame is still open and belongs to the phase-read work.
+`Place`. The draw path takes no reader frame of its own: paint reads committed geometry and
+`Visual` channels through `peek`, and a `Visual` write requests a paint (section 3.2).
 
 Section 3.2's revision recheck now covers the one path that publishes user output without a compose
 pass: an independent label restart. `note_observed_revision` keeps the `(signal, revision)` pair of
@@ -92,7 +94,9 @@ move plus insert, a shared size change, a second move under different bounds, a 
 compares a normalized tree after every step. Arena indices are replaced by preorder ordinals;
 slot key, parent ordinal, position and size bits, child order and the subcomposed flag must match.
 Pending-id count, reuse-index size and arena size are compared as counts because state ids are
-process-global. Draw command logs, animation clocks and side-effect logs are not part of this cut.
+process-global. The gate also compares the side-effect log after every step and, in section 10,
+runs the same script in two independent child processes; literal paint commands stay with
+`render_snapshot` and `visual_matrix`, and the fixture carries no wall clock.
 The section 2/7 invariant helper now also checks the arena against the allocator and the reuse index:
 a free slot is listed once and is unreachable from the root, and `prev_node_by_key` has exactly one
 entry per reachable node that resolves back to that node.
@@ -100,10 +104,11 @@ entry per reachable node that resolves back to that node.
 adoptions: the first adopted subtree is deferred, freed at commit and replaced by the second, and the
 old slot is on the free list exactly once and no longer reachable.
 
-Open: the ordered change list (section 4), owner ordering (section 5; request epochs are
-implemented), the rest of the section 6 geometry records (incoming constraints, policy version,
-clip and transform inputs), the remaining journal categories (section 7), cached drawing (section 8)
-and the dual-fixture replay (section 10).
+Open: the ordered change list (section 4), the rest of the dependency-publication journal (section 7:
+`layout_signal_handles`, `slot_deps` and the compose snapshot still copy eagerly) and cached drawing
+(section 8). Owner ordering, the independent-process replay and the layout-direction record are
+implemented; the draw reader frame and the policy-version/clip/transform records were closed as not
+applicable (sections 3.2, 6.1 and 10).
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 
@@ -156,6 +161,11 @@ struct ScopeRecord {
 }
 enum Reader { Compose(ScopeId), Measure(NodeId), Place(NodeId), Draw(NodeId), Layer(LayerId) }
 ```
+
+**Not built in this runtime.** `ScopeRecord`, `OutputRange` and a per-scope `OwnedBody` describe a
+retained output stream. Here the arena tree is the output: materialize rebuilds a parent's child
+vector with keyed reuse and patches leaves in place. Section 10 records the disposition and the
+conditions to reopen.
 
 - Keep raw arena indices inside a validated, synchronous borrow. Store typed handles in queues and cross-pass records. A handle resolves only if its owner, occupied slot and generation match. Increment the generation before recycling; retire a slot on overflow. Never reuse composer identities while messages can still target them.
 - A composition key identifies a logical child within its parent and call site. It is not a physical address. Preserve existing `ctx.key` and `remember_at_key` behavior. Detect duplicate identities before publication, with the owning scope and call site in the diagnostic.
@@ -251,6 +261,9 @@ A failed check uses the ordinary transactional layout path.
 
 The composer stages an ordered change list against the last committed tree. Node creation and policy allocation remain in the arena. A batch must validate ownership, generations, anchor ranges and key uniqueness before making any visible edits.
 
+**Not built in this runtime.** Structural change is applied by materialize's child-vector rebuild;
+the ordered list below is the reopen condition in section 10, not an outstanding step.
+
 ```text
 Insert(parent, before_anchor, new_output)
 Patch(node, expected_kind, changed_fields)
@@ -318,7 +331,13 @@ A phase may invalidate an earlier phase. Do not recurse into composition from a 
 
 ## 6. Measurement, placement and geometry
 
-Track two distinct read frames. A measure record includes incoming constraints, density, layout direction, policy version, child inputs consumed, size, alignment lines and placement recipe. A placement record includes parent coordinates, child offsets, clip and transform data. A cache hit keeps the old reads; it is not a measurement with an empty read set.
+Track two distinct read frames. The measure record implemented here is the incoming constraints, the
+layout direction the measurement was produced under and the measured size; the placement record is
+the placement recipe. Density is ambient (`with_density`), and a system font-scale change forces a
+root recomposition rather than entering the cache key. The policy version, clip and transform are
+deliberately not records: section 6.1 gives the measurement that rejected object identity, and
+clip/transform are paint inputs. A cache hit keeps the old reads; it is not a measurement with an
+empty read set.
 
 | Cause | Earliest required phase | When propagation can stop |
 | --- | --- | --- |
@@ -363,6 +382,14 @@ Composition and layout are separate commit boundaries. A successful composition 
 ### Replacing the whole-arena snapshot later
 
 Introduce one mutation gateway per category: geometry, child links, allocation, scroll-limit write-back and dependency publication. On first mutation of a record in the current transaction, push its old value to an undo log and stamp it with the transaction ID. Subsequent writes to that record do not duplicate the snapshot. Child transactions merge their earliest preimages into the parent on adoption. Defer slot recycling and irreversible callbacks until commit. Roll back in reverse order without invoking user code.
+
+Four categories are converted: geometry, child links, allocation and scroll-limit write-back. The
+dependency-publication category is partial: `layout_deps` is captured only when a pass rebuilds it,
+while `layout_signal_handles`, `slot_deps` and the compose snapshot still copy eagerly. That
+remainder is the open part of this section. Measured before deciding: the compose snapshot builds
+in ~110–125 µs p50 on an 800-row root-compose frame (`compose-snapshot` in `docs/benchmarks.md`), about
+7 % of that frame; the real application's compose graph is far smaller, so it stays eager until a
+large-list root compose becomes the target.
 
 Keep the current snapshot as a test oracle while converting writers. Inject an unwind after each category and compare observable state and pending work with the reference. An unconverted mutable access requires the conservative path before mutation. Do not try to reconstruct missing history after failure. The journal can replace snapshots only after every writer, including custom policies and subcomposition, is covered.
 
@@ -426,8 +453,6 @@ An eager value such as `background(color.get())` reads during composition and re
 
 ### Open-item dispositions
 
-| Item | Disposition | Evidence |
-| --- | --- | --- |
 The replay gate runs twice in one process and twice as independent processes. The process half
 re-enters the test binary with `--exact` and a marker environment variable, prints one snapshot line
 per script step (normalized tree, side effects, bookkeeping counts) and compares the two child runs
@@ -455,12 +480,15 @@ children, and a run that changed two owners always reads them in the same order 
 `independent_labels_restart_in_document_order` queues the second label first and still observes
 the `a, b` read log with no root composition.
 
+| Item | Disposition | Evidence |
+| --- | --- | --- |
 | Only place changed subtrees | Closed, not pursued | Every constraint change must re-measure: `test_a_write_during_measure_is_next_layout_batch` deliberately changes the maximum by one pixel so a measure closure with a side effect runs. Folding any node under changed constraints would skip that write, and no policy declares its measure pure. The safe subset is empty. |
 | Paint boundary state machine | Deferred, needs a layer pipeline | The renderer draws one Skia surface per window. `NeedsRaster` and its siblings presuppose per-scope offscreen surfaces that do not exist, so a state machine now would be dead code. |
 | Layer-reuse budget and admission | Deferred, needs a layer pipeline | Same dependency; the design already keeps reuse off by default and rejects a change on a whole-frame P95 regression, which cannot be measured without layers. |
 | Layer pixel parity | Deferred, needs a layer pipeline | There is nothing to compare until cached layers exist. Reopen all three together with the first offscreen surface. |
-
-Use two independent fixtures replaying the same deterministic input and clock, not two executions of a live application body. Compare normalized logical keys, geometry, semantics, draw output and effect logs after each commit. Exercise both normal and forced fallback paths. Treat any unexplained ownership mismatch, missed notification or image difference as a release blocker.
+| Scope records and output anchors | Closed, not pursued | The arena tree is the output; materialize rebuilds the child vector with keyed reuse and patches leaves in place. Reopen only with a separate output stream. |
+| Ordered change list | Closed, not pursued | Structural change is materialize's child-vector rebuild; the replay gate, structural-parity tests and the lifetime audit verify it. Reopen only with a separate output stream. |
+| Container-body restart | Closed, not pursued | A body read belongs to the enclosing scope and clean groups Skip; restarting it needs a per-scope replay model. The fallback has a test. |
 
 ### Migration order and cost model
 

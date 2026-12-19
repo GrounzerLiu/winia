@@ -1903,6 +1903,26 @@ The transaction drops by 0.4–0.6 µs and the layout API by 1.5–2.5 µs in al
 `a_lazy_layout_dependency_snapshot_restores_the_table_it_captured` checks the capture and restore
 in isolation; `runtime::composer::tests` reports 151 passed.
 
+## The compose dependency snapshot: what the eager copy costs
+
+The compose transaction still snapshots six dependency maps, the two dirty-key sets and the removed
+slot keys on every attempt (`ComposeDependencyTransaction::new`). The `compose-snapshot` arm prices
+that copy without changing it: the 800-row text tree reads a container-owned tick every frame, so the
+root composes (all rows Skip) and the snapshot is rebuilt 250 times per arm; 50 warmup and 200
+measured frames, alternating call order:
+
+| Arm | recompose API p50 / p95 | snapshot build p50 / p95 |
+| --- | ---: | ---: |
+| snapshot built | 1463.3 / 2694.9 µs | 107.1 / 212.3 µs |
+| snapshot skipped (bench arm) | 1298.7 / 2499.5 µs | 0.0 / 0.1 µs |
+
+The difference between the arms (165 µs) is the snapshot plus its effect on the allocator. An
+earlier run of the same binary measured a 123.4 µs snapshot and a 147 µs gap (1700.6 µs API), so
+read the copy as ~110–125 µs and roughly 7 % of this heavy frame; machine load moves the API share. It is kept eager for now: the real application frame in
+`docs/frame-cost-probe-round.md` spends 263 µs on compose with a 15-node graph, where the same six
+maps are two orders of magnitude smaller. Convert it only if a root compose over a large read graph
+becomes the target; the arm above is the number such a round has to beat.
+
 ## Re-running any of this
 
 The benchmark's own traps are documented in the file where they bit, and the phase splits used for the
