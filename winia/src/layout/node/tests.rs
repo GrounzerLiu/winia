@@ -2103,8 +2103,7 @@ fn a_cached_measurement_is_not_used_under_another_direction() {
     );
     assert_eq!(
         nodes[0].cached_layout_direction,
-        Some(crate::layout::LayoutDirection::Rtl)
-        , "the record now names the direction the cached size belongs to"
+        Some(crate::layout::LayoutDirection::Rtl),
+        "the record now names the direction the cached size belongs to"
     );
 }
-
