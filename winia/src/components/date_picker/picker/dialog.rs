@@ -98,10 +98,12 @@ impl DatePickerDialog {
         let theme = WiniaTheme::colors();
         let colors = self
             .colors
-            .unwrap_or_else(|| DatePickerColors::from_theme(&theme));
+            .unwrap_or_else(|| date_picker_colors_with_styles(&theme));
         let shape = self.shape.unwrap_or(Shape::RoundedRect {
             corner_radius: DatePickerDefaults::CONTAINER_CORNER,
         });
+        ctx.changed(&self.visible);
+        ctx.changed(&colors);
         let button_color = AlertDialogDefaults::button_color(&theme);
         let button_style = WiniaTheme::typography().label_large.clone();
         let state = self.state.clone();
@@ -229,20 +231,26 @@ pub(crate) fn header(
             format_string(DATE_INPUT_HEADLINE_DESCRIPTION, &[&headline_description])
         }
     };
-    // material3 gives the header a *minimum* height of 120 dp and lets its content grow past it; winia
-    // stretches an auto-height child to fill the space its parent offers, which with `SpaceBetween` would push
-    // the title and the headline apart, so the header's height is exact here.
-    let height = if title.is_some() {
-        DatePickerDefaults::HEADER_MIN_HEIGHT
-    } else {
-        DatePickerDefaults::HEADLINE_ROW_HEIGHT
-    };
     let title = title.map(str::to_string);
     let title_color = colors.title_content;
     let headline_color = colors.headline_content;
+    let divider_color = colors.divider;
+    let header_modifier = if title.is_some() {
+        Modifier::new()
+            .fill_max_width()
+            .min_height(DatePickerDefaults::HEADER_MIN_HEIGHT)
+    } else {
+        Modifier::new().fill_max_width()
+    };
 
+    ctx.changed(&title);
+    ctx.changed(&title_color);
+    ctx.changed(&headline);
+    ctx.changed(&headline_description);
+    ctx.changed(&headline_color);
+    ctx.changed(&display_mode);
     Column::new()
-        .modifier(Modifier::new().fill_max_width().height(height))
+        .modifier(header_modifier)
         .arrangement(Arrangement::SpaceBetween)
         .build(ctx, |ctx| {
             if let Some(text) = title.as_deref() {
@@ -259,6 +267,12 @@ pub(crate) fn header(
                         .build(ctx);
                 });
             }
+            // Declare on the Row itself: without this, the Row sees unchanged layout args and
+            // Skips even when the outer Column re-entered for a new headline or display mode.
+            ctx.changed(&headline);
+            ctx.changed(&headline_description);
+            ctx.changed(&headline_color);
+            ctx.changed(&display_mode);
             Row::new()
                 .modifier(Modifier::new().fill_max_width())
                 .arrangement(Arrangement::SpaceBetween)
@@ -293,10 +307,9 @@ pub(crate) fn header(
                     );
                     display_mode_toggle(ctx, display_mode, on_toggle_display_mode, headline_color);
                 });
-            // material3 draws the divider when a title, a headline or a mode toggle is present
-            // (`DatePicker.kt:1392-1394`); a headline is always composed here.
-            Divider::horizontal().build(ctx);
         });
+    // Draw the divider directly beneath the header so input mode never hugs the border cutout.
+    Divider::horizontal().color(divider_color).build(ctx);
 }
 
 /// The month navigation row: the year menu button, then the two month arrows while the year panel is closed
@@ -321,6 +334,9 @@ pub(crate) fn months_navigation(
         .calendar_model()
         .format_month_year(month.start_utc_time_millis);
     let navigation_color = colors.navigation_content;
+    ctx.changed(&text);
+    ctx.changed(&year_panel_open);
+    ctx.changed(&navigation_color);
 
     Row::new()
         .modifier(
@@ -355,12 +371,13 @@ pub(crate) fn months_navigation(
                                 .saturating_sub(1) as usize;
                         let back = list.clone();
                         let back_flight = step_in_flight.clone();
-                        let back_anchor = list.first_visible();
+                        let back_list = list.clone();
                         step_arrow(
                             ctx,
                             move || {
+                                let anchor = back_list.first_visible_index.peek();
                                 let target =
-                                    arrow_target(back_anchor, back_flight.get(), false, last_page);
+                                    arrow_target(anchor, back_flight.peek(), false, last_page);
                                 back_flight.set(Some(target));
                                 back.animate_scroll_to_item(target, 0.0);
                             },
@@ -372,13 +389,14 @@ pub(crate) fn months_navigation(
                         );
                         let forward = list.clone();
                         let forward_flight = step_in_flight.clone();
-                        let forward_anchor = list.first_visible();
+                        let forward_list = list.clone();
                         step_arrow(
                             ctx,
                             move || {
+                                let anchor = forward_list.first_visible_index.peek();
                                 let target = arrow_target(
-                                    forward_anchor,
-                                    forward_flight.get(),
+                                    anchor,
+                                    forward_flight.peek(),
                                     true,
                                     last_page,
                                 );
@@ -421,7 +439,13 @@ pub(crate) fn step_arrow(
 ) {
     // Hidden arrows stay composed at alpha 0 (still disabled): removing them would shift the menu
     // button, and the alpha reads straight into a fade animation later.
-    let mut modifier = Modifier::new();
+    // Docked XSmall arrows are constrained to their 32 dp container slot because four 48 dp touch
+    // targets plus both menu pills overflow the 336 dp row.
+    let mut modifier = if matches!(size, IconButtonSize::XSmall) {
+        Modifier::new().width(32.0)
+    } else {
+        Modifier::new()
+    };
     if !visible {
         modifier = modifier.alpha(0.0);
     }
@@ -509,21 +533,39 @@ pub(crate) fn year_menu_button(
                 // material3 repeats the button's text as its content description and makes it a polite live
                 // region, so a reader announces the month as the arrows move it (`DatePicker.kt:2205-2216`).
                 .semantics(
-                    crate::semantics::SemanticsConfig::new().content_description(description),
+                    crate::semantics::SemanticsConfig::new()
+                        .role(crate::semantics::SemanticsRole::Button)
+                        .merge_descendants(true)
+                        .content_description(description)
+                        .live_region(crate::semantics::LiveRegionMode::Polite)
+                        .state(crate::semantics::SemanticsState::new().enabled(enabled)),
                 ),
         )
         .build(ctx, |ctx| {
             // The wrapper fills the button's 40 dp height and centres the row in it; a wrap-content
             // row would hug the top while the arrows around it centre in theirs. Height only: filling
             // the width as well stretches the surface full-bleed and the hover state layer with it.
+            // Declare `text` and `color` on the inner Stack and Row so unchanged layout args never
+            // cause the label to Skip when the month or year moves while the Surface updates its semantics.
+            ctx.changed(&text);
+            ctx.changed(&color);
+            ctx.changed(&enabled);
             Stack::new()
                 .alignment(Alignment::Center)
                 .modifier(Modifier::new().fill_max_height())
                 .build(ctx, |ctx| {
-                    // material3's `TextButtonWithIconContentPadding` (a `TextButton` holding the
-                    // dropdown glyph): 12 dp at the start, 16 dp at the end (`Button.kt:515-522`).
-                    Row::new()
-                        .modifier(Modifier::new().padding_start(12.0).padding_end(16.0))
+            // material3's `TextButtonWithIconContentPadding` (a `TextButton` holding the
+            // dropdown glyph): 12 dp at the start, 16 dp at the end (`Button.kt:515-522`).
+            let (pad_start, pad_end) = if tag == YEAR_MENU_TAG && text.len() > 4 {
+                (12.0, 16.0)
+            } else {
+                (4.0, 4.0)
+            };
+            ctx.changed(&text);
+            ctx.changed(&color);
+            ctx.changed(&enabled);
+            Row::new()
+                .modifier(Modifier::new().padding_start(pad_start).padding_end(pad_end))
                         .arrangement(Arrangement::Start)
                         .alignment(Alignment::Center)
                         .build(ctx, |ctx| {
@@ -590,18 +632,25 @@ pub(crate) fn year_panel(
     let list_state = rows.clone();
     let cell_state = state.clone();
     let cell_colors = colors.clone();
+    let divider_color = cell_colors.divider;
+    let container_color = cell_colors.container;
 
     Column::new()
         .modifier(
-            Modifier::new().fill_max_width().height(
-                DatePickerDefaults::YEAR_PANEL_HEIGHT + DatePickerDefaults::DIVIDER_THICKNESS,
-            ),
+            Modifier::new()
+                .fill_max_width()
+                .height(
+                    DatePickerDefaults::YEAR_PANEL_HEIGHT + DatePickerDefaults::DIVIDER_THICKNESS,
+                )
+                .background(container_color, Shape::Rectangle)
+                // Absorb pointer events so taps on gaps inside the year panel never hit days behind it.
+                .clickable(|| {}),
         )
         .arrangement(Arrangement::Start)
         .build(ctx, |ctx| {
             // A divider closes the panel at both ends; the list gives back 1 dp so the 336 dp
             // total still matches the weekday row plus the grid it replaces.
-            Divider::horizontal().build(ctx);
+            Divider::horizontal().color(divider_color).build(ctx);
             ProvideTextStyle(WiniaTheme::typography().body_large.clone(), ctx, |ctx| {
                 Row::new()
                     .modifier(Modifier::new().fill_max_width().height(
@@ -651,7 +700,7 @@ pub(crate) fn year_panel(
                         LazyScrollbar::new(list_state).always_show(true).build(ctx);
                     });
             });
-            Divider::horizontal().build(ctx);
+            Divider::horizontal().color(divider_color).build(ctx);
         });
 }
 
@@ -685,7 +734,15 @@ pub(crate) fn year_cell(
                 )
                 .test_tag(format!("{YEAR_CELL_TAG_PREFIX}{year}"))
                 .semantics(
-                    crate::semantics::SemanticsConfig::new().content_description(description),
+                    crate::semantics::SemanticsConfig::new()
+                        .role(crate::semantics::SemanticsRole::Button)
+                        .merge_descendants(true)
+                        .content_description(description)
+                        .state(
+                            crate::semantics::SemanticsState::new()
+                                .selected(selected)
+                                .enabled(enabled),
+                        ),
                 ),
         );
     if current_year && !selected {
@@ -701,7 +758,12 @@ pub(crate) fn year_cell(
             .alignment(Alignment::Center)
             .modifier(Modifier::new().fill_max_size())
             .build(ctx, |ctx| {
-                Text::new(label).build(ctx);
+                Text::new(label)
+                    .modifier(
+                        Modifier::new()
+                            .clear_and_set_semantics(crate::semantics::SemanticsConfig::new()),
+                    )
+                    .build(ctx);
             });
     });
 }
@@ -723,20 +785,19 @@ pub(crate) fn weekday_row(ctx: &mut ComposeCtx, model: &CalendarModel, colors: &
                 for (full, narrow) in names {
                     Stack::new()
                         .alignment(Alignment::Center)
-                        .modifier(Modifier::new().size(
-                            DatePickerDefaults::ACCESSIBLE_SIZE,
-                            DatePickerDefaults::ACCESSIBLE_SIZE,
-                        ))
-                        .build(ctx, |ctx| {
-                            Text::new(narrow)
-                                .color(colors.weekday_content)
-                                .modifier(
-                                    Modifier::new().semantics(
-                                        crate::semantics::SemanticsConfig::new()
-                                            .content_description(full),
-                                    ),
+                        .modifier(
+                            Modifier::new()
+                                .size(
+                                    DatePickerDefaults::ACCESSIBLE_SIZE,
+                                    DatePickerDefaults::ACCESSIBLE_SIZE,
                                 )
-                                .build(ctx);
+                                .clear_and_set_semantics(
+                                    crate::semantics::SemanticsConfig::new()
+                                        .content_description(full),
+                                ),
+                        )
+                        .build(ctx, |ctx| {
+                            Text::new(narrow).color(colors.weekday_content).build(ctx);
                         });
                 }
             });
@@ -905,7 +966,15 @@ pub(crate) fn day_cell(
             Modifier::new()
                 .size(DatePickerDefaults::DAY_CELL, DatePickerDefaults::DAY_CELL)
                 .semantics(
-                    crate::semantics::SemanticsConfig::new().content_description(description),
+                    crate::semantics::SemanticsConfig::new()
+                        .role(crate::semantics::SemanticsRole::Button)
+                        .merge_descendants(true)
+                        .content_description(description)
+                        .state(
+                            crate::semantics::SemanticsState::new()
+                                .selected(cell.is_selected)
+                                .enabled(cell.is_enabled),
+                        ),
                 )
                 .draw_node(DayCircleNode {
                     // The circle's own selected-container color, NOT `day_container(is_selected)`:
@@ -932,7 +1001,12 @@ pub(crate) fn day_cell(
             .alignment(Alignment::Center)
             .modifier(Modifier::new().fill_max_size())
             .build(ctx, |ctx| {
-                Text::new(cell.day.to_string()).build(ctx);
+                Text::new(cell.day.to_string())
+                    .modifier(
+                        Modifier::new()
+                            .clear_and_set_semantics(crate::semantics::SemanticsConfig::new()),
+                    )
+                    .build(ctx);
             });
     });
 }

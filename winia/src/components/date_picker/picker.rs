@@ -1,5 +1,5 @@
 use super::calendar::format_string;
-use super::input::{date_input_content, display_mode_toggle};
+use super::input::{date_input_content_with_colors, display_mode_toggle};
 use super::*;
 
 /// The `test_tag` on the menu button shared by `DatePicker` and the docked picker, so a UI test can tap

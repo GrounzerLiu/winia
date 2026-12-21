@@ -2009,3 +2009,183 @@ fn glyph_bounds(mask: &[bool]) -> (usize, usize, usize, usize) {
     }
     (left, top, right, bottom)
 }
+
+#[test]
+fn format_date_handles_multibyte_locale_month_names_without_panicking() {
+    let mut locale = CalendarLocale::default();
+    locale.month_names = [
+        "一月", "二月", "三月", "四月", "五月", "六月",
+        "七月", "八月", "九月", "十月", "十一月", "十二月",
+    ]
+    .map(str::to_string);
+    locale.month_names_short = [
+        "1月", "2月", "3月", "4月", "5月", "6月",
+        "7月", "8月", "9月", "10月", "11月", "12月",
+    ]
+    .map(str::to_string);
+    let model = CalendarModel::new(locale);
+    let jan_15 = millis(2024, 1, 15);
+    assert_eq!(model.format_date(jan_15, false), "1月 15, 2024");
+    assert_eq!(model.format_date(jan_15, true), "Monday, 一月 15, 2024");
+}
+
+#[test]
+fn default_state_init_reuses_one_selectable_dates_arc() {
+    let a = DatePickerStateInit::default();
+    let b = DatePickerStateInit::default();
+    assert!(
+        Arc::ptr_eq(&a.selectable_dates, &b.selectable_dates),
+        "repeated DatePickerStateInit::default() calls must share one AllDates Arc"
+    );
+}
+
+#[test]
+fn empty_year_range_falls_back_to_default_and_counts_zero_months() {
+    #[allow(clippy::reversed_empty_ranges)]
+    let empty = 2025..=2020;
+    assert_eq!(CalendarModel::number_of_months_in_range(&empty), 0);
+    let state = DatePickerState::with(
+        CalendarLocale::default(),
+        DatePickerStateInit {
+            year_range: empty,
+            today_millis: Some(millis(2024, 9, 5)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(state.year_range(), DEFAULT_YEAR_RANGE);
+}
+
+#[test]
+fn input_format_rejects_extra_or_edge_delimiters() {
+    assert!(DateInputFormat::from_pattern("MM/dd/yyyy/").is_none());
+    assert!(DateInputFormat::from_pattern("/MM/dd/yyyy").is_none());
+    assert!(DateInputFormat::from_pattern("MM//dd/yyyy").is_none());
+    assert!(DateInputFormat::from_pattern("MM/dd/yyyy").is_some());
+}
+
+#[test]
+fn date_picker_semantics_expose_buttons_live_region_and_weekday_cells() {
+    let state = state(DatePickerStateInit::default(), (2024, 9, 5));
+    let composer = compose_picker(&state);
+    let mut found_day_button = false;
+    let mut found_polite_nav = false;
+    let mut found_weekday_box = false;
+    for node in composer.arena_nodes() {
+        let mut has_button = false;
+        let mut has_merged = false;
+        let mut has_selected = false;
+        let mut has_polite = false;
+        let mut desc = None;
+        for element in node.modifier.elements() {
+            if let crate::modifier::ModifierElement::Semantics(cfg) = element {
+                if cfg.role_value() == Some(crate::semantics::SemanticsRole::Button) {
+                    has_button = true;
+                }
+                if cfg.merges_descendants() {
+                    has_merged = true;
+                }
+                if cfg.state_value().selected_value().is_some() {
+                    has_selected = true;
+                }
+                if cfg.live_region == crate::semantics::LiveRegionMode::Polite {
+                    has_polite = true;
+                }
+                if let Some(d) = cfg.content_description_value() {
+                    desc = Some(d.to_string());
+                }
+            }
+            if let crate::modifier::ModifierElement::ClearAndSetSemantics(cfg) = element {
+                if cfg.content_description_value() == Some("Sunday") {
+                    found_weekday_box = true;
+                }
+            }
+        }
+        if has_button && has_merged && has_selected && desc.as_deref().is_some_and(|d| d.contains("September")) {
+            found_day_button = true;
+        }
+        if has_button && has_merged && has_polite && desc.as_deref() == Some("September 2024") {
+            found_polite_nav = true;
+        }
+    }
+    assert!(found_day_button, "day cells must advertise Button + merge_descendants + selected state");
+    assert!(found_polite_nav, "month/year menu button must advertise Button + polite live region");
+    assert!(found_weekday_box, "weekday description must sit on the cleared 48 dp cell box");
+}
+
+#[test]
+fn year_panel_paints_container_background_and_absorbs_clicks() {
+    let state = picker();
+    let custom = Color::from_argb(255, 11, 22, 33);
+    let mut colors = DatePickerColors::from_theme(&ThemeColors::default_light());
+    colors.container = custom;
+    let composer = compose_picker_with(|ctx| {
+        let rows = ctx.remember(LazyListState::new).get();
+        super::picker::year_panel(ctx, &state, state.calendar_model(), &colors, &rows, |_| {});
+    });
+    let root = &composer.arena_nodes()[composer.layout_root_idx().unwrap()];
+    let has_bg = root.modifier.elements().iter().any(|el| match el {
+        crate::modifier::ModifierElement::Background { color, .. } => color.eval() == custom,
+        _ => false,
+    });
+    let has_click = root.modifier.elements().iter().any(|el| {
+        matches!(el, crate::modifier::ModifierElement::Clickable { .. })
+    });
+    assert!(has_bg, "year_panel must paint colors.container so calendar rows cannot bleed through");
+    assert!(has_click, "year_panel must absorb clicks across its container");
+}
+
+#[test]
+fn input_mode_uses_twenty_four_dp_horizontal_padding_not_thirty_six() {
+    let state = DatePickerState::with(
+        CalendarLocale::default(),
+        DatePickerStateInit {
+            initial_display_mode: DisplayMode::Input,
+            today_millis: Some(millis(2024, 9, 5)),
+            ..Default::default()
+        },
+    );
+    let mut composer = compose_picker(&state);
+    composer.layout(crate::layout::Constraints::new(0.0, 400.0, 0.0, 600.0));
+    let nodes = composer.arena_nodes();
+    let field_idx = nodes
+        .iter()
+        .position(|n| n.modifier.get_test_tag() == Some(crate::components::date_picker::INPUT_FIELD_TEST_TAG))
+        .expect("input field node");
+    // The outer padding Box insets the TextField border by 24 dp directly under the picker
+    // (instead of 36 dp from double padding or 0 dp with padding stuck inside min_width(280)).
+    let mut x = 0.0;
+    let mut cur = Some(field_idx);
+    while let Some(idx) = cur {
+        let node = &nodes[idx];
+        x += node.position.x;
+        cur = nodes.iter().position(|p| p.children.contains(&idx));
+    }
+    assert!(
+        (x - crate::components::date_picker::INPUT_TEXT_FIELD_PADDING).abs() < 0.5,
+        "expected input field border at x = 24 dp, got {x}"
+    );
+}
+
+#[test]
+fn date_picker_resolves_colors_from_component_styles() {
+    let styled_bg = Color::from_argb(255, 44, 55, 66);
+    let styles = crate::components::component_styles::ComponentStyles::new().with(
+        DatePickerStyling::new(move |scope| {
+            scope.colors.container = styled_bg;
+        }),
+    );
+    let state = picker();
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.compose(|ctx| {
+        crate::components::component_styles::with_component_styles(styles.clone(), || {
+            DatePicker::new(state.clone()).build(ctx);
+        });
+    });
+    let has_styled_bg = composer.arena_nodes().iter().any(|node| {
+        node.modifier.elements().iter().any(|el| match el {
+            crate::modifier::ModifierElement::Background { color, .. } => color.eval() == styled_bg,
+            _ => false,
+        })
+    });
+    assert!(has_styled_bg, "DatePicker must pick up colors from DatePickerStyling");
+}

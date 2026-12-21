@@ -241,6 +241,17 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                     .build(ctx);
                 let mut custom_colors = DatePickerColors::from_theme(&WiniaTheme::colors());
                 custom_colors.container = Color::from_argb(255, 214, 228, 255);
+                custom_colors.title_content = Color::from_argb(255, 28, 39, 64);
+                custom_colors.headline_content = Color::from_argb(255, 16, 26, 48);
+                custom_colors.weekday_content = Color::from_argb(255, 28, 39, 64);
+                custom_colors.navigation_content = Color::from_argb(255, 28, 39, 64);
+                custom_colors.day_content = Color::from_argb(255, 16, 26, 48);
+                custom_colors.year_content = Color::from_argb(255, 28, 39, 64);
+                custom_colors.today_content = Color::from_argb(255, 24, 72, 168);
+                custom_colors.today_border = Color::from_argb(255, 24, 72, 168);
+                custom_colors.selected_container = Color::from_argb(255, 24, 72, 168);
+                custom_colors.selected_content = Color::WHITE;
+                custom_colors.divider = Color::from_argb(255, 152, 174, 216);
                 DatePicker::new(custom_state.clone())
                     .colors(custom_colors)
                     .modifier(Modifier::new().test_tag("dp-custom-picker"))

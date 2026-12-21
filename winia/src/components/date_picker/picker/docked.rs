@@ -36,6 +36,7 @@ pub struct DockedDatePicker {
     pub(crate) state: DatePickerState,
     pub(crate) on_confirm: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) on_dismiss: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub(crate) colors: Option<DatePickerColors>,
     pub(crate) modifier: Modifier,
     /// A tag for a readout node reporting the pager's derived anchor, or `None`.
     ///
@@ -55,9 +56,16 @@ impl DockedDatePicker {
             state,
             on_confirm: None,
             on_dismiss: None,
+            colors: None,
             modifier: Modifier::new(),
             page_probe: None,
         }
+    }
+
+    /// The picker's colour roles, read from the theme and [`DatePickerStyling`] by default.
+    pub fn colors(mut self, colors: DatePickerColors) -> Self {
+        self.colors = Some(colors);
+        self
     }
 
     /// The affirming action, after the dismiss button in the row. The picker wires no event of its own into it.
@@ -91,10 +99,15 @@ impl DockedDatePicker {
     /// Composes the picker.
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
-        let colors = DatePickerColors::from_theme(&WiniaTheme::colors());
+        let colors = self
+            .colors
+            .unwrap_or_else(|| date_picker_colors_with_styles(&WiniaTheme::colors()));
+        ctx.changed(&colors);
         let model = self.state.calendar_model().clone();
         let month = model.month_of_millis(self.state.displayed_month_millis());
         let state = self.state.clone();
+        ctx.changed(&month.start_utc_time_millis);
+        ctx.changed(&state.selected_date_millis());
         // Which inline panel replaces the weekday row and the grid, if any.
         let panel = ctx.remember(|| DockedPanel::Calendar);
         // The year list's scroll state, parked here so reopening the panel keeps its position.
@@ -260,6 +273,8 @@ pub(crate) fn docked_navigation(
     let navigation_color = colors.navigation_content;
     let months_open = current == DockedPanel::Months;
     let years_open = current == DockedPanel::Years;
+    ctx.changed(&month.start_utc_time_millis);
+    ctx.changed(&current);
     // While either list is open both groups' step arrows fade to alpha 0 (still composed and disabled),
     // so neither button moves; the idle group degrades to plain dimmed text (the M3 specs docked figure
     // shows the year side exactly so: "2025" with neither pill nor dropdown arrow, both chevron pairs gone).
@@ -276,6 +291,11 @@ pub(crate) fn docked_navigation(
         .build(ctx, |ctx| {
             // Month group: step arrows around the month name; the button swaps in the month list. The
             // arrows page the list, like the modal picker's — they never write the month themselves.
+            ctx.changed(&month.start_utc_time_millis);
+            ctx.changed(&panel_open);
+            ctx.changed(&years_open);
+            ctx.changed(&months_open);
+            ctx.changed(&navigation_color);
             Row::new()
                 .arrangement(Arrangement::Start)
                 .alignment(Alignment::Center)
@@ -289,12 +309,13 @@ pub(crate) fn docked_navigation(
                         .saturating_sub(1) as usize;
                     let back = month_rows.clone();
                     let back_flight = month_step_in_flight.clone();
-                    let back_anchor = month_rows.first_visible();
+                    let back_list = month_rows.clone();
                     step_arrow(
                         ctx,
                         move || {
+                            let anchor = back_list.first_visible_index.peek();
                             let target =
-                                arrow_target(back_anchor, back_flight.get(), false, last_page);
+                                arrow_target(anchor, back_flight.peek(), false, last_page);
                             back_flight.set(Some(target));
                             back.animate_scroll_to_item(target, 0.0);
                         },
@@ -326,12 +347,13 @@ pub(crate) fn docked_navigation(
                     );
                     let forward = month_rows.clone();
                     let forward_flight = month_step_in_flight.clone();
-                    let forward_anchor = month_rows.first_visible();
+                    let forward_list = month_rows.clone();
                     step_arrow(
                         ctx,
                         move || {
+                            let anchor = forward_list.first_visible_index.peek();
                             let target =
-                                arrow_target(forward_anchor, forward_flight.get(), true, last_page);
+                                arrow_target(anchor, forward_flight.peek(), true, last_page);
                             forward_flight.set(Some(target));
                             forward.animate_scroll_to_item(target, 0.0);
                         },
@@ -343,6 +365,11 @@ pub(crate) fn docked_navigation(
                     );
                 });
             // Year group: step arrows around the year; the button swaps in the year list.
+            ctx.changed(&month.year);
+            ctx.changed(&panel_open);
+            ctx.changed(&years_open);
+            ctx.changed(&months_open);
+            ctx.changed(&navigation_color);
             Row::new()
                 .arrangement(Arrangement::Start)
                 .alignment(Alignment::Center)
@@ -435,7 +462,7 @@ pub(crate) fn month_list(
         .build(ctx, |ctx| {
             // Same chrome as the year panel: a divider closes the list at both ends, and the grid
             // gives back 1 dp so the 336 dp total still matches the calendar it replaces.
-            Divider::horizontal().build(ctx);
+            Divider::horizontal().color(cell_colors.divider).build(ctx);
             ProvideTextStyle(WiniaTheme::typography().body_large.clone(), ctx, |ctx| {
                 // The panel keeps the calendar's height, so the four rows are spread over the whole of
                 // it (`SpaceEvenly` on the column) instead of huddling in the middle — `Center` leaves
@@ -491,14 +518,31 @@ pub(crate) fn month_list(
                                                     )
                                                     .test_tag(format!(
                                                         "{MONTH_CELL_TAG_PREFIX}{month_no}"
-                                                    )),
+                                                    ))
+                                                    .semantics(
+                                                        crate::semantics::SemanticsConfig::new()
+                                                            .role(crate::semantics::SemanticsRole::Button)
+                                                            .merge_descendants(true)
+                                                            .content_description(label.clone())
+                                                            .state(
+                                                                crate::semantics::SemanticsState::new()
+                                                                    .selected(selected)
+                                                                    .enabled(year_enabled),
+                                                            ),
+                                                    ),
                                             );
                                         surface.build(ctx, |ctx| {
                                             Stack::new()
                                                 .alignment(Alignment::Center)
                                                 .modifier(Modifier::new().fill_max_size())
                                                 .build(ctx, |ctx| {
-                                                    Text::new(label).build(ctx);
+                                                    Text::new(label)
+                                                        .modifier(
+                                                            Modifier::new().clear_and_set_semantics(
+                                                                crate::semantics::SemanticsConfig::new(),
+                                                            ),
+                                                        )
+                                                        .build(ctx);
                                                 });
                                         });
                                     }
@@ -506,7 +550,7 @@ pub(crate) fn month_list(
                         }
                     });
             });
-            Divider::horizontal().build(ctx);
+            Divider::horizontal().color(cell_colors.divider).build(ctx);
         });
 }
 

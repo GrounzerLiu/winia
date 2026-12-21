@@ -153,6 +153,13 @@ pub mod prelude {
     pub use crate::components::chip::{
         ChipStyling, ChipStylingScope, SelectableChipStyling, SelectableChipStylingScope,
     };
+    pub use crate::components::date_picker::{
+        AllDates, CalendarDate, CalendarLocale, CalendarModel, DateInputFieldOrder,
+        DateInputFormat, DatePicker, DatePickerColors, DatePickerDefaults, DatePickerDialog,
+        DatePickerState, DatePickerStateInit, DatePickerStyling, DatePickerStylingScope,
+        DayCell, DisplayMode, DockedDatePicker, MonthGrid, SelectableDates,
+        date_picker_colors_with_styles, default_selectable_dates, remember_date_picker_state,
+    };
     pub use crate::components::component_styles::{
         ComponentStyles, Styling, with_component_styles,
     };

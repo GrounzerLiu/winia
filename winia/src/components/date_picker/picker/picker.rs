@@ -61,12 +61,23 @@ impl DatePicker {
     pub fn build(self, ctx: &mut ComposeCtx) {
         let colors = self
             .colors
-            .unwrap_or_else(|| DatePickerColors::from_theme(&WiniaTheme::colors()));
+            .unwrap_or_else(|| date_picker_colors_with_styles(&WiniaTheme::colors()));
         let model = self.state.calendar_model().clone();
         let month = model.month_of_millis(self.state.displayed_month_millis());
         let state = self.state.clone();
         let title = self.title.clone();
         let title_is_default = self.title_is_default;
+        let display_mode = state.display_mode();
+        // Read the selected date at this scope too: the header reads it inside a nested
+        // Column/Row, and declaring it in `ctx.changed` ensures `DatePicker` never skips
+        // over a stale headline or divider when the user types or taps a new date.
+        let selected = state.selected_date_millis();
+        ctx.changed(&colors);
+        ctx.changed(&title);
+        ctx.changed(&title_is_default);
+        ctx.changed(&display_mode);
+        ctx.changed(&selected);
+        ctx.changed(&month.start_utc_time_millis);
         // material3 keeps the year panel's visibility in a `rememberSaveable` inside the picker
         // (`DatePicker.kt:1557`). winia keeps it in a remembered `State`, so a toggle recomposes the picker.
         let year_panel_open = ctx.remember(|| false);
@@ -86,10 +97,6 @@ impl DatePicker {
         let first_month = model
             .month_of(*state.year_range().start(), 1)
             .start_utc_time_millis;
-        // `SwitchableDateEntryContent` reads the mode here and hands the toggle to the header
-        // (`DatePicker.kt:1432`, `:1467-1480`). Reading it registers this slot as a reader, so the
-        // calendar and the text field replace each other rather than both being composed.
-        let display_mode = state.display_mode();
         let on_toggle_display_mode = {
             let state = state.clone();
             move || {
@@ -150,6 +157,15 @@ impl DatePicker {
                     display_mode,
                     on_toggle_display_mode,
                 );
+                // `SwitchableDateEntryContent` picks between the two by the state's display
+                // mode (`DatePicker.kt:1432`). Compose places input mode directly under the
+                // header because `DateInputContent` carries its own 24 dp horizontal padding
+                // (`InputTextFieldPadding`); wrapping it in the calendar's 12 dp padding gave
+                // the field 36 dp on each side.
+                if display_mode == DisplayMode::Input {
+                    date_input_content_with_colors(ctx, &state, &colors);
+                    return;
+                }
                 Column::new()
                     .modifier(
                         Modifier::new()
@@ -158,14 +174,6 @@ impl DatePicker {
                     )
                     .arrangement(Arrangement::Start)
                     .build(ctx, |ctx| {
-                        // `SwitchableDateEntryContent` picks between the two by the state's display
-                        // mode (`DatePicker.kt:1432`). Before this, `set_display_mode(DisplayMode::Input)`
-                        // stored a value nothing read and the modal picker stayed a calendar; the
-                        // mode toggle in the header is what reaches it now.
-                        if display_mode == DisplayMode::Input {
-                            date_input_content(ctx, &state);
-                            return;
-                        }
                         let open = year_panel_open.get();
                         sync_month_pages(
                             ctx,
@@ -360,8 +368,8 @@ pub(crate) fn sync_month_pages(
             .start_utc_time_millis
     };
 
-    let published = ctx.remember(|| i64::MIN);
-    let pending = ctx.remember(|| None::<usize>);
+    let published = ctx.remember_backchannel(|| i64::MIN);
+    let pending = ctx.remember_backchannel(|| None::<usize>);
     // Consecutive frames spent WAITING — either for a jump this function issued to be picked up, or for
     // a scroll in flight to finish before the next one.
     //
@@ -375,22 +383,22 @@ pub(crate) fn sync_month_pages(
     // guaranteed reset; here it is shared, so an UNBOUNDED wait would turn a leaked flag into a calendar
     // frozen on a stale month for the life of the window — strictly worse than the gesture cancellation
     // the guard exists to prevent.
-    // `remember` hands back a `State<T>`, so this slot holds the count itself. Writing it every frame is
-    // free: `set_reactive` compares before notifying (`state.rs:390-393`), so re-setting the same count
-    // dirties nothing and cannot loop the composition.
-    let waited = ctx.remember(|| 0u8);
+    // Use a Backchannel (write-only, no notify): reading and incrementing a reactive State<u8>
+    // inside composition self-invalidates and burns the entire pass budget in one frame.
+    let waited = ctx.remember_backchannel(|| 0u8);
 
     let displayed = state.displayed_month_millis();
     let actual = list.first_visible();
 
-    match pending.get() {
+    match pending.peek() {
         // An outside change is still being carried out. Say nothing until the list arrives; the page
         // it is leaving is not news. Past the bound, give up on the arrival instead: falling through
         // lands in the branch below, which republishes wherever the list actually is, so a target the
         // list can never reach costs a momentary disagreement rather than a dead sync.
         Some(target) if actual != target => {
-            if waited.get() < MAX_WAIT_FRAMES {
-                waited.set(waited.get() + 1);
+            let count = waited.peek();
+            if count < MAX_WAIT_FRAMES {
+                waited.set(count + 1);
                 return;
             }
             pending.set(None);
@@ -402,7 +410,7 @@ pub(crate) fn sync_month_pages(
         None => {}
     }
 
-    if displayed != published.get() {
+    if displayed != published.peek() {
         // The month holds something this function did not put there, so it came from outside — the
         // year panel, or a caller writing the month. Take the list to it.
         let target = page_of(displayed);
@@ -411,7 +419,7 @@ pub(crate) fn sync_month_pages(
             waited.set(0);
             // An outside change moved the list; whatever an arrow had asked for is superseded.
             step_in_flight.set(None);
-        } else if list.is_scrolling() && waited.get() < MAX_WAIT_FRAMES {
+        } else if list.is_scrolling() && waited.peek() < MAX_WAIT_FRAMES {
             // A drag or a fling is still running, so this has to wait. Compose guards the same way and
             // for the same reason — "The DatePicker has other actions that can trigger a scroll and
             // update the displayedMonthMillis as they do so, hence we check here for isScrollInProgress
@@ -420,7 +428,8 @@ pub(crate) fn sync_month_pages(
             // `cancel_animation`, so the jump would land by killing the gesture the user was in the
             // middle of. Leaving `published` alone is what makes this retry: `displayed != published`
             // still holds next frame.
-            waited.set(waited.get() + 1);
+            let count = waited.peek();
+            waited.set(count + 1);
         } else {
             list.scroll_to_item(target, 0.0);
             pending.set(Some(target));

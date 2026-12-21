@@ -408,23 +408,23 @@ impl CalendarModel {
     /// (`DatePicker.kt:789`): `Sunday, September 1, 2024`.
     pub fn format_date(&self, date_millis: i64, for_content_description: bool) -> String {
         let date = date_of_millis(date_millis);
-        let month = &self.locale.month_names[date.month as usize - 1];
+        let month_index = date.month as usize - 1;
         if for_content_description {
+            let month = &self.locale.month_names[month_index];
             let weekday = &self.locale.weekday_names[date.day_of_week() as usize - 1].0;
             format!("{weekday}, {month} {}, {}", date.day, date.year)
         } else {
-            format!(
-                "{} {}, {}",
-                &month[..3.min(month.len())],
-                date.day,
-                date.year
-            )
+            let short = &self.locale.month_names_short[month_index];
+            format!("{short} {}, {}", date.day, date.year)
         }
     }
 
     /// The number of months between the ends of `year_range`, twelve per year
     /// (`numberOfMonthsInRange`, `DatePicker.kt:1963`).
     pub fn number_of_months_in_range(year_range: &std::ops::RangeInclusive<i32>) -> i64 {
+        if year_range.is_empty() {
+            return 0;
+        }
         (*year_range.end() as i64 - *year_range.start() as i64 + 1) * 12
     }
 }
@@ -458,6 +458,17 @@ pub trait SelectableDates: Send + Sync {
 pub struct AllDates;
 
 impl SelectableDates for AllDates {}
+
+/// A process-wide shared [`AllDates`] handle.
+///
+/// `remember_date_picker_state` re-applies `init.selectable_dates` on every composition and
+/// compares policies by `Arc::ptr_eq`; allocating a fresh `Arc::new(AllDates)` per call would
+/// invalidate every reader on every frame.
+pub fn default_selectable_dates() -> Arc<dyn SelectableDates> {
+    static ALL: std::sync::LazyLock<Arc<dyn SelectableDates>> =
+        std::sync::LazyLock::new(|| Arc::new(AllDates));
+    Arc::clone(&ALL)
+}
 
 /// The rows a month grid always draws, whether or not the month needs them (`MaxCalendarRows`,
 /// `DatePicker.kt:2303`).

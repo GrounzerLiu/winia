@@ -156,12 +156,12 @@ impl DatePickerDefaults {
     pub const MODAL_BUTTONS_SPACING: f32 = 8.0;
 }
 
-/// The colour roles a date picker paints with (`DatePickerColors`, `DatePicker.kt:835-1103`).
-///
-/// The defaults come from the theme the way `DatePickerDefaults.defaultDatePickerColors` derives them
-/// (`DatePicker.kt:545-608`), including the one role material3 hardcodes instead of reading a token
-/// (`navigation_content`, `DatePicker.kt:559`).
-#[derive(Clone, Debug)]
+    /// The colour roles a date picker paints with (`DatePickerColors`, `DatePicker.kt:835-1103`).
+    ///
+    /// The defaults come from the theme the way `DatePickerDefaults.defaultDatePickerColors` derives them
+    /// (`DatePicker.kt:545-608`), including the one role material3 hardcodes instead of reading a token
+    /// (`navigation_content`, `DatePicker.kt:559`).
+#[derive(Clone, Debug, PartialEq)]
 pub struct DatePickerColors {
     /// The container behind every part.
     pub container: Color,
@@ -188,6 +188,42 @@ pub struct DatePickerColors {
     pub today_border: Color,
     /// The divider under the header.
     pub divider: Color,
+}
+
+/// The mutable view a [`DatePickerStyling`] writes into; starts from the theme's derivation.
+pub struct DatePickerStylingScope {
+    pub theme: ThemeColors,
+    /// Whether the palette in scope is dark.
+    pub is_dark: bool,
+    pub colors: DatePickerColors,
+}
+
+impl DatePickerStylingScope {
+    /// Replaces the entire colour set.
+    pub fn colors(&mut self, colors: DatePickerColors) {
+        self.colors = colors;
+    }
+}
+
+/// One date picker styling, registered through
+/// [`crate::components::component_styles::ComponentStyles::with`].
+pub type DatePickerStyling =
+    crate::components::component_styles::Styling<DatePickerStylingScope>;
+
+/// The date picker's colours for `theme`, with the [`DatePickerStyling`] in scope applied on top.
+pub fn date_picker_colors_with_styles(theme: &ThemeColors) -> DatePickerColors {
+    let mut colors = DatePickerColors::from_theme(theme);
+    let styles = crate::components::component_styles::current_component_styles();
+    if let Some(styling) = styles.get::<DatePickerStyling>() {
+        let mut scope = DatePickerStylingScope {
+            theme: *theme,
+            is_dark: crate::components::component_styles::palette_is_dark(theme),
+            colors,
+        };
+        styling.apply(&mut scope);
+        colors = scope.colors;
+    }
+    colors
 }
 
 impl DatePickerColors {

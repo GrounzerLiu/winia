@@ -27,7 +27,7 @@ impl Default for DatePickerStateInit {
             initial_displayed_month_millis: None,
             year_range: DEFAULT_YEAR_RANGE,
             initial_display_mode: DisplayMode::Picker,
-            selectable_dates: Arc::new(AllDates),
+            selectable_dates: default_selectable_dates(),
             today_millis: None,
         }
     }
@@ -80,6 +80,11 @@ impl DatePickerState {
 
     /// A state over `init`.
     pub fn with(locale: CalendarLocale, init: DatePickerStateInit) -> Self {
+        let year_range = if init.year_range.is_empty() {
+            DEFAULT_YEAR_RANGE
+        } else {
+            init.year_range
+        };
         let model = CalendarModel::new(locale.clone());
         let today_millis = init
             .today_millis
@@ -90,7 +95,7 @@ impl DatePickerState {
             .initial_selected_date_millis
             .map(|millis| model.canonical_millis(millis))
             .filter(|millis| {
-                init.year_range
+                year_range
                     .contains(&model.canonical_date(*millis).year)
             });
         // material3's default displayed month is the selection's month; a month whose year is out of range
@@ -99,14 +104,14 @@ impl DatePickerState {
             .initial_displayed_month_millis
             .or(selected)
             .map(|millis| model.month_of_millis(millis))
-            .filter(|month| init.year_range.contains(&month.year))
+            .filter(|month| year_range.contains(&month.year))
             .unwrap_or(today);
         Self {
             selected_date_millis: State::new(selected),
             displayed_month_millis: State::new(displayed.start_utc_time_millis),
             display_mode: State::new(init.initial_display_mode),
             today_millis,
-            year_range: init.year_range,
+            year_range,
             locale,
             model,
             selectable_dates: State::new(SelectableDatesHandle(init.selectable_dates)),

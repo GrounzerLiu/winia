@@ -81,6 +81,16 @@ impl DateInputFormat {
         if !names_each_field_once {
             return None;
         }
+        let delimiter_count = pattern_with_delimiters
+            .chars()
+            .filter(|c| DELIMITERS.contains(c))
+            .count();
+        if delimiter_count != 2
+            || pattern_with_delimiters.starts_with(delimiter)
+            || pattern_with_delimiters.ends_with(delimiter)
+        {
+            return None;
+        }
         Some(Self {
             pattern_with_delimiters,
             delimiter,
@@ -280,26 +290,57 @@ pub const INPUT_TEXT_NON_ERROROUS_BOTTOM_PADDING: f32 = 16.0;
 /// selection empty rather than committing something the field itself calls wrong.
 #[composable]
 pub fn date_input_content(ctx: &mut ComposeCtx, state: &DatePickerState) {
+    let colors = date_picker_colors_with_styles(&WiniaTheme::colors());
+    date_input_content_with_colors(ctx, state, &colors);
+}
+
+/// [`date_input_content`] painted with the caller's resolved [`DatePickerColors`].
+#[composable]
+pub fn date_input_content_with_colors(
+    ctx: &mut ComposeCtx,
+    state: &DatePickerState,
+    colors: &DatePickerColors,
+) {
     let model = state.calendar_model().clone();
     let format = model.date_input_format().clone();
     let pattern = format.pattern_with_delimiters().to_uppercase();
     let selected = state.selected_date_millis();
 
+    ctx.changed(colors);
+    ctx.changed(&pattern);
+    ctx.changed(&selected);
+
     let text: State<TextFieldValue> = ctx.remember(|| TextFieldValue::new(""));
     let error: State<String> = ctx.remember(String::new);
+    let had_external_selection = ctx.remember(|| false);
 
     // A selection made outside the field — the calendar, the initial value — rewrites the digits,
-    // exactly as `LaunchedEffect(initialDateMillis)` does (`DateInput.kt:238-258`).
+    // while edits typed in this field keep the user's caret intact (`DateInput.kt:238-258`).
     let effect_selected = selected;
     let effect_model = model.clone();
     let effect_format = format.clone();
     let effect_text = text.clone();
     let effect_error = error.clone();
+    let last_written = ctx.remember(|| None::<i64>);
+    let effect_last_written = last_written.clone();
+    let effect_had_external = had_external_selection.clone();
     LaunchedEffect::new(selected).build(ctx, move |_scope| {
         async move {
+            if effect_last_written.peek() == effect_selected {
+                return;
+            }
+            effect_last_written.set(effect_selected);
             let Some(millis) = effect_selected else {
+                // Only clear the field when clearing a previously committed selection; leave
+                // partial/invalid typing alone while the user is still editing.
+                if effect_had_external.peek() {
+                    effect_had_external.set(false);
+                    effect_text.set(TextFieldValue::new(""));
+                    effect_error.set(String::new());
+                }
                 return;
             };
+            effect_had_external.set(true);
             // `TextFieldValue::new` puts the caret at the end, which is the right place for a value
             // this field just filled in wholesale.
             effect_text.set(TextFieldValue::new(
@@ -332,12 +373,16 @@ pub fn date_input_content(ctx: &mut ComposeCtx, state: &DatePickerState) {
     let on_value_change_text = text.clone();
     let on_value_change_error = error.clone();
     let on_value_change_state = state.clone();
+    let on_value_change_last = last_written.clone();
+    let on_value_change_had_external = had_external_selection.clone();
 
     let message = error.get();
     let is_error = !message.trim().is_empty();
 
-    let transformation: Arc<dyn VisualTransformation> =
-        Arc::new(DateVisualTransformation::new(&format));
+    let cached_transformation: Arc<dyn VisualTransformation> = ctx
+        .remember(|| Arc::new(DateVisualTransformation::new(&format)) as Arc<dyn VisualTransformation>)
+        .get();
+    let _ = colors;
 
     // The message is the field's error semantics as well as its supporting text, so a reader is
     // told what is wrong rather than left to find it on the screen (`DateInput.kt:211-214`).
@@ -352,7 +397,7 @@ pub fn date_input_content(ctx: &mut ComposeCtx, state: &DatePickerState) {
     let mut field = TextField::new(text.clone())
         .outlined()
         .single_line(true)
-        .visual_transformation(transformation)
+        .visual_transformation(cached_transformation)
         .label(move |ctx| {
             Text::new(DATE_INPUT_LABEL)
                 .modifier(
@@ -369,14 +414,17 @@ pub fn date_input_content(ctx: &mut ComposeCtx, state: &DatePickerState) {
             Text::new(pattern.clone()).build(ctx);
         })
         .on_value_change(move |value| {
-            let digits = value.text.trim().to_string();
+            let raw = value.text.as_str();
             let width = on_value_change_format.pattern_length();
-            if digits.len() > width || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            if raw.len() > width || !raw.bytes().all(|b| b.is_ascii_digit()) {
                 return;
             }
+            let digits = raw.to_string();
             on_value_change_text.set(value);
             if digits.is_empty() || digits.len() < width {
                 on_value_change_error.set(String::new());
+                on_value_change_last.set(None);
+                on_value_change_had_external.set(false);
                 on_value_change_state.set_selected_date_millis(None);
                 return;
             }
@@ -390,6 +438,8 @@ pub fn date_input_content(ctx: &mut ComposeCtx, state: &DatePickerState) {
             } else {
                 None
             };
+            on_value_change_last.set(millis);
+            on_value_change_had_external.set(millis.is_some());
             on_value_change_state.set_selected_date_millis(millis);
         })
         .is_error(is_error);
@@ -403,17 +453,26 @@ pub fn date_input_content(ctx: &mut ComposeCtx, state: &DatePickerState) {
     } else {
         INPUT_TEXT_NON_ERROROUS_BOTTOM_PADDING
     };
-    field
-        .modifier(
-            Modifier::new()
-                .test_tag(INPUT_FIELD_TEST_TAG)
-                .semantics(field_semantics)
-                .focus_requester(focus.clone())
-                .padding_start(INPUT_TEXT_FIELD_PADDING)
-                .padding_end(INPUT_TEXT_FIELD_PADDING)
-                .padding_bottom(bottom),
-        )
-        .build(ctx);
+    // Wrap the field in a padding Box instead of attaching padding directly onto TextField:
+    // TextField places `self.modifier` INSIDE its own `min_width(280)` and border chrome, so
+    // padding there inflates the outlined border to 328 dp while keeping it flush left.
+    let field_box = Modifier::new()
+        .fill_max_width()
+        .padding_start(INPUT_TEXT_FIELD_PADDING)
+        .padding_end(INPUT_TEXT_FIELD_PADDING)
+        .padding_top(10.0)
+        .padding_bottom(bottom);
+    Stack::new().modifier(field_box).build(ctx, |ctx| {
+        field
+            .modifier(
+                Modifier::new()
+                    .fill_max_width()
+                    .test_tag(INPUT_FIELD_TEST_TAG)
+                    .semantics(field_semantics)
+                    .focus_requester(focus.clone()),
+            )
+            .build(ctx);
+    });
 }
 
 /// The button that moves between the calendar and the text field

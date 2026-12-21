@@ -59,6 +59,10 @@ role.
 | `ExposedDropdownMenuBox` (secondary anchor) | `Button` | `expanded` |
 | `Text`, `RichText` | *(none — a name and no role)* | — |
 | `TextField` | `TextField` | `editable_text`, `read_only`, `enabled`, `error` |
+| `DatePicker` / `DockedDatePicker` (day, year, month cells) | `Button` | `selected`, `enabled`, `merge_descendants` |
+| `DatePicker` / `DockedDatePicker` (month/year menu button) | `Button` | `enabled`, `live_region(Polite)`, `merge_descendants` |
+| `DatePicker` (header headline) | *(none — a readout)* | `live_region(Polite)`, `content_description` |
+| `DatePicker` (weekday label cell) | *(none — a label)* | `clear_and_set_semantics`, `content_description` |
 
 A progress bar reports its **value**, not just its role: `UIA_RangeValue` with `value`/`min`/`max`
 and `IsReadOnly` true (progress is reported, not set). Only a determinate bar has one — an
