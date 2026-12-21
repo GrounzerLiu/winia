@@ -208,10 +208,10 @@ pub struct Composer {
     pub(crate) prev_node_by_key: crate::layout::node::NodeIndex,
     /// Structure epoch at the moment `prev_node_by_key` was last rebuilt. Equality means the walk
     /// would reproduce the same map, so the pass keeps the one it holds.
-    index_structure_epoch: u64,
+    pub(super) index_structure_epoch: u64,
     /// Dirty epoch at the moment the last bubble ran. Equality means no node became dirty since, so
     /// the parent chain is already refreshed.
-    index_dirty_epoch: u64,
+    pub(super) index_dirty_epoch: u64,
     /// Node indices already reused this frame (skipped when freeing — avoids recursing into this frame's tree and forming a cycle)
     pub(crate) reused_nodes: crate::layout::node::NodeMarks,
     /// Subcompositions parked during the current layout pass, waiting for adoption
@@ -1863,6 +1863,10 @@ impl Composer {
         let pending_layout = pending_ids
             .iter()
             .any(|id| self.layout_deps.contains_key(id));
+        let rootless_with_stale_reads = self.arena.root.is_none()
+            && (!self.layout_slot_reads.is_empty()
+                || !self.place_slot_reads.is_empty()
+                || !self.layout_deps.is_empty());
         // A root whose cached measurement was produced under another layout direction is not a
         // cache hit even when nothing else changed.
         let root_direction_is_current = self.arena.root.is_none_or(|root| {
@@ -1872,6 +1876,7 @@ impl Composer {
                 .is_some_and(|node| node.cached_layout_direction == Some(node.layout_direction))
         });
         if self.layout_valid
+            && !rootless_with_stale_reads
             && root_direction_is_current
             && !pending_layout
             && self.layout_dirty_keys.is_empty()
@@ -2092,6 +2097,10 @@ impl Composer {
             let keys: Vec<u64> = self.layout_slot_reads.keys().copied().collect();
             for slot_key in keys {
                 self.set_layout_slot_read(slot_key, None);
+            }
+            let place_keys: Vec<u64> = self.place_slot_reads.keys().copied().collect();
+            for slot_key in place_keys {
+                self.set_place_slot_read(slot_key, None);
             }
             layout_transaction.capture_layout_deps(&self.layout_deps);
             self.layout_deps.clear();
@@ -2689,6 +2698,7 @@ impl Composer {
                 .modifier
                 .plain_label_content()
                 .is_none()
+                || self.arena.nodes[idx].registrar.borrow().is_some()
             {
                 return false;
             }
@@ -2752,6 +2762,7 @@ impl Composer {
         dependency_frame.commit();
 
         for (scope_key, idx, old_value, value) in updates {
+            let mut applied = true;
             if value != old_value {
                 let mut patched = None;
                 {
@@ -2766,9 +2777,11 @@ impl Composer {
                 if let Some(slot_key) = patched {
                     self.layout_dirty_keys.insert(slot_key);
                     self.layout_valid = false;
+                } else {
+                    applied = false;
                 }
             }
-            if let Some(label) = self.independent_labels.get_mut(&scope_key) {
+            if applied && let Some(label) = self.independent_labels.get_mut(&scope_key) {
                 label.value = value;
             }
         }

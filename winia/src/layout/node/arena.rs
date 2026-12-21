@@ -1058,12 +1058,13 @@ impl NodeArena {
         }
         self.recycle_policy(idx);
         self.detach_modifier_nodes(idx);
-        if let Some(f) = self.nodes[idx].on_remove.take() {
-            f();
-        }
+        let on_remove = self.nodes[idx].on_remove.take();
         self.nodes[idx] = LayoutNode::default();
         crate::runtime::composer::record_node_freed(idx);
         self.free.push(idx);
+        if let Some(f) = on_remove {
+            f();
+        }
     }
 
     /// Attaches a child to its parent (the child is already in the pool — `start_node` allocated it;

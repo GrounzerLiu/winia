@@ -80,6 +80,9 @@ pub(super) struct LayoutTransactionSnapshot {
     pub(super) pending_labels: Vec<PendingLabel>,
     pub(super) root: Option<usize>,
     pub(super) nodes_len: usize,
+    pub(super) policies_len: usize,
+    pub(super) index_structure_epoch: u64,
+    pub(super) index_dirty_epoch: u64,
     pub(super) free_nodes: Vec<usize>,
     pub(super) free_policies: Vec<usize>,
     /// Pass-start geometry for every node, filled only in the test oracle mode. Production rollback
@@ -276,6 +279,9 @@ impl LayoutTransaction {
                 pending_labels: composer.pending_labels.clone(),
                 root: composer.arena.root,
                 nodes_len: composer.arena.nodes.len(),
+                policies_len: composer.arena.policies.len(),
+                index_structure_epoch: composer.index_structure_epoch,
+                index_dirty_epoch: composer.index_dirty_epoch,
                 // The allocation journal restores these in production; the capture below is the
                 // rollback oracle that proves the journal reproduced it.
                 free_nodes: if geometry_oracle {
@@ -348,11 +354,25 @@ impl LayoutTransaction {
         self.committed = true;
         self.snapshot = None;
         let entries = super::geometry_journal::end_geometry_journal(self.geometry_journal, false);
-        // Nodes a replacement detached were kept intact for a possible rollback; the pass
-        // committed, so this is where they actually go away.
         let composer = unsafe { &mut *self.composer };
+        // Clear pre-image logs before invoking any user `on_remove` callback so a panic during
+        // teardown cannot leave stale undo records for the next pass to replay.
+        composer.layout_slot_reads_undo.clear();
+        composer.place_slot_reads_undo.clear();
+        // Nodes a replacement detached were kept intact for a possible rollback; the pass
+        // committed, so this is where they actually go away. Keep freeing every entry even if an
+        // earlier `on_remove` panics, then rethrow the first panic.
+        let mut first_panic = None;
         for idx in entries.deferred_frees {
-            composer.arena.free_node(idx);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                composer.arena.free_node(idx);
+            }));
+            if let Err(payload) = result && first_panic.is_none() {
+                first_panic = Some(payload);
+            }
+        }
+        if let Some(payload) = first_panic {
+            std::panic::resume_unwind(payload);
         }
     }
 
@@ -413,6 +433,9 @@ impl LayoutTransaction {
         }
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
+        composer.arena.policies.truncate(snapshot.policies_len);
+        composer.index_structure_epoch = snapshot.index_structure_epoch;
+        composer.index_dirty_epoch = snapshot.index_dirty_epoch;
         // Re-link every parent the pass re-parented. The replaced node was deferred, not freed, so
         // its index and content are still valid here.
         for links in journal_entries.links.into_iter().rev() {
@@ -516,6 +539,7 @@ impl LayoutTransaction {
         for node in composer.arena.nodes.iter_mut() {
             node.mark_dirty();
             node.layout_dirty = false;
+            node.place_dirty = false;
             node.cached_constraints = None;
             node.cached_layout_direction = None;
             if let Ok(mut paragraph) = node.cached_paragraph.try_borrow_mut() {

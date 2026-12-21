@@ -585,6 +585,9 @@ impl<'a> ComposeCtx<'a> {
         slot: &mut crate::runtime::composer::slot_table::Slot,
     ) -> Option<(u64, String)> {
         if let Some(desc) = slot.desc.as_ref() {
+            if desc.registrar.is_some() || !desc.clear_registrar {
+                return None;
+            }
             let content = desc.modifier.plain_label_content()?.clone();
             return Some((desc.key, content));
         }

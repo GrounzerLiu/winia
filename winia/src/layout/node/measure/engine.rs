@@ -190,6 +190,15 @@ pub(crate) fn measure_node(
         && nodes[idx].cached_constraints == Some(constraints)
         && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
         && let Some(pidx) = nodes[idx].measure_policy
+        && nodes[idx].modifier.get_padding_from().is_empty()
+        && nodes[idx].modifier.get_minimum_interactive_size().is_none_or(|s| s <= 0.0)
+        && nodes[idx].modifier.vertical_scroll_state().is_none()
+        && nodes[idx].modifier.horizontal_scroll_state().is_none()
+        && nodes[idx].flight_measure.is_none()
+        && !nodes[idx].modifier.elements().iter().any(|el| matches!(
+            el,
+            ModifierElement::WrapContent { .. } | ModifierElement::AlignmentLineValue { .. }
+        ))
     {
         replay_place_from_recipe(nodes, policies, pidx, idx);
         return (nodes[idx].measured_size, Vec::new());
@@ -198,6 +207,7 @@ pub(crate) fn measure_node(
     MEASURE_CALLS.with(|c| c.set(c.get() + 1));
     if !nodes[idx].dirty
         && !nodes[idx].layout_dirty
+        && !nodes[idx].place_dirty
         && nodes[idx].cached_constraints == Some(constraints)
         && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
     {
@@ -246,8 +256,100 @@ fn replay_place_from_recipe(
     let place_frame = crate::runtime::state::begin_place_reads();
     policies[pidx].place(nodes, &children, &placements);
     drop(place_frame);
+    let (pad_start, pad_top, pad_end, _pad_bottom) = nodes[idx].resolved_padding;
+    apply_container_post_place(nodes, policies, pidx, idx, &children, pad_start, pad_top, pad_end);
     nodes[idx].placements_cache = placements;
     crate::runtime::composer::note_place_only_key(nodes[idx].slot_key);
+}
+
+/// Applies the container placement post-steps that depend on child positions: alignment-line
+/// inheritance, child z-index flag, padding shift and per-child offset modifiers. Shared by full
+/// measurement and placement-only replay so both produce identical coordinates and baselines.
+fn apply_container_post_place(
+    nodes: &mut Vec<LayoutNode>,
+    policies: &[Box<dyn MeasurePolicy>],
+    pidx: usize,
+    idx: usize,
+    children: &[usize],
+    pad_start: f32,
+    pad_top: f32,
+    pad_end: f32,
+) {
+    nodes[idx].alignment_lines.clear();
+    // ── Alignment-line inheritance ──
+    //
+    // A container reports the lines its children report, shifted into its own coordinates, with
+    // each line's own merger combining them — Compose's rule (`ui/layout/AlignmentLine.kt:60-66`:
+    // the position of a line within a layout is the merger applied over the children's values).
+    // This is what lets a Row align by a baseline that lives inside a child: without it only a
+    // DIRECT child's own line is visible, so `align_by_baseline` on a Column wrapping text found
+    // nothing and fell back to the child's top edge.
+    //
+    // Done here rather than in every policy because this is the one point that has both the
+    // children's lines (set during their own measure) and their positions (just placed), and a
+    // policy does not even know its own node index.
+    //
+    // A policy may decide the set itself — Compose's `layout(alignmentLines = …)`: `Some` replaces the
+    // inherited lines entirely (that is how an overlay child is kept out of its host's baseline), and
+    // `None` leaves the merge below in charge.
+    // A leaf's own line is untouched: it has no children, so the merge reports nothing for it.
+    if let Some(lines) = policies[pidx].alignment_lines(nodes, children) {
+        for (line, value) in lines {
+            nodes[idx].set_alignment_line(line, value);
+        }
+    } else {
+        for child in children {
+            // Only the lines the child actually reports; a child that reports none contributes none.
+            // `alignment_lines` is a small Vec (usually empty), so this is a cheap nested loop.
+            let child_position = nodes[*child].position;
+            let child_lines = nodes[*child].alignment_lines.clone();
+            for (line, value) in child_lines {
+                // A horizontal line runs ACROSS the horizontal axis, so its position is a vertical
+                // offset from this node's top; a vertical line's position is horizontal.
+                let absolute = if line.horizontal {
+                    child_position.y + value
+                } else {
+                    child_position.x + value
+                };
+                // MERGE, not overwrite: two children reporting the same line combine through the
+                // line's own merger (`::min` for the first baseline of a block, `::max` for the
+                // last), which is what Compose's `merge` does.
+                let merged = match nodes[idx].alignment_line(line) {
+                    Some(previous) => line.merge(previous, absolute),
+                    None => absolute,
+                };
+                nodes[idx].set_alignment_line(line, merged);
+            }
+        }
+    }
+    // Record whether any child asks for a paint order of its own (`Modifier::z_index`). The
+    // renderer and the hit test consult this before doing any ordering work, so the common case
+    // (nobody sets a z) pays nothing for the feature existing.
+    nodes[idx].children_have_z = children
+        .iter()
+        .any(|&c| nodes[c].modifier.get_z_index().is_some());
+    // Apply the padding offset (RTL: start is on the right, so the children shift right)
+    let rtl = nodes[idx].layout_direction == LayoutDirection::Rtl;
+    let left_offset = if rtl { pad_end } else { pad_start };
+    if left_offset > 0.0 || pad_top > 0.0 {
+        for &c in children {
+            nodes[c].position.x += left_offset;
+            nodes[c].position.y += pad_top;
+        }
+    }
+    // Apply the per-child offset modifier (a plain offset mirrors x under RTL, as in Compose;
+    // absolute_offset is exempt).
+    let rtl = nodes[idx].layout_direction == LayoutDirection::Rtl;
+    for &c in children {
+        if let Some((ox, oy)) = nodes[c].modifier.get_offset() {
+            nodes[c].position.x += if rtl { -ox } else { ox };
+            nodes[c].position.y += oy;
+        }
+        if let Some((ax, ay)) = nodes[c].modifier.get_absolute_offset() {
+            nodes[c].position.x += ax;
+            nodes[c].position.y += ay;
+        }
+    }
 }
 
 /// Compose's `AspectRatioNode.findSize` (`AspectRatio.kt:163-232`): build the four candidates from
@@ -311,6 +413,7 @@ pub(crate) fn measure_node_inner(
     // A subcomposing node is not special-cased here either — see the wrapper's note.
     if !nodes[idx].dirty
         && !nodes[idx].layout_dirty
+        && !nodes[idx].place_dirty
         && nodes[idx].cached_constraints == Some(constraints)
         && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
     {
@@ -967,80 +1070,7 @@ pub(crate) fn measure_node_inner(
         }
         #[cfg(feature = "bench-internals")]
         drop(policy_timer);
-        // ── Alignment-line inheritance ──
-        //
-        // A container reports the lines its children report, shifted into its own coordinates, with
-        // each line's own merger combining them — Compose's rule (`ui/layout/AlignmentLine.kt:60-66`:
-        // the position of a line within a layout is the merger applied over the children's values).
-        // This is what lets a Row align by a baseline that lives inside a child: without it only a
-        // DIRECT child's own line is visible, so `align_by_baseline` on a Column wrapping text found
-        // nothing and fell back to the child's top edge.
-        //
-        // Done here rather than in every policy because this is the one point that has both the
-        // children's lines (set during their own measure) and their positions (just placed), and a
-        // policy does not even know its own node index.
-        //
-        // A policy may decide the set itself — Compose's `layout(alignmentLines = …)`: `Some` replaces the
-        // inherited lines entirely (that is how an overlay child is kept out of its host's baseline), and
-        // `None` leaves the merge below in charge.
-        // A leaf's own line is untouched: it has no children, so the merge reports nothing for it.
-        if let Some(lines) = policies[pidx].alignment_lines(nodes, &children) {
-            for (line, value) in lines {
-                nodes[idx].set_alignment_line(line, value);
-            }
-        } else {
-            for child in &children {
-                // Only the lines the child actually reports; a child that reports none contributes none.
-                // `alignment_lines` is a small Vec (usually empty), so this is a cheap nested loop.
-                let child_position = nodes[*child].position;
-                let child_lines = nodes[*child].alignment_lines.clone();
-                for (line, value) in child_lines {
-                    // A horizontal line runs ACROSS the horizontal axis, so its position is a vertical
-                    // offset from this node's top; a vertical line's position is horizontal.
-                    let absolute = if line.horizontal {
-                        child_position.y + value
-                    } else {
-                        child_position.x + value
-                    };
-                    // MERGE, not overwrite: two children reporting the same line combine through the
-                    // line's own merger (`::min` for the first baseline of a block, `::max` for the
-                    // last), which is what Compose's `merge` does.
-                    let merged = match nodes[idx].alignment_line(line) {
-                        Some(previous) => line.merge(previous, absolute),
-                        None => absolute,
-                    };
-                    nodes[idx].set_alignment_line(line, merged);
-                }
-            }
-        }
-        // Record whether any child asks for a paint order of its own (`Modifier::z_index`). The
-        // renderer and the hit test consult this before doing any ordering work, so the common case
-        // (nobody sets a z) pays nothing for the feature existing.
-        nodes[idx].children_have_z = children
-            .iter()
-            .any(|&c| nodes[c].modifier.get_z_index().is_some());
-        // Apply the padding offset (RTL: start is on the right, so the children shift right)
-        let rtl = nodes[idx].layout_direction == LayoutDirection::Rtl;
-        let left_offset = if rtl { pad_end } else { pad_start };
-        if left_offset > 0.0 || pad_top > 0.0 {
-            for &c in &children {
-                nodes[c].position.x += left_offset;
-                nodes[c].position.y += pad_top;
-            }
-        }
-        // Apply the per-child offset modifier (a plain offset mirrors x under RTL, as in Compose;
-        // absolute_offset is exempt).
-        let rtl = nodes[idx].layout_direction == LayoutDirection::Rtl;
-        for &c in &children {
-            if let Some((ox, oy)) = nodes[c].modifier.get_offset() {
-                nodes[c].position.x += if rtl { -ox } else { ox };
-                nodes[c].position.y += oy;
-            }
-            if let Some((ax, ay)) = nodes[c].modifier.get_absolute_offset() {
-                nodes[c].position.x += ax;
-                nodes[c].position.y += ay;
-            }
-        }
+        apply_container_post_place(nodes, policies, pidx, idx, &children, pad_start, pad_top, pad_end);
         // A non-lazy vertical scroll container: the content height is the lowest child edge (bottom
         // padding included), which feeds apply_scroll_delta's max_offset and the fling limit. This
         // fixes the fill case, where the container's own height equals the viewport and deriving

@@ -104,11 +104,11 @@ entry per reachable node that resolves back to that node.
 adoptions: the first adopted subtree is deferred, freed at commit and replaced by the second, and the
 old slot is on the free list exactly once and no longer reachable.
 
-Open: the ordered change list (section 4), the rest of the dependency-publication journal (section 7:
-`layout_signal_handles`, `slot_deps` and the compose snapshot still copy eagerly) and cached drawing
-(section 8). Owner ordering, the independent-process replay and the layout-direction record are
-implemented; the draw reader frame and the policy-version/clip/transform records were closed as not
-applicable (sections 3.2, 6.1 and 10).
+Open: the rest of the dependency-publication journal (section 7: `layout_signal_handles`,
+`slot_deps` and the compose snapshot still copy eagerly) and cached drawing (section 8). Owner
+ordering, the independent-process replay and the layout-direction record are implemented; the
+ordered change list, scope records/output anchors, container-body restart, draw reader frame and
+policy-version/clip/transform records were closed as not applicable (sections 3.2, 6.1 and 10).
 
 **Identity boundary.** `NodeHandle` pairs an arena index with `LayoutNode.id`. The host owns its subcomposition cache, parking queue and ordinary reuse index. A new occupant of a recycled slot receives a different ID. Subcomposition checks the allocation at adoption. Ordinary reuse also checks the logical slot key before modifier comparison, materialization, shared-source detachment or reclamation. Handles are local to one composer.
 

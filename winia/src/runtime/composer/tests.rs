@@ -8691,4 +8691,279 @@ mod cleanup_tests {
             "the retry measured the tree again instead of presenting the failed pass"
         );
     }
+
+    #[test]
+    fn a_rootless_layout_clears_place_reads_before_reverse_rebuild() {
+        use crate::layout::Placement;
+        use crate::prelude::Size;
+
+        #[derive(Debug)]
+        struct PlaceReadPolicy {
+            offset: State<f32>,
+        }
+        impl MeasurePolicy for PlaceReadPolicy {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 50.0, 0.0, 20.0),
+                );
+                (size, vec![Placement { size, position: crate::unit::Offset::ZERO }])
+            }
+            fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], _p: &[Placement]) {
+                nodes[children[0]].position.y = self.offset.get();
+            }
+        }
+
+        let offset = State::new(4.0f32);
+        let read = offset.clone();
+        let mut composer = Composer::new();
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), PlaceReadPolicy { offset: read.clone() });
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 200.0));
+        assert!(!composer.place_slot_reads.is_empty(), "place read must be recorded");
+
+        composer.arena.root = None;
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 200.0));
+        assert!(
+            composer.place_slot_reads.is_empty(),
+            "a rootless layout must clear placement reads"
+        );
+        assert!(composer.layout_deps.is_empty(), "reverse layout deps must stay empty");
+    }
+
+    #[test]
+    fn a_layout_rollback_restores_epochs_policies_and_clears_place_dirty() {
+        let mut composer = Composer::new();
+        composer.compose(|ctx| {
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new().size(20.0, 10.0));
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        let root = composer.layout_root_idx().unwrap();
+        let before_policies = composer.arena.policies.len();
+        let before_struct = composer.index_structure_epoch;
+        let before_dirty = composer.index_dirty_epoch;
+
+        let mut tx = crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
+        composer.arena.nodes[root].place_dirty = true;
+        composer.index_structure_epoch = before_struct.wrapping_add(10);
+        composer.index_dirty_epoch = before_dirty.wrapping_add(20);
+        composer.arena.policies.push(Box::new(crate::layout::ColumnLayout::new()));
+        unsafe { tx.rollback_for_test() };
+
+        assert!(!composer.arena.nodes[root].place_dirty, "rollback must clear place_dirty");
+        assert_eq!(composer.arena.policies.len(), before_policies, "rollback must truncate new policies");
+        assert_eq!(composer.index_structure_epoch, before_struct, "rollback must restore structure epoch");
+        assert_eq!(composer.index_dirty_epoch, before_dirty, "rollback must restore dirty epoch");
+    }
+
+    #[test]
+    fn commit_clears_undo_logs_and_frees_remaining_deferred_nodes_on_remove_panic() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let removed = Arc::new(AtomicUsize::new(0));
+        let mut composer = Composer::new();
+        let removed_first = removed.clone();
+        let mut first = crate::layout::node::LayoutNode::new(Modifier::new(), None);
+        first.on_remove = Some(Box::new(move || {
+            removed_first.fetch_add(1, Ordering::Relaxed);
+            panic!("first on_remove panicked");
+        }));
+        let removed_second = removed.clone();
+        let mut second = crate::layout::node::LayoutNode::new(Modifier::new(), None);
+        second.on_remove = Some(Box::new(move || {
+            removed_second.fetch_add(1, Ordering::Relaxed);
+        }));
+        let idx_a = composer.arena.alloc(first);
+        let idx_b = composer.arena.alloc(second);
+
+        let mut tx = crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
+        composer.layout_slot_reads_undo.push((1, None));
+        composer.place_slot_reads_undo.push((2, None));
+        assert!(crate::runtime::composer::defer_node_free(idx_a));
+        assert!(crate::runtime::composer::defer_node_free(idx_b));
+        let result = catch_unwind(AssertUnwindSafe(|| tx.commit()));
+        assert!(result.is_err(), "commit must propagate the first on_remove panic");
+        assert!(composer.layout_slot_reads_undo.is_empty(), "layout undo log must be cleared before on_remove");
+        assert!(composer.place_slot_reads_undo.is_empty(), "place undo log must be cleared before on_remove");
+        assert_eq!(removed.load(Ordering::Relaxed), 2, "later deferred nodes must still be freed");
+        assert!(composer.arena.free.contains(&idx_a) && composer.arena.free.contains(&idx_b));
+    }
+
+    #[test]
+    fn a_placement_only_replay_preserves_padding_and_offsets() {
+        use crate::layout::Placement;
+        use crate::prelude::Size;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct PaddedPlaceOffset {
+            offset: State<f32>,
+            measured: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for PaddedPlaceOffset {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.measured.fetch_add(1, Ordering::Relaxed);
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 50.0, 0.0, 20.0),
+                );
+                (Size::new(100.0, 100.0), vec![Placement { size, position: crate::unit::Offset::ZERO }])
+            }
+            fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], _p: &[Placement]) {
+                nodes[children[0]].position = crate::unit::Offset::new(0.0, self.offset.get());
+            }
+        }
+
+        let measured = Arc::new(AtomicUsize::new(0));
+        let offset = State::new(5.0f32);
+        let mut composer = Composer::new();
+        let (offset_c, measured_c) = (offset.clone(), measured.clone());
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new().padding(12.0),
+                PaddedPlaceOffset { offset: offset_c.clone(), measured: measured_c.clone() },
+            );
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 20.0).offset(3.0, 7.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 300.0, 0.0, 300.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root_idx].children[0];
+        assert_eq!(composer.arena.nodes[child].position.x, 15.0);
+        assert_eq!(composer.arena.nodes[child].position.y, 24.0);
+        assert_eq!(measured.load(Ordering::Relaxed), 1);
+
+        offset.set(20.0);
+        composer.layout(bounds);
+        assert_eq!(measured.load(Ordering::Relaxed), 1, "replay must skip measurement");
+        assert_eq!(composer.arena.nodes[child].position.x, 15.0, "padding x + offset x must remain");
+        assert_eq!(composer.arena.nodes[child].position.y, 39.0, "padding y + offset y + new place y must match");
+    }
+
+    #[test]
+    fn a_guarded_place_dirty_node_falls_back_to_measure_instead_of_folding() {
+        use crate::layout::Placement;
+        use crate::modifier::ScrollState;
+        use crate::prelude::Size;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct ScrollPlaceOffset {
+            offset: State<f32>,
+            measured: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for ScrollPlaceOffset {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.measured.fetch_add(1, Ordering::Relaxed);
+                let (size, _) = crate::layout::node::measure_node(
+                    nodes,
+                    policies,
+                    children[0],
+                    Constraints::new(0.0, 50.0, 0.0, 80.0),
+                );
+                (Size::new(50.0, 80.0), vec![Placement { size, position: crate::unit::Offset::ZERO }])
+            }
+            fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], _p: &[Placement]) {
+                nodes[children[0]].position = crate::unit::Offset::new(0.0, self.offset.get());
+            }
+        }
+
+        let measured = Arc::new(AtomicUsize::new(0));
+        let offset = State::new(4.0f32);
+        let scroll = ScrollState::new();
+        let mut composer = Composer::new();
+        let (offset_c, measured_c) = (offset.clone(), measured.clone());
+        composer.compose(move |ctx| {
+            let root = ctx.next_key();
+            ctx.start_container(
+                root,
+                Modifier::new().height(40.0).vertical_scroll(scroll.clone()),
+                ScrollPlaceOffset { offset: offset_c.clone(), measured: measured_c.clone() },
+            );
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new().size(50.0, 80.0));
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 100.0, 0.0, 100.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let child = composer.arena.nodes[root_idx].children[0];
+        assert_eq!(measured.load(Ordering::Relaxed), 1);
+        assert_eq!(composer.arena.nodes[child].position.y, 4.0);
+
+        offset.set(20.0);
+        composer.layout(bounds);
+        assert_eq!(measured.load(Ordering::Relaxed), 2, "scroll container must fall back to full measure");
+        assert_eq!(composer.arena.nodes[child].position.y, 20.0, "new placement offset must apply");
+        assert!(!composer.arena.nodes[root_idx].place_dirty, "fallback measure must clear place_dirty");
+    }
+
+    #[test]
+    fn an_independent_label_inside_a_selection_container_uses_the_root_path() {
+        use crate::text::selection::SelectionRegistrar;
+
+        let value = State::new("alpha".to_string());
+        let roots = std::cell::Cell::new(0);
+        let mut composer = Composer::new();
+        let reg = SelectionRegistrar::new();
+        let build = |ctx: &mut ComposeCtx, roots: &std::cell::Cell<usize>| {
+            roots.set(roots.get() + 1);
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            let read = value.clone();
+            let reg_c = reg.clone();
+            crate::text::selection::LOCAL_SELECTION_REGISTRAR.provides(reg_c, || {
+                ctx.independent_label(move || read.get());
+            });
+            ctx.end_node();
+        };
+        assert!(composer.recompose(|ctx| build(ctx, &roots)));
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 100.0));
+        assert!(
+            composer.independent_labels.is_empty(),
+            "a selectable label must not bypass SelectionRegistrar updates"
+        );
+        roots.set(0);
+        value.set("beta".to_string());
+        assert!(composer.recompose(|ctx| build(ctx, &roots)));
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 100.0));
+        assert_eq!(roots.get(), 1, "updating a selectable label must recompose the root");
+    }
 }

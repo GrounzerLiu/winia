@@ -218,4 +218,3 @@ fn two_processes_produce_the_same_replay_snapshot() {
     assert_eq!(first, second, "two processes must replay identically");
     assert_eq!(first, script_snapshot(), "the child matches this process");
 }
-
