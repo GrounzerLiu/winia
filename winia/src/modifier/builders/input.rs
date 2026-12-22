@@ -683,10 +683,9 @@ impl Modifier {
 
     /// Vertical scrolling, bound to a `ScrollState`.
     pub fn vertical_scroll(self, state: ScrollState) -> Self {
-        // No builder-time `get` side effect (State Phase 4): the dependencies are registered against
-        // the real node slot by `register_modifier_deps_recursive` during materialisation (end of
-        // compose, before take_deps), and a builder-time get would register them on the CALLING scope
-        // as well as the slot.
+        // No builder-time `get` side effect: plain scroll offsets are read directly at paint and
+        // semantics-export time, while containers that depend on offset during composition (such
+        // as `LazyList` and `Scrollbar`) subscribe inside their own `build`.
         //
         // Overscroll is attached HERE, from the ambient factory, so a plain `Column + vertical_scroll`
         // bounces exactly like a LazyColumn (Compose's `useLocalOverscrollFactory = true`). A caller

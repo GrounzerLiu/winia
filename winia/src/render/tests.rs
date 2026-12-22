@@ -529,6 +529,52 @@ fn test_gl_3d_matrix_none_without_3d() {
 }
 
 #[test]
+fn graphics_layer_is_identity_checks_visual_and_transform_fields() {
+    let mut gl = crate::graphics::GraphicsLayerParams::default();
+    assert!(graphics_layer_is_identity(&gl));
+    gl.clip = true;
+    assert!(!graphics_layer_is_identity(&gl));
+    gl.clip = false;
+    gl.translation_x = 1.0;
+    assert!(!graphics_layer_is_identity(&gl));
+    gl.translation_x = 0.0;
+    gl.shadow_elevation = 2.0;
+    assert!(!graphics_layer_is_identity(&gl));
+    gl.shadow_elevation = 0.0;
+    gl.alpha = 0.5;
+    assert!(!graphics_layer_is_identity(&gl));
+}
+
+#[test]
+fn background_brush_clears_last_background_so_following_border_still_draws() {
+    use crate::graphics::{Brush, Color, Shape};
+    let red = Color::from_argb(255, 255, 0, 0);
+    let blue = Color::from_argb(255, 0, 0, 255);
+    let modifier = crate::modifier::Modifier::new()
+        .background(red, Shape::Rectangle)
+        .background_brush(
+            Brush::linear_gradient(vec![blue, blue]),
+            Shape::Rectangle,
+        )
+        .border(4.0, red, Shape::Rectangle);
+    let mut surface = skia_safe::surfaces::raster_n32_premul((40, 40)).unwrap();
+    let rect = skia_safe::Rect::from_xywh(0.0, 0.0, 40.0, 40.0);
+    let mut last_background = None;
+    {
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::TRANSPARENT);
+        for el in modifier.elements() {
+            render_modifier_element(canvas, el, rect, &mut last_background, None);
+        }
+    }
+    let pm = surface.peek_pixels().expect("pixmap");
+    let pixels: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+    // Top edge (20, 1) must show the red border (BGRA [0, 0, 255, 255]), not blue brush.
+    assert_eq!(pixels[40 + 20], [0, 0, 255, 255]);
+    assert_eq!(last_background, None);
+}
+
+#[test]
 fn test_gl_3d_matrix_perspective() {
     let mut gl = GraphicsLayerParams::default();
     gl.rotation_x = 45.0;

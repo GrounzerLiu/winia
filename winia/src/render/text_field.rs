@@ -454,7 +454,7 @@ pub(super) fn draw_text_with_selection(
     if clipped {
         canvas.save();
         canvas.clip_rect(
-            skia_safe::Rect::new(x, y, x + w, y + para.height()),
+            skia_safe::Rect::new(x, y, x + w, y + h),
             None,
             Some(false),
         );

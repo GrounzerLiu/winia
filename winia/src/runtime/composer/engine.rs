@@ -1615,12 +1615,6 @@ impl Composer {
         // above (a flight ghost is a legitimate root and must keep its subtree) and before the
         // prev drain below (a stale listing's node still has to be reclaimed by it).
         crate::runtime::materialize::prune_stale_child_links(self);
-        // After materialization: register State dependencies referenced in modifiers (scroll etc. — the arena is empty during composition).
-        // Must run before take_deps() — the State::get() in there records with DEP_MODE=Compose
-        // (not yet reset after begin_compose_deps); resetting first would silently drop scroll dependencies (scrolling would not refresh)
-        if let Some(root_idx) = self.arena.root {
-            register_modifier_deps_recursive(&self.arena, root_idx);
-        }
         // Dependency registration (State dependencies collected during composition + the modifier phase → converged per slot).
         let recorded = crate::runtime::state::take_deps();
         let entered = std::mem::take(&mut self.entered_compose_keys);
@@ -2895,20 +2889,6 @@ impl Composer {
             }
         }
         any
-    }
-}
-
-/// End of Compose: recursively walks the LayoutNode tree (arena), registering State dependencies for every modifier.
-/// A module-level function (outside the impl) — called directly from within the impl.
-fn register_modifier_deps_recursive(arena: &crate::layout::node::NodeArena, idx: usize) {
-    // Modifier reads happen after GROUP_STACK is cleared; restore the node target
-    // explicitly so scroll State dependencies do not all attach to the last node.
-    set_active_slot_key(arena.nodes[idx].slot_key);
-    arena.nodes[idx].modifier.register_state_deps();
-    let child_count = arena.nodes[idx].children.len();
-    for i in 0..child_count {
-        let c = arena.nodes[idx].children[i];
-        register_modifier_deps_recursive(arena, c);
     }
 }
 

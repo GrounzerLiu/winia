@@ -125,6 +125,20 @@ pub(super) fn graphics_layer_needs_layer(gl: &crate::graphics::GraphicsLayerPara
         || gl.compositing == crate::graphics::CompositingStrategy::Offscreen
 }
 
+/// Whether a `graphics_layer` applies no visual effect, clip, shadow, or transform at all.
+pub(super) fn graphics_layer_is_identity(gl: &crate::graphics::GraphicsLayerParams) -> bool {
+    !graphics_layer_needs_layer(gl)
+        && !gl.clip
+        && gl.shadow_elevation <= 0.0
+        && gl.translation_x == 0.0
+        && gl.translation_y == 0.0
+        && gl.scale_x == 1.0
+        && gl.scale_y == 1.0
+        && gl.rotation_x == 0.0
+        && gl.rotation_y == 0.0
+        && gl.rotation_z == 0.0
+}
+
 /// The knee of the elevation compression curve: the asymptote is ELEVATION_KNEE + 1.
 pub(super) const ELEVATION_KNEE: f32 = 16.0;
 
@@ -518,9 +532,9 @@ pub(super) fn render_modifier_element<'a>(
             shape,
         } => {
             let shape = shape.eval();
-            // The brush is resolved here, at paint time, which is what lets a dynamic value read
-            // animated state per frame. `last_background` is deliberately NOT set: the border-merge
-            // optimization below compares colors, and a gradient is not one.
+            // Clear `last_background`: the brush replaces whatever solid fill came earlier, so a
+            // later border must not collapse against that stale colour.
+            *last_background = None;
             let brush = brush_spec.eval();
             match morph_radii {
                 Some(r) => {
@@ -963,7 +977,14 @@ pub(super) fn draw_svg_dom(
         if alpha < 1.0 {
             paint.set_alpha_f(alpha.clamp(0.0, 1.0));
         }
-        Some(canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().paint(&paint)))
+        let local_bounds = Rect::from_xywh(0.0, 0.0, dst.width(), dst.height());
+        Some(
+            canvas.save_layer(
+                &skia_safe::canvas::SaveLayerRec::default()
+                    .bounds(&local_bounds)
+                    .paint(&paint),
+            ),
+        )
     } else {
         None
     };

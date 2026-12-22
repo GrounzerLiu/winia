@@ -965,20 +965,3 @@ impl Modifier {
         None
     }
 }
-
-// ── Helper methods: category extraction ──
-
-impl Modifier {
-    /// Automatically registers the State dependencies referenced by all ModifierElements during the Compose phase.
-    /// When adding a new ModifierElement variant that contains State<T>, you must add the corresponding branch in this method.
-    ///
-    /// Scroll offsets (`VerticalScroll` / `HorizontalScroll`) are intentionally omitted here:
-    /// `render_pass1` and `semantics_tree` read `state.offset` directly at paint/export time, so
-    /// scrolling a plain container only needs a redraw rather than recomposing the whole subtree
-    /// (which cost 1.5-1.9 ms in release on `date_picker_demo`, exceeding a 300 Hz budget).
-    /// Containers that genuinely depend on the offset in composition (such as `LazyList` and
-    /// `Scrollbar`) read `state.offset` inside their own `build` and subscribe themselves.
-    pub(crate) fn register_state_deps(&self) {
-        let _ = &self.elements;
-    }
-}

@@ -648,12 +648,13 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
             )
             .then(self.modifier);
         build_container(ctx, modifier, policy, |ctx| {
+            let item_base = ctx.next_key();
             for index in window {
                 // A keyed group per item: the window shifts by one when the offset moves, and without
                 // the key the item at loop position 0 would keep the previous item's slot (its
                 // remembered values, effects and focus), instead of following its data key.
-                let item_key = key(index).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                let group = ctx.next_key() ^ item_key;
+                let item_key = key(index);
+                let group = crate::runtime::composer::mix_key(item_base, item_key);
                 ctx.key(group, |ctx| {
                     // The item's position in the collection, so a reader says "3 of 40" instead of
                     // walking anonymous children (Compose's CollectionItemInfo on ogni item).
@@ -1217,6 +1218,76 @@ mod tests {
         assert!(
             first_y > 1200.0,
             "and not far above it (the 600 dp overscan): {first_y}"
+        );
+    }
+
+    #[test]
+    fn window_shift_keeps_remembered_state_with_item_key() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let _guard = crate::animation::tests::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::animation::clear_all_animations();
+        let state = ScrollState::new();
+        let next_token = Arc::new(AtomicUsize::new(1));
+        let probe = crate::runtime::state::State::new(0u64);
+        let tokens = Arc::new(Mutex::new(std::collections::HashMap::<usize, usize>::new()));
+        let mut composer = Composer::new();
+        let run = |composer: &mut Composer, offset: f32| {
+            state.offset.set(offset);
+            let st = state.clone();
+            let nt = next_token.clone();
+            let pr = probe.clone();
+            let out = tokens.clone();
+            composer.compose(crate::compose!(|ctx| {
+                let nt_inner = nt.clone();
+                let pr_inner = pr.clone();
+                let out_inner = out.clone();
+                LazyVerticalStaggeredGrid::new()
+                    .lanes(GridCells::Fixed(2))
+                    .spacing(4.0)
+                    .cross_spacing(4.0)
+                    .state(st)
+                    .modifier(Modifier::new().fill_max_width().height(200.0))
+                    .items_with(
+                        120,
+                        |index| 10_000 + index as u64,
+                        move |ctx, index| {
+                            let _ = pr_inner.get();
+                            let token = ctx.remember(|| nt_inner.fetch_add(1, Ordering::Relaxed));
+                            out_inner.lock().unwrap().insert(index, token.get());
+                            Stack::new().modifier(Modifier::new().size(10.0, 40.0)).build(ctx, |_| {});
+                        },
+                    )
+                    .build(ctx);
+            }));
+            composer.layout(Constraints::new(0.0, 300.0, 0.0, 200.0));
+        };
+        run(&mut composer, 0.0);
+        run(&mut composer, 0.0);
+        let before = tokens.lock().unwrap().clone();
+        assert!(!before.is_empty());
+        // Force surviving items to re-enter after shifting the window so we verify every
+        // overlapping item still hits its original `remember` slot (not a newly allocated token).
+        tokens.lock().unwrap().clear();
+        probe.set(1);
+        run(&mut composer, 900.0);
+        run(&mut composer, 900.0);
+        let after = tokens.lock().unwrap().clone();
+        let dropped = before.keys().filter(|k| !after.contains_key(k)).count();
+        let mut overlap = 0usize;
+        for (index, token) in &after {
+            if let Some(&prev_token) = before.get(index) {
+                overlap += 1;
+                assert_eq!(*token, prev_token, "item {index} must keep its remembered value after shift");
+            }
+        }
+        assert!(
+            dropped > 0 && overlap > 0,
+            "expected a partial window shift (before={:?}, after={:?})",
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>()
         );
     }
 }

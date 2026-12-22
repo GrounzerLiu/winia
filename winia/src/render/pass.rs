@@ -481,7 +481,12 @@ pub(super) fn render_pass1(
         if alpha < 0.999 {
             let mut paint = skia_safe::Paint::default();
             paint.set_alpha_f(alpha);
-            canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().paint(&paint));
+            let local_bounds = Rect::from_xywh(x, y, w, h);
+            canvas.save_layer(
+                &skia_safe::canvas::SaveLayerRec::default()
+                    .bounds(&local_bounds)
+                    .paint(&paint),
+            );
             layered = true;
         }
         (
@@ -566,7 +571,9 @@ pub(super) fn render_pass1(
         ));
         crate::debug::animation::record(r);
     }
-    let gl_saved = if let Some(gl) = gl_params {
+    let gl_saved = if let Some(gl) = gl_params
+        && !graphics_layer_is_identity(&gl)
+    {
         let has_alpha = gl.alpha < 1.0;
         if graphics_layer_needs_layer(&gl) {
             let mut paint = skia_safe::Paint::default();
@@ -578,6 +585,7 @@ pub(super) fn render_pass1(
             if has_alpha {
                 paint.set_alpha_f(gl.alpha.clamp(0.0, 1.0));
             }
+            let mut layer_bounds = paint_rect;
             if let Some(crate::graphics::RenderEffect::Blur { radius }) = &gl.render_effect
                 && *radius > 0.0
                 && let Some(filter) = skia_safe::image_filters::blur(
@@ -588,8 +596,44 @@ pub(super) fn render_pass1(
                 )
             {
                 paint.set_image_filter(filter);
+                let pad = (*radius * 3.0).ceil();
+                layer_bounds = layer_bounds.with_outset((pad, pad));
             }
-            canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().paint(&paint));
+            if gl.shadow_elevation > 0.0 {
+                let pad = (gl.shadow_elevation * 2.0 + 4.0).ceil();
+                layer_bounds = layer_bounds.with_outset((pad, pad));
+            }
+            let may_overflow_unclipped = !gl.clip
+                && (node
+                    .modifier
+                    .elements()
+                    .iter()
+                    .any(|el| matches!(el, ModifierElement::Shadow { .. }))
+                    || node.modifier.draw_nodes().next().is_some()
+                    || node.modifier.draw_wrap_nodes().next().is_some());
+            let layer_bounds = if may_overflow_unclipped
+                || gl.translation_x != 0.0
+                || gl.translation_y != 0.0
+                || gl.scale_x != 1.0
+                || gl.scale_y != 1.0
+                || gl.rotation_x != 0.0
+                || gl.rotation_y != 0.0
+                || gl.rotation_z != 0.0
+            {
+                None
+            } else {
+                if !gl.clip && node.focused {
+                    layer_bounds = layer_bounds.with_outset((8.0, 8.0));
+                }
+                Some(layer_bounds)
+            };
+            let rec = match layer_bounds.as_ref() {
+                Some(bounds) => skia_safe::canvas::SaveLayerRec::default()
+                    .bounds(bounds)
+                    .paint(&paint),
+                None => skia_safe::canvas::SaveLayerRec::default().paint(&paint),
+            };
+            canvas.save_layer(&rec);
         } else {
             canvas.save();
         }
@@ -919,7 +963,11 @@ pub(super) fn render_pass1(
             None,
             None,
         ));
-        let rec = skia_safe::canvas::SaveLayerRec::default().paint(&paint);
+        let pad = (r * 3.0).ceil();
+        let bounds = paint_rect.with_outset((pad, pad));
+        let rec = skia_safe::canvas::SaveLayerRec::default()
+            .bounds(&bounds)
+            .paint(&paint);
         canvas.save_layer(&rec);
     }
 
@@ -1201,9 +1249,6 @@ pub(super) fn render_pass1(
                 crate::text::TextAlign::Center => content_x + slack / 2.0,
                 crate::text::TextAlign::Right => content_x + slack,
             } - horizontal_window;
-            // Compose's `lineHeightStyle`: the same paint offset the plain leaf uses. The box was
-            // trimmed at measure time, so the origin moves by the same amount.
-            let _rich_paint_dy = crate::layout::node::line_geometry(node, para).paint_dy;
             // The selection highlight.
             if let Some(range) = node
                 .registrar

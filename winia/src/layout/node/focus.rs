@@ -59,8 +59,7 @@ pub fn find_node_by_id(nodes: &[LayoutNode], root: usize, id: u64) -> Option<usi
     if nodes[root].id == id {
         return Some(root);
     }
-    let children = nodes[root].children.clone();
-    for c in children {
+    for &c in &nodes[root].children {
         if let Some(n) = find_node_by_id(nodes, c, id) {
             return Some(n);
         }

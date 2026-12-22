@@ -306,6 +306,7 @@ impl<A: LazyAxis> LazyGrid<A> {
             .collect();
         let lines = Arc::new(lines);
         let line_keys = Arc::new(line_keys);
+        let item_key_fn = content.key;
         let content = content.content;
         let cross_spacing = self.cross_spacing;
         let mut list = LazyList::<A>::new_list()
@@ -327,6 +328,7 @@ impl<A: LazyAxis> LazyGrid<A> {
                     &lines[line].items,
                     cells_per_line,
                     cross_spacing,
+                    item_key_fn.as_ref(),
                     content.as_ref(),
                 );
             },
@@ -437,6 +439,7 @@ fn build_line<A: LazyAxis>(
     items: &[(usize, u32)],
     cells: usize,
     cross_spacing: f32,
+    item_key: &(dyn Fn(usize) -> u64 + Send + Sync),
     content: &(dyn Fn(&mut ComposeCtx, usize) + Send + Sync),
 ) {
     let mut slots = Vec::with_capacity(items.len());
@@ -468,8 +471,10 @@ fn build_line<A: LazyAxis>(
             slots,
         },
         |ctx| {
+            let item_base = ctx.next_key();
             for (index, _) in items {
-                content(ctx, *index);
+                let ik = crate::runtime::composer::mix_key(item_base, item_key(*index));
+                ctx.key(ik, |ctx| content(ctx, *index));
             }
         },
     );
@@ -897,6 +902,56 @@ mod tests {
             shape_key(0, 4, 4, 8.0),
             shape_key(7, 3, 4, 8.0),
             "distinct (first, items) pairs must not cancel out via raw XOR"
+        );
+    }
+
+    #[test]
+    fn cells_in_a_reordered_line_keep_state_with_their_item_key() {
+        use std::sync::{Arc, Mutex};
+        let keys = Arc::new(Mutex::new(vec![10u64, 20u64, 30u64]));
+        let seen = Arc::new(Mutex::new(Vec::<(u64, u64)>::new()));
+        let state = LazyListState::new();
+        let mut composer = Composer::new();
+        let run = |composer: &mut Composer, order: Vec<u64>| {
+            *keys.lock().unwrap() = order;
+            seen.lock().unwrap().clear();
+            let k = keys.clone();
+            let s_seen = seen.clone();
+            let st = state.clone();
+            grid_frame(
+                composer,
+                Constraints::new(0.0, 360.0, 0.0, 240.0),
+                |ctx| {
+                    let k_key = k.clone();
+                    let k_body = k.clone();
+                    let seen_body = s_seen.clone();
+                    LazyVerticalGrid::new()
+                        .cells(GridCells::Fixed(3))
+                        .state(st.clone())
+                        .modifier(Modifier::new().fill_max_width().height(240.0))
+                        .items_with(
+                            3,
+                            move |index| k_key.lock().unwrap()[index],
+                            |_| 1,
+                            move |ctx, index| {
+                                let item_key = k_body.lock().unwrap()[index];
+                                let token = ctx.remember(|| item_key * 100);
+                                seen_body.lock().unwrap().push((item_key, token.get()));
+                            },
+                        )
+                        .build(ctx);
+                },
+            );
+        };
+        run(&mut composer, vec![10, 20, 30]);
+        assert_eq!(*seen.lock().unwrap(), vec![(10, 1000), (20, 2000), (30, 3000)]);
+        // Change the first key so the line re-enters, then reorder the cells inside the line.
+        run(&mut composer, vec![30, 10, 20]);
+        let after = seen.lock().unwrap().clone();
+        assert_eq!(
+            after,
+            vec![(30, 3000), (10, 1000), (20, 2000)],
+            "each cell remembered value must follow its item key across line reorder"
         );
     }
 }
