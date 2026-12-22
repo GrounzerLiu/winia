@@ -39,6 +39,7 @@ EOF
 | `frame-pipeline-overview.mmd` | one frame with the three kinds of change that drive it ([frame-pipeline.md](../frame-pipeline.md)) |
 | `frame-pipeline-recomposition.mmd` | a `State` write and the scopes it schedules |
 | `frame-pipeline-layout.mmd` | the layout fast path and what invalidates it |
+| `scoped-recomposition.mmd` | root-restart vs stored-scope recomposition ([scoped-recomposition.md](../scoped-recomposition.md)) |
 
 Keep the syntax conservative — `flowchart`, quoted labels, `<br/>` for line breaks,
 `subgraph ID["title"]`. Nothing here needs anything newer, and the older subset is

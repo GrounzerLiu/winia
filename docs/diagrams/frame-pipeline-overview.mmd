@@ -1,24 +1,38 @@
 ---
 title: one frame
 ---
-%% See docs/frame-pipeline.md. The loop lives in PerWindow::recompose_layout_render.
+%% See docs/frame-pipeline.md. The loop lives in PerWindow::recompose_layout_render
+%% (winia/src/app/per_window/core.rs) and is paced by AppState (handlers.rs).
 flowchart TB
-    ev["input event<br/>pointer / key / wheel"]
-    st["State::set<br/>schedules every scope that read it"]
-    pv["paint-only write<br/>Visual::set, caret blink, hover"]
-    inv["layout invalidation<br/>a state that measure read"]
-    rec["Composer::recompose<br/>pending scopes, repeated until stable"]
-    mat["materialize<br/>slot tree becomes the LayoutNode arena"]
-    lay{"Composer::layout<br/>is the last pass still valid?"}
-    skip["return: the tree keeps its geometry"]
-    paint["measure + place the dirty path"]
-    drw["render::render<br/>cull, then paint each node"]
-    pres["Graphite submit + present"]
+    ev["input / animation / timer<br/>routed in handlers.rs"]
+    st["State::set<br/>marks dependent scopes pending"]
+    lbl["independent_label<br/>owned reader restarts in place"]
+    pv["paint-only write<br/>Visual::set, caret, plain scroll offset"]
+    inv["measure / place write<br/>layout_dirty_keys / place_dirty_keys"]
+    rec["recompose_until_stable<br/>up to 16 passes/frame"]
+    mat["materialize<br/>reuses LayoutNode arena by slot key"]
+    lay{"Composer::layout<br/>fast path valid?"}
+    orig{"origin-only move<br/>with clean root?"}
+    skip["keep cached geometry"]
+    pl["replay cached place only"]
+    mp["journaled measure + place"]
+    loop{"take_compose_after_layout?<br/>up to 8 extra rounds"}
+    ovh["sync + layout overlays<br/>poll shared flights + focus"]
+    drw["render_pass1<br/>cull, clip, paint nodes + overlays"]
+    pres["Graphite submit + present<br/>prefer PresentMode::Mailbox"]
     ev --> st
+    ev --> pv
+    st --> lbl --> mat
     st --> rec --> mat --> lay
     inv --> lay
+    lay -- "same constraints + origin" --> skip --> ovh
+    lay -- "origin moved only" --> orig
+    orig -- "yes" --> skip
+    orig -- "no" --> mp
+    lay -- "place-dirty only" --> pl --> ovh
+    lay -- "invalid / measure-dirty" --> mp --> loop
+    loop -- "yes" --> rec
+    loop -- "no" --> ovh
     pv --> drw
-    lay -- "valid" --> skip --> drw
-    lay -- "invalid" --> paint --> drw
-    drw --> pres
-    pres -. "layout-time writes" .-> st
+    ovh --> drw --> pres
+    mp -. "layout-time writes" .-> st

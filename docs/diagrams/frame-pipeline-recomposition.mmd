@@ -4,13 +4,18 @@ title: a State write, and the scopes it schedules
 %% See docs/frame-pipeline.md section 2.
 flowchart LR
     subgraph compose["during compose"]
-        read["ctx.remember(..).get()"]
-        reg["tracked read<br/>slot_key -> StateId"]
+        read["State::get() / remember().get()"]
+        reg["compose_slot_reads<br/>slot_key -> StateId"]
+        rec["reconcile_compose_deps<br/>rebuilds reverse graph only when changed"]
     end
     write["State::set(id)"]
-    sub["pending ids"]
-    pass["recompose pass<br/>re-runs ONLY the scopes that read it<br/>(a restartable group body)"]
-    mat["materialize<br/>nodes reused by slot key"]
-    read --> reg
-    reg -. "read graph" .-> sub
-    write --> sub --> pass --> mat
+    sub["pending_states<br/>+ composer request epoch"]
+    owned{"owned plain label<br/>(independent_label)?"}
+    fast["re-run label reader only<br/>patch leaf text in place"]
+    pass["recompose_until_stable<br/>walk from root, Skip clean scopes"]
+    mat["materialize<br/>reuse nodes, keep index if all skipped"]
+    read --> reg --> rec
+    rec -. "slot_deps" .-> sub
+    write --> sub --> owned
+    owned -- "yes" --> fast --> mat
+    owned -- "no" --> pass --> mat

@@ -1,19 +1,23 @@
 # The frame: recomposition, layout, drawing
 
-This page is the map of one frame in winia: what each phase is allowed to do, how a frame
-decides to skip a phase, and what the phases cost on a measured demo. Read it before changing
-anything that decides *when* work runs — a `State` read, a layout cache, a paint-time value.
+This page is the current map of one frame in winia: what each phase is allowed to do, how a frame
+decides to skip or replay work, how frames are paced to the display refresh rate, and what the
+phases cost on measured demos. Read it before changing anything that decides *when* work runs — a
+`State` read, a layout cache, a scroll offset, a paint-time value, or swapchain pacing.
 
 | if you are asking | read |
 | --- | --- |
-| why does my component recompose every frame? | [§2 Recomposition](#2-recomposition) and [§8 Traps](#8-traps-for-the-next-change) |
+| why does my component recompose every frame? | [§2 Recomposition](#2-recomposition) and [§9 Traps](#9-traps-for-the-next-change) |
 | why does layout run when nothing changed? | [§4 Layout](#4-layout) |
 | why is a frame still expensive when nothing changed? | [§5 Drawing](#5-drawing) |
-| how do I measure any of this? | [§7 Measuring](#7-measuring-it) |
+| why is scrolling below the panel refresh rate? | [§6 Frame pacing and presentation](#6-frame-pacing-and-presentation) |
+| how do I measure any of this? | [§8 Measuring](#8-measuring-it) |
 
-Everything below is measured on `examples/date_picker_demo.rs` — four cards, one TextField, two
-date pickers — in a 1500x1500 window on an RTX 5060 (Vulkan). Treat the numbers as ratios, not
-as constants: a dev build is roughly three times slower than a release build for the same work.
+Unless noted otherwise, the latest measurements are from `examples/date_picker_demo.rs` — five
+cards (including `DateRangePicker`), a `TextField`, and `LazyRow`/`LazyColumn` pickers — in a
+1500x1500 physical window on an RTX 5060 Laptop GPU (Vulkan, 2560x1600 @ 300 Hz, 3.33 ms budget).
+Older baseline comparisons (4-card demo, synthetic 300/900-row probes) are labelled explicitly.
+Treat the numbers as ratios rather than constants: a dev build is roughly 3-4x slower than release.
 
 ## 1. One frame at a glance
 
@@ -21,51 +25,76 @@ as constants: a dev build is roughly three times slower than a release build for
 ---
 title: one frame
 ---
-%% See docs/frame-pipeline.md. The loop lives in PerWindow::recompose_layout_render.
+%% See docs/frame-pipeline.md. The loop lives in PerWindow::recompose_layout_render
+%% (winia/src/app/per_window/core.rs) and is paced by AppState (handlers.rs).
 flowchart TB
-    ev["input event<br/>pointer / key / wheel"]
-    st["State::set<br/>schedules every scope that read it"]
-    pv["paint-only write<br/>Visual::set, caret blink, hover"]
-    inv["layout invalidation<br/>a state that measure read"]
-    rec["Composer::recompose<br/>pending scopes, repeated until stable"]
-    mat["materialize<br/>slot tree becomes the LayoutNode arena"]
-    lay{"Composer::layout<br/>is the last pass still valid?"}
-    skip["return: the tree keeps its geometry"]
-    paint["measure + place the dirty path"]
-    drw["render::render<br/>cull, then paint each node"]
-    pres["Graphite submit + present"]
+    ev["input / animation / timer<br/>routed in handlers.rs"]
+    st["State::set<br/>marks dependent scopes pending"]
+    lbl["independent_label<br/>owned reader restarts in place"]
+    pv["paint-only write<br/>Visual::set, caret, plain scroll offset"]
+    inv["measure / place write<br/>layout_dirty_keys / place_dirty_keys"]
+    rec["recompose_until_stable<br/>up to 16 passes/frame"]
+    mat["materialize<br/>reuses LayoutNode arena by slot key"]
+    lay{"Composer::layout<br/>fast path valid?"}
+    orig{"origin-only move<br/>with clean root?"}
+    skip["keep cached geometry"]
+    pl["replay cached place only"]
+    mp["journaled measure + place"]
+    loop{"take_compose_after_layout?<br/>up to 8 extra rounds"}
+    ovh["sync + layout overlays<br/>poll shared flights + focus"]
+    drw["render_pass1<br/>cull, clip, paint nodes + overlays"]
+    pres["Graphite submit + present<br/>prefer PresentMode::Mailbox"]
     ev --> st
+    ev --> pv
+    st --> lbl --> mat
     st --> rec --> mat --> lay
     inv --> lay
+    lay -- "same constraints + origin" --> skip --> ovh
+    lay -- "origin moved only" --> orig
+    orig -- "yes" --> skip
+    orig -- "no" --> mp
+    lay -- "place-dirty only" --> pl --> ovh
+    lay -- "invalid / measure-dirty" --> mp --> loop
+    loop -- "yes" --> rec
+    loop -- "no" --> ovh
     pv --> drw
-    lay -- "valid" --> skip --> drw
-    lay -- "invalid" --> paint --> drw
-    drw --> pres
-    pres -. "layout-time writes" .-> st
+    ovh --> drw --> pres
+    mp -. "layout-time writes" .-> st
 ```
 
-All costs below are a quiet window at rest, built with `--features fps` only. The `debug-server`
-feature adds a full tree-to-JSON pass per frame (see [§7](#7-measuring-it)) which showed up as
-about 4 ms of "paint" on this demo — never measure frame cost with it enabled.
+The per-frame loop lives in `PerWindow::recompose_layout_render`
+(`winia/src/app/per_window/core.rs:1490-1772`), driven by `AppState` in
+`winia/src/app/app_state/handlers.rs`.
 
-| phase | entry point | what makes it run | dev cost | release cost |
-| --- | --- | --- | --- | --- |
-| compose | `Composer::recompose` | a tracked `State` read by a scope was written | 0.7-1.0 ms | 0.2-0.3 ms |
-| materialize | `Composer::materialize` | compose ran | inside compose | inside compose |
-| layout | `Composer::layout` | compose ran, or a layout dependency moved, or the window changed | 0.01-0.04 ms idle, 5-6 ms after a change | ~0 idle, 0.7 ms after a change |
-| paint | `render_pass1` | every frame that is drawn at all | 1.9 ms | 1.1 ms |
-| submit + present | `wgpu.rs` | every drawn frame | 3.5 ms | 0.9 ms |
+All timings below come from `--features fps` **without** `--features debug-server`. Enabling
+`debug-server` calls `debug::build_tree_json` in `after_draw` on every frame (see
+[§8](#8-measuring-it)), adding roughly 4 ms on this demo — never measure frame cost with it on.
 
-Three different kinds of change drive the loop, and they are NOT interchangeable:
+| phase | entry point | what makes it run | release cost (`date_picker_demo`) |
+| --- | --- | --- | --- |
+| compose | `recompose_until_stable` | a tracked compose `State` was written (or `independent_label` fast path) | 0.14-0.33 ms on outer scroll / anim frames (was 1.42-1.90 ms before scroll-offset unsubscription) |
+| materialize | `Composer::materialize` | compose ran (index retained across skips when root claimed all nodes) | inside compose |
+| layout | `Composer::layout` | compose ran, `layout_dirty_keys` / `place_dirty_keys` non-empty, constraints / direction changed, or origin moved with a dirty root | 0.00 ms on outer scroll / paint-only frames; 0.18-0.29 ms when outer compose ran; 0.39-1.73 ms on heavy startup / structural frames |
+| overlays + flights | `sync_overlays`, `layout_overlays`, `poll_shared_flights` | every frame (overlay retain gated on `any_composed`) | small (~0.03-0.06 ms in prior `lazy_column_demo` probe) |
+| paint | `render_pass1` (`winia/src/render/pass.rs`) | every drawn frame | p50 0.82 ms, p95 1.36 ms (warm, n=1257) |
+| acquire | `surface.get_current_texture()` | every drawn frame | p50 0.03 ms, p95 0.07 ms with `Mailbox` (vs 2.21-4.66 ms stalls under 300 Hz `Fifo`) |
+| submit | Graphite recording + `queue.submit` | every drawn frame | p50 0.48 ms, p95 0.85 ms |
+| present | `queue.present` | every drawn frame | p50 0.16 ms, p95 0.49 ms |
 
-- a **composition write** (`State::set`) schedules every scope that read that state;
-- a **layout write** (a state read inside `measure`/`place`) marks the path dirty and re-measures;
-- a **paint-only write** (`Visual::set`, the caret handle, a hover colour expressed as a draw value)
-  asks for a frame and changes nothing about composition or layout.
+Three distinct invalidation buckets drive the frame, and they are NOT interchangeable:
 
-Getting a value into the wrong bucket is the single most expensive mistake in this area: a
-paint-only value read during composition costs a page recomposition per change (measured:
-9.4 ms per caret blink before the fix in [§2](#2-recomposition)).
+- a **composition write** (`State::set` / `Animating::set`) marks scopes that read that state
+  during compose (or schedules an owned `independent_label` directly);
+- a **measure / place write** (`DepMode::Measure` / `DepMode::Place`, or `Backchannel` read inside
+  layout) dirties `layout_dirty_keys` or `place_dirty_keys` without forcing composition;
+- a **paint-only write** (`Visual::set`, the caret `Arc<AtomicBool>`, plain `VerticalScroll` /
+  `HorizontalScroll` offsets) calls `request_paint_redraw()` (or relies on input-driven
+  `request_redraw()`) and changes nothing about composition or layout.
+
+Putting a value in the wrong bucket is the single most expensive mistake in this area: a caret
+blink read in composition cost 9.4 ms per frame before it moved to paint, and plain scroll offsets
+subscribed by `Modifier::register_state_deps` cost 1.42-1.90 ms compose + 0.18-0.29 ms layout in
+release on every wheel tick — pushing every outer scroll frame past the 3.33 ms 300 Hz budget.
 
 ## 2. Recomposition
 
@@ -76,37 +105,64 @@ title: a State write, and the scopes it schedules
 %% See docs/frame-pipeline.md section 2.
 flowchart LR
     subgraph compose["during compose"]
-        read["ctx.remember(..).get()"]
-        reg["tracked read<br/>slot_key -> StateId"]
+        read["State::get() / remember().get()"]
+        reg["compose_slot_reads<br/>slot_key -> StateId"]
+        rec["reconcile_compose_deps<br/>rebuilds reverse graph only when changed"]
     end
     write["State::set(id)"]
-    sub["pending ids"]
-    pass["recompose pass<br/>re-runs ONLY the scopes that read it<br/>(a restartable group body)"]
-    mat["materialize<br/>nodes reused by slot key"]
-    read --> reg
-    reg -. "read graph" .-> sub
-    write --> sub --> pass --> mat
+    sub["pending_states<br/>+ composer request epoch"]
+    owned{"owned plain label<br/>(independent_label)?"}
+    fast["re-run label reader only<br/>patch leaf text in place"]
+    pass["recompose_until_stable<br/>walk from root, Skip clean scopes"]
+    mat["materialize<br/>reuse nodes, keep index if all skipped"]
+    read --> reg --> rec
+    rec -. "slot_deps" .-> sub
+    write --> sub --> owned
+    owned -- "yes" --> fast --> mat
+    owned -- "no" --> pass --> mat
 ```
 
-A composable's body is a **scope**. It is entered through `ctx.start_restartable_group`, and every
-tracked read inside it (`State::get`, `remember(..).get()`, a Modifier query that reads state)
-records an edge `StateId -> slot_key` in `Composer::slot_deps`. When a state is written, the
-composer collects the ids into `pending_states`, and `recompose` re-runs the scopes whose keys
-are reachable from those ids — the rest of the tree is visited and **Skipped** (the slot is
-restored from cache instead of re-running the body).
+A composable body is a **scope** entered through `ctx.start_restartable_group`. Every tracked
+read inside it records `slot_key -> StateId` in `Composer::compose_slot_reads`. When compose ends,
+`Composer::reconcile_compose_deps` (`winia/src/runtime/composer/engine.rs:1245-1288`) diffs only
+the entered slots plus any residual `reads_by_slot`, and rebuilds the reverse map (`slot_deps`),
+prunes signal subscriptions, and runs `debug_assert_dependency_graphs()` **only when `changed` is
+true**. (Previously, any non-empty residual `reads_by_slot` set `changed = true` unconditionally,
+forcing a reverse-graph rebuild and debug graph assertion on every outer scroll frame.)
 
-Two consequences explain most surprises:
+Key properties of the current engine:
 
-1. **A Skip is not free.** The pass still walks the tree: a 300-row probe below costs 7.2 ms in
-   dev and 1.1-1.4 ms in release for a single dirty scope. Fewer recompositions matter as much as
-   cheaper ones.
-2. **`recompose` is called in a loop** until `pending_states` is empty (`recompose_until_stable`),
-   because a compose can dirty another composable. That is one frame, not two.
+1. **A Skip is not free.** Unless a fast path applies, a dirty scope still walks from the root via
+   `SlotTable::mark_dirty_path_scope`: ancestor lambdas re-run and clean children are visited and
+   **Skipped** rather than re-executed.
+2. **Per-composer request epoch and convergence cap.** Enqueuing a pending request bumps a
+   per-composer epoch; a compose pass snapshots it before draining and acknowledges it only on
+   commit, so a write landing mid-pass leaves a newer request pending.
+   `PerWindow::recompose_until_stable` (`winia/src/app/per_window/core.rs:1368-1373`) caps
+   convergence at `MAX_COMPOSE_PASSES_PER_FRAME = 16`; remaining requests stay queued for the next
+   frame rather than spinning.
+3. **Same-frame layout-to-compose convergence.** After `Composer::layout`,
+   `recompose_layout_render` checks `take_compose_after_layout()` up to 8 extra rounds
+   (`core.rs:1576-1585`). This lets a `LazyColumn` / `LazyRow` whose viewport grew fill its newly
+   exposed area in the same frame instead of waiting a frame — gated on the explicit request, not
+   on generic pending states (which anchors write on every scroll frame).
+4. **Independent plain labels (`ComposeCtx::independent_label`).** A plain label whose reader owns
+   its reads (`winia/src/runtime/composer/ctx.rs:568-595`) stages a `PendingLabel` committed into
+   the runtime so writes to those states re-run only the label reader and patch the leaf text in
+   place without restarting ancestors.
+5. **Lazy list key stability.** `LazyList` (`winia/src/layout/lazy/list.rs:647-678, 1051-1066`)
+   caches `keys` / `key_set` behind `Arc` via `remember_backchannel` keyed by `data_sig`, seeds
+   `cache_ref.uniform` from `item_main_size` before frame-0 range calculation, and derives each
+   visible item slot key from one loop-invariant `item_base = ctx.next_key()` plus
+   `mix_key(item_base, item_key)` wrapped in `ctx.key(ik, ...)` so shifting the window skips
+   unchanged items without shifting sibling `path_counters` (`[dup-key]`). `LazyGrid::shape_key`
+   (`winia/src/layout/lazy/grid.rs:77-86`) folds `first` through the FNV prime and shift before
+   `items`, preventing raw XOR cancellation (e.g. `0 ^ 4 == 7 ^ 3`) across span rechunking.
 
-### What one pass costs
+### What one pass costs (historical synthetic probe)
 
-Measured with a probe: a `Column` of N `Text` rows, and one `State` read inside a single
-restartable group of its own, written every 16 ms. One pass per write; times in ms:
+From the earlier probe (a `Column` of N `Text` rows with one `State` read inside a single
+restartable group, written every 16 ms; times in ms):
 
 | tree | walk (component bodies + plumbing) | materialize | dep reconcile | tail | total |
 | --- | --- | --- | --- | --- | --- |
@@ -115,69 +171,51 @@ restartable group of its own, written every 16 ms. One pass per write; times in 
 | 900 rows, dev | 19-26 | 1.4-2.4 | 0.5 | 6.1 | 27-35 |
 | 900 rows, release | 2.3-3.3 | 0.3-0.5 | 0.3 | 0.5 | 3.2-4.2 |
 
-With raw leaves (`ctx.start_leaf`) instead of `Text` rows, the same 300-row release pass costs
-0.32 ms and the dev pass 2.4 ms. Two conclusions follow.
-
-1. **The framework plumbing is cheap**: about 0.85 us per node in release, which is
-   `start_slot`/`start_node`, the entered-key set and the descriptor that feeds materialization.
-2. **The component bodies are the cost**, and they run because of how invalidation works. A
-   `State` write marks the whole path from the root down to the scope that read it
-   (`SlotTable::mark_dirty_path_scope`), so every ancestor's content lambda re-runs — and
-   re-running a container re-creates its children, each of which runs its own build body again
-   even though its slot is Clean and nothing about it changed. In the probe, one row's tick
-   rebuilt 300 `Text` bodies (~3 us each in release).
-
-That is the structural limit of this engine: it re-enters from the root, so the cost of one
-dirty scope is proportional to the tree it lives in. Compose does not pay it because it stores
-each restartable group's lambda and re-invokes only the dirty one; reproducing that here needs
-stored, re-callable content closures, which a Rust closure that captures its surroundings cannot
-give us without a different composition model. Two cheaper directions exist and are recorded
-here so the next change can pick deliberately:
-
-- a **leaf early-out**: a component declares its parameters before doing any work and, when they
-  are unchanged and its slot is Clean, claims the previous frame's node instead of rebuilding the
-  descriptor; this saves the plumbing half, not the body half.
-- **paint-layer values** for anything that changes more often than the content does (see the
-  caret example below) — the only way to take a per-frame update out of the pass entirely.
-
-The full design space for closing that gap is in [`scoped-recomposition.md`](scoped-recomposition.md).
+With raw leaves (`ctx.start_leaf`) instead of `Text` rows, 300 rows cost 0.32 ms in release
+(~0.85 us/node of plumbing) and 2.4 ms in dev. Component bodies dominate root-restart passes;
+see [`scoped-recomposition.md`](scoped-recomposition.md) and
+[`retained-runtime-design.md`](retained-runtime-design.md) for the broader design trade-offs.
 
 ### The skip whitelist
 
 A component parameter participates in skipping only if the build declares it with
-`ctx.changed(&param)`. A parameter that is not declared is not compared: a Clean slot skips past
-it and the new value silently never executes. A paint-only value must not be declared at all — if
-it is read anywhere in the body, every write recomposes the scope that reads it.
+`ctx.changed(&param)`. An undeclared parameter is not compared: a Clean slot skips past it and
+silently keeps the old value. Conversely, a paint-only value must not be read or declared inside
+composition, or every write schedules the scope that read it.
 
-### Worked example: the caret
+### Worked examples: paint-only values
 
-The blinking caret used to be a `State<bool>` read in the TextField's container group, so each
-flip (twice a second) re-ran the page that owns the field. The fix moves the value to the paint
-layer end to end:
-
-| step | what carries it |
-| --- | --- |
-| component | `ctx.remember(|| Arc::new(AtomicBool::new(true))).get()` — no composition read |
-| build hands it to the leaf | `ctx.set_current_node_cursor_visual(handle)` after `start_leaf` |
-| descriptor | `NodeDesc::cursor_visible_visual`, copied by `start_slot` and by the skip path |
-| node | `LayoutNode::cursor_visible_visual`, deliberately **not** cleared by the skip reset |
-| paint | `render_pass1` reads `load(Relaxed)` when the handle is present |
-| repaint | the blink loop calls `request_paint_redraw()`; the app loop turns that into `request_redraw()` on every window |
-
-Measured: page recomposition 23 of 28 frames -> 0 frames while idle; compose 9.4 ms -> 0.8 ms
-per frame.
+1. **TextField caret blink.** Held as `Arc<AtomicBool>` (`ctx.remember(|| Arc::new(AtomicBool::new(true))).get()`),
+   stored on `NodeDesc::cursor_visible_visual` (copied on skip) and `LayoutNode::cursor_visible_visual`
+   (deliberately not cleared by the materialize reset). `render_pass1` loads it at paint time, and
+   the blink timer calls `request_paint_redraw()`. Result on the 4-card demo: idle recomposition
+   23/28 frames -> 0; compose 9.4 ms -> 0.8 ms (dev).
+2. **Plain scroll offsets (`VerticalScroll` / `HorizontalScroll`).**
+`Modifier::register_state_deps` (`winia/src/modifier/query.rs:974-984`) intentionally omits
+   `state.offset`: `render_pass1` (`winia/src/render/pass.rs:715, 724`) and `semantics_tree`
+   (`winia/src/semantics/tree.rs:80`) read it directly at paint/export time, while `LazyList` and
+   `Scrollbar` subscribe inside their own `build`. Programmatic writes in
+`ScrollState::scroll_by` and `ScrollState::scroll_to` (`winia/src/scroll/state.rs:160, 240`)
+   call `request_paint_redraw()` so a repaint still runs when no compose scope subscribes.
+   `register_modifier_deps_recursive` (`winia/src/runtime/composer/engine.rs:2903-2911`) also
+   iterates child indices instead of cloning child `Vec`s. Result on release outer wheel frames
+   (`date_picker_demo`): compose 1.42-1.90 ms -> 0.14-0.33 ms, layout 0.18-0.29 ms -> 0.00 ms.
+   (This supersedes the earlier Dec 11 revert `0ca17ce` / `cb1b2a6`, which happened while caret
+   blink still forced per-frame composition and before `plain_scroll_offset_stays_paint_only_and_wakes_redraw`
+   replaced `test_modifier_scroll_dep_registered`.)
 
 ## 3. Materialize
 
-`materialize` turns the slot tree into the `LayoutNode` arena. Nodes are reused by stable slot
-key, removed nodes run `on_remove`, and each node's descriptor (`NodeDesc`, produced by the build
-body) is applied to the node. This is where a component hands anything the later phases need —
-modifier, policy, registrar, cursor data, draw-layer handles — to the node.
+`Composer::materialize` turns the slot tree into the `LayoutNode` arena. Nodes are reused by
+stable slot key (with allocation identity validation), removed nodes run `on_remove`, and entered
+descriptors (`NodeDesc`) patch the node. An all-skipped tree keeps its reuse index across composes
+without requiring a layout pass in between: if a single descriptor claims the existing root and
+the distinct claimed count equals the index size, the map is moved past removal and republished
+after commit without a refill walk.
 
-Because a Skipped group does not re-run its body, the descriptor is only re-applied on the frames
-where the group Entered. A value that must survive a Skip (a draw handle, the registrar) is either
-copied through the skip path in `slot_table.rs` or deliberately left alone by the reset in
-`materialize.rs`.
+Because a Skipped group does not re-run its body, a descriptor is only re-applied on Enter frames.
+Any handle that must survive a Skip (a draw handle, caret visual, registrar) is either copied on
+the skip path in `slot_table.rs` or deliberately preserved by the reset in `materialize.rs`.
 
 ## 4. Layout
 
@@ -185,146 +223,200 @@ copied through the skip path in `slot_table.rs` or deliberately left alone by th
 ---
 title: when layout can be skipped
 ---
-%% See docs/frame-pipeline.md section 4. The check runs before the layout transaction,
-%% so a panic cannot lose the invalidations it would roll back.
+%% See docs/frame-pipeline.md section 4. Checks run before opening the layout
+%% transaction, so a panic cannot lose the invalidations it would roll back.
 flowchart TB
     ent["Composer::layout(constraints)"]
-    v1{"last pass still valid?"}
-    v2{"any pending id<br/>with a layout dependency?"}
-    v3{"layout_dirty_keys empty?"}
-    v4{"same constraints<br/>and same window origin?"}
-    run["open the transaction,<br/>consume invalidations,<br/>measure + place"]
-    done["return: a paint-only frame"]
+    v1{"layout_valid,<br/>no rootless stale reads,<br/>direction current?"}
+    v2{"no pending layout_deps,<br/>layout_dirty_keys & place_dirty_keys empty,<br/>same constraints?"}
+    v3{"same screen_origin?"}
+    v4{"clean root & no pending<br/>label / removed / scroll work?"}
+    v5{"node clean, same constraints,<br/>only place_dirty?"}
+    done["return: paint-only frame"]
+    reuse["origin-only reuse<br/>update last_layout_origin"]
+    pl["replay cached place recipe"]
+    run["open journaled transaction<br/>(geometry, scroll limits, allocs,<br/>child links, lazy layout_deps)<br/>measure + place"]
     ent --> v1
     v1 -- "no" --> run
     v1 -- "yes" --> v2
-    v2 -- "yes" --> run
-    v2 -- "no" --> v3
-    v3 -- "no" --> run
-    v3 -- "yes" --> v4
+    v2 -- "no" --> v5
+    v5 -- "yes" --> pl
+    v5 -- "no" --> run
+    v2 -- "yes" --> v3
+    v3 -- "yes" --> done
+    v3 -- "no" --> v4
+    v4 -- "yes" --> reuse
     v4 -- "no" --> run
-    v4 -- "yes" --> done
 ```
 
-`Composer::layout(constraints)` runs measure + place over the arena. Each node caches its
-measurement, so an unchanged subtree is not re-measured — but the **walk itself** was paid on
-every frame until the fast path landed: 5-6 ms per frame on this demo, in dev, while the tree had
-not changed at all.
+`Composer::layout(constraints)` (`winia/src/runtime/composer/engine.rs:1847-2233`) separates
+measurement and placement reads with `DepMode::Measure` and `DepMode::Place`
+(`winia/src/runtime/state/deps.rs` / `DepMode` enum):
 
-The fast path (section 4 of this repo's history: `perf(layout): skip the measure walk on a frame
-that changed nothing`) returns before the walk when all of these hold:
+- **Measure reads** populate `layout_slot_reads` / `layout_deps`; a change marks `layout_dirty_keys`.
+- **Placement reads** populate `place_slot_reads` (`engine.rs:129`); a state read only by `place`
+  classifies as place-dirty (`place_dirty_keys`), so when the node is clean and its constraints
+  match, `measure_node` replays `place` from its cached placement recipe without re-measuring.
+- **Built-in placement writes** go through `layout::node::apply_placement`. Flex measurement skips
+  the weighted second pass and `allocated_main` allocation when no child has weight.
+
+### Fast path and origin-only reuse
+
+Before opening a layout transaction or consuming pending invalidations, `Composer::layout` checks
+whether the last pass can be reused (`engine.rs:1863-1910`):
 
 | condition | why it is required |
 | --- | --- |
-| the last pass completed and nothing composed since | compose is what can add, remove or re-parameterize nodes |
-| no pending id has a layout dependency | a measure-time `State` moved |
-| `layout_dirty_keys` is empty | a scroll, a flight, an explicit invalidation |
-| same `Constraints` | a resize re-measures everything |
-| same window origin | position callbacks re-fire with window coordinates |
+| `layout_valid` is true (last pass completed and nothing composed since) | compose can add, remove, or re-parameterize nodes |
+| `!rootless_with_stale_reads` | a rootless tree holding stale layout/place reads must clear them |
+| `root_direction_is_current` | a cached measurement produced under another `LayoutDirection` is invalid |
+| no pending id in `layout_deps` | a measure-time `State` moved |
+| `layout_dirty_keys` and `place_dirty_keys` are empty | no scroll, flight, placement, or explicit invalidation is owed |
+| same `Constraints` | a resize re-measures |
+| same `screen_origin` (or origin-only reuse with clean root and no pending labels / removed slots / bring-into-view) | position callbacks report window coordinates |
 
 Two ordering constraints are load-bearing:
 
-- the check runs **before** the layout transaction and **before** `consume_layout_pending`, because
-  the pending invalidations are the transaction's to roll back; consuming them before the guard
-  existed lost the retry after a panic mid-measure.
-- a panic mid-measure (and any other early exit) leaves `layout_valid == false`, so the next frame
-  measures again.
+- the guard runs **before** opening the layout transaction and **before** consuming pending
+  invalidations, so a panic mid-measure cannot drop the retry;
+- a panic or early exit leaves `layout_valid == false`, so the next frame measures again.
 
-Measured A/B, back to back on the same demo: frame 20.3 ms -> 14.0-16.6 ms; layout 5.5-6.2 ms ->
-0.01-0.04 ms. Release did not change (0.7 ms either way).
+### Journaled layout transactions
+
+`LayoutTransaction` (`winia/src/runtime/composer/transactions.rs`) no longer clones the full
+arena geometry, scroll-limit scan, or free lists up front. Instead, first-write pre-images are
+recorded in `geometry_journal` (`winia/src/runtime/composer/geometry_journal.rs`) and undo logs:
+geometry (`record_geometry_preimage`), scroll limits (`record_scroll_limit_preimage`, restored via
+raw backchannel write), arena/policy free-list mutations (`AllocationOp`), parent child links, and
+`place_slot_reads_undo`. `layout_deps` is copied lazily via `capture_layout_deps` only when the
+pass actually rebuilds the reverse layout table. See
+[`retained-runtime-design.md`](retained-runtime-design.md) for the full rollback and oracle
+design (the old whole-tree snapshot survives only behind `geometry_snapshot_oracle` in tests/bench).
 
 ## 5. Drawing
 
-`render::render` walks the arena and paints. Per node:
+`render::render` / `render_pass1` (`winia/src/render/pass.rs`) walks the arena and paints into a
+Skia Graphite canvas backed by `wgpu`:
 
-1. **Cull.** The node's box is compared with `canvas.local_clip_bounds()`; anything more than
-   `CULL_MARGIN` (128 px, to cover elevation shadows and focus rings) outside the clip returns
-   immediately. On this demo the cull takes 2994 painted nodes down to 435.
-2. **Clip and background** — save, clip, the background brush, restore.
-3. **Content** — text (`Paragraph::paint`), images, canvas drawing, depending on the node.
-4. **Children**, then effects (border, shadow, decorations) and, for a TextField, the caret.
-5. **Overlays** paint on top, each from its own composer.
-
-The draw phase is timed in four pieces (`WINIA_FPS_TRACE`):
-
-| piece | what it covers | dev | release |
-| --- | --- | --- | --- |
-| acquire | getting the swapchain texture | 0.2 ms | 0.1 ms |
-| paint | recording the tree's draw calls into the Skia/Graphite canvas | 1.9 ms | 1.1 ms |
-| submit | Graphite recording submission + GPU submit | 3.3 ms | 0.8 ms |
-| present | `queue.present` | 0.2 ms | 0.1 ms |
+1. **Cull.** Each node box is checked against `canvas.local_clip_bounds()` with `CULL_MARGIN = 128.0`
+   (`pass.rs:261-270`, covering elevation shadows and focus rings). Out-of-clip subtrees return
+   immediately. (On the earlier 4-card demo this cut 2994 nodes down to 435.)
+2. **Clip, scroll translate, and background.** Scroll containers read `state.offset.get()` at
+   paint time (`pass.rs:715, 724`), clip to the container (`clip_scrollable_vertical` preserves
+   cross-axis elevation slack), and translate by `-offset`.
+3. **Content and custom draws.** `draw_node` / `draw_wrap_node`, text (`Paragraph::paint`),
+   icons, images, and `TextField` caret.
+4. **Children and effects.** Borders, shadows (`draw_shadow_layer`), focus rings, and ripples.
+5. **Overlays.** Rendered on top by `render_overlays`, each from its own `Composer`.
 
 ### Paint-only frames
 
-A frame with no compose and no layout still has to paint. `request_paint_redraw()` (a process-wide
-flag drained by the app loop, `app/app_state/handlers.rs`) is what turns a draw-layer write into a
-frame; `Visual::set` calls it for you. Without it a paint-only value moves and no frame ever reads
-it — which is exactly what happened before the caret work.
+A frame with no compose and no layout still has to draw. `request_paint_redraw()` (drained by
+`AppState` in `winia/src/app/app_state/handlers.rs:640`) turns a draw-layer write — `Visual::set`,
+caret blink, or programmatic `ScrollState::scroll_by` / `scroll_to` — into a redraw request.
 
 ### What has been ruled out
 
-Caching a subtree as a Skia `Picture` and replaying it was measured and rejected: on a probe of
-1400 nodes (rounded rects plus text) recording costs 3.18 ms/frame and replaying the same picture
-2.83 ms/frame — 11%, because Graphite still walks the picture's ops to build GPU commands. The
-real pass paints 435 nodes in 1.1 ms (release), i.e. about 2.5 us/node, which is the same order as
-the probe's 2.3 us/op: the pass is not doing anything anomalous per node. Any further win has to
-come from painting fewer things or from the submit stage, not from caching the same calls.
+Caching a subtree as a Skia `Picture` and replaying it was measured and rejected: on a 1400-node
+probe (rounded rects + text), recording cost 3.18 ms/frame and replay 2.83 ms/frame (~11%),
+because Graphite still walks the picture ops to emit GPU commands. Real frames paint ~0.82 ms
+median in release (~2 us/node), so further wins must come from painting fewer nodes or cutting
+submit work, not caching the same ops.
 
-## 6. Where the time goes today
+## 6. Frame pacing and presentation
 
-| | compose | layout | paint | submit+present | frame |
-| --- | --- | --- | --- | --- | --- |
-| dev, idle (caret blink only) | 0.7-1.0 | 0.01 | 1.9 | 3.5 | ~6 ms |
-| dev, with a real change | 1-3 | 5-6 | 1.9 | 3.5 | 12-14 ms |
-| release, idle | 0.2 | 0.0 | 1.1 | 0.9 | ~2.4 ms |
+Winia derives `frame_interval` from the window monitor refresh rate (`current_monitor()` ->
+`current_video_mode()` -> `refresh_rate_millihertz()`, falling back to 16 ms only when unknown;
+`winia/src/app/app_state/helpers.rs:230-237` and `refresh_frame_interval` in `core.rs:598-622`).
+On Windows, `winit-win32` already uses `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, so low frame rates
+were caused by pacing logic and swapchain blocking rather than a 15.6 ms OS timer.
 
-A release build sits at a few hundred frames per second on this demo; the dev build pays 3-4x for
-the same work in the Skia-facing code. When the question is smoothness, run the demo with
-`--release`.
+### Phase-locked animation scheduling
 
-## 7. Measuring it
+`FrameClock::next_frame_deadline` (`winia/src/app.rs:376, 391`) phase-locks animation and redraw
+throttling in `winia/src/app/app_state/handlers.rs:384-408, 1751-1884`:
 
-Frame cost is measured with the fps feature and **without** the debug server:
+- On each rendered frame, `next_due = prev + frame_interval` when `now.duration_since(prev) <
+  frame_interval`, preventing ~0.4 ms OS wakeup overshoot from drifting a 300 Hz loop down to
+  ~265 fps (`avg gap=3.77 ms`). If a stall falls behind by a full frame or more, `next_due` resets
+  to `now + frame_interval` so the loop does not burst catch-up frames.
+- Post-render animation continuation checks `after >= due` instead of calling `request_redraw()`
+  unconditionally. Previously, unconditional requests collided with the frame-start throttle and
+  triggered hundreds of `[pace] skip` double-waits (295 skips in 3.6 s, halving 300 Hz output to
+  114-155 fps).
+- When animations stop (`was_animating` -> idle), `next_frame_deadline` resets to `None` and a
+  final frame is forced.
 
-```
-cargo build --release --example date_picker_demo --features fps
-WINIA_FPS_TRACE=1 target/release/examples/date_picker_demo
-```
+### Swapchain present mode
 
-`--features debug-server` is what the debug commands below need, but it also builds the whole tree
-as JSON on every frame (`debug::build_tree_json` in `debug/server.rs`, called from the frame's
-`after_draw`). On this demo that was about 4 ms per frame — four times the paint it was supposed to
-measure. Use it for capture, never for timing.
+`GpuSurface::from_surface_cancellable` (`winia/src/render/wgpu.rs:576-582`) selects
+`wgpu::PresentMode::Mailbox` over the default `Fifo` when the adapter offers it. On a 300 Hz
+Windows Vulkan swapchain (RTX 5060 Laptop GPU, `modes=[Fifo, FifoRelaxed, Mailbox, Immediate]`),
+`Fifo` stalled `get_current_texture()` for 2.21-4.66 ms under scroll load, while `Mailbox` kept
+acquire tear-free and non-blocking (p50 0.03 ms, p95 0.07 ms) without `Immediate` tearing.
 
-| switch | what it prints |
+| mode (identical 300 Hz wheel stream, release) | per-second fps (4 s) | acquire p50 / p95 (last 250 frames) |
+| --- | --- | --- |
+| `Fifo` | 244 / 240 / 217 / 216 | 0.03 / 0.06 ms (up to 2.21-4.66 ms under contention) |
+| `Mailbox` | 233 / **300 / 299** / 208 | 0.03 / 0.06 ms |
+| `Immediate` | 275 / 299 / 301 / 277 | 0.02 / 0.05 ms |
+
+## 7. Where the time goes today
+
+Latest release `date_picker_demo` (`--features fps`, 5 cards incl. `DateRangePicker`, 1500x1500,
+RTX 5060 Vulkan @ 300 Hz):
+
+| scenario | result |
 | --- | --- |
-| `WINIA_FPS_TRACE=1` | `[frame] total= compose= layout= draw=` per frame, and `[draw] acquire= paint= submit= present=` |
-| `WINIA_RECOMPOSE_TRACE=1` | `[recompose] pending= needs= -> COMPOSE/SKIP` and the states that triggered a pass |
-| `WINIA_FPS_LOG=1` | one line a second with the frame-time histogram |
+| startup + initial scroll (sec 1) | 242 fps (`p50=2.52 ms`, `p95=6.33 ms`, `max=26.52 ms`) |
+| sustained 300 Hz outer scroll (sec 2-3) | **300 / 300 fps** (`p50=1.77-1.79 ms`, `p95=2.73-2.87 ms`, `p99=3.10-3.11 ms`) |
+| jump to bottom + `DateRangePicker` scroll (sec 4) | 255 fps (`p50=2.39 ms`, `p95=5.45 ms`, `max=14.54 ms`) |
+| warm `draw` split (n=1257) | `acquire` 0.03 / 0.07, `paint` 0.82 / 1.36, `submit` 0.48 / 0.85, `present` 0.16 / 0.49, `total` 1.53 / 2.61 ms (p50 / p95) |
 
-The demo's debug stdin (attach with a pipe or the debug server): `r` captures the last committed
-frame, `save <path>` writes it as PNG, `px x y` reads one pixel. Note that `r` re-publishes the
-last frame rather than forcing a render, so two captures of an idle app are identical even when a
-paint-only value is flipping — verify such values by logging them at paint, or by frame counts.
+Dev builds spend 4.8-6.6 ms in `draw` alone (`paint` 1.43-2.15 ms, `submit` 2.51-3.60 ms,
+`present` 0.18-1.56 ms), which physically cannot hit 300 Hz. Judge smoothness in `--release`.
 
-`winia/src/render/wgpu.rs` logs the adapter once at startup: if that line does not say
-`device_type=DiscreteGpu`, every number above is a software-rendering number.
+## 8. Measuring it
 
-## 8. Traps for the next change
+Measure frame cost with `fps` and **without** `debug-server`:
 
-- **A value read in composition is a value that recomposes.** If it changes more often than the
-  component's content changes (a blink, a hover, a pointer position), make it a paint-layer value:
-  a draw handle on the node plus `request_paint_redraw()`.
-- **Declare every parameter with `ctx.changed`**, or a Skipped group will silently keep the old
-  value. The whitelist is not a hint; it is the skip contract.
-- **Do not read a layout-time value in composition**, and do not write a composition `State` from
-  `measure` unless the next frame must recompose (that is what `Backchannel` is for).
-- **Anything that invalidates geometry must clear `layout_valid`** (compose does; a window origin
-  move does; a constraint change does). If a new mechanism can change a node's size or position
-  outside compose, it needs its own invalidation.
-- **The skip path does not re-run build bodies.** A handle that must outlive a Skip must be copied
-  by the skip path or left untouched by the materialize reset.
-- **Measure before optimizing paint.** The picture-cache result above is the recorded example:
-  intuitive, 11% at best, and it would have added a whole cache-invalidation surface.
-- **Run the demo in release when judging smoothness**, and keep the dev numbers for ratios.
+```
+cargo build --release -p winia --example date_picker_demo --features fps
+WINIA_FPS_TRACE=1 WINIA_FPS_LOG=1 target/release/examples/date_picker_demo
+```
 
+`--features debug-server` rebuilds the whole tree as JSON on every frame (`debug::build_tree_json`
+in `winia/src/app/app_state/handlers.rs:1790`, ~4 ms per frame on this demo). Use it for
+inspection and capture, never for frame timing.
+
+| switch | what it prints | feature gate |
+| --- | --- | --- |
+| `WINIA_FPS_TRACE=1` | `[draw] acquire= paint= submit= present= total=` (always with `fps`); `[frame] total= compose= layout= draw=` (via `debug_log!`, requires `debug-server` too) | `fps` (+ `debug-server` for `[frame]`) |
+| `WINIA_FPS_LOG=1` | one `[fps]` line per second with `p50/p95/p99/max` | `fps` |
+| `WINIA_RECOMPOSE_TRACE=1` | `[recompose] pending= needs= -> COMPOSE/SKIP` and triggering states | `debug-server` |
+
+The debug stdin (`r` captures the last committed frame, `save <path>` writes PNG, `px x y` reads
+one pixel) re-publishes the last frame rather than forcing a render. Verify paint-only updates by
+frame count or paint-side logging. At startup, check the `[wgpu] adapter` line (`debug-server`):
+if `device_type` is not `DiscreteGpu`, numbers reflect software/integrated rendering.
+
+## 9. Traps for the next change
+
+- **A value read in composition is a value that recomposes.** If it changes faster than the
+  component content (caret blink, hover, plain scroll offset), keep it off composition: put it in
+  a paint-layer handle plus `request_paint_redraw()`.
+- **Declare every parameter with `ctx.changed`**, or a Skipped group silently keeps the old value.
+- **Separate measure reads from place reads.** Do not read layout-time values in composition; use
+  `Backchannel` for layout write-backs that should not recompose.
+- **Any geometry invalidation outside compose must clear `layout_valid` or dirty the right key
+  set** (`layout_dirty_keys` for measure, `place_dirty_keys` for place).
+- **Use `layout::node::apply_placement` and journaled pre-images** when mutating arena geometry,
+  scroll limits, or free lists inside layout so rollback remains exact.
+- **The skip path does not re-run build bodies.** Handles that must outlive a Skip must be copied
+  on the skip path or preserved by the materialize reset.
+- **In `LazyList` / `LazyGrid`, keep slot keys loop-invariant and collision-free.** Hoist
+  `item_base` out of item loops, isolate items in `ctx.key(ik, ...)`, and mix every field through
+  the FNV prime before XOR-ing the next (never raw-XOR `first ^ items`).
+- **Do not re-introduce unconditional `request_redraw()` or `last_render_time + interval` in the
+  animation loop**, or you re-create the double-wait halving and wakeup drift.
+- **Measure before optimizing paint**, and measure in `--release` without `debug-server`.

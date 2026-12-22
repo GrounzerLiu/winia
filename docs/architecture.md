@@ -9,7 +9,7 @@ This document describes the tree as it is. For how the rewrite was planned, and 
 taken along the way, see [`v2-design-notes.md`](v2-design-notes.md) — a dated record.
 
 - crate `winia` 0.1.0, edition 2024
-- `winit` 0.31.0-beta.3, `skia-safe` 0.99.0
+- `winit` 0.31.0-beta.4 (`winia-winit`), `skia-safe` 0.159.0 (Graphite/wgpu)
 
 ## Workspace
 
@@ -162,34 +162,40 @@ with it, which places five things worse than it fixes one. The edge is deliberat
 title: a frame
 ---
 %% See docs/architecture.md § A frame.
-%% The whole loop is `PerWindow::recompose_layout_render` in app.rs.
+%% The whole loop is `PerWindow::recompose_layout_render` in winia/src/app/per_window/core.rs.
 flowchart TB
-    ev["winit event<br/>routed by app.rs"]
-    st["State::set / update<br/>schedules the composers that read it"]
-    rec["Composer::recompose<br/>repeat until nothing is pending"]
-    mat["materialize<br/>slot tree becomes the LayoutNode arena<br/>nodes reused by slot key"]
-    lay["Composer::layout(constraints)<br/>measure + place"]
-    ovh["per overlay: its own Composer and tree<br/>laid out at the window size,<br/>positioned against its anchor"]
-    drw["render::render(nodes, root, canvas)<br/>then render_overlays"]
+    ev["winit event / timer<br/>routed by app/app_state/handlers.rs"]
+    st["State::set / update<br/>schedules dependent scopes"]
+    pv["paint-only write<br/>Visual::set / caret / plain scroll"]
+    rec["recompose_until_stable<br/>up to 16 passes/frame"]
+    mat["materialize<br/>slot tree -> LayoutNode arena<br/>nodes reused by slot key"]
+    lay["Composer::layout(constraints)<br/>fast path / place replay / journaled measure"]
+    ovh["per overlay: own Composer + tree<br/>positioned against its anchor"]
+    drw["render_pass1 (cull + paint)<br/>then render_overlays + Mailbox present"]
 
     ev --> st --> rec --> mat --> lay --> ovh --> drw
+    ev --> pv --> drw
     drw -. "layout-time writes<br/>(Backchannel / State)" .-> st
 ```
 
-The whole loop is `PerWindow::recompose_layout_render` in `app.rs`.
+The whole loop is `PerWindow::recompose_layout_render` in `winia/src/app/per_window/core.rs`
+(detailed phase map, skip guards, and 300 Hz pacing: [`frame-pipeline.md`](frame-pipeline.md)).
 
 1. **Event.** winit delivers a `WindowEvent`; `app.rs` routes it — pointer and key into
    `app/gesture.rs`, wheel and drag into `app/scroll.rs`, and anything that lands on an overlay into
    `app/overlay_host.rs`. A routed event usually writes a `State`, which is what schedules the rest.
 2. **Compose.** `Composer::recompose` runs the pending recompositions and repeats until no state is
-   left pending — a compose that dirties another composable is not a second frame.
+   left pending (up to `MAX_COMPOSE_PASSES_PER_FRAME = 16` passes per frame). Owned plain labels
+   (`independent_label`) patch leaf text without restarting ancestors.
 3. **Materialize.** The slot tree becomes the `LayoutNode` arena: slots are reused by stable key,
    nodes that left the tree run their `on_remove`, and descriptions are turned into nodes.
-4. **Layout.** `Composer::layout(constraints)` measures and places the arena from the root.
+4. **Layout.** `Composer::layout(constraints)` skips the walk when valid and unchanged, replays
+   cached `place` for place-only invalidations, or runs a journaled `measure + place` pass
+   (followed by up to 8 `take_compose_after_layout` convergence rounds for lazy viewports).
 5. **Overlays.** Each overlay is its own `Composer` and its own tree, laid out at the window's size,
    positioned against its anchor, and hit-tested before the page.
 6. **Draw.** `render::render(nodes, root, canvas)` walks the arena and paints. Overlays draw on top,
-   through `render_overlays`.
+   through `render_overlays`, and the swapchain prefers `PresentMode::Mailbox` when supported.
 7. **Read back.** State written during layout (a size the parent needs, a scroll extent) is read by
    the next frame's compose through the dependency frames below.
 
@@ -220,7 +226,9 @@ provider writes invalidation code. Mechanism and pitfalls: [composition-local.md
 
 **Dependency frames** are what makes recomposition incremental. A read inside a compose pass records
 a dependency on that `State`; a write schedules exactly the subscribers that read it. Three modes
-exist — compose, layout, and draw — and `begin_*_deps_with_queue` is how a pass declares what its
+exist — `DepMode::Compose`, `DepMode::Measure`, and `DepMode::Place` (paint-only values like
+`Visual`, caret blink, and plain scroll offsets do not subscribe to composition and instead trigger
+`request_paint_redraw()`) — and `begin_*_deps_with_queue` is how a pass declares what its
 reads should subscribe.
 
 ## State
@@ -231,16 +239,17 @@ title: what a read and a write each do
 ---
 %% See docs/architecture.md § State.
 %% There is no second delivery channel: a write goes through the cell's
-%% StateSignal and reaches exactly the composers that read it.
+%% StateSignal and reaches exactly the scopes that read it.
 flowchart TB
-    get["x.get() inside a pass"] --> dep["records a dependency<br/>DepMode::Compose / Layout / Draw"]
+    get["x.get() inside a pass"] --> dep["records a dependency<br/>DepMode::Compose / Measure / Place"]
     dep --> cell[("the cell<br/>value + StateSignal id")]
 
     set["x.set(v) / x.update(f)"] --> eq{"equal to the current value?"}
     eq -- "yes — PartialEq dedupe" --> noop["nothing happens"]
     eq -- no --> fan["fan out to the composers<br/>that are still alive"]
     cell --> fan
-    fan --> act["compose pass: recompose that subtree<br/>layout pass: re-measure next frame<br/>draw pass: repaint"]
+    fan --> act["Compose: recompose scope (or label)<br/>Measure: re-measure dirty path<br/>Place: replay cached place"]
+    vis["Visual::set / plain scroll"] --> pr["request_paint_redraw()<br/>paint only, no compose or layout"]
 ```
 
 A write never names a channel: it goes through the cell's `StateSignal` and reaches exactly the

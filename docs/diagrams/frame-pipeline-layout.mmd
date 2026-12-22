@@ -1,22 +1,27 @@
 ---
 title: when layout can be skipped
 ---
-%% See docs/frame-pipeline.md section 4. The check runs before the layout transaction,
-%% so a panic cannot lose the invalidations it would roll back.
+%% See docs/frame-pipeline.md section 4. Checks run before opening the layout
+%% transaction, so a panic cannot lose the invalidations it would roll back.
 flowchart TB
     ent["Composer::layout(constraints)"]
-    v1{"last pass still valid?"}
-    v2{"any pending id<br/>with a layout dependency?"}
-    v3{"layout_dirty_keys empty?"}
-    v4{"same constraints<br/>and same window origin?"}
-    run["open the transaction,<br/>consume invalidations,<br/>measure + place"]
-    done["return: a paint-only frame"]
+    v1{"layout_valid,<br/>no rootless stale reads,<br/>direction current?"}
+    v2{"no pending layout_deps,<br/>layout_dirty_keys & place_dirty_keys empty,<br/>same constraints?"}
+    v3{"same screen_origin?"}
+    v4{"clean root & no pending<br/>label / removed / scroll work?"}
+    v5{"node clean, same constraints,<br/>only place_dirty?"}
+    done["return: paint-only frame"]
+    reuse["origin-only reuse<br/>update last_layout_origin"]
+    pl["replay cached place recipe"]
+    run["open journaled transaction<br/>(geometry, scroll limits, allocs,<br/>child links, lazy layout_deps)<br/>measure + place"]
     ent --> v1
     v1 -- "no" --> run
     v1 -- "yes" --> v2
-    v2 -- "yes" --> run
-    v2 -- "no" --> v3
-    v3 -- "no" --> run
-    v3 -- "yes" --> v4
+    v2 -- "no" --> v5
+    v5 -- "yes" --> pl
+    v5 -- "no" --> run
+    v2 -- "yes" --> v3
+    v3 -- "yes" --> done
+    v3 -- "no" --> v4
+    v4 -- "yes" --> reuse
     v4 -- "no" --> run
-    v4 -- "yes" --> done

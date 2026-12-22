@@ -2,15 +2,17 @@
 title: a frame
 ---
 %% See docs/architecture.md § A frame.
-%% The whole loop is `PerWindow::recompose_layout_render` in app.rs.
+%% The whole loop is `PerWindow::recompose_layout_render` in winia/src/app/per_window/core.rs.
 flowchart TB
-    ev["winit event<br/>routed by app.rs"]
-    st["State::set / update<br/>schedules the composers that read it"]
-    rec["Composer::recompose<br/>repeat until nothing is pending"]
-    mat["materialize<br/>slot tree becomes the LayoutNode arena<br/>nodes reused by slot key"]
-    lay["Composer::layout(constraints)<br/>measure + place"]
-    ovh["per overlay: its own Composer and tree<br/>laid out at the window size,<br/>positioned against its anchor"]
-    drw["render::render(nodes, root, canvas)<br/>then render_overlays"]
+    ev["winit event / timer<br/>routed by app/app_state/handlers.rs"]
+    st["State::set / update<br/>schedules dependent scopes"]
+    pv["paint-only write<br/>Visual::set / caret / plain scroll"]
+    rec["recompose_until_stable<br/>up to 16 passes/frame"]
+    mat["materialize<br/>slot tree -> LayoutNode arena<br/>nodes reused by slot key"]
+    lay["Composer::layout(constraints)<br/>fast path / place replay / journaled measure"]
+    ovh["per overlay: own Composer + tree<br/>positioned against its anchor"]
+    drw["render_pass1 (cull + paint)<br/>then render_overlays + Mailbox present"]
 
     ev --> st --> rec --> mat --> lay --> ovh --> drw
+    ev --> pv --> drw
     drw -. "layout-time writes<br/>(Backchannel / State)" .-> st
