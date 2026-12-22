@@ -841,6 +841,7 @@ exactly as material3 writes it, and the box is the only thing that decides the h
   on `year_panel`), the `date_picker` scenario in `winia/tests/ui_fixtures/fixture_all.rs`, and
   `winia/tests/ui_date_picker_test.rs` (range pick, invalid dual input, Light/Dark/Auto/RTL/LTR
   regression, and semantics JSON checks).
-- Remaining gaps: `year_panel` still uses `.clickable(|| {})` as its click absorber (merging year
-  buttons beneath the `pane_title` node in `semantics_tree`), and `DockedDatePicker::page_probe`
-  remains for existing tests/diagnostics.
+- `year_panel` now consumes raw pointer events via `.on_pointer_event(|_| true)` instead of
+  `.clickable(|| {})`, keeping year buttons as navigable descendants under the `pane_title` node
+  (matching Compose `DatePicker.kt:1695`). Remaining gap: `DockedDatePicker::page_probe` remains
+  for existing tests/diagnostics.
