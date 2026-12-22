@@ -564,16 +564,23 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
             let mut measured_sum = 0.0f32;
             let mut measured_count = 0usize;
             let mut priced: Vec<Option<f32>> = Vec::with_capacity(self.count);
+            let mut live_keys = std::collections::HashSet::with_capacity(self.count);
             for index in 0..self.count {
+                let item_key = key(index);
+                live_keys.insert(item_key);
                 let height = shared
                     .heights
-                    .height_keyed(key(index))
+                    .height_keyed(item_key)
                     .filter(|height| *height > 0.0);
                 if let Some(height) = height {
                     measured_sum += height;
                     measured_count += 1;
                 }
                 priced.push(height);
+            }
+            let mut shared = shared;
+            if shared.heights.keyed.len() > live_keys.len() {
+                shared.heights.keyed.retain(|k, _| live_keys.contains(k));
             }
             let estimate = if measured_count > 0 {
                 measured_sum / measured_count as f32

@@ -85,11 +85,10 @@ impl IntervalList {
         self.has_sticky
     }
 
-    /// Rebuild the per-interval start indices and the total, and build the key → index map.
-    pub fn rebuild(&mut self) {
-        #[cfg(feature = "fps")]
-        crate::fps::note_key_index_rebuild();
+    /// Rebuild only the interval metadata (`starts`, `total`, `has_sticky`) in O(intervals).
+    pub fn rebuild_metadata(&mut self) {
         self.starts.clear();
+        self.starts.reserve(self.intervals.len());
         self.total = 0;
         self.has_sticky = false;
         for iv in &self.intervals {
@@ -97,10 +96,14 @@ impl IntervalList {
             self.total = self.total.saturating_add(iv.count);
             self.has_sticky |= iv.is_sticky_header;
         }
+    }
+
+    /// Validate key uniqueness and build the `key -> global index` map.
+    pub fn rebuild_key_index(&mut self) -> std::sync::Arc<std::collections::HashMap<u64, usize>> {
+        #[cfg(feature = "fps")]
+        crate::fps::note_key_index_rebuild();
         // The key map. Keys must be unique across the whole list (Compose throws on a duplicate: a
         // conflict corrupts `LazyLayout`'s saved state, which is why the API requires uniqueness).
-        // A fresh map behind one Arc: the IndexForKey action holds the previous frame's map until
-        // this one replaces it, and nobody pays for a copy.
         let mut key_index = std::collections::HashMap::with_capacity(self.total);
         for g in 0..self.total {
             let k = self.key_of_unchecked(g);
@@ -110,41 +113,49 @@ impl IntervalList {
                 );
             }
         }
-        self.key_index = std::sync::Arc::new(key_index);
+        let arc = std::sync::Arc::new(key_index);
+        self.key_index = arc.clone();
+        arc
+    }
+
+    /// Reuse a previously built key index when the caller already verified `data_sig` is unchanged.
+    pub(crate) fn set_key_index(
+        &mut self,
+        key_index: std::sync::Arc<std::collections::HashMap<u64, usize>>,
+    ) {
+        self.key_index = key_index;
+    }
+
+    /// Rebuild the per-interval start indices and the total, and build the key → index map.
+    pub fn rebuild(&mut self) {
+        self.rebuild_metadata();
+        let _ = self.rebuild_key_index();
     }
 
     pub fn total(&self) -> usize {
         self.total
     }
 
-    /// Global index → `(interval index, local index inside it)`.
+    /// Global index → `(interval index, local index inside it)` in O(log intervals).
     pub fn locate(&self, global: usize) -> Option<(usize, usize)> {
         if global >= self.total {
             return None;
         }
-        // Linear search: there are usually few intervals (a binary search would do).
-        for i in 0..self.intervals.len() {
-            let start = self.starts[i];
-            let count = self.intervals[i].count;
-            if global >= start && global < start + count {
-                return Some((i, global - start));
-            }
+        let pos = self.starts.partition_point(|&start| start <= global);
+        let i = pos.checked_sub(1)?;
+        let start = self.starts[i];
+        if global < start + self.intervals[i].count {
+            Some((i, global - start))
+        } else {
+            None
         }
-        None
     }
 
     /// Global index → key (a section without a factory uses the index itself). An out-of-range index
     /// answers with itself — callers have to check `total` first.
     pub(crate) fn key_of_unchecked(&self, global: usize) -> u64 {
-        if global >= self.total {
-            return global as u64;
-        }
-        for i in 0..self.intervals.len() {
-            let start = self.starts[i];
-            let count = self.intervals[i].count;
-            if global >= start && global < start + count {
-                return self.intervals[i].key_of(global, global - start);
-            }
+        if let Some((i, local)) = self.locate(global) {
+            return self.intervals[i].key_of(global, local);
         }
         global as u64
     }

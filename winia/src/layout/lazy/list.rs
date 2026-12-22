@@ -346,11 +346,11 @@ impl<A: LazyAxis> LazyList<A> {
 /// Public because external code may want the measured heights (custom scroll logic).
 /// `scroll_to_item` does NOT need it: the anchor is authoritative and the measure pass derives
 /// pixels from the cache by itself.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct ItemHeightCache {
-    /// The INDEX view (index → height), used by the linear scans (`prefix_height`, the anchor
-    /// recovery, `visible_range`) and by the out-of-range estimate. It goes stale when items are
-    /// inserted or reordered at the head; [`ItemHeightCache::rebase`] repairs it.
+    /// The INDEX view (index → height), used by the prefix sums and the out-of-range estimate.
+    /// It goes stale when items are inserted or reordered at the head; [`ItemHeightCache::rebase`]
+    /// repairs it.
     pub heights: Vec<f32>,
     /// The KEY view (item key → height): keeps "identity → height" across data changes, so an
     /// item's height survives index shifts. Private; written by `record_keyed` and read back by
@@ -359,6 +359,12 @@ pub struct ItemHeightCache {
     /// The last few measured heights, a ring — the sample behind [`ItemHeightCache::coverage_height`]'s
     /// median. Not the `keyed` view: this is about the rows being shown NOW, not about identity.
     pub(crate) recent: Vec<f32>,
+    /// Cached median of `recent`, refreshed only in `note_recent` (avoids sorting per lookup).
+    pub(crate) cached_median: Option<f32>,
+    /// 1-indexed Fenwick tree over measured heights (`heights[i] > 0.0`).
+    pub(crate) bit_sum: Vec<f64>,
+    /// 1-indexed Fenwick tree counting measured entries (`1` where `heights[i] > 0.0`).
+    pub(crate) bit_count: Vec<i32>,
     /// The item size when the list GUARANTEES it — `fill_items` pins every item to the viewport, so the
     /// size is known analytically and a measured item is not needed to price the rest.
     ///
@@ -370,13 +376,102 @@ pub struct ItemHeightCache {
     pub(crate) uniform: Option<f32>,
 }
 
+impl PartialEq for ItemHeightCache {
+    fn eq(&self, other: &Self) -> bool {
+        self.uniform == other.uniform
+            && self.heights == other.heights
+            && self.keyed == other.keyed
+            && self.recent == other.recent
+    }
+}
+
 impl ItemHeightCache {
     pub fn new() -> Self {
         Self {
             heights: Vec::new(),
             keyed: std::collections::HashMap::new(),
             recent: Vec::new(),
+            cached_median: None,
+            bit_sum: Vec::new(),
+            bit_count: Vec::new(),
             uniform: None,
+        }
+    }
+
+    fn bit_ensure_len(&mut self, len: usize) {
+        let needed = len + 1;
+        if self.bit_sum.len() < needed {
+            let old_len = self.bit_sum.len();
+            self.bit_sum.resize(needed, 0.0);
+            self.bit_count.resize(needed, 0);
+            if old_len == 0 && len > 0 {
+                // Seed index 0 as unused sentinel already zeroed.
+            }
+        }
+    }
+
+    fn bit_add(&mut self, index: usize, delta_sum: f64, delta_count: i32) {
+        let n = self.heights.len();
+        if n == 0 || index >= n {
+            return;
+        }
+        self.bit_ensure_len(n);
+        let mut i = index + 1;
+        while i <= n {
+            self.bit_sum[i] += delta_sum;
+            self.bit_count[i] += delta_count;
+            i += i & i.wrapping_neg();
+        }
+    }
+
+    fn bit_rebuild(&mut self) {
+        let n = self.heights.len();
+        self.bit_sum.clear();
+        self.bit_count.clear();
+        if n == 0 {
+            return;
+        }
+        self.bit_sum.resize(n + 1, 0.0);
+        self.bit_count.resize(n + 1, 0);
+        for i in 0..n {
+            let h = self.heights[i];
+            if h > 0.0 {
+                let p = i + 1;
+                self.bit_sum[p] += h as f64;
+                self.bit_count[p] += 1;
+            }
+        }
+        for p in 1..=n {
+            let parent = p + (p & p.wrapping_neg());
+            if parent <= n {
+                self.bit_sum[parent] += self.bit_sum[p];
+                self.bit_count[parent] += self.bit_count[p];
+            }
+        }
+    }
+
+    /// Return `(sum_of_measured_heights, measured_count)` across indices `0..limit` in O(log N).
+    pub(crate) fn prefix_measured(&self, limit: usize) -> (f64, usize) {
+        let mut i = limit.min(self.heights.len()).min(self.bit_sum.len().saturating_sub(1));
+        let mut sum = 0.0f64;
+        let mut count = 0i32;
+        while i > 0 {
+            sum += self.bit_sum[i];
+            count += self.bit_count[i];
+            i -= i & i.wrapping_neg();
+        }
+        (sum, count.max(0) as usize)
+    }
+
+    /// Estimated main-axis extent for unmeasured items (matching `coverage_height`).
+    #[inline]
+    pub(crate) fn unmeasured_coverage_height(&self) -> f32 {
+        if let Some(size) = self.uniform {
+            return size;
+        }
+        match self.cached_median {
+            Some(m) => m.clamp(LAZY_ITEM_ESTIMATED_HEIGHT * 0.5, LAZY_ITEM_ESTIMATED_HEIGHT),
+            None => LAZY_ITEM_ESTIMATED_HEIGHT,
         }
     }
 
@@ -416,25 +511,22 @@ impl ItemHeightCache {
         if let Some(h) = self.heights.get(index).copied().filter(|&h| h > 0.0) {
             return h;
         }
-        // A list that guarantees its item size (`fill_items`) is priced exactly — the median below is
-        // a guess, and the guarantee makes the guess unnecessary.
-        if let Some(size) = self.uniform {
-            return size;
-        }
-        match self.recent_median() {
-            Some(m) => m.clamp(LAZY_ITEM_ESTIMATED_HEIGHT * 0.5, LAZY_ITEM_ESTIMATED_HEIGHT),
-            None => LAZY_ITEM_ESTIMATED_HEIGHT,
-        }
+        self.unmeasured_coverage_height()
     }
 
     /// Median of the last few measured heights, or `None` when nothing has been measured.
     pub(crate) fn recent_median(&self) -> Option<f32> {
+        self.cached_median
+    }
+
+    fn refresh_median(&mut self) {
         if self.recent.is_empty() {
-            return None;
+            self.cached_median = None;
+            return;
         }
         let mut v = self.recent.clone();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        Some(v[v.len() / 2])
+        self.cached_median = Some(v[v.len() / 2]);
     }
 
     /// Note a height for [`Self::coverage_height`]'s median. A ring, so the estimate follows the rows the
@@ -448,13 +540,25 @@ impl ItemHeightCache {
             self.recent.remove(0);
         }
         self.recent.push(h);
+        self.refresh_median();
     }
 
     pub fn record(&mut self, index: usize, h: f32) {
-        if self.heights.len() <= index {
+        let old_len = self.heights.len();
+        if old_len <= index {
             self.heights.resize(index + 1, 0.0);
+            self.bit_rebuild();
         }
-        self.heights[index] = h;
+        let old = self.heights[index];
+        if old != h {
+            self.heights[index] = h;
+            let old_valid = old > 0.0;
+            let new_valid = h > 0.0;
+            let delta_sum = (if new_valid { h as f64 } else { 0.0 })
+                - (if old_valid { old as f64 } else { 0.0 });
+            let delta_count = (new_valid as i32) - (old_valid as i32);
+            self.bit_add(index, delta_sum, delta_count);
+        }
         self.note_recent(h);
     }
 
@@ -494,10 +598,11 @@ impl ItemHeightCache {
         // containment check O(1) — a linear scan per key would make this O(n²).
         let live: std::collections::HashSet<u64> = keys.iter().copied().collect();
         self.keyed.retain(|k, _| live.contains(k));
+        self.bit_rebuild();
     }
 }
 
-/// The accumulated extent before `index` (heights plus spacing).
+/// The accumulated extent before `index` (heights plus spacing) in O(log N).
 ///
 /// Uses `coverage_height` — the same function the window walk uses — because the conversions that trade
 /// between an index and a pixel offset have to agree on what an unmeasured item is worth, or they do not
@@ -506,49 +611,69 @@ impl ItemHeightCache {
 /// extra compose+layout round to correct (`docs/frame-cost-probe-round.md` 4b). For MEASURED items the
 /// two functions are identical, so this only changes what the estimate says about the rest.
 pub(crate) fn prefix_height(cache: &ItemHeightCache, index: usize, spacing: f32) -> f32 {
-    let mut acc = 0.0;
-    for i in 0..index {
-        acc += cache.coverage_height(i) + spacing;
+    if index == 0 {
+        return 0.0;
     }
-    acc
+    let default_h = cache.unmeasured_coverage_height() as f64;
+    let (measured_sum, measured_count) = cache.prefix_measured(index);
+    let unmeasured = index.saturating_sub(measured_count) as f64;
+    (measured_sum + unmeasured * default_h + index as f64 * spacing as f64) as f32
+}
+
+/// Total accumulated height of `total` items (excluding spacing and padding) in O(log N).
+pub(crate) fn total_items_height(cache: &ItemHeightCache, total: usize) -> f32 {
+    if total == 0 {
+        return 0.0;
+    }
+    let default_h = cache.unmeasured_coverage_height() as f64;
+    let (measured_sum, measured_count) = cache.prefix_measured(total);
+    let unmeasured = total.saturating_sub(measured_count) as f64;
+    (measured_sum + unmeasured * default_h) as f32
 }
 
 /// Resolve the first visible item (the anchor) from a pixel offset.
 ///
-/// Unmeasured items are extrapolated with the estimate instead of stopping at the end of the
-/// recorded range — truncating there made the anchor fall back to 0 once the scroll left the
-/// measured window (measured: an empty cache returned (0,0) for offset 2000 and the list stopped
-/// scrolling). The recorded part is scanned linearly; the rest is a single division, so a huge
-/// offset costs O(1).
-///
-/// `coverage_height` for the same reason as [`prefix_height`]: this is the inverse of it, and the two are
-/// only inverses if they price an unmeasured item the same way. The extrapolation past the recorded part
-/// uses that same value as its step, for the same reason.
+/// Uses binary search over [`prefix_height`] for the recorded prefix (O(log^2 N)) and O(1)
+/// division past the recorded range.
 pub(crate) fn anchor_from_offset(
     cache: &ItemHeightCache,
     offset: f32,
     spacing: f32,
     before: f32,
 ) -> (usize, f32) {
-    // Content coordinates include the `before` padding: item i's top is `before + prefix(i)`.
     let known = cache.heights.len();
-    let mut acc = before;
-    for i in 0..known {
-        let h = cache.coverage_height(i) + spacing;
-        if acc + h > offset {
-            return (i, offset - acc);
+    if known > 0 {
+        let total_known = before + prefix_height(cache, known, spacing);
+        if total_known > offset {
+            let mut lo = 0usize;
+            let mut hi = known;
+            while lo + 1 < hi {
+                let mid = lo + (hi - lo) / 2;
+                if before + prefix_height(cache, mid, spacing) <= offset {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let top = before + prefix_height(cache, lo, spacing);
+            return (lo, offset - top);
         }
-        acc += h;
+        // Past the recorded range: divide by the estimate to count the remaining items.
+        let step = cache.unmeasured_coverage_height() + spacing;
+        if step <= 0.0 {
+            return (known.saturating_sub(1), 0.0);
+        }
+        let remaining = offset - total_known;
+        let extra = (remaining / step).floor() as usize;
+        return (known + extra, remaining - extra as f32 * step);
     }
-    // Past the recorded range: divide by the estimate to count the remaining items.
-    let step = cache.coverage_height(known) + spacing;
+    let step = cache.unmeasured_coverage_height() + spacing;
     if step <= 0.0 {
-        return (known.saturating_sub(1), 0.0);
+        return (0, 0.0);
     }
-    let remaining = offset - acc;
+    let remaining = offset - before;
     let extra = (remaining / step).floor() as usize;
-    let idx = known + extra;
-    (idx, remaining - extra as f32 * step)
+    (extra, remaining - extra as f32 * step)
 }
 
 /// The visible range from the anchor and the viewport extent (beyond-bounds window included).
@@ -596,17 +721,15 @@ impl<A: LazyAxis> LazyList<A> {
         ctx.changed(&state.first_visible_offset);
         let key = ctx.next_key();
 
-        // The interval registry, rebuilt so a data change is visible to this pass.
+        // Rebuild only interval metadata (O(intervals)) first; the full key index map is
+        // validated and rebuilt only when `data_sig` changes (or on first build).
         let mut intervals = self.intervals;
-        intervals.rebuild();
+        intervals.rebuild_metadata();
         let total = intervals.total();
-        // The key → index map this frame, captured by the IndexForKey action below. Taken here
-        // because `intervals` is consumed by the composition further down.
-        let key_source = intervals.key_index_arc();
 
-        // Remembered across frames: the height cache, the viewport extent, the scrolling flag, the
-        // fling limit.
-        let cache = ctx.remember(ItemHeightCache::default);
+        // Remembered across frames: the height cache (Arc/COW), the viewport extent, the scrolling
+        // flag, the fling limit.
+        let cache = ctx.remember(|| std::sync::Arc::new(ItemHeightCache::default()));
         let viewport = ctx.remember(|| 600.0f32);
         let is_scrolling = state.is_scrolling.clone();
         let content_height = ctx.remember_backchannel(|| 0.0f32);
@@ -659,6 +782,9 @@ impl<A: LazyAxis> LazyList<A> {
         let cached_keys = ctx.remember_backchannel(|| std::sync::Arc::new(Vec::<u64>::new()));
         let cached_key_set =
             ctx.remember_backchannel(|| std::sync::Arc::new(std::collections::HashSet::<u64>::new()));
+        let cached_key_index = ctx.remember_backchannel(|| {
+            std::sync::Arc::new(std::collections::HashMap::<u64, usize>::new())
+        });
 
         // Global index → item key for the current data (feeds the policy's key view and the migration).
         // A section without a key factory (`items_plain`) uses the index itself as the key, so replacing
@@ -674,18 +800,22 @@ impl<A: LazyAxis> LazyList<A> {
             sig = sig.wrapping_mul(0x100000001b3);
         }
         let data_changed = data_sig.get() != sig;
-        let (keys, key_set) = if data_changed || cached_keys.peek().len() != total {
+        let (keys, key_set, key_source) = if data_changed || cached_keys.peek().len() != total {
             let vec: Vec<u64> = (0..total)
                 .map(|g| intervals.key_of(g).unwrap_or(g as u64))
                 .collect();
             let set: std::collections::HashSet<u64> = vec.iter().copied().collect();
+            let index_arc = intervals.rebuild_key_index();
             let keys = std::sync::Arc::new(vec);
             let key_set = std::sync::Arc::new(set);
             cached_keys.set(keys.clone());
             cached_key_set.set(key_set.clone());
-            (keys, key_set)
+            cached_key_index.set(index_arc.clone());
+            (keys, key_set, index_arc)
         } else {
-            (cached_keys.peek(), cached_key_set.peek())
+            let index_arc = cached_key_index.peek();
+            intervals.set_key_index(index_arc.clone());
+            (cached_keys.peek(), cached_key_set.peek(), index_arc)
         };
         // Which keys are new to the DATA (not merely to the composed window)? Scrolling composes keys
         // that have been in the data all along, and fading those in makes a scroll look like a strobe.
@@ -723,7 +853,7 @@ impl<A: LazyAxis> LazyList<A> {
             #[cfg(feature = "fps")]
             crate::fps::note_height_cache_clone();
             let mut c = cache.get();
-            c.rebase(&keys);
+            std::sync::Arc::make_mut(&mut c).rebase(&keys);
             cache.set(c);
         }
         // The key sequence is a PARAMETER of this container, and it has to be declared: a same-count
@@ -768,8 +898,6 @@ impl<A: LazyAxis> LazyList<A> {
             && let Some(last_key) = state.last_known_first_key.get()
         {
         let cache_ref = cache.get();
-        #[cfg(feature = "fps")]
-        crate::fps::note_height_cache_clone();
             if let Some(new_index) = intervals.index_of_key(last_key) {
                 // Preserve the anchor's position INSIDE the viewport: the correction moves the
                 // offset to where that key now starts, so the pixel offset it had must be added
@@ -810,12 +938,12 @@ impl<A: LazyAxis> LazyList<A> {
 
         let offset = state.offset.get();
         let mut cache_ref = cache.get();
-        #[cfg(feature = "fps")]
-        crate::fps::note_height_cache_clone();
         // Seed uniform item extent before the first measure so `anchor_from_offset` and
         // `visible_range` do not fall back to the 48 dp estimate and over-compose frame 0.
         if self.item_main_size.is_some() && cache_ref.uniform != self.item_main_size {
-            cache_ref.set_uniform(self.item_main_size);
+            #[cfg(feature = "fps")]
+            crate::fps::note_height_cache_clone();
+            std::sync::Arc::make_mut(&mut cache_ref).set_uniform(self.item_main_size);
         }
         // The anchor: a jump request is authoritative (Compose composes from the requested index
         // directly, without going through the pixel conversion); otherwise it is recovered from the

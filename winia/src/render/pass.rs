@@ -198,11 +198,14 @@ impl Drop for ItemCanvasGuard<'_> {
 /// Whether this node clips descendants to its own bounds (so an off-screen clipped node can cull
 /// its entire subtree in O(1) without risking overflowing children).
 pub(super) fn node_clips_children(node: &LayoutNode) -> bool {
+    let flags = node.modifier.paint_flags();
+    if (flags & crate::modifier::PAINT_FLAG_CLIP) != 0 {
+        return true;
+    }
+    if (flags & crate::modifier::PAINT_FLAG_GRAPHICS_LAYER) == 0 {
+        return false;
+    }
     node.modifier.elements().iter().any(|el| match el {
-        ModifierElement::Clip { .. }
-        | ModifierElement::VerticalScroll { .. }
-        | ModifierElement::HorizontalScroll { .. } => true,
-        ModifierElement::Shadow { clip, .. } => *clip,
         ModifierElement::GraphicsLayer { params } => params.eval().clip,
         _ => false,
     })
@@ -210,10 +213,16 @@ pub(super) fn node_clips_children(node: &LayoutNode) -> bool {
 
 /// Whether this node's own draw can extend past `margin` outside its layout box.
 pub(super) fn node_may_overflow_cull_margin(node: &LayoutNode, margin: f32) -> bool {
-    if node.modifier.draw_nodes().next().is_some()
-        || node.modifier.draw_wrap_nodes().next().is_some()
-    {
+    let flags = node.modifier.paint_flags();
+    if (flags & crate::modifier::PAINT_FLAG_DRAW) != 0 {
         return true;
+    }
+    const OVERFLOW_MASK: u16 = crate::modifier::PAINT_FLAG_GRAPHICS_LAYER
+        | crate::modifier::PAINT_FLAG_SHADOW
+        | crate::modifier::PAINT_FLAG_BLUR
+        | crate::modifier::PAINT_FLAG_TEXT_VISIBLE;
+    if (flags & OVERFLOW_MASK) == 0 {
+        return false;
     }
     let clips = node_clips_children(node);
     node.modifier.elements().iter().any(|el| match el {
@@ -803,15 +812,17 @@ pub(super) fn render_pass1(
     // order says, because Compose's shadow is its own graphicsLayer beneath the content. The
     // pre-scan used to run after the main loop, which painted the shadow over the background and
     // darkened the card (a green card measured at about 0.6 of its colour).
-    for el in node.modifier.elements() {
-        if let ModifierElement::Shadow { params, shape, .. } = el {
-            let shape = shape.eval();
-            let params = params.eval();
-            draw_shadow_layer(canvas, rect, &shape, &params);
+    if (node.modifier.paint_flags() & crate::modifier::PAINT_FLAG_SHADOW) != 0 {
+        #[cfg(feature = "fps")]
+        crate::fps::note_modifier_scan();
+        for el in node.modifier.elements() {
+            if let ModifierElement::Shadow { params, shape, .. } = el {
+                let shape = shape.eval();
+                let params = params.eval();
+                draw_shadow_layer(canvas, rect, &shape, &params);
+            }
         }
     }
-    #[cfg(feature = "fps")]
-    crate::fps::note_modifier_scan();
 
     // The background painted last in this node's chain (colour and shape). When a border's colour
     // and shape both match it, the stroke is skipped and the two merge into one fill, so a
@@ -1161,8 +1172,6 @@ pub(super) fn render_pass1(
             // when it was built (`build_text_paragraph_at`), so re-laying it at the raw content width
             // undid that and shifted every centred scaled run right (measured: 224 for a centre at 150).
             if soft_wrap {
-                #[cfg(feature = "fps")]
-                crate::fps::note_para_layout();
                 para.layout(content_w / scale_x.max(0.0001));
             }
             // Compose's `LineHeightStyle`: where the text sits inside a taller line box. The box was
@@ -1584,8 +1593,6 @@ pub(super) fn render_pass1(
                 true,
             ));
         if rich_soft_wrap {
-            #[cfg(feature = "fps")]
-            crate::fps::note_para_layout();
             para.layout(content_w);
         }
         let drawn_width = if rich_soft_wrap {
@@ -1838,9 +1845,10 @@ pub(super) fn render_pass1(
 
     // Inner shadow: painted ABOVE the content (Compose's appearance draws it after the shape fill
     // and its children) and clipped to the shape.
-    #[cfg(feature = "fps")]
-    crate::fps::note_modifier_scan();
-    for el in node.modifier.elements() {
+    if (node.modifier.paint_flags() & crate::modifier::PAINT_FLAG_INNER_SHADOW) != 0 {
+        #[cfg(feature = "fps")]
+        crate::fps::note_modifier_scan();
+        for el in node.modifier.elements() {
         if let ModifierElement::InnerShadow {
             shape,
             color,
@@ -1853,6 +1861,7 @@ pub(super) fn render_pass1(
             draw_inner_shadow(
                 canvas, paint_rect, &shape, color, *blur, *offset_x, *offset_y,
             );
+            }
         }
     }
 
@@ -1948,6 +1957,9 @@ pub(super) fn draw_ripple(
     node_x: f32,
     node_y: f32,
 ) {
+    if (node.modifier.paint_flags() & crate::modifier::PAINT_FLAG_RIPPLE) == 0 {
+        return;
+    }
     #[cfg(feature = "fps")]
     crate::fps::note_modifier_scan();
     for el in node.modifier.elements() {

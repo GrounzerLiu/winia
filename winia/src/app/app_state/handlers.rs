@@ -1774,7 +1774,7 @@ impl AppState {
                             // bridge): it is a full tree walk per frame, and `publishing_enabled` is a const,
                             // so a plain build never pays for it.
                             let mut main_nodes = Vec::new();
-                            pw.recompose_layout_render(window_id, |nodes, root_idx, _surface| {
+                            pw.recompose_layout_render(window_id, |nodes, root_idx| {
                                 debug::update_tree(wid, &debug::build_tree_json(nodes, root_idx));
                                 if crate::semantics::publishing_enabled() {
                                     main_nodes = crate::semantics::semantics_tree(nodes, root_idx);

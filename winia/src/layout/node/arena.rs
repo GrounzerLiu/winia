@@ -464,9 +464,10 @@ impl LayoutNode {
     /// Every production `dirty = true` goes through here. The epoch is what lets a layout pass skip
     /// rebuilding the reuse index: a pass in which nothing was dirtied and the tree kept its shape
     /// would rebuild the same map and bubble the same flags.
+    /// Mark this node as needing a re-measure (callers holding the arena should use
+    /// [`NodeArena::mark_dirty_at`] so the owning arena's `dirty_epoch` advances).
     pub(crate) fn mark_dirty(&mut self) {
         self.dirty = true;
-        mark_node_dirtied();
     }
 
     /// Reports `line` at `value` px from this node's top edge — the measure side of an alignment
@@ -755,35 +756,8 @@ impl Default for LayoutNode {
 
 // ── Change epochs: a cheap proof that the reuse index still describes the tree ──
 
-thread_local! {
-    static STRUCTURE_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
-    static DIRTY_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
-}
-
-/// Record that the node graph may have changed shape (allocation, removal, adoption, a
-/// materialization pass).
-///
-/// The layout pass rebuilds `prev_node_by_key` from the arena on every frame, and that rebuild is the
-/// largest single item left in an incremental layout (77 µs at 4001 slots, 49 of it key insertion).
-/// The rebuild is a pure function of the tree shape and of which nodes are dirty, so a pass that
-/// cannot have changed either reproduces the same map. These epochs are that proof.
-pub(crate) fn mark_structure_changed() {
-    STRUCTURE_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
-}
-
-/// Record that a node became dirty. Clearing a flag does not bump: bubbling a cleared child is a
-/// no-op, so a measured node leaving the dirty set does not invalidate a finished bubble.
-pub(crate) fn mark_node_dirtied() {
-    DIRTY_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
-}
-
-/// The current `(structure, dirty)` pair. Equality means no rebuild is needed.
-pub(crate) fn change_epochs() -> (u64, u64) {
-    (
-        STRUCTURE_EPOCH.with(|epoch| epoch.get()),
-        DIRTY_EPOCH.with(|epoch| epoch.get()),
-    )
-}
+// Per-arena epoch counters live on `NodeArena` (`structure_epoch`, `dirty_epoch`) so unrelated
+// windows and composers can never invalidate each other's reuse index.
 
 
 /// The hasher for maps keyed by `slot_key`.
@@ -933,6 +907,10 @@ pub struct NodeArena {
     pub(crate) free_policies: Vec<usize>,
     pub(crate) free: Vec<usize>,
     pub(crate) root: Option<usize>,
+    /// Monotonic shape counter for this arena only (alloc, free, adoption, descriptor materialization).
+    pub(crate) structure_epoch: u64,
+    /// Monotonic dirty counter for this arena only (bumped whenever a node enters the dirty set).
+    pub(crate) dirty_epoch: u64,
 }
 
 impl NodeArena {
@@ -943,7 +921,31 @@ impl NodeArena {
             free_policies: Vec::new(),
             free: Vec::new(),
             root: None,
+            structure_epoch: 1,
+            dirty_epoch: 1,
         }
+    }
+
+    #[inline]
+    pub(crate) fn mark_structure_changed(&mut self) {
+        self.structure_epoch = self.structure_epoch.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn mark_node_dirtied(&mut self) {
+        self.dirty_epoch = self.dirty_epoch.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn mark_dirty_at(&mut self, idx: usize) {
+        self.nodes[idx].dirty = true;
+        self.mark_node_dirtied();
+    }
+
+    /// The current `(structure, dirty)` epoch pair for THIS arena only.
+    #[inline]
+    pub(crate) fn change_epochs(&self) -> (u64, u64) {
+        (self.structure_epoch, self.dirty_epoch)
     }
 
     /// Allocates a measure policy in the pool (reusing a recycled slot first) and returns its index
@@ -983,7 +985,7 @@ impl NodeArena {
 
     /// Allocates or reuses a slot (the free list first) and returns its index.
     pub fn alloc(&mut self, node: LayoutNode) -> usize {
-        mark_structure_changed();
+        self.mark_structure_changed();
         if let Some(idx) = self.free.pop() {
             crate::runtime::composer::record_node_allocated(idx);
             self.nodes[idx] = node;
@@ -1011,7 +1013,7 @@ impl NodeArena {
     }
 
     pub(crate) fn free_node_skip(&mut self, idx: usize, skip: &NodeMarks, visited: &mut NodeMarks) {
-        mark_structure_changed();
+        self.mark_structure_changed();
         if !visited.insert(idx) {
             return;
         }

@@ -40,12 +40,54 @@ use std::sync::Arc;
 ///
 /// Each modifier method call returns a new Modifier (internally `elements` appends in a clone-on-write fashion).
 /// Clone is a cheap operation.
+pub(crate) const PAINT_FLAG_SHADOW: u16 = 1 << 0;
+pub(crate) const PAINT_FLAG_INNER_SHADOW: u16 = 1 << 1;
+pub(crate) const PAINT_FLAG_RIPPLE: u16 = 1 << 2;
+pub(crate) const PAINT_FLAG_CLIP: u16 = 1 << 3;
+pub(crate) const PAINT_FLAG_SCROLL: u16 = 1 << 4;
+pub(crate) const PAINT_FLAG_GRAPHICS_LAYER: u16 = 1 << 5;
+pub(crate) const PAINT_FLAG_BLUR: u16 = 1 << 6;
+pub(crate) const PAINT_FLAG_SIZE_OR_FILL: u16 = 1 << 7;
+pub(crate) const PAINT_FLAG_TEXT_VISIBLE: u16 = 1 << 8;
+pub(crate) const PAINT_FLAG_DRAW: u16 = 1 << 9;
+
+fn element_paint_flags(el: &ModifierElement) -> u16 {
+    match el {
+        ModifierElement::Shadow { clip, .. } => {
+            PAINT_FLAG_SHADOW | if *clip { PAINT_FLAG_CLIP } else { 0 }
+        }
+        ModifierElement::InnerShadow { .. } => PAINT_FLAG_INNER_SHADOW,
+        ModifierElement::Ripple { .. } => PAINT_FLAG_RIPPLE,
+        ModifierElement::Clip { .. } => PAINT_FLAG_CLIP,
+        ModifierElement::VerticalScroll { .. } | ModifierElement::HorizontalScroll { .. } => {
+            PAINT_FLAG_SCROLL | PAINT_FLAG_CLIP
+        }
+        ModifierElement::GraphicsLayer { .. } => PAINT_FLAG_GRAPHICS_LAYER,
+        ModifierElement::Blur { .. } => PAINT_FLAG_BLUR,
+        ModifierElement::Size { .. }
+        | ModifierElement::FillMaxWidth { .. }
+        | ModifierElement::FillMaxHeight { .. }
+        | ModifierElement::FillMaxSize { .. } => PAINT_FLAG_SIZE_OR_FILL,
+        ModifierElement::TextContent { overflow, .. }
+        | ModifierElement::RichTextContent { overflow, .. } => {
+            if *overflow == crate::text::TextOverflow::Visible {
+                PAINT_FLAG_TEXT_VISIBLE
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Modifier {
     elements: Vec<ModifierElement>,
     nodes: Vec<ModifierNode>,
     /// The written order of `elements` and `nodes`, as indices into them.
     chain: Vec<crate::modifier::element::ChainEntry>,
+    /// Bitmask summarizing paint-relevant elements for O(1) pass skips.
+    paint_flags: u16,
 }
 
 impl Modifier {
@@ -55,11 +97,18 @@ impl Modifier {
             elements: Vec::new(),
             nodes: Vec::new(),
             chain: Vec::new(),
+            paint_flags: 0,
         }
+    }
+
+    #[inline]
+    pub(crate) fn paint_flags(&self) -> u16 {
+        self.paint_flags
     }
 
     /// Internal method: appends one element and returns a new Modifier
     pub(crate) fn push(mut self, element: ModifierElement) -> Self {
+        self.paint_flags |= element_paint_flags(&element);
         let index = self.elements.len() as u32;
         self.elements.push(element);
         self.chain
@@ -90,6 +139,7 @@ impl Modifier {
     pub fn then(mut self, other: Modifier) -> Self {
         let element_base = self.elements.len() as u32;
         let node_base = self.nodes.len() as u32;
+        self.paint_flags |= other.paint_flags;
         self.elements.extend(other.elements);
         self.nodes.extend(other.nodes);
         // `other`'s chain is relative to its own vectors; rebase it onto the merged ones.
@@ -208,8 +258,10 @@ impl Modifier {
         // the original indices over would name the wrong element.
         let mut layout = Vec::new();
         let mut layout_chain = Vec::new();
+        let mut layout_flags = 0u16;
         let mut rest = Vec::new();
         let mut rest_chain = Vec::new();
+        let mut rest_flags = self.paint_flags & PAINT_FLAG_DRAW;
         // Element indices increase along the chain, so one iterator walks them all.
         let mut source = std::mem::take(&mut self.elements).into_iter();
         let mut seen = 0usize;
@@ -223,11 +275,13 @@ impl Modifier {
                         layout_chain.push(crate::modifier::element::ChainEntry::Element(
                             layout.len() as u32,
                         ));
+                        layout_flags |= element_paint_flags(&element);
                         layout.push(element);
                     } else {
                         rest_chain.push(crate::modifier::element::ChainEntry::Element(
                             rest.len() as u32
                         ));
+                        rest_flags |= element_paint_flags(&element);
                         rest.push(element);
                     }
                 }
@@ -241,11 +295,13 @@ impl Modifier {
                 elements: layout,
                 nodes: Vec::new(),
                 chain: layout_chain,
+                paint_flags: layout_flags,
             },
             Modifier {
                 elements: rest,
                 nodes: self.nodes,
                 chain: rest_chain,
+                paint_flags: rest_flags,
             },
         )
     }
@@ -299,6 +355,9 @@ impl Modifier {
     }
 
     pub(crate) fn push_node(mut self, node: ModifierNode) -> Self {
+        if matches!(node, ModifierNode::Draw(_) | ModifierNode::DrawWrap(_)) {
+            self.paint_flags |= PAINT_FLAG_DRAW;
+        }
         let index = self.nodes.len() as u32;
         self.nodes.push(node);
         self.chain

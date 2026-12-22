@@ -27,6 +27,8 @@ pub(crate) struct DependencyFrame {
     buffer: Vec<(Arc<StateSignal>, u64)>,
     /// The `(signal, revision)` observations made by the same frame, kept for the read recheck.
     revisions: Vec<(Arc<StateSignal>, u64)>,
+    /// Signals already subscribed in this frame (`signal_id -> observed_revision`).
+    subscribed_in_frame: std::collections::HashMap<StateId, u64>,
     mode: DepMode,
     recorder_queue: Option<Weak<ComposerSubscription>>,
 }
@@ -48,6 +50,7 @@ thread_local! {
     static DEP_BUFFER: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Revision observed for each read of the active frame, parallel to `DEP_BUFFER`.
     static DEP_REVISIONS: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FRAME_SUBSCRIBED: std::cell::RefCell<std::collections::HashMap<StateId, u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static DEP_MODE: std::cell::Cell<DepMode> = const { std::cell::Cell::new(DepMode::None) };
     /// Reads recorded under `DepMode::Place`, kept apart from the measure buffer.
     static PLACE_BUFFER: std::cell::RefCell<Vec<(Arc<StateSignal>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -69,6 +72,7 @@ pub(crate) fn push_dependency_frame(
         id: frame_id,
         buffer: DEP_BUFFER.with(|b| std::mem::take(&mut *b.borrow_mut())),
         revisions: DEP_REVISIONS.with(|r| std::mem::take(&mut *r.borrow_mut())),
+        subscribed_in_frame: FRAME_SUBSCRIBED.with(|s| std::mem::take(&mut *s.borrow_mut())),
         mode: DEP_MODE.with(|m| {
             let previous = m.get();
             m.set(mode);
@@ -103,6 +107,7 @@ pub(crate) fn restore_dependency_frame(frame_id: u64) -> bool {
 
     DEP_BUFFER.with(|b| *b.borrow_mut() = previous.buffer);
     DEP_REVISIONS.with(|r| *r.borrow_mut() = previous.revisions);
+    FRAME_SUBSCRIBED.with(|s| *s.borrow_mut() = previous.subscribed_in_frame);
     DEP_MODE.with(|m| m.set(previous.mode));
     RECORDER_QUEUE.with(|q| *q.borrow_mut() = previous.recorder_queue);
     true
@@ -244,6 +249,7 @@ impl Drop for DependencyReadCheckpoint {
     fn drop(&mut self) {
         if !self.committed {
             DEP_BUFFER.with(|b| b.borrow_mut().truncate(self.length));
+            FRAME_SUBSCRIBED.with(|s| s.borrow_mut().retain(|id, _| self.baseline_signals.contains(id)));
             if let Some(queue) = &self.subscription {
                 queue.retain_signals(&self.baseline_signals);
             }
@@ -272,7 +278,16 @@ pub(crate) fn record_dep(
     let Some(recorder) = recorder else {
         return None;
     };
+    let sid = signal.id();
+    if let Some(rev) = FRAME_SUBSCRIBED.with(|s| s.borrow().get(&sid).copied()) {
+        return Some((recorder, rev));
+    }
     let observed_revision = recorder.subscribe_signal(&signal);
+    if let Some(rev) = observed_revision {
+        FRAME_SUBSCRIBED.with(|s| {
+            s.borrow_mut().insert(sid, rev);
+        });
+    }
     observed_revision.map(|revision| (recorder, revision))
 }
 

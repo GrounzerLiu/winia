@@ -97,7 +97,7 @@ mod core_tests {
 
         // A frame that only changed a label: one node became dirty, the shape did not move.
         let dirty_key = composer.arena.nodes[1].slot_key;
-        composer.arena.nodes[1].mark_dirty();
+        composer.arena.mark_dirty_at(1);
         composer.layout_dirty_keys.insert(dirty_key);
 
         let skips = super::engine::INDEX_SKIPS.with(|count| count.get());
@@ -9018,5 +9018,70 @@ mod cleanup_tests {
         assert!(composer.recompose(|ctx| build(ctx, &roots)));
         composer.layout(Constraints::new(0.0, 200.0, 0.0, 100.0));
         assert_eq!(roots.get(), 1, "updating a selectable label must recompose the root");
+    }
+
+    #[test]
+    fn compose_dependency_rollback_preserves_concurrent_external_pending_write() {
+        let state = State::new(0i32);
+        let should_panic = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut composer = Composer::new();
+        let st = state.clone();
+        let flag = should_panic.clone();
+        assert!(composer.recompose(|ctx| {
+            let _ = st.get();
+            let key = ctx.next_key();
+            ctx.start_leaf(key, Modifier::new());
+            ctx.end_node();
+            if flag.load(std::sync::atomic::Ordering::Acquire) {
+                // Simulate an external thread notifying a baseline signal right before unwinding.
+                st.set(42);
+                panic!("late compose panic");
+            }
+        }));
+        let pending_before = composer.pending_states.len();
+        assert_eq!(pending_before, 0);
+        should_panic.store(true, std::sync::atomic::Ordering::Release);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let st = state.clone();
+            let flag = should_panic.clone();
+            composer.compose(|ctx| {
+                let _ = st.get();
+                let key = ctx.next_key();
+                ctx.start_leaf(key, Modifier::new());
+                ctx.end_node();
+                if flag.load(std::sync::atomic::Ordering::Acquire) {
+                    st.set(42);
+                    panic!("late compose panic");
+                }
+            });
+        }));
+        assert!(res.is_err());
+        assert!(
+            composer.pending_states.pending_ids().contains(&state.signal_id()),
+            "rollback must preserve external notifications on committed signals"
+        );
+    }
+
+    #[test]
+    fn per_arena_epochs_do_not_cross_invalidate_unrelated_composers() {
+        let mut a = Composer::new();
+        let mut b = Composer::new();
+        let build = |ctx: &mut ComposeCtx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            let leaf = ctx.next_key();
+            ctx.start_leaf(leaf, Modifier::new());
+            ctx.end_node();
+            ctx.end_node();
+        };
+        assert!(a.recompose(build));
+        a.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        let epochs_a_before = a.arena.change_epochs();
+
+        // Mutating an unrelated composer must not advance composer A's epochs.
+        assert!(b.recompose(build));
+        b.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        assert_eq!(a.arena.change_epochs(), epochs_a_before);
+        assert_ne!(b.arena.change_epochs(), (1, 1));
     }
 }

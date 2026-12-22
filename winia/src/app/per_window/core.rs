@@ -1532,7 +1532,7 @@ impl PerWindow {
     pub(crate) fn recompose_layout_render(
         &mut self,
         window_id: WindowId,
-        after_draw: impl FnOnce(&[LayoutNode], usize, &mut skia_safe::Surface),
+        after_draw: impl FnOnce(&[LayoutNode], usize),
     ) {
         #[cfg(feature = "fps")]
         let frame_started = std::time::Instant::now();
@@ -1768,8 +1768,9 @@ impl PerWindow {
                         // being painted; it never asks for one of its own.
                         #[cfg(feature = "fps")]
                         crate::fps::draw(canvas, sf);
-                        after_draw(nodes, root_idx, surface);
                     });
+                    // Run debug/semantics export outside sw.draw so paint/submit timings exclude it.
+                    after_draw(nodes, root_idx);
                     #[cfg(feature = "fps")]
                     {
                         draw_elapsed = draw_started.elapsed();

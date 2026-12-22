@@ -545,8 +545,9 @@ impl LayoutTransaction {
         // Every node still in the arena existed before the pass (new nodes were truncated above).
         // Force a complete retry. This is safer than restoring a partially rebuilt paragraph or
         // measurement cache.
+        composer.arena.mark_node_dirtied();
         for node in composer.arena.nodes.iter_mut() {
-            node.mark_dirty();
+            node.dirty = true;
             node.layout_dirty = false;
             node.place_dirty = false;
             node.cached_constraints = None;
@@ -584,6 +585,15 @@ impl Drop for LayoutTransaction {
 /// This is intentionally narrower than a SlotTable/arena transaction: it restores
 /// only graph state and subscriptions after a late compose panic.
 pub(super) struct ComposeDependencySnapshot {
+    /// Lazily populated only right before `reconcile_compose_deps` mutates the graphs.
+    pub(super) graphs: Option<ComposeDependencyGraphs>,
+    pub(super) pending: Vec<StateId>,
+    pub(super) dirty_keys: Option<(crate::layout::node::SlotKeySet, crate::layout::node::SlotKeySet, HashSet<u64>)>,
+    /// Exact set of signals subscribed before this compose pass began.
+    pub(super) baseline_signals: HashMap<StateId, Arc<StateSignal>>,
+}
+
+pub(super) struct ComposeDependencyGraphs {
     pub(super) compose_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
     pub(super) slot_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) signal_handles: HashMap<StateId, Arc<StateSignal>>,
@@ -591,10 +601,6 @@ pub(super) struct ComposeDependencySnapshot {
     pub(super) place_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
-    pub(super) pending: Vec<StateId>,
-    pub(super) layout_dirty_keys: crate::layout::node::SlotKeySet,
-    pub(super) place_dirty_keys: crate::layout::node::SlotKeySet,
-    pub(super) removed_slot_keys: HashSet<u64>,
 }
 
 /// Restores dependency maps and live signal subscriptions if compose panics
@@ -614,18 +620,21 @@ impl ComposeDependencyTransaction {
         let snapshot = if skip {
             None
         } else {
+            let mut baseline_signals = HashMap::with_capacity(
+                composer.signal_handles.len() + composer.layout_signal_handles.len(),
+            );
+            for (&id, sig) in composer
+                .signal_handles
+                .iter()
+                .chain(composer.layout_signal_handles.iter())
+            {
+                baseline_signals.entry(id).or_insert_with(|| sig.clone());
+            }
             Some(ComposeDependencySnapshot {
-                compose_slot_reads: composer.compose_slot_reads.clone(),
-                slot_deps: composer.slot_deps.clone(),
-                signal_handles: composer.signal_handles.clone(),
-                layout_slot_reads: composer.layout_slot_reads.clone(),
-                place_slot_reads: composer.place_slot_reads.clone(),
-                layout_deps: composer.layout_deps.clone(),
-                layout_signal_handles: composer.layout_signal_handles.clone(),
+                graphs: None,
                 pending: composer.pending_states.pending_ids(),
-                layout_dirty_keys: composer.layout_dirty_keys.clone(),
-                place_dirty_keys: composer.place_dirty_keys.clone(),
-                removed_slot_keys: composer.removed_slot_keys.clone(),
+                dirty_keys: None,
+                baseline_signals,
             })
         };
         Self {
@@ -640,43 +649,72 @@ impl ComposeDependencyTransaction {
         self.committed = true;
     }
 
+    /// Capture the dependency graphs lazily immediately before mutation.
+    pub(super) fn capture_graphs(&mut self, composer: &Composer) {
+        if let Some(snapshot) = &mut self.snapshot
+            && snapshot.graphs.is_none()
+        {
+            snapshot.graphs = Some(ComposeDependencyGraphs {
+                compose_slot_reads: composer.compose_slot_reads.clone(),
+                slot_deps: composer.slot_deps.clone(),
+                signal_handles: composer.signal_handles.clone(),
+                layout_slot_reads: composer.layout_slot_reads.clone(),
+                place_slot_reads: composer.place_slot_reads.clone(),
+                layout_deps: composer.layout_deps.clone(),
+                layout_signal_handles: composer.layout_signal_handles.clone(),
+            });
+        }
+    }
+
+    /// Capture dirty/removed key sets lazily before the compose tail modifies them.
+    pub(super) fn capture_dirty_keys(&mut self, composer: &Composer) {
+        if let Some(snapshot) = &mut self.snapshot
+            && snapshot.dirty_keys.is_none()
+        {
+            snapshot.dirty_keys = Some((
+                composer.layout_dirty_keys.clone(),
+                composer.place_dirty_keys.clone(),
+                composer.removed_slot_keys.clone(),
+            ));
+        }
+    }
+
     unsafe fn rollback(&mut self) {
         let Some(snapshot) = self.snapshot.take() else {
             return;
         };
         let composer = unsafe { &mut *self.composer };
-        composer.compose_slot_reads = snapshot.compose_slot_reads;
-        composer.slot_deps = snapshot.slot_deps;
-        composer.signal_handles = snapshot.signal_handles;
-        composer.layout_slot_reads = snapshot.layout_slot_reads;
-        composer.place_slot_reads = snapshot.place_slot_reads;
-        composer.layout_deps = snapshot.layout_deps;
-        composer.layout_signal_handles = snapshot.layout_signal_handles;
-        composer.layout_dirty_keys = snapshot.layout_dirty_keys;
-        composer.place_dirty_keys = snapshot.place_dirty_keys;
-        composer.removed_slot_keys = snapshot.removed_slot_keys;
+        if let Some(graphs) = snapshot.graphs {
+            composer.compose_slot_reads = graphs.compose_slot_reads;
+            composer.slot_deps = graphs.slot_deps;
+            composer.signal_handles = graphs.signal_handles;
+            composer.layout_slot_reads = graphs.layout_slot_reads;
+            composer.place_slot_reads = graphs.place_slot_reads;
+            composer.layout_deps = graphs.layout_deps;
+            composer.layout_signal_handles = graphs.layout_signal_handles;
+        }
+        if let Some((layout_dirty, place_dirty, removed)) = snapshot.dirty_keys {
+            composer.layout_dirty_keys = layout_dirty;
+            composer.place_dirty_keys = place_dirty;
+            composer.removed_slot_keys = removed;
+        }
 
-        // Remove every live subscription created or retained by the failed
-        // frame before restoring the committed signal set. Otherwise a signal
-        // that only appeared in the failed graph can still enqueue the queue.
-        composer.pending_states.retain_signals(&HashSet::new());
+        // Remove only subscriptions added during the failed frame; keep baseline subscriptions
+        // intact so external notifications arriving concurrently are never dropped.
+        composer
+            .pending_states
+            .retain_signals_where(|id| snapshot.baseline_signals.contains_key(id));
 
-        // Restore the exact pending batch from before this compose began.
-        // Notifications produced by the failed frame must not leak into the
-        // restored dependency graph.
-        composer.pending_states.drain();
+        // Restore the pre-pass pending batch without calling `drain()`: concurrent writes from
+        // other threads to committed signals must survive a failed compose pass.
+        composer
+            .pending_states
+            .drain_matching(|id| !snapshot.baseline_signals.contains_key(&id));
         composer.pending_states.restore_pending(&snapshot.pending);
 
-        // Replace the queue's signal set with the last committed handles.
-        let mut restored = HashSet::new();
-        for signal in composer
-            .signal_handles
-            .values()
-            .chain(composer.layout_signal_handles.values())
-        {
-            if restored.insert(signal.id()) {
-                composer.pending_states.subscribe_signal(signal);
-            }
+        // Ensure every baseline handle removed during cleanup is re-subscribed.
+        for signal in snapshot.baseline_signals.values() {
+            composer.pending_states.subscribe_signal(signal);
         }
 
         composer.debug_assert_dependency_graphs();

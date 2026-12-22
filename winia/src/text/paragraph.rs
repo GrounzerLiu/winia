@@ -76,6 +76,7 @@ pub struct Paragraph {
     pub(crate) byte_to_utf16_indices: IndexBiMap,
     pub(crate) byte_to_glyph_indices: IndexBiMap,
     display_span: Option<DisplaySpan>,
+    last_layout_width: Option<scalar>,
 }
 
 impl Paragraph {
@@ -89,6 +90,7 @@ impl Paragraph {
     ) -> Self {
         Self {
             display_span: None,
+            last_layout_width: None,
             paragraph,
             placeholders: Vec::from(placeholders),
             line_breaks: line_breaks.clone(),
@@ -366,9 +368,18 @@ impl Paragraph {
     }
 
     pub fn layout(&mut self, width: scalar) {
+        if self
+            .last_layout_width
+            .is_some_and(|prev| (prev - width).abs() <= 0.001)
+        {
+            return;
+        }
+        #[cfg(feature = "fps")]
+        crate::fps::note_para_layout();
         #[cfg(feature = "bench-internals")]
         let started = std::time::Instant::now();
         self.paragraph.layout(width);
+        self.last_layout_width = Some(width);
         #[cfg(feature = "bench-internals")]
         crate::layout::node::add_text_measure(started.elapsed());
     }
@@ -433,6 +444,7 @@ impl Paragraph {
     }
 
     pub fn mark_dirty(&mut self) {
+        self.last_layout_width = None;
         self.paragraph.mark_dirty();
     }
 
@@ -812,5 +824,27 @@ mod paragraph_tests {
             skia_safe::textlayout::RectWidthStyle::Max,
         );
         assert!(!rects.is_empty());
+    }
+
+    #[test]
+    fn paragraph_layout_width_cache_skips_same_width_and_invalidates_on_dirty() {
+        let mut fc = FontCollection::new();
+        fc.set_default_font_manager(FontMgr::default(), None);
+        let style = ParagraphStyle::default();
+        let mut b = ParagraphBuilder::new(&style, fc);
+        let mut ts = TextStyle::new();
+        ts.set_font_size(16.0);
+        b.push_style(&ts);
+        b.add_text("Cache me across frames");
+        let mut p = b.build();
+        assert_eq!(p.last_layout_width, None);
+        p.layout(200.0);
+        assert_eq!(p.last_layout_width, Some(200.0));
+        p.layout(200.0005);
+        assert_eq!(p.last_layout_width, Some(200.0));
+        p.layout(120.0);
+        assert_eq!(p.last_layout_width, Some(120.0));
+        p.mark_dirty();
+        assert_eq!(p.last_layout_width, None);
     }
 }

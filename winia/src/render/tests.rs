@@ -1038,3 +1038,21 @@ fn safe_cull_preserves_overflow_sources_and_allows_clipped_containers() {
     assert!(node_may_overflow_cull_margin(&wide_shadow, 128.0));
     plain.children.clear();
 }
+
+#[test]
+fn modifier_paint_flags_track_shadow_clip_scroll_and_split() {
+    use crate::graphics::{Color, ShadowParams, Shape};
+    let m = crate::modifier::Modifier::new()
+        .clip(Shape::Rectangle)
+        .drop_shadow(Shape::Rectangle, ShadowParams::new(8.0, 0.0, 2.0, Color::BLACK, 0.3))
+        .size(100.0, 40.0);
+    let flags = m.paint_flags();
+    assert_ne!(flags & crate::modifier::PAINT_FLAG_CLIP, 0);
+    assert_ne!(flags & crate::modifier::PAINT_FLAG_SHADOW, 0);
+    assert_ne!(flags & crate::modifier::PAINT_FLAG_SIZE_OR_FILL, 0);
+    assert_eq!(flags & crate::modifier::PAINT_FLAG_RIPPLE, 0);
+    let (layout_m, rest_m) = m.split_parent_data();
+    assert_eq!(layout_m.paint_flags() & crate::modifier::PAINT_FLAG_SHADOW, 0);
+    assert_ne!(rest_m.paint_flags() & crate::modifier::PAINT_FLAG_SHADOW, 0);
+    assert_ne!(rest_m.paint_flags() & crate::modifier::PAINT_FLAG_CLIP, 0);
+}

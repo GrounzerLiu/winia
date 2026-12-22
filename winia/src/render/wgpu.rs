@@ -1,6 +1,6 @@
 //! Skia Graphite rendering into a wgpu swapchain texture.
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::convert::AsRef;
 use std::future::Future;
 use std::ops::Deref;
@@ -706,11 +706,106 @@ impl WgpuRenderer {
 }
 
 const MAX_CACHED_IMAGES: usize = 256;
+const MAX_CACHED_IMAGE_BYTES: usize = 128 * 1024 * 1024;
+
+type ImageCacheKey = (u32, bool);
+
+struct CachedImageEntry {
+    image: Image,
+    bytes: usize,
+    prev: Option<ImageCacheKey>,
+    next: Option<ImageCacheKey>,
+}
+
+#[derive(Default)]
+struct ImageLruState {
+    entries: HashMap<ImageCacheKey, CachedImageEntry>,
+    head: Option<ImageCacheKey>,
+    tail: Option<ImageCacheKey>,
+    total_bytes: usize,
+}
+
+impl ImageLruState {
+    fn detach(&mut self, key: ImageCacheKey) -> Option<(Image, usize)> {
+        let entry = self.entries.remove(&key)?;
+        if let Some(prev) = entry.prev {
+            if let Some(p) = self.entries.get_mut(&prev) {
+                p.next = entry.next;
+            }
+        } else {
+            self.head = entry.next;
+        }
+        if let Some(next) = entry.next {
+            if let Some(n) = self.entries.get_mut(&next) {
+                n.prev = entry.prev;
+            }
+        } else {
+            self.tail = entry.prev;
+        }
+        self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+        Some((entry.image, entry.bytes))
+    }
+
+    fn push_back(&mut self, key: ImageCacheKey, image: Image, bytes: usize) {
+        let prev = self.tail;
+        if let Some(t) = prev {
+            if let Some(tail_entry) = self.entries.get_mut(&t) {
+                tail_entry.next = Some(key);
+            }
+        } else {
+            self.head = Some(key);
+        }
+        self.tail = Some(key);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.entries.insert(
+            key,
+            CachedImageEntry {
+                image,
+                bytes,
+                prev,
+                next: None,
+            },
+        );
+    }
+
+    fn get_touch(&mut self, key: ImageCacheKey) -> Option<Image> {
+        if !self.entries.contains_key(&key) {
+            return None;
+        }
+        if self.tail == Some(key) {
+            return self.entries.get(&key).map(|e| e.image.clone());
+        }
+        let (image, bytes) = self.detach(key)?;
+        self.push_back(key, image.clone(), bytes);
+        Some(image)
+    }
+
+    fn insert(&mut self, key: ImageCacheKey, image: Image, bytes: usize) {
+        let _ = self.detach(key);
+        self.push_back(key, image, bytes);
+        while self.entries.len() > MAX_CACHED_IMAGES || self.total_bytes > MAX_CACHED_IMAGE_BYTES {
+            let Some(oldest) = self.head else {
+                break;
+            };
+            if self.entries.len() == 1 {
+                break;
+            }
+            let _ = self.detach(oldest);
+        }
+    }
+}
+
+fn estimate_image_bytes(image: &Image, mipmapped: bool) -> usize {
+    let info = image.image_info();
+    let base = info
+        .compute_min_byte_size()
+        .max((info.width().max(1) as usize) * (info.height().max(1) as usize) * 4);
+    if mipmapped { base + base / 3 } else { base }
+}
 
 #[derive(Default)]
 struct CachingImageProvider {
-    cache: RefCell<HashMap<(u32, bool), Image>>,
-    order: RefCell<VecDeque<(u32, bool)>>,
+    state: RefCell<ImageLruState>,
 }
 
 impl graphite::ImageProvider for CachingImageProvider {
@@ -721,34 +816,16 @@ impl graphite::ImageProvider for CachingImageProvider {
         required: RequiredProperties,
     ) -> Option<Image> {
         let key = (image.unique_id(), required.mipmapped);
-        if let Some(cached) = self.cache.borrow().get(&key).cloned() {
-            if let Some(index) = self
-                .order
-                .borrow_mut()
-                .iter()
-                .position(|entry| *entry == key)
-            {
-                self.order.borrow_mut().remove(index);
-            }
-            self.order.borrow_mut().push_back(key);
+        if let Some(cached) = self.state.borrow_mut().get_touch(key) {
             return Some(cached);
         }
 
         // Uploading a picture-backed image can re-enter this provider, so never hold a cache borrow
         // across the upload. The returned texture preserves the source image's required properties.
+        let mipmapped = required.mipmapped;
         let uploaded = recorder.texture_from_image(image, required)?;
-        self.cache.borrow_mut().insert(key, uploaded.clone());
-        self.order.borrow_mut().push_back(key);
-        loop {
-            let len = self.order.borrow().len();
-            if len <= MAX_CACHED_IMAGES {
-                break;
-            }
-            let oldest = self.order.borrow_mut().pop_front();
-            if let Some(oldest) = oldest {
-                self.cache.borrow_mut().remove(&oldest);
-            }
-        }
+        let bytes = estimate_image_bytes(&uploaded, mipmapped);
+        self.state.borrow_mut().insert(key, uploaded.clone(), bytes);
         Some(uploaded)
     }
 }
@@ -851,5 +928,23 @@ mod tests {
         assert!(!should_reconfigure_surface(true, 800, 600, 800, 600));
         assert!(should_reconfigure_surface(true, 800, 600, 801, 600));
         assert!(should_reconfigure_surface(true, 800, 600, 800, 601));
+    }
+
+    #[test]
+    fn image_lru_evicts_least_recently_used_and_respects_byte_budget() {
+        let make_img = || {
+            let mut s = skia_safe::surfaces::raster_n32_premul((4, 4)).expect("raster surface");
+            s.image_snapshot()
+        };
+        let mut lru = ImageLruState::default();
+        lru.insert((1, false), make_img(), 60 * 1024 * 1024);
+        lru.insert((2, false), make_img(), 60 * 1024 * 1024);
+        assert!(lru.get_touch((1, false)).is_some());
+        // Inserting a third 60 MiB entry exceeds 128 MiB budget and must evict LRU key 2 (not 1).
+        lru.insert((3, false), make_img(), 60 * 1024 * 1024);
+        assert!(lru.entries.contains_key(&(1, false)));
+        assert!(!lru.entries.contains_key(&(2, false)));
+        assert!(lru.entries.contains_key(&(3, false)));
+        assert!(lru.total_bytes <= MAX_CACHED_IMAGE_BYTES);
     }
 }

@@ -311,6 +311,170 @@ pub(super) fn shadow_path(rect: Rect, shape: &crate::graphics::Shape) -> skia_sa
 ///    no offscreen edge clamp/crop) + CropRect to bound the blur input range
 ///    (content rect ± pad — the blur can overflow the image bounds correctly)
 /// 5. The offset is applied at the draw_image position (reference implementation: y + shadow_offset)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ShadowMaskKey {
+    w_px: i32,
+    h_px: i32,
+    shape_hash: u64,
+    spread_bits: u32,
+    argb: [u8; 4],
+    alpha_bits: u32,
+}
+
+fn shadow_shape_key(shape: &crate::graphics::Shape) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match shape {
+        crate::graphics::Shape::Rectangle => 0u8.hash(&mut h),
+        crate::graphics::Shape::RoundedRect { corner_radius } => {
+            1u8.hash(&mut h);
+            corner_radius.to_bits().hash(&mut h);
+        }
+        crate::graphics::Shape::PillToRounded { corner_radius, t } => {
+            2u8.hash(&mut h);
+            corner_radius.to_bits().hash(&mut h);
+            t.to_bits().hash(&mut h);
+        }
+        crate::graphics::Shape::TopRoundedRect { radius } => {
+            3u8.hash(&mut h);
+            radius.to_bits().hash(&mut h);
+        }
+        crate::graphics::Shape::RightRoundedRect { radius } => {
+            4u8.hash(&mut h);
+            radius.to_bits().hash(&mut h);
+        }
+        crate::graphics::Shape::LeftRoundedRect { radius } => {
+            5u8.hash(&mut h);
+            radius.to_bits().hash(&mut h);
+        }
+        crate::graphics::Shape::Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        } => {
+            6u8.hash(&mut h);
+            top_left.to_bits().hash(&mut h);
+            top_right.to_bits().hash(&mut h);
+            bottom_right.to_bits().hash(&mut h);
+            bottom_left.to_bits().hash(&mut h);
+        }
+        crate::graphics::Shape::Pill => 7u8.hash(&mut h),
+        crate::graphics::Shape::Circle => 8u8.hash(&mut h),
+    }
+    h.finish()
+}
+
+fn draw_shadow_mask_shape(
+    sc: &skia_safe::Canvas,
+    local: Rect,
+    shape: &crate::graphics::Shape,
+    paint: &skia_safe::Paint,
+) {
+    match shape {
+        crate::graphics::Shape::Rectangle => {
+            sc.draw_rect(local, paint);
+        }
+        crate::graphics::Shape::RoundedRect { corner_radius } => {
+            sc.draw_rrect(
+                RRect::new_rect_xy(local, *corner_radius, *corner_radius),
+                paint,
+            );
+        }
+        crate::graphics::Shape::PillToRounded { corner_radius, t } => {
+            let percent = local.width().min(local.height()) / 2.0;
+            let r = percent + (*corner_radius - percent) * *t;
+            sc.draw_rrect(RRect::new_rect_xy(local, r, r), paint);
+        }
+        crate::graphics::Shape::TopRoundedRect { radius } => {
+            let rr = RRect::new_rect_radii(
+                local,
+                &[
+                    skia_safe::Vector::new(*radius, *radius),
+                    skia_safe::Vector::new(*radius, *radius),
+                    skia_safe::Vector::new(0.0, 0.0),
+                    skia_safe::Vector::new(0.0, 0.0),
+                ],
+            );
+            sc.draw_rrect(rr, paint);
+        }
+        crate::graphics::Shape::RightRoundedRect { radius } => {
+            sc.draw_rrect(rrect_right_rounded(local, *radius), paint);
+        }
+        crate::graphics::Shape::LeftRoundedRect { radius } => {
+            sc.draw_rrect(rrect_left_rounded(local, *radius), paint);
+        }
+        crate::graphics::Shape::Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        } => {
+            sc.draw_rrect(
+                rrect_corners(local, *top_left, *top_right, *bottom_right, *bottom_left),
+                paint,
+            );
+        }
+        crate::graphics::Shape::Pill | crate::graphics::Shape::Circle => {
+            let r = local.width().min(local.height()) / 2.0;
+            sc.draw_rrect(RRect::new_rect_xy(local, r, r), paint);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ShadowMaskCache {
+    map: std::collections::HashMap<ShadowMaskKey, (skia_safe::Image, usize)>,
+    order: std::collections::VecDeque<ShadowMaskKey>,
+    bytes: usize,
+}
+
+const MAX_SHADOW_MASKS: usize = 64;
+const MAX_SHADOW_MASK_BYTES: usize = 16 * 1024 * 1024;
+
+thread_local! {
+    static SHADOW_MASK_CACHE: std::cell::RefCell<ShadowMaskCache> =
+        std::cell::RefCell::new(ShadowMaskCache::default());
+}
+
+fn shadow_cache_get(key: &ShadowMaskKey) -> Option<skia_safe::Image> {
+    SHADOW_MASK_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let img = cache.map.get(key).map(|(img, _)| img.clone())?;
+        if let Some(pos) = cache.order.iter().position(|k| k == key) {
+            cache.order.remove(pos);
+            cache.order.push_back(*key);
+        }
+        Some(img)
+    })
+}
+
+fn shadow_cache_insert(key: ShadowMaskKey, img: skia_safe::Image, bytes: usize) {
+    SHADOW_MASK_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, old_bytes)) = cache.map.remove(&key) {
+            cache.bytes = cache.bytes.saturating_sub(old_bytes);
+            if let Some(pos) = cache.order.iter().position(|k| k == &key) {
+                cache.order.remove(pos);
+            }
+        }
+        cache.bytes = cache.bytes.saturating_add(bytes);
+        cache.map.insert(key, (img, bytes));
+        cache.order.push_back(key);
+        while cache.map.len() > MAX_SHADOW_MASKS || cache.bytes > MAX_SHADOW_MASK_BYTES {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            if cache.map.len() == 1 {
+                break;
+            }
+            if let Some((_, old_bytes)) = cache.map.remove(&oldest) {
+                cache.bytes = cache.bytes.saturating_sub(old_bytes);
+            }
+        }
+    })
+}
+
 pub(super) fn draw_shadow_layer(
     canvas: &Canvas,
     rect: Rect,
@@ -328,150 +492,62 @@ pub(super) fn draw_shadow_layer(
     // Outset the blur input range (CropRect bounds = content ± pad) — same as the reference implementation's e×6
     let pad = params.radius * 2.0 + params.spread * 2.0;
 
-    // 1. Offscreen (content size)
-    let Some(mut surface) =
-        surfaces::raster_n32_premul((w.ceil().max(1.0) as i32, h.ceil().max(1.0) as i32))
-    else {
-        return;
+    let w_px = w.ceil().max(1.0) as i32;
+    let h_px = h.ceil().max(1.0) as i32;
+    let alpha_bits = params.alpha.clamp(0.0, 1.0).to_bits();
+    let key = ShadowMaskKey {
+        w_px,
+        h_px,
+        shape_hash: shadow_shape_key(shape),
+        spread_bits: params.spread.to_bits(),
+        argb: [params.color.a, params.color.r, params.color.g, params.color.b],
+        alpha_bits,
     };
-    #[cfg(feature = "fps")]
-    crate::fps::note_raster_surface();
-    let sc = surface.canvas();
-    sc.clear(skia_safe::Color::TRANSPARENT);
-    let local = Rect::new(0.0, 0.0, w, h);
-    // 2. White shape
-    let mut mask = Paint::default();
-    mask.set_color(skia_safe::Color::WHITE);
-    mask.set_anti_alias(true);
-    match shape {
-        crate::graphics::Shape::Rectangle => {
-            sc.draw_rect(local, &mask);
+    let image = if let Some(cached) = shadow_cache_get(&key) {
+        cached
+    } else {
+        // 1. Offscreen (content size)
+        let Some(mut surface) = surfaces::raster_n32_premul((w_px, h_px)) else {
+            return;
+        };
+        #[cfg(feature = "fps")]
+        crate::fps::note_raster_surface();
+        let sc = surface.canvas();
+        sc.clear(skia_safe::Color::TRANSPARENT);
+        let local = Rect::new(0.0, 0.0, w, h);
+        // 2. White shape
+        let mut mask = Paint::default();
+        mask.set_color(skia_safe::Color::WHITE);
+        mask.set_anti_alias(true);
+        draw_shadow_mask_shape(sc, local, shape, &mask);
+        // spread: outer stroke (Fill + Stroke two passes — same as Compose createOuterShadowBitmap)
+        if params.spread > 0.0 {
+            let mut stroke = Paint::default();
+            stroke.set_color(skia_safe::Color::WHITE);
+            stroke.set_anti_alias(true);
+            stroke.set_style(PaintStyle::Stroke);
+            stroke.set_stroke_width(params.spread * 2.0);
+            draw_shadow_mask_shape(sc, local, shape, &stroke);
         }
-        crate::graphics::Shape::RoundedRect { corner_radius } => {
-            sc.draw_rrect(
-                RRect::new_rect_xy(local, *corner_radius, *corner_radius),
-                &mask,
-            );
-        }
-        crate::graphics::Shape::PillToRounded { corner_radius, t } => {
-            let percent = local.width().min(local.height()) / 2.0;
-            let r = percent + (*corner_radius - percent) * *t;
-            sc.draw_rrect(RRect::new_rect_xy(local, r, r), &mask);
-        }
-        crate::graphics::Shape::TopRoundedRect { radius } => {
-            let rr = RRect::new_rect_radii(
-                local,
-                &[
-                    skia_safe::Vector::new(*radius, *radius),
-                    skia_safe::Vector::new(*radius, *radius),
-                    skia_safe::Vector::new(0.0, 0.0),
-                    skia_safe::Vector::new(0.0, 0.0),
-                ],
-            );
-            sc.draw_rrect(rr, &mask);
-        }
-        crate::graphics::Shape::RightRoundedRect { radius } => {
-            sc.draw_rrect(rrect_right_rounded(local, *radius), &mask);
-        }
-        crate::graphics::Shape::LeftRoundedRect { radius } => {
-            sc.draw_rrect(rrect_left_rounded(local, *radius), &mask);
-        }
-        crate::graphics::Shape::Corners {
-            top_left,
-            top_right,
-            bottom_right,
-            bottom_left,
-        } => {
-            sc.draw_rrect(
-                rrect_corners(local, *top_left, *top_right, *bottom_right, *bottom_left),
-                &mask,
-            );
-        }
-        crate::graphics::Shape::Pill => {
-            let r = local.width().min(local.height()) / 2.0;
-            sc.draw_rrect(RRect::new_rect_xy(local, r, r), &mask);
-        }
-        crate::graphics::Shape::Circle => {
-            let r = local.width().min(local.height()) / 2.0;
-            sc.draw_rrect(RRect::new_rect_xy(local, r, r), &mask);
-        }
-    }
-    // spread: outer stroke (Fill + Stroke two passes — same as Compose createOuterShadowBitmap)
-    if params.spread > 0.0 {
-        let mut stroke = Paint::default();
-        stroke.set_color(skia_safe::Color::WHITE);
-        stroke.set_anti_alias(true);
-        stroke.set_style(PaintStyle::Stroke);
-        stroke.set_stroke_width(params.spread * 2.0);
-        match shape {
-            crate::graphics::Shape::Rectangle => {
-                sc.draw_rect(local, &stroke);
-            }
-            crate::graphics::Shape::RoundedRect { corner_radius } => {
-                sc.draw_rrect(
-                    RRect::new_rect_xy(local, *corner_radius, *corner_radius),
-                    &stroke,
-                );
-            }
-            crate::graphics::Shape::PillToRounded { corner_radius, t } => {
-                let percent = local.width().min(local.height()) / 2.0;
-                let r = percent + (*corner_radius - percent) * *t;
-                sc.draw_rrect(RRect::new_rect_xy(local, r, r), &stroke);
-            }
-            crate::graphics::Shape::TopRoundedRect { radius } => {
-                let rr = RRect::new_rect_radii(
-                    local,
-                    &[
-                        skia_safe::Vector::new(*radius, *radius),
-                        skia_safe::Vector::new(*radius, *radius),
-                        skia_safe::Vector::new(0.0, 0.0),
-                        skia_safe::Vector::new(0.0, 0.0),
-                    ],
-                );
-                sc.draw_rrect(rr, &stroke);
-            }
-            crate::graphics::Shape::RightRoundedRect { radius } => {
-                sc.draw_rrect(rrect_right_rounded(local, *radius), &stroke);
-            }
-            crate::graphics::Shape::LeftRoundedRect { radius } => {
-                sc.draw_rrect(rrect_left_rounded(local, *radius), &stroke);
-            }
-            crate::graphics::Shape::Corners {
-                top_left,
-                top_right,
-                bottom_right,
-                bottom_left,
-            } => {
-                sc.draw_rrect(
-                    rrect_corners(local, *top_left, *top_right, *bottom_right, *bottom_left),
-                    &stroke,
-                );
-            }
-            crate::graphics::Shape::Pill => {
-                let r = local.width().min(local.height()) / 2.0;
-                sc.draw_rrect(RRect::new_rect_xy(local, r, r), &stroke);
-            }
-            crate::graphics::Shape::Circle => {
-                let r = local.width().min(local.height()) / 2.0;
-                sc.draw_rrect(RRect::new_rect_xy(local, r, r), &stroke);
-            }
-        }
-    }
-    // 3. SrcIn tinting (shadow color × shape alpha — transparent areas stay transparent)
-    let a = params.color.a as f32 / 255.0 * params.alpha.clamp(0.0, 1.0);
-    let mut tint = Paint::default();
-    tint.set_color4f(
-        Color4f::new(
-            params.color.r as f32 / 255.0,
-            params.color.g as f32 / 255.0,
-            params.color.b as f32 / 255.0,
-            a,
-        ),
-        None,
-    );
-    tint.set_blend_mode(BlendMode::SrcIn);
-    sc.draw_paint(&tint);
-    let image = surface.image_snapshot();
+        // 3. SrcIn tinting (shadow color × shape alpha — transparent areas stay transparent)
+        let a = params.color.a as f32 / 255.0 * params.alpha.clamp(0.0, 1.0);
+        let mut tint = Paint::default();
+        tint.set_color4f(
+            Color4f::new(
+                params.color.r as f32 / 255.0,
+                params.color.g as f32 / 255.0,
+                params.color.b as f32 / 255.0,
+                a,
+            ),
+            None,
+        );
+        tint.set_blend_mode(BlendMode::SrcIn);
+        sc.draw_paint(&tint);
+        let snapshot = surface.image_snapshot();
+        let bytes = (w_px as usize).saturating_mul(h_px as usize).saturating_mul(4);
+        shadow_cache_insert(key, snapshot.clone(), bytes);
+        snapshot
+    };
 
     // 4. Main canvas: draw_image (absolute position, same as the reference implementation) + blur (applied at draw time)
     //    + CropRect bounds the blur input range (absolute coordinates — the same space as draw)

@@ -939,3 +939,25 @@ fn place_reads_land_in_their_own_buffer() {
     assert_eq!(place[0].0.id(), state.signal_id());
     frame.commit();
 }
+
+#[test]
+fn update_cas_and_pending_queue_dedup_preserve_order() {
+    let s = State::new(0i32);
+    s.raw.update_cas(|v| *v += 1);
+    s.raw.update_cas(|v| *v += 0);
+    assert_eq!(s.peek(), 1);
+
+    let s2 = State::new(0i32);
+    let queue = ComposerSubscription::new();
+    let _ = queue.subscribe_signal(&s.raw.inner.signal);
+    let _ = queue.subscribe_signal(&s2.raw.inner.signal);
+    assert!(queue.enqueue(s.signal_id()));
+    assert!(queue.enqueue(s2.signal_id()));
+    assert!(queue.enqueue(s.signal_id()));
+    assert_eq!(queue.pending_ids(), vec![s.signal_id(), s2.signal_id()]);
+    let drained = queue.drain_matching(|id| id == s.signal_id());
+    assert_eq!(drained, vec![s.signal_id()]);
+    assert_eq!(queue.pending_ids(), vec![s2.signal_id()]);
+    assert!(queue.enqueue(s.signal_id()));
+    assert_eq!(queue.pending_ids(), vec![s2.signal_id(), s.signal_id()]);
+}

@@ -51,7 +51,7 @@ pub(crate) type StateIdSet =
 /// a Composer subscribes when its compose/layout code reads a State.
 pub(crate) struct ComposerSubscription {
     id: u64,
-    pending: Mutex<Vec<StateId>>,
+    pending: Mutex<(Vec<StateId>, StateIdSet)>,
     /// Signals subscribed during the current and partial frames, keyed by signal id. Weak entries
     /// let Composer drop clean up even when composition unwinds through panic.
     ///
@@ -80,7 +80,7 @@ impl ComposerSubscription {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             id: NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed),
-            pending: Mutex::new(Vec::new()),
+            pending: Mutex::new((Vec::new(), StateIdSet::default())),
             signals: Mutex::new(HashMap::new()),
             closed: std::sync::atomic::AtomicBool::new(false),
             request_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -139,7 +139,9 @@ impl ComposerSubscription {
                 signal.unsubscribe(self.id);
             }
         }
-        self.pending.lock().clear();
+        let mut pending = self.pending.lock();
+        pending.0.clear();
+        pending.1.clear();
     }
 
     fn signal_ids(&self) -> std::collections::HashSet<StateId> {
@@ -187,8 +189,8 @@ impl ComposerSubscription {
             if self.closed.load(Ordering::Acquire) {
                 return false;
             }
-            if !pending.contains(&state_id) {
-                pending.push(state_id);
+            if pending.1.insert(state_id) {
+                pending.0.push(state_id);
             }
             self.request_epoch.fetch_add(1, Ordering::AcqRel);
             self.parent_bridge.lock().as_ref().and_then(|(weak, _)| weak.upgrade())
@@ -206,11 +208,13 @@ impl ComposerSubscription {
     }
 
     pub(crate) fn drain(&self) -> Vec<StateId> {
-        std::mem::take(&mut *self.pending.lock())
+        let mut pending = self.pending.lock();
+        pending.1.clear();
+        std::mem::take(&mut pending.0)
     }
 
     pub(crate) fn pending_ids(&self) -> Vec<StateId> {
-        self.pending.lock().clone()
+        self.pending.lock().0.clone()
     }
 
     /// Requeue a snapshot after a failed frame, preserving notifications that
@@ -221,8 +225,8 @@ impl ComposerSubscription {
             return;
         }
         for &state_id in ids {
-            if !pending.contains(&state_id) {
-                pending.push(state_id);
+            if pending.1.insert(state_id) {
+                pending.0.push(state_id);
             }
         }
     }
@@ -233,8 +237,10 @@ impl ComposerSubscription {
     ) -> Vec<StateId> {
         let mut pending = self.pending.lock();
         let mut drained = Vec::new();
-        pending.retain(|&state_id| {
+        let (order, set) = &mut *pending;
+        order.retain(|&state_id| {
             if predicate(state_id) {
+                set.remove(&state_id);
                 drained.push(state_id);
                 false
             } else {
@@ -258,21 +264,27 @@ impl ComposerSubscription {
     ) -> Vec<StateId> {
         let mut pending = self.pending.lock();
         let mut layout_pending = Vec::new();
-        pending.retain(|state_id| {
+        let (order, set) = &mut *pending;
+        order.retain(|state_id| {
             if is_layout(state_id) {
                 layout_pending.push(*state_id);
             }
-            is_compose(state_id)
+            if is_compose(state_id) {
+                true
+            } else {
+                set.remove(state_id);
+                false
+            }
         });
         layout_pending
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.pending.lock().is_empty()
+        self.pending.lock().0.is_empty()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.pending.lock().len()
+        self.pending.lock().0.len()
     }
 }
 
@@ -506,6 +518,7 @@ impl<T: 'static> RawState<T> {
         let inner = Arc::new(StateInner {
             signal: StateSignal::new(id),
             public_id,
+            version: AtomicU64::new(0),
             value: RwLock::new(value),
         });
         Self { inner }
@@ -554,12 +567,14 @@ impl<T: 'static> RawState<T> {
         }
         self.begin_write();
         *current = value;
+        self.inner.version.fetch_add(1, Ordering::AcqRel);
         drop(current);
         self.publish(true);
     }
 
-    /// In-place mutation with dedup: clone-compare-swap so no-op updates
-    /// (e.g. `|v| *v += 0`) skip notification like `set` does.
+    /// In-place mutation with dedup and version stamping. Because `f` is `FnOnce`, an
+    /// uncontended fast path runs outside the lock; use [`Self::update_cas`] when multiple
+    /// threads update the same state concurrently.
     pub(crate) fn update_reactive(&self, f: impl FnOnce(&mut T))
     where
         T: Clone + PartialEq,
@@ -568,8 +583,6 @@ impl<T: 'static> RawState<T> {
             crate::layout::node::intrinsic_probe_query().is_none(),
             "State::update() must not be called during an intrinsic probe"
         );
-        // Fast path: mutate a clone, compare, swap only on change.
-        // Holds no lock while running user code.
         let mut staged = self.inner.value.read().clone();
         f(&mut staged);
         let mut current = self.inner.value.write();
@@ -578,8 +591,44 @@ impl<T: 'static> RawState<T> {
         }
         self.begin_write();
         *current = staged;
+        self.inner.version.fetch_add(1, Ordering::AcqRel);
         drop(current);
         self.publish(true);
+    }
+
+    /// Versioned compare-and-swap update loop for repeatable `FnMut` mutations: concurrent
+    /// writes retry cleanly against the latest committed value without losing updates.
+    #[allow(dead_code)]
+    pub(crate) fn update_cas(&self, mut f: impl FnMut(&mut T))
+    where
+        T: Clone + PartialEq,
+    {
+        debug_assert!(
+            crate::layout::node::intrinsic_probe_query().is_none(),
+            "State::update_cas() must not be called during an intrinsic probe"
+        );
+        loop {
+            let (observed_version, mut staged) = {
+                let current = self.inner.value.read();
+                let version = self.inner.version.load(Ordering::Acquire);
+                (version, current.clone())
+            };
+            f(&mut staged);
+            let mut current = self.inner.value.write();
+            if self.inner.version.load(Ordering::Acquire) != observed_version {
+                drop(current);
+                continue;
+            }
+            if *current == staged {
+                return;
+            }
+            self.begin_write();
+            *current = staged;
+            self.inner.version.fetch_add(1, Ordering::AcqRel);
+            drop(current);
+            self.publish(true);
+            return;
+        }
     }
 
     /// Animation-tick write: dedup + notify, skip WAKE_FN (redraw already
@@ -598,6 +647,7 @@ impl<T: 'static> RawState<T> {
         }
         self.begin_write();
         *current = value;
+        self.inner.version.fetch_add(1, Ordering::AcqRel);
         drop(current);
         self.publish(false);
     }
@@ -610,6 +660,7 @@ impl<T: 'static> RawState<T> {
             "Visual::set() must not be called during an intrinsic probe"
         );
         *self.inner.value.write() = value;
+        self.inner.version.fetch_add(1, Ordering::AcqRel);
         VISUAL_EPOCH.fetch_add(1, Ordering::Relaxed);
         // A draw-layer write is a repaint, not a recomposition: ask for a frame so the paint side
         // actually reads the new value.
@@ -878,6 +929,7 @@ pub(crate) struct StateInner<T> {
     /// Transitional u32 identity kept for animation/public compatibility.
     /// Internal Composer routing uses `signal.id()` exclusively.
     public_id: u32,
+    version: AtomicU64,
     value: RwLock<T>,
 }
 
@@ -977,12 +1029,17 @@ impl Drop for BatchCommit {
         if deferred.is_empty() {
             return;
         }
-        // Coalesce by state, keeping "wake" if ANY write to it wanted one.
+        // Coalesce by state in O(P), keeping "wake" if ANY write to it wanted one.
         let mut merged: Vec<(Arc<StateSignal>, bool)> = Vec::with_capacity(deferred.len());
+        let mut seen: std::collections::HashMap<StateId, usize, std::hash::BuildHasherDefault<crate::layout::node::SlotKeyHasher>> =
+            std::collections::HashMap::with_capacity_and_hasher(deferred.len(), Default::default());
         for (signal, wake) in deferred {
-            match merged.iter_mut().find(|(seen, _)| seen.id() == signal.id()) {
-                Some((_, wanted)) => *wanted |= wake,
-                None => merged.push((signal, wake)),
+            match seen.get(&signal.id()).copied() {
+                Some(idx) => merged[idx].1 |= wake,
+                None => {
+                    seen.insert(signal.id(), merged.len());
+                    merged.push((signal, wake));
+                }
             }
         }
 

@@ -109,8 +109,6 @@ pub(super) fn draw_text_field_aux_text(
     );
     // The paragraph has to be laid out before it paints: an un-laid-out Skia paragraph draws
     // nothing.
-    #[cfg(feature = "fps")]
-    crate::fps::note_para_layout();
     para.layout(max_width);
     para.paint(canvas, pos.0, pos.1);
 }

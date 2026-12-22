@@ -298,7 +298,7 @@ pub(crate) fn adopt_parked(
 ) {
     for (owner, entry) in parked {
         // An adoption moves a subtree into this arena, so the reuse index no longer describes it.
-        crate::layout::node::mark_structure_changed();
+        arena.mark_structure_changed();
         let Some(parent) = owner.resolve(&arena.nodes) else {
             continue;
         };

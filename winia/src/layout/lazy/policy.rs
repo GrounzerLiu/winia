@@ -12,7 +12,7 @@ pub(crate) struct LazyListPolicy<A: LazyAxis> {
     /// Which way is "main" — the only thing the two list kinds differ by.
     pub axis: PhantomData<A>,
     /// Measured item sizes, shared with `build` (which prices unmeasured items from it).
-    pub cache: crate::runtime::state::State<ItemHeightCache>,
+    pub cache: crate::runtime::state::State<std::sync::Arc<ItemHeightCache>>,
     /// The viewport extent. Written here, read by the NEXT `build` to choose its window.
     pub viewport: crate::runtime::state::State<f32>,
     /// Total content extent (measured + estimated + content padding) — the scroll clamp's input.
@@ -208,42 +208,46 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
         // Global index mapping: the registration order runs start..end. `build` hands the policy
         // only the anchor's first index, so the children's global order comes from `globals`
         // (build passes (start, end) to the policy) and is written back here positionally.
-        #[cfg(feature = "fps")]
-        crate::fps::note_height_cache_clone();
         let mut cache = self.cache.get();
-        // `fill_items` pins every item to the viewport, so unmeasured items can be priced exactly. It
-        // has to be declared, or the flat estimate is used and every position outside the measured
-        // window — and so every fling that leaves it — is computed from the wrong size.
         let uniform = uniform_page_size;
-        if cache.uniform != uniform {
-            cache.set_uniform(uniform);
+        let mut cache_dirty = cache.uniform != uniform;
+        if !cache_dirty {
+            for (i, (h, _)) in measured.iter().enumerate() {
+                let global = self.globals[i];
+                let index_changed = cache.heights.get(global).copied().unwrap_or(0.0) != *h;
+                let key_changed = self
+                    .keys
+                    .get(global)
+                    .is_some_and(|&k| cache.height_keyed(k) != Some(*h));
+                if index_changed || key_changed {
+                    cache_dirty = true;
+                    break;
+                }
+            }
         }
-        for (i, (h, _)) in measured.iter().enumerate() {
-            let global = self.globals[i];
-            cache.record(global, *h);
-            // Also record the KEY view (`keys[global]` is that item's key): an item's identity
-            // keeps its height across data changes, and `rebase` migrates it to the new index.
-            if let Some(&k) = self.keys.get(global) {
-                cache.record_keyed(k, *h);
+        if cache_dirty {
+            #[cfg(feature = "fps")]
+            crate::fps::note_height_cache_clone();
+            let c = std::sync::Arc::make_mut(&mut cache);
+            if c.uniform != uniform {
+                c.set_uniform(uniform);
+            }
+            for (i, (h, _)) in measured.iter().enumerate() {
+                let global = self.globals[i];
+                c.record(global, *h);
+                // Also record the KEY view (`keys[global]` is that item's key): an item's identity
+                // keeps its height across data changes, and `rebase` migrates it to the new index.
+                if let Some(&k) = self.keys.get(global) {
+                    c.record_keyed(k, *h);
+                }
             }
         }
         // Total content extent: measured items plus the estimate for unmeasured ones — this is
-        // what `apply_scroll_delta` derives `max_offset` from. It includes the main-axis content
-        // padding, matching Compose: max_offset = before + content + after - viewport.
-        // The snap offset is a PLACEMENT shift (Compose shifts the page, not the scroll target).
-        // Price spacing only BETWEEN items, then add enough trailing room for the final snap position
-        // to reach the same visual alignment as every earlier page.
+        // what `apply_scroll_delta` derives `max_offset` from. Computed in O(log N) via Fenwick.
         let snap_shift = self.snap_offset.max(0.0);
-        let mut content_h = pad_before + pad_after + snap_shift;
-        for g in 0..self.total {
-            // `coverage_height`, like `prefix_height` and the window walk: `max_off` clamps an offset that
-            // `prefix_height` produced, so the two have to price unmeasured items the same way or the end
-            // of the list disagrees with itself by a little on every frame.
-            content_h += cache.coverage_height(g);
-            if g + 1 < self.total {
-                content_h += self.spacing;
-            }
-        }
+        let between = self.total.saturating_sub(1) as f32 * self.spacing;
+        let mut content_h =
+            pad_before + pad_after + snap_shift + total_items_height(&cache, self.total) + between;
         if self.snap_paging
             && let Some(page_size) = uniform_page_size.filter(|size| *size > 0.0)
         {
@@ -501,7 +505,9 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
             });
         }
 
-        self.cache.set(cache);
+        if cache_dirty {
+            self.cache.set(cache);
+        }
         // Compose's `layoutInfo`: what this pass actually placed, in viewport coordinates. Written
         // before the policy returns so a reader woken by it sees the same numbers the frame draws.
         let info = self.layout_info_snapshot(&placements, &measured, content_h, vh, cross_extent);

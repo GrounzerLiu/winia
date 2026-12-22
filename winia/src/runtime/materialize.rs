@@ -71,9 +71,8 @@ pub(crate) struct DescNode {
 /// When descs is empty: a second compose in the same frame (prev was drained by the first materialization) keeps the existing tree;
 /// when content truly disappears (prev non-empty — a normal compose with no output) the tree is cleared (the old behavior — keeps a stale tree from rendering on).
 pub(crate) fn materialize(composer: &mut Composer) -> Option<NodeIndex> {
-    // A materialization pass is the one place child lists and slot keys are rewritten, so the reuse
-    // index has to be rebuilt after it.
-    crate::layout::node::mark_structure_changed();
+    // Bump structure_epoch only when descriptors are actually materialized; an in-place
+    // whole-tree skip claim leaves child links and keys untouched.
     let mut descs = Vec::new();
     let claims = composer.slot_table.collect_desc_tree(
         &mut descs,
@@ -85,6 +84,9 @@ pub(crate) fn materialize(composer: &mut Composer) -> Option<NodeIndex> {
     {
         composer.skip_claims = claims.0;
         composer.skip_claim_bails = claims.1;
+    }
+    if claims.2.is_none() {
+        composer.arena.mark_structure_changed();
     }
     if descs.is_empty() {
         if !(composer.prev_node_by_key.is_empty() && composer.arena.root.is_some()) {
@@ -313,17 +315,24 @@ fn patch_leaves(composer: &mut Composer, updates: Vec<LeafUpdate>, children: Vec
                 apply_node(composer, desc, Attachment::Retain(idx));
             }
             LeafUpdate::Label { idx, modifier, dirty, color } => {
-                let node = &mut composer.arena.nodes[idx];
-                if let Some(modifier) = modifier {
-                    #[cfg(test)]
-                    TEXT_WRITES.set(TEXT_WRITES.get() + 1);
-                    node.modifier = modifier;
-                    node.refresh_text_snapshot();
-                    node.mark_dirty();
+                let mut dirtied = false;
+                {
+                    let node = &mut composer.arena.nodes[idx];
+                    if let Some(modifier) = modifier {
+                        #[cfg(test)]
+                        TEXT_WRITES.set(TEXT_WRITES.get() + 1);
+                        node.modifier = modifier;
+                        node.refresh_text_snapshot();
+                        node.dirty = true;
+                        dirtied = true;
+                    }
+                    node.dirty |= dirty;
+                    if let Some(color) = color {
+                        node.selection_color.set(color);
+                    }
                 }
-                node.dirty |= dirty;
-                if let Some(color) = color {
-                    node.selection_color.set(color);
+                if dirtied {
+                    composer.arena.mark_node_dirtied();
                 }
             }
         }
@@ -625,7 +634,8 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
             // node per frame), and it is gated on the text flags so a node with no text — the vast
             // majority in a box tree — never walks its modifier here at all.
             if !dirty && !n.text_snapshot_matches() {
-                n.mark_dirty();
+                n.dirty = true;
+                composer.arena.dirty_epoch = composer.arena.dirty_epoch.wrapping_add(1);
             }
             idx
         } else {
@@ -756,7 +766,7 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
         .iter()
         .any(|&child| composer.arena.nodes[child].dirty)
     {
-        composer.arena.nodes[index].mark_dirty();
+        composer.arena.mark_dirty_at(index);
     }
     Some(index)
 }
@@ -807,7 +817,7 @@ fn collect_layout_index_rec(
         let c = arena.nodes[idx].children[i];
         collect_layout_index_rec(arena, c, Some(idx), depth + 1, keys);
         if arena.nodes[c].dirty {
-            arena.nodes[idx].mark_dirty();
+            arena.mark_dirty_at(idx);
         }
     }
     insert_reuse_key(arena, idx, parent, depth, keys);

@@ -4618,3 +4618,65 @@ fn animate_item_springs_a_shifted_item_from_its_old_slot() {
     );
     crate::animation::clear_all_animations();
 }
+
+#[test]
+fn item_height_cache_fenwick_matches_linear_prefix_and_anchor() {
+    let mut cache = ItemHeightCache::default();
+    let heights = [40.0f32, 72.0, 0.0, 55.0, 120.0, 0.0, 33.0, 88.0];
+    for (i, &h) in heights.iter().enumerate() {
+        if h > 0.0 {
+            cache.record(i, h);
+        }
+    }
+    let spacing = 6.0;
+    let before = 12.0;
+    let mut expected = 0.0f32;
+    for i in 0..=12 {
+        let actual = prefix_height(&cache, i, spacing);
+        assert!(
+            (actual - expected).abs() < 0.01,
+            "index={i} actual={actual} expected={expected}"
+        );
+        if i < 12 {
+            expected += cache.coverage_height(i) + spacing;
+        }
+    }
+    let total_actual = total_items_height(&cache, 12);
+    let total_expected: f32 = (0..12).map(|i| cache.coverage_height(i)).sum();
+    assert!((total_actual - total_expected).abs() < 0.01);
+    // Anchor lookup must invert prefix_height at interior and extrapolated offsets.
+    let off = before + prefix_height(&cache, 4, spacing) + 17.0;
+    let (idx, item_off) = anchor_from_offset(&cache, off, spacing, before);
+    assert_eq!(idx, 4);
+    assert!((item_off - 17.0).abs() < 0.01);
+    let far = before + prefix_height(&cache, 10, spacing) + 5.0;
+    let (far_idx, far_off) = anchor_from_offset(&cache, far, spacing, before);
+    assert_eq!(far_idx, 10);
+    assert!((far_off - 5.0).abs() < 0.01);
+}
+
+#[test]
+fn interval_list_binary_search_locate_and_reused_key_index() {
+    let mut il = IntervalList::new();
+    il.add(3, Some(std::sync::Arc::new(|i| 10 + i as u64)), std::sync::Arc::new(|_, _| {}), false);
+    il.add(4, Some(std::sync::Arc::new(|i| 20 + i as u64)), std::sync::Arc::new(|_, _| {}), true);
+    il.add(2, None, std::sync::Arc::new(|_, _| {}), false);
+    il.rebuild_metadata();
+    assert_eq!(il.total(), 9);
+    assert!(il.has_sticky_headers());
+    assert_eq!(il.locate(0), Some((0, 0)));
+    assert_eq!(il.locate(2), Some((0, 2)));
+    assert_eq!(il.locate(3), Some((1, 0)));
+    assert_eq!(il.locate(6), Some((1, 3)));
+    assert_eq!(il.locate(7), Some((2, 0)));
+    assert_eq!(il.locate(9), None);
+    let idx_map = il.rebuild_key_index();
+    let mut il2 = IntervalList::new();
+    il2.add(3, Some(std::sync::Arc::new(|i| 10 + i as u64)), std::sync::Arc::new(|_, _| {}), false);
+    il2.add(4, Some(std::sync::Arc::new(|i| 20 + i as u64)), std::sync::Arc::new(|_, _| {}), true);
+    il2.add(2, None, std::sync::Arc::new(|_, _| {}), false);
+    il2.rebuild_metadata();
+    il2.set_key_index(idx_map);
+    assert_eq!(il2.index_of_key(22), Some(5));
+    assert_eq!(il2.index_of_key(8), Some(8));
+}

@@ -1218,10 +1218,10 @@ impl Composer {
         // is not — see `changed` below.
         let mut dropped_reads = 0usize;
         for (signal, slot_key) in recorded {
-            current_signals
-                .entry(signal.id())
-                .or_insert_with(|| signal.clone());
             if live_keys.contains(&slot_key) {
+                current_signals
+                    .entry(signal.id())
+                    .or_insert_with(|| signal.clone());
                 reads_by_slot
                     .entry(slot_key)
                     .or_default()
@@ -1508,12 +1508,11 @@ impl Composer {
 
         // Consume only invalidations that currently have compose dependencies.
         // Layout-only IDs stay queued for layout() to consume.
-        let compose_ids: HashSet<StateId> = self.slot_deps.keys().copied().collect();
         let request_epoch_at_start = self.pending_states.request_epoch();
         let mut pending_batch = PendingBatchGuard::new(
             self.pending_states.clone(),
             self.pending_states
-                .drain_matching(|id| compose_ids.contains(&id)),
+                .drain_matching(|id| self.slot_deps.contains_key(&id)),
         );
         #[cfg(debug_assertions)]
         if std::env::var("WINIA_RECOMPOSE_TRACE").is_ok() {
@@ -1528,6 +1527,7 @@ impl Composer {
             }
             // Two-phase dependencies: dependencies registered during the layout phase → mark layout invalidation only (re-measure without recomposing)
             if let Some(keys) = self.layout_deps.get(state_id) {
+                dependency_transaction.capture_dirty_keys(self);
                 for &k in keys {
                     self.layout_dirty_keys.insert(k);
                 }
@@ -1628,6 +1628,7 @@ impl Composer {
                 );
             }
             if declares {
+                dependency_transaction.capture_dirty_keys(self);
                 self.layout_dirty_keys
                     .insert(self.arena.nodes[idx].slot_key);
             }
@@ -1643,10 +1644,13 @@ impl Composer {
         // endpoint present was pruned to `[2]`). Order is load-bearing: after the retention
         // above (a flight ghost is a legitimate root and must keep its subtree) and before the
         // prev drain below (a stale listing's node still has to be reclaimed by it).
-        crate::runtime::materialize::prune_stale_child_links(self);
+        if retained_index.is_none() || !self.transition_layer.is_empty() {
+            crate::runtime::materialize::prune_stale_child_links(self);
+        }
         // Dependency registration (State dependencies collected during composition + the modifier phase → converged per slot).
         let recorded = crate::runtime::state::take_deps();
         let entered = std::mem::take(&mut self.entered_compose_keys);
+        dependency_transaction.capture_graphs(self);
         self.reconcile_compose_deps(recorded, &live_compose_keys, &entered);
         // Commit only after the read graph is reconciled. If content/materialize
         // panics first, the guard restores the outer dependency frame and rolls
@@ -1655,7 +1659,8 @@ impl Composer {
         // Reclaim last frame's nodes not reused this frame (subtrees removed by structural change — triggers on_remove);
         // skip nodes already reused (they are attached to this frame's tree; freeing would recurse into it and form a cycle)
         let mut visited = crate::layout::node::NodeMarks::default();
-        for (key, handle) in self.prev_node_by_key.drain() {
+        let drained_prev = std::mem::take(&mut self.prev_node_by_key);
+        for (key, handle) in drained_prev {
             let idx = handle.index;
             // A node marked reused is part of THIS frame's tree — either claimed in place
             // (`try_claim_skipped_subtree`) or reached through a refilled index. It was not removed,
@@ -1666,6 +1671,7 @@ impl Composer {
                 continue;
             }
             // Collect removed slot_keys (for cleaning dead keys out of layout_deps)
+            dependency_transaction.capture_dirty_keys(self);
             self.removed_slot_keys.insert(key);
             // A parent may already have released this child during the same drain.
             // Keep the dependency removal above even if its allocation is gone.
@@ -2056,7 +2062,7 @@ impl Composer {
             // dirty bubbling. The walk is a pure function of the tree shape and of which nodes are
             // dirty, so a pass in which neither moved reproduces the map it already holds — and that
             // is the common incremental frame (49 µs of the walk's 77 µs is key insertion).
-            let (structure, dirty) = crate::layout::node::change_epochs();
+            let (structure, dirty) = self.arena.change_epochs();
             let mut rebuild = structure != self.index_structure_epoch;
             #[cfg(feature = "bench-internals")]
             let rebuild = {
@@ -2792,11 +2798,16 @@ impl Composer {
                 let mut patched = None;
                 {
                     let node = &mut self.arena.nodes[idx];
+                    let mut dirtied = false;
                     if let Some(content) = node.modifier.plain_label_content_mut() {
                         *content = value.clone();
                         node.refresh_text_snapshot();
-                        node.mark_dirty();
+                        node.dirty = true;
+                        dirtied = true;
                         patched = Some(node.slot_key);
+                    }
+                    if dirtied {
+                        self.arena.dirty_epoch = self.arena.dirty_epoch.wrapping_add(1);
                     }
                 }
                 if let Some(slot_key) = patched {
