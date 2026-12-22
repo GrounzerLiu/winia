@@ -645,24 +645,37 @@ impl<A: LazyAxis> LazyList<A> {
         // total is reordered or replaced. On a change the height cache migrates by item key to the
         // right index, so an index shift cannot leave heights on the wrong items.
         let data_sig = ctx.remember(|| 0u64);
+        let cached_keys = ctx.remember_backchannel(|| std::sync::Arc::new(Vec::<u64>::new()));
+        let cached_key_set =
+            ctx.remember_backchannel(|| std::sync::Arc::new(std::collections::HashSet::<u64>::new()));
 
         // Global index → item key for the current data (feeds the policy's key view and the migration).
         // A section without a key factory (`items_plain`) uses the index itself as the key, so replacing
         // the content of such a section is invisible — an inherent limitation, documented; sections
         // WITH keys (`items_from`, `item_keyed`) track identity exactly.
-        let keys: Vec<u64> = (0..total)
-            .map(|g| intervals.key_of(g).unwrap_or(g as u64))
-            .collect();
-        let key_set: std::collections::HashSet<u64> = keys.iter().copied().collect();
         // The data signature (FNV-1a over the key sequence) detects a data change: a different total,
         // or the same total reordered or replaced (the key sequence changed). On a change the height
         // cache migrates by item key.
         let mut sig = 0xcbf29ce484222325u64;
-        for &k in &keys {
+        for g in 0..total {
+            let k = intervals.key_of(g).unwrap_or(g as u64);
             sig ^= k;
             sig = sig.wrapping_mul(0x100000001b3);
         }
         let data_changed = data_sig.get() != sig;
+        let (keys, key_set) = if data_changed || cached_keys.peek().len() != total {
+            let vec: Vec<u64> = (0..total)
+                .map(|g| intervals.key_of(g).unwrap_or(g as u64))
+                .collect();
+            let set: std::collections::HashSet<u64> = vec.iter().copied().collect();
+            let keys = std::sync::Arc::new(vec);
+            let key_set = std::sync::Arc::new(set);
+            cached_keys.set(keys.clone());
+            cached_key_set.set(key_set.clone());
+            (keys, key_set)
+        } else {
+            (cached_keys.peek(), cached_key_set.peek())
+        };
         // Which keys are new to the DATA (not merely to the composed window)? Scrolling composes keys
         // that have been in the data all along, and fading those in makes a scroll look like a strobe.
         // The difference is kept PENDING until the policy places the item, so a fade starts exactly
@@ -681,7 +694,7 @@ impl<A: LazyAxis> LazyList<A> {
                 .has_layout
                 .swap(true, std::sync::atomic::Ordering::Relaxed);
             if !first_layout {
-                for key in &key_set {
+                for key in key_set.iter() {
                     if !known.contains(key) {
                         pending.insert(*key);
                     }
@@ -777,7 +790,12 @@ impl<A: LazyAxis> LazyList<A> {
         }
 
         let offset = state.offset.get();
-        let cache_ref = cache.get();
+        let mut cache_ref = cache.get();
+        // Seed uniform item extent before the first measure so `anchor_from_offset` and
+        // `visible_range` do not fall back to the 48 dp estimate and over-compose frame 0.
+        if self.item_main_size.is_some() && cache_ref.uniform != self.item_main_size {
+            cache_ref.set_uniform(self.item_main_size);
+        }
         // The anchor: a jump request is authoritative (Compose composes from the requested index
         // directly, without going through the pixel conversion); otherwise it is recovered from the
         // pixel offset.
@@ -1027,12 +1045,13 @@ impl<A: LazyAxis> LazyList<A> {
                 // so this is safe.
             }
             GroupStatus::Enter => {
-                // Register the visible item children in `globals` order (sticky last). The slot key
-                // mixes in the item key, so a node is reused or recycled across frames by identity.
-                const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+                // Register the visible item children in `globals` order (sticky last). Derive each
+                // slot key from one loop-invariant base plus the item key so shifting the visible
+                // window keeps existing item slots reusable instead of re-entering every item.
+                let item_base = ctx.next_key();
                 for g in child_globals {
                     let item_key = intervals.key_of(g).unwrap_or(g as u64);
-                    let ik = ctx.next_key() ^ (item_key.wrapping_mul(MIX));
+                    let ik = crate::runtime::composer::mix_key(item_base, item_key);
                     if let Some((iv_idx, local)) = intervals.locate(g) {
                         let content = intervals.intervals[iv_idx].content.clone();
                         // The item's position in the collection — a reader says "3 of 200" from these
@@ -1041,16 +1060,20 @@ impl<A: LazyAxis> LazyList<A> {
                             crate::semantics::SemanticsConfig::new()
                                 .collection_item_info(crate::semantics::CollectionItemInfo::new(g)),
                         );
-                        match ctx.start_restartable_group(ik, item_modifier, BoxLayout::new()) {
-                            GroupStatus::Skip => {}
-                            GroupStatus::Enter => {
-                                // The section-LOCAL index, matching the key factory above and
-                                // Compose's `itemContent`: a section that starts at global 1 (after a
-                                // sticky header) still hands its content 0, 1, 2 …
-                                content(ctx, local);
+                        // Isolate each item's internal key namespace so skipping one item does
+                        // not shift `path_counters` for newly entered siblings (prevents dup-key).
+                        ctx.key(ik, |ctx| {
+                            match ctx.start_restartable_group(ik, item_modifier, BoxLayout::new()) {
+                                GroupStatus::Skip => {}
+                                GroupStatus::Enter => {
+                                    // The section-LOCAL index, matching the key factory above and
+                                    // Compose's `itemContent`: a section that starts at global 1 (after a
+                                    // sticky header) still hands its content 0, 1, 2 …
+                                    content(ctx, local);
+                                }
                             }
-                        }
-                        ctx.end_restartable_group();
+                            ctx.end_restartable_group();
+                        });
                     }
                 }
             }

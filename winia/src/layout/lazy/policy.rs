@@ -34,10 +34,10 @@ pub(crate) struct LazyListPolicy<A: LazyAxis> {
     pub globals: Vec<usize>,
     /// Global item index → item key, extracted from the intervals during `build`. `measure` writes
     /// the same view into the cache, so an item's identity keeps its height across data changes.
-    pub keys: Vec<u64>,
+    pub keys: std::sync::Arc<Vec<u64>>,
     /// The same keys as a set: `finish_frame` asks "is this key still in the data?" once per
     /// off-screen state, so a linear scan of `keys` would be O(offscreen * total) per layout.
-    pub key_set: std::collections::HashSet<u64>,
+    pub key_set: std::sync::Arc<std::collections::HashSet<u64>>,
     /// Child indices of the sticky items in registration order (global index ascending).
     pub sticky_children: Vec<usize>,
     /// The global index of the sticky header currently PINNED, found by walking back at `build`;

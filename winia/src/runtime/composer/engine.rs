@@ -1266,12 +1266,11 @@ impl Composer {
         // Be tolerant of a read recorded by a node whose entry marker was not
         // reached (for example, a modifier callback during materialization).
         if !reads_by_slot.is_empty() {
-            changed = true;
             for (key, reads) in reads_by_slot {
-                self.compose_slot_reads
-                    .entry(key)
-                    .or_default()
-                    .extend(reads);
+                let slot_reads = self.compose_slot_reads.entry(key).or_default();
+                for id in reads {
+                    changed |= slot_reads.insert(id);
+                }
             }
         }
         // A read against a dead slot means the subscription may hold a signal the graph does not, so
@@ -1283,7 +1282,9 @@ impl Composer {
             self.cleanup_signal_subscriptions();
         }
         self.signal_handles.extend(current_signals);
-        self.debug_assert_dependency_graphs();
+        if changed {
+            self.debug_assert_dependency_graphs();
+        }
     }
 
     /// Prove that a skipped index rebuild would have produced the map this composer already holds.

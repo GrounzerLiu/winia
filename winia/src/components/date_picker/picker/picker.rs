@@ -293,6 +293,7 @@ pub(crate) fn month_pages(
     LazyRow::new()
         .state(list_state)
         .fill_items(true)
+        .item_main_size(DatePickerDefaults::CONTAINER_WIDTH - DatePickerDefaults::HORIZONTAL_PADDING * 2.0)
         .snap_paging(true)
         // One page of prefetch, not the framework default of four on each side: a month page is a
         // full 6x7 grid (~380 nodes), so the default composed ~9 pages — 3789 nodes — for a
