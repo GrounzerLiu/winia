@@ -62,7 +62,7 @@ pub struct Composer {
     /// dependency targets. Neither identities nor readers inside a placement belong to its caller.
     pub(super) movable_saved_scopes: Vec<Option<u64>>,
     pub(super) movable_saved_stmts: Vec<(u32, u32)>,
-    pub(super) movable_saved_keys: Vec<u64>,
+    pub(super) movable_saved_keys: Vec<(u64, usize)>,
     pub(super) movable_saved_groups: Vec<u64>,
     pub(super) movable_saved_active: u64,
     pub(super) movable_saved_skip_depth: usize,
@@ -72,8 +72,8 @@ pub struct Composer {
     pub(super) movable_saved_provider_counters: crate::layout::node::SlotKeyMap<u32>,
     pub(super) movable_saved_params: Vec<Box<dyn ParamValue>>,
     pub(super) movable_saved_pending_next: usize,
-    /// Stack of explicit `ctx.key()` keys (highest priority)
-    pub(super) key_override_stack: Vec<u64>,
+    /// Stack of explicit `ctx.key()` keys and their `child_counters` entry depth (highest priority)
+    pub(super) key_override_stack: Vec<(u64, usize)>,
     pub(super) pending_recomposition: VecDeque<u64>,
     pub(super) needs_recomposition: bool,
     pub(crate) arena: crate::layout::node::NodeArena,
@@ -627,21 +627,23 @@ impl Composer {
     }
 
     pub(crate) fn try_stable_base(&self) -> Option<u64> {
-        if let Some(&k) = self.key_override_stack.last() {
-            // ctx.key(id) semantics: an explicit id replaces the positional one — but the same id across
-            // call sites (multiple fields sharing a role: all 16 fields' labels are TextFieldSlotRole::Label)
-            // would collide — mixing the call chain isolates instances (same id, different call site → different base);
-            // with an empty chain (not macro top level) it degrades to the bare id (backwards compatible).
-            // ⚠ Only scope_src+sid are mixed (no iteration seq): ctx.key is the explicit
-            // fallback for lists/reordering (Compose semantics) — mixing seq in would mean that after a reorder the same id's
-            // position change → base change → key drift → the fallback breaks (P1-1, confirmed by probes). Multi-instance
-            // distinction is handled by the per-base counters (path_counters/remember_path_counters).
+        if let Some(&(k, entry_depth)) = self.key_override_stack.last() {
+            // ctx.key(id) semantics: an explicit id replaces the outer positional key so reordering
+            // stays stable — mixing the outer call chain (scope_src+sid, no outer seq) isolates
+            // distinct call sites sharing a role (e.g. TextFieldSlotRole::Label), while mixing the
+            // relative counter path below `entry_depth` isolates sibling containers inside the keyed
+            // subtree (so skipping an earlier Row/cell inside a LazyList item cannot shift later
+            // siblings' counters and cause dup-key collisions).
             let chain = self.chain_hash_no_seq().unwrap_or(0);
             let mut h: u64 = 0xcbf29ce484222325;
             h ^= k;
             h = h.wrapping_mul(0x100000001b3);
             h ^= chain;
             h = h.wrapping_mul(0x100000001b3);
+            if let Some(rel) = self.slot_table.relative_position(entry_depth) {
+                h ^= rel;
+                h = h.wrapping_mul(0x100000001b3);
+            }
             return Some(self.namespace_key_base(h));
         }
         self.chain_hash()

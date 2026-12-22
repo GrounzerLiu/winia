@@ -9084,4 +9084,74 @@ mod cleanup_tests {
         assert_eq!(a.arena.change_epochs(), epochs_a_before);
         assert_ne!(b.arena.change_epochs(), (1, 1));
     }
+
+    /// Regression for clicking Light in date_picker_demo: inside `ctx.key(item_key, ...)`, skipping
+    /// an earlier sibling container (e.g. Row 1) while a later sibling container (Row 2) enters
+    /// must not shift `path_counters` and collide with the skipped sibling's descendant slot keys.
+    #[test]
+    fn skipped_sibling_inside_key_scope_does_not_collide_descendant_keys() {
+        let mut composer = Composer::new();
+        let trigger_row2 = State::new(0u32);
+        let trigger_outer = State::new(0u32);
+        let t2 = trigger_row2.clone();
+        let to = trigger_outer.clone();
+        let constraints = Constraints::new(0.0, 200.0, 0.0, 200.0);
+
+        let build = |ctx: &mut ComposeCtx| {
+            let _ = to.get();
+            ctx.key("lazy-item", |ctx| {
+                let item_k = ctx.next_key();
+                match ctx.start_restartable_group(
+                    item_k,
+                    Modifier::new(),
+                    crate::layout::BoxLayout::new(),
+                ) {
+                    GroupStatus::Skip => {}
+                    GroupStatus::Enter => {
+                        let col_k = ctx.next_key();
+                        match ctx.start_restartable_group(
+                            col_k,
+                            Modifier::new(),
+                            crate::layout::BoxLayout::new(),
+                        ) {
+                            GroupStatus::Skip => {}
+                            GroupStatus::Enter => {
+                                for row in 0..3 {
+                                    let rk = ctx.next_key();
+                                    match ctx.start_restartable_group(
+                                        rk,
+                                        Modifier::new(),
+                                        crate::layout::BoxLayout::new(),
+                                    ) {
+                                        GroupStatus::Skip => {}
+                                        GroupStatus::Enter => {
+                                            if row == 2 {
+                                                let _ = t2.get();
+                                            }
+                                            let cell_k = ctx.next_key();
+                                            ctx.start_leaf(cell_k, Modifier::new());
+                                            ctx.end_node();
+                                        }
+                                    }
+                                    ctx.end_restartable_group();
+                                }
+                            }
+                        }
+                        ctx.end_restartable_group();
+                    }
+                }
+                ctx.end_restartable_group();
+            });
+        };
+
+        assert!(composer.recompose(build));
+        composer.layout(constraints);
+
+        // Trigger a partial recomposition where Row 0 and Row 1 skip while Row 2 enters.
+        // Without relative sibling-position isolation inside `ctx.key`, Row 2's `cell_k`
+        // counter starts at 1 instead of 3 and collides with skipped Row 0's leaf slot key.
+        t2.set(1);
+        assert!(composer.recompose(build));
+        composer.layout(constraints);
+    }
 }

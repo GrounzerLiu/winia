@@ -752,7 +752,8 @@ impl<'a> ComposeCtx<'a> {
         id.hash(&mut hasher);
         let h = hasher.finish();
         let depth = self.composer.key_override_stack.len();
-        self.composer.key_override_stack.push(h);
+        let entry_depth = self.composer.slot_table.child_counters.len();
+        self.composer.key_override_stack.push((h, entry_depth));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.composer.key_override_stack.truncate(depth);
         match result {

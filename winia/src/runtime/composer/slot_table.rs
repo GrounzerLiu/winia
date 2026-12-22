@@ -511,6 +511,22 @@ impl SlotTable {
     /// [..., row index, position within row] — different row instances have different chains (different parent index) → seq
     /// distinguishes them. start_slot runs unconditionally every frame (Skip frames too) → the chain is stable across frames (position,
     /// not execution count — replaces the old STMT_SEQ, so alternating Skip/Enter while scrolling no longer drifts).
+    /// Hash of the slot counter chain below `entry_depth` (inside an explicit `ctx.key` scope).
+    /// Returns `None` at the `ctx.key` boundary itself so outer sibling reordering does not alter
+    /// the keyed item's own identity, while sibling subtrees inside it stay isolated even when an
+    /// earlier sibling skips and a later sibling enters.
+    pub(super) fn relative_position(&self, entry_depth: usize) -> Option<u64> {
+        if entry_depth >= self.child_counters.len() {
+            return None;
+        }
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &c in &self.child_counters[entry_depth..] {
+            h ^= c as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        Some(h)
+    }
+
     pub(crate) fn sibling_position(&self) -> u32 {
         let mut start = 0;
         if let Some(id) = self.movable_composing {
