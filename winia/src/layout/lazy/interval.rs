@@ -100,22 +100,74 @@ impl IntervalList {
 
     /// Validate key uniqueness and build the `key -> global index` map.
     pub fn rebuild_key_index(&mut self) -> std::sync::Arc<std::collections::HashMap<u64, usize>> {
+        let (_, _, arc) = self.build_keys_and_index();
+        arc
+    }
+
+    /// Compute the data key-sequence signature by walking intervals directly (no per-item binary
+    /// search). Unkeyed intervals (`key: None`) fold in O(1) instead of hashing every index.
+    pub(crate) fn data_sig(&self) -> u64 {
+        let mut sig = 0xcbf29ce484222325u64;
+        let mut start = 0usize;
+        for iv in &self.intervals {
+            match &iv.key {
+                None => {
+                    sig ^= 0u64;
+                    sig = sig.wrapping_mul(0x100000001b3);
+                    sig ^= start as u64;
+                    sig = sig.wrapping_mul(0x100000001b3);
+                    sig ^= iv.count as u64;
+                    sig = sig.wrapping_mul(0x100000001b3);
+                }
+                Some(f) => {
+                    sig ^= 1u64;
+                    sig = sig.wrapping_mul(0x100000001b3);
+                    sig ^= iv.count as u64;
+                    sig = sig.wrapping_mul(0x100000001b3);
+                    for local in 0..iv.count {
+                        sig ^= f(local);
+                        sig = sig.wrapping_mul(0x100000001b3);
+                    }
+                }
+            }
+            start = start.saturating_add(iv.count);
+        }
+        sig
+    }
+
+    /// Build the key vector, key set, and validated `key -> global index` map in one pass over
+    /// `self.intervals` (no per-item `locate` binary search and no triple walk).
+    pub(crate) fn build_keys_and_index(
+        &mut self,
+    ) -> (
+        Vec<u64>,
+        std::collections::HashSet<u64>,
+        std::sync::Arc<std::collections::HashMap<u64, usize>>,
+    ) {
         #[cfg(feature = "fps")]
         crate::fps::note_key_index_rebuild();
+        let mut keys = Vec::with_capacity(self.total);
+        let mut key_set = std::collections::HashSet::with_capacity(self.total);
         // The key map. Keys must be unique across the whole list (Compose throws on a duplicate: a
         // conflict corrupts `LazyLayout`'s saved state, which is why the API requires uniqueness).
         let mut key_index = std::collections::HashMap::with_capacity(self.total);
-        for g in 0..self.total {
-            let k = self.key_of_unchecked(g);
-            if let Some(prev) = key_index.insert(k, g) {
-                panic!(
-                    "LazyColumn/LazyRow: duplicate key {k} — global index {g} collides with {prev}.                      Keys must be unique across the whole list (Compose throws IllegalStateException)"
-                );
+        let mut g = 0usize;
+        for iv in &self.intervals {
+            for local in 0..iv.count {
+                let k = iv.key_of(g, local);
+                if let Some(prev) = key_index.insert(k, g) {
+                    panic!(
+                        "LazyColumn/LazyRow: duplicate key {k} — global index {g} collides with {prev}.                      Keys must be unique across the whole list (Compose throws IllegalStateException)"
+                    );
+                }
+                keys.push(k);
+                key_set.insert(k);
+                g += 1;
             }
         }
         let arc = std::sync::Arc::new(key_index);
         self.key_index = arc.clone();
-        arc
+        (keys, key_set, arc)
     }
 
     /// Reuse a previously built key index when the caller already verified `data_sig` is unchanged.

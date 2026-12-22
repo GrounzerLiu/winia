@@ -47,10 +47,26 @@ const FIRST_FRAME_VIEWPORT: f32 = 800.0;
 #[derive(Debug)]
 struct Shared {
     heights: ItemHeightCache,
+    /// Incremented only when a recorded height changes value or stale entries are pruned.
+    heights_rev: u64,
+    /// Cached lane assignment reused across scroll frames when keys, lanes, spacing, and heights match.
+    cached_plan: Option<Arc<CachedStaggeredPlan>>,
     /// Per lane: the first item the last measure placed and its MEASURED content top. The next build
     /// lays that lane out from here instead of from the estimate chain, which is what keeps a cold
     /// jump (or a fast fling) from landing the composed block away from the viewport.
     anchors: Vec<Option<(usize, f32)>>,
+}
+
+#[derive(Debug)]
+struct CachedStaggeredPlan {
+    lanes: usize,
+    count: usize,
+    spacing_bits: u32,
+    keys_sig: u64,
+    heights_rev: u64,
+    heights: Vec<f32>,
+    slots: Vec<crate::layout::LaneSlot>,
+    deepest: f32,
 }
 
 struct StaggeredPolicy<A: LazyAxis> {
@@ -212,7 +228,11 @@ impl<A: LazyAxis> MeasurePolicy for StaggeredPolicy<A> {
             }
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             for (key, main_size) in measured {
-                shared.heights.record_keyed(key, main_size);
+                let prev = shared.heights.height_keyed(key);
+                if prev != Some(main_size) {
+                    shared.heights.record_keyed(key, main_size);
+                    shared.heights_rev = shared.heights_rev.wrapping_add(1);
+                }
             }
         }
         // The scroll range covers the whole data set, not the composed window — and the offset is
@@ -519,6 +539,8 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
             .remember(|| {
                 Arc::new(Mutex::new(Shared {
                     heights: ItemHeightCache::new(),
+                    heights_rev: 0,
+                    cached_plan: None,
                     anchors: Vec::new(),
                 }))
             })
@@ -555,40 +577,74 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
         // AVERAGE of the measured ones rather than a fixed constant: the extent (and so the scroll
         // range) then converges on the first frame's measurements instead of over-shooting per item
         // (measured: 200 forty-dp items reported a 11552 dp extent against a real 4792 with a flat 120).
-        let heights: Vec<f32> = {
-            let shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-            let mut measured_sum = 0.0f32;
-            let mut measured_count = 0usize;
-            let mut priced: Vec<Option<f32>> = Vec::with_capacity(self.count);
-            let mut live_keys = std::collections::HashSet::with_capacity(self.count);
-            for index in 0..self.count {
-                let item_key = key(index);
-                live_keys.insert(item_key);
-                let height = shared
-                    .heights
-                    .height_keyed(item_key)
-                    .filter(|height| *height > 0.0);
-                if let Some(height) = height {
-                    measured_sum += height;
-                    measured_count += 1;
-                }
-                priced.push(height);
-            }
-            let mut shared = shared;
-            if !shared.heights.keyed.is_empty() {
-                shared.heights.keyed.retain(|k, _| live_keys.contains(k));
-            }
-            let estimate = if measured_count > 0 {
-                measured_sum / measured_count as f32
+        let mut keys_sig = 0xcbf29ce484222325u64;
+        for index in 0..self.count {
+            keys_sig ^= key(index);
+            keys_sig = keys_sig.wrapping_mul(0x100000001b3);
+        }
+        let spacing_bits = self.spacing.to_bits();
+        let plan: Arc<CachedStaggeredPlan> = {
+            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = shared.cached_plan.as_ref()
+                && cached.lanes == lanes
+                && cached.count == self.count
+                && cached.spacing_bits == spacing_bits
+                && cached.keys_sig == keys_sig
+                && cached.heights_rev == shared.heights_rev
+            {
+                cached.clone()
             } else {
-                ESTIMATE
-            };
-            priced
-                .into_iter()
-                .map(|height| height.unwrap_or(estimate))
-                .collect()
+                let mut measured_sum = 0.0f32;
+                let mut measured_count = 0usize;
+                let mut priced: Vec<Option<f32>> = Vec::with_capacity(self.count);
+                let mut live_keys = std::collections::HashSet::with_capacity(self.count);
+                for index in 0..self.count {
+                    let item_key = key(index);
+                    live_keys.insert(item_key);
+                    let height = shared
+                        .heights
+                        .height_keyed(item_key)
+                        .filter(|height| *height > 0.0);
+                    if let Some(height) = height {
+                        measured_sum += height;
+                        measured_count += 1;
+                    }
+                    priced.push(height);
+                }
+                if !shared.heights.keyed.is_empty() {
+                    let before = shared.heights.keyed.len();
+                    shared.heights.keyed.retain(|k, _| live_keys.contains(k));
+                    if shared.heights.keyed.len() != before {
+                        shared.heights_rev = shared.heights_rev.wrapping_add(1);
+                    }
+                }
+                let estimate = if measured_count > 0 {
+                    measured_sum / measured_count as f32
+                } else {
+                    ESTIMATE
+                };
+                let heights: Vec<f32> = priced
+                    .into_iter()
+                    .map(|height| height.unwrap_or(estimate))
+                    .collect();
+                let (slots, deepest) = assign_lanes(lanes, &heights, self.spacing);
+                let built = Arc::new(CachedStaggeredPlan {
+                    lanes,
+                    count: self.count,
+                    spacing_bits,
+                    keys_sig,
+                    heights_rev: shared.heights_rev,
+                    heights,
+                    slots,
+                    deepest,
+                });
+                shared.cached_plan = Some(built.clone());
+                built
+            }
         };
-        let (slots, deepest) = assign_lanes(lanes, &heights, self.spacing);
+        let heights = &plan.heights;
+        let slots = &plan.slots;
+        let deepest = plan.deepest;
         let extent = self.content_padding.0 + deepest + self.content_padding.1;
         // The tops the window is selected by. The GEOMETRY comes from assign_lanes — deterministic and
         // identical between frames — and a SINGLE scalar shift from one measured anchor moves the whole

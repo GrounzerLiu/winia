@@ -822,19 +822,10 @@ impl<A: LazyAxis> LazyList<A> {
         // The data signature (FNV-1a over the key sequence) detects a data change: a different total,
         // or the same total reordered or replaced (the key sequence changed). On a change the height
         // cache migrates by item key.
-        let mut sig = 0xcbf29ce484222325u64;
-        for g in 0..total {
-            let k = intervals.key_of(g).unwrap_or(g as u64);
-            sig ^= k;
-            sig = sig.wrapping_mul(0x100000001b3);
-        }
+        let sig = intervals.data_sig();
         let data_changed = data_sig.get() != sig;
         let (keys, key_set, key_source) = if data_changed || cached_keys.peek().len() != total {
-            let vec: Vec<u64> = (0..total)
-                .map(|g| intervals.key_of(g).unwrap_or(g as u64))
-                .collect();
-            let set: std::collections::HashSet<u64> = vec.iter().copied().collect();
-            let index_arc = intervals.rebuild_key_index();
+            let (vec, set, index_arc) = intervals.build_keys_and_index();
             let keys = std::sync::Arc::new(vec);
             let key_set = std::sync::Arc::new(set);
             cached_keys.set(keys.clone());
@@ -1255,15 +1246,16 @@ impl<A: LazyAxis> LazyList<A> {
                 let item_base = ctx.next_key();
                 let sticky_base = ctx.next_key();
                 for g in child_globals {
-                    let item_key = intervals.key_of(g).unwrap_or(g as u64);
-                    let base = if intervals.is_sticky(g) {
-                        sticky_base
-                    } else {
-                        item_base
-                    };
-                    let ik = crate::runtime::composer::mix_key(base, item_key);
                     if let Some((iv_idx, local)) = intervals.locate(g) {
-                        let content = intervals.intervals[iv_idx].content.clone();
+                        let iv = &intervals.intervals[iv_idx];
+                        let item_key = iv.key_of(g, local);
+                        let base = if iv.is_sticky_header {
+                            sticky_base
+                        } else {
+                            item_base
+                        };
+                        let ik = crate::runtime::composer::mix_key(base, item_key);
+                        let content = iv.content.clone();
                         // The item's position in the collection — a reader says "3 of 200" from these
                         // two declarations (the count on the list node above, the index here).
                         let item_modifier = Modifier::new().semantics(

@@ -70,8 +70,78 @@ pub(super) fn draw_text_field_container(
     }
 }
 
-/// Draw a label or supporting text: a small run with no layout cache, built through
-/// `build_plain_paragraph` every time. The volume is tiny, so the cost is acceptable.
+/// Maximum number of cached supporting/label paragraphs per thread.
+const MAX_AUX_PARAGRAPHS: usize = 64;
+
+/// Cache key for `draw_text_field_aux_text` paragraphs (bits preserve NaN/signed-zero separation).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AuxTextCacheKey {
+    content: String,
+    font_size_bits: u32,
+    font_weight: i32,
+    font_style: u8,
+    letter_spacing_bits: u32,
+    line_height_bits: Option<u32>,
+    color_argb: u32,
+    max_width_bits: u32,
+    rtl: bool,
+}
+
+impl AuxTextCacheKey {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        content: &str,
+        font_size: f32,
+        font_weight: crate::text::FontWeight,
+        font_style: crate::text::FontSlant,
+        letter_spacing: f32,
+        line_height: Option<f32>,
+        color: &crate::graphics::Color,
+        max_width: f32,
+        direction: crate::layout::LayoutDirection,
+    ) -> Self {
+        let style_tag = match font_style {
+            crate::text::FontSlant::Upright => 0,
+            crate::text::FontSlant::Italic => 1,
+            crate::text::FontSlant::Oblique => 2,
+        };
+        Self {
+            content: content.to_owned(),
+            font_size_bits: font_size.to_bits(),
+            font_weight: font_weight.value(),
+            font_style: style_tag,
+            letter_spacing_bits: letter_spacing.to_bits(),
+            line_height_bits: line_height.map(f32::to_bits),
+            color_argb: ((color.a as u32) << 24)
+                | ((color.r as u32) << 16)
+                | ((color.g as u32) << 8)
+                | (color.b as u32),
+            max_width_bits: max_width.to_bits(),
+            rtl: direction == crate::layout::LayoutDirection::Rtl,
+        }
+    }
+}
+
+struct AuxParagraphCache {
+    map: std::collections::HashMap<AuxTextCacheKey, (crate::text::Paragraph, u64)>,
+    clock: u64,
+}
+
+impl Default for AuxParagraphCache {
+    fn default() -> Self {
+        Self {
+            map: std::collections::HashMap::new(),
+            clock: 0,
+        }
+    }
+}
+
+thread_local! {
+    static AUX_PARAGRAPH_CACHE: std::cell::RefCell<AuxParagraphCache> =
+        std::cell::RefCell::new(AuxParagraphCache::default());
+}
+
+/// Draw a label or supporting text using a bounded per-thread LRU paragraph cache.
 pub(super) fn draw_text_field_aux_text(
     canvas: &Canvas,
     content: &str,
@@ -88,29 +158,61 @@ pub(super) fn draw_text_field_aux_text(
     if content.is_empty() || max_width <= 0.0 {
         return;
     }
-    let mut para = crate::layout::node::build_plain_paragraph(
+    let key = AuxTextCacheKey::new(
         content,
         font_size,
-        color,
         font_weight,
         font_style,
-        usize::MAX,
-        crate::text::TextAlign::Left,
-        crate::text::TextOverflow::Clip,
-        true,
         letter_spacing,
         line_height,
-        false,
-        false,
-        None,
-        None,
+        color,
         max_width,
         direction,
     );
-    // The paragraph has to be laid out before it paints: an un-laid-out Skia paragraph draws
-    // nothing.
-    para.layout(max_width);
-    para.paint(canvas, pos.0, pos.1);
+    AUX_PARAGRAPH_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.clock = cache.clock.wrapping_add(1);
+        let tick = cache.clock;
+        if let Some((para, stamp)) = cache.map.get_mut(&key) {
+            *stamp = tick;
+            para.paint(canvas, pos.0, pos.1);
+            return;
+        }
+        let mut para = crate::layout::node::build_plain_paragraph(
+            content,
+            font_size,
+            color,
+            font_weight,
+            font_style,
+            usize::MAX,
+            crate::text::TextAlign::Left,
+            crate::text::TextOverflow::Clip,
+            true,
+            letter_spacing,
+            line_height,
+            false,
+            false,
+            None,
+            None,
+            max_width,
+            direction,
+        );
+        // The paragraph has to be laid out before it paints: an un-laid-out Skia paragraph draws
+        // nothing.
+        para.layout(max_width);
+        para.paint(canvas, pos.0, pos.1);
+        if cache.map.len() >= MAX_AUX_PARAGRAPHS {
+            if let Some(evict_key) = cache
+                .map
+                .iter()
+                .min_by_key(|(_, (_, stamp))| *stamp)
+                .map(|(k, _)| k.clone())
+            {
+                cache.map.remove(&evict_key);
+            }
+        }
+        cache.map.insert(key, (para, tick));
+    });
 }
 
 /// Border with flight-morphed radii (layout-space pairs — drawn under the

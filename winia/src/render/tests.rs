@@ -195,7 +195,64 @@ fn tf_aux_text_paints() {
             }
         }
     }
-    assert!(found > 20, "aux 文本必须可见（红色像素 {found} 个）");
+    assert!(found > 20, "aux text must be visible (red pixels: {found})");
+}
+
+#[test]
+fn tf_aux_text_cache_hits_and_separates_color_and_width() {
+    let mut surface = skia_safe::surfaces::raster_n32_premul((200, 40)).unwrap();
+    let canvas = surface.canvas();
+    canvas.clear(skia_safe::Color::WHITE);
+    let red = crate::graphics::Color::from_argb(255, 255, 0, 0);
+    let blue = crate::graphics::Color::from_argb(255, 0, 0, 255);
+    super::text_field::draw_text_field_aux_text(
+        canvas,
+        "Cached aux",
+        12.0,
+        crate::text::FontWeight::NORMAL,
+        crate::text::FontSlant::Upright,
+        0.0,
+        None,
+        &red,
+        (10.0, 10.0),
+        120.0,
+        crate::layout::LayoutDirection::Ltr,
+    );
+    // Second call with identical key hits the cache and paints cleanly; blue call misses.
+    super::text_field::draw_text_field_aux_text(
+        canvas,
+        "Cached aux",
+        12.0,
+        crate::text::FontWeight::NORMAL,
+        crate::text::FontSlant::Upright,
+        0.0,
+        None,
+        &red,
+        (10.0, 10.0),
+        120.0,
+        crate::layout::LayoutDirection::Ltr,
+    );
+    canvas.clear(skia_safe::Color::WHITE);
+    super::text_field::draw_text_field_aux_text(
+        canvas,
+        "Cached aux",
+        12.0,
+        crate::text::FontWeight::NORMAL,
+        crate::text::FontSlant::Upright,
+        0.0,
+        None,
+        &blue,
+        (10.0, 10.0),
+        80.0,
+        crate::layout::LayoutDirection::Ltr,
+    );
+    let pm = surface.peek_pixels().expect("pixmap");
+    let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+    let blue_px = (10..30)
+        .flat_map(|y| (10..100).map(move |x| px[y * 200 + x]))
+        .filter(|p| p[0] > 200 && p[2] < 50)
+        .count();
+    assert!(blue_px > 0, "color/width change must miss the aux paragraph cache and paint blue");
 }
 
 #[test]

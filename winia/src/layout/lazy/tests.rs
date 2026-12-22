@@ -4713,6 +4713,32 @@ fn interval_list_binary_search_locate_and_reused_key_index() {
 }
 
 #[test]
+fn interval_list_data_sig_and_single_pass_keys_match_intervals() {
+    let mut plain = IntervalList::new();
+    plain.add(500, None, std::sync::Arc::new(|_, _| {}), false);
+    plain.rebuild_metadata();
+    let mut plain_same = IntervalList::new();
+    plain_same.add(500, None, std::sync::Arc::new(|_, _| {}), false);
+    plain_same.rebuild_metadata();
+    let mut plain_more = IntervalList::new();
+    plain_more.add(501, None, std::sync::Arc::new(|_, _| {}), false);
+    plain_more.rebuild_metadata();
+    assert_eq!(plain.data_sig(), plain_same.data_sig());
+    assert_ne!(plain.data_sig(), plain_more.data_sig());
+
+    let mut keyed = IntervalList::new();
+    keyed.add(2, Some(std::sync::Arc::new(|i| 100 + i as u64)), std::sync::Arc::new(|_, _| {}), true);
+    keyed.add(3, None, std::sync::Arc::new(|_, _| {}), false);
+    keyed.rebuild_metadata();
+    let (keys, set, index) = keyed.build_keys_and_index();
+    assert_eq!(keys, vec![100, 101, 2, 3, 4]);
+    assert_eq!(set.len(), 5);
+    assert_eq!(index.get(&101), Some(&1));
+    assert_eq!(index.get(&4), Some(&4));
+    assert_ne!(keyed.data_sig(), plain.data_sig());
+}
+
+#[test]
 fn sticky_header_deep_scroll_does_not_compose_offscreen_gap() {
     let composed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let state = LazyListState::new();

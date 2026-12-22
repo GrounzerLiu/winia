@@ -423,7 +423,10 @@ impl WindowState {
         }
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.title = title.to_owned());
+                .update_cas(|snapshot| {
+                    snapshot.title.clear();
+                    snapshot.title.push_str(title);
+                });
             cell.push(Command::Title(title.to_owned()));
         });
     }
@@ -442,7 +445,7 @@ impl WindowState {
         }
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.resizable = resizable);
+                .update_cas(|snapshot| snapshot.resizable = resizable);
             cell.push(Command::Resizable(resizable));
         });
     }
@@ -497,7 +500,7 @@ impl WindowState {
         }
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.always_on_top = always_on_top);
+                .update_cas(|snapshot| snapshot.always_on_top = always_on_top);
             cell.push(Command::AlwaysOnTop(always_on_top));
         });
     }
@@ -549,7 +552,7 @@ impl WindowState {
             .supports_backdrop_request(app_bar_requested);
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.backdrop = backdrop);
+                .update_cas(|snapshot| snapshot.backdrop = backdrop);
             if supported {
                 cell.push(Command::Backdrop(backdrop));
             }
@@ -581,7 +584,7 @@ impl WindowState {
         }
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.decorations = decorations);
+                .update_cas(|snapshot| snapshot.decorations = decorations);
             cell.push(Command::Decorations(decorations));
         });
     }
@@ -606,7 +609,7 @@ impl WindowState {
         }
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.minimum_size = size);
+                .update_cas(|snapshot| snapshot.minimum_size = size);
             cell.push(Command::MinimumSize(size));
         });
     }
@@ -631,7 +634,7 @@ impl WindowState {
         }
         with_cell(self.id, |cell| {
             cell.snapshot
-                .update(|snapshot| snapshot.maximum_size = size);
+                .update_cas(|snapshot| snapshot.maximum_size = size);
             cell.push(Command::MaximumSize(size));
         });
     }
@@ -1225,7 +1228,7 @@ pub(crate) fn set_app_bar_status(id: WindowId, status: AppBarStatus) {
             false
         } else {
             cell.snapshot
-                .update(|snapshot| snapshot.app_bar_status = status);
+                .update_cas(|snapshot| snapshot.app_bar_status = status);
             true
         }
     })
@@ -1242,7 +1245,7 @@ pub(crate) fn set_backdrop_status(id: WindowId, status: BackdropStatus) {
             false
         } else {
             cell.snapshot
-                .update(|snapshot| snapshot.backdrop_status = status);
+                .update_cas(|snapshot| snapshot.backdrop_status = status);
             true
         }
     })
@@ -1351,7 +1354,7 @@ pub(crate) fn observed_position(id: WindowId, position: WindowPosition) {
             return false;
         }
         cell.snapshot
-            .update(|snapshot| snapshot.position = position);
+            .update_cas(|snapshot| snapshot.position = position);
         if cell.snapshot.peek().placement == WindowPlacement::Windowed {
             cell.normal_position.set(position);
         }
@@ -1374,7 +1377,7 @@ pub(crate) fn observed_placement(id: WindowId, placement: WindowPlacement) {
             .any(|queued| matches!(queued.command, Command::Placement(_)));
         let awaiting = cell.awaiting_placement.get();
         cell.snapshot
-            .update(|snapshot| snapshot.placement = placement);
+            .update_cas(|snapshot| snapshot.placement = placement);
         // Native chrome can supersede stale application intent, but not while an application
         // placement command is queued or waiting for the platform's asynchronous echo.
         if awaiting == Some(placement) {
@@ -1427,7 +1430,7 @@ pub(crate) fn observed_scale_factor(id: WindowId, scale_factor: f64) {
             return false;
         }
         cell.snapshot
-            .update(|snapshot| snapshot.scale_factor = scale_factor);
+            .update_cas(|snapshot| snapshot.scale_factor = scale_factor);
         true
     })
     .unwrap_or(false);
