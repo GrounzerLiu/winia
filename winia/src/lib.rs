@@ -157,8 +157,10 @@ pub mod prelude {
         AllDates, CalendarDate, CalendarLocale, CalendarModel, DateInputFieldOrder,
         DateInputFormat, DatePicker, DatePickerColors, DatePickerDefaults, DatePickerDialog,
         DatePickerState, DatePickerStateInit, DatePickerStyling, DatePickerStylingScope,
-        DayCell, DisplayMode, DockedDatePicker, MonthGrid, SelectableDates,
-        date_picker_colors_with_styles, default_selectable_dates, remember_date_picker_state,
+        DateRangePicker, DateRangePickerDefaults, DateRangePickerState, DateRangePickerStateInit,
+        DayCell, DisplayMode, DockedDatePicker, InputIdentifier, MonthGrid, SelectableDates,
+        SelectedRangeInfo, date_picker_colors_with_styles, default_selectable_dates,
+        remember_date_picker_state, remember_date_range_picker_state, update_date_selection,
     };
     pub use crate::components::component_styles::{
         ComponentStyles, Styling, with_component_styles,

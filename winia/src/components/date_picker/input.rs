@@ -273,6 +273,12 @@ pub const MODAL_MODE_SWITCH_FOCUS_DELAY_MS: u64 = 300;
 /// find the field by its geometry.
 pub const INPUT_FIELD_TEST_TAG: &str = "date-picker-input-field";
 
+/// Test tag on the start-date field in range input mode.
+pub const RANGE_START_INPUT_TEST_TAG: &str = "date-range-start-input-field";
+
+/// Test tag on the end-date field in range input mode.
+pub const RANGE_END_INPUT_TEST_TAG: &str = "date-range-end-input-field";
+
 /// The test tag on the mode toggle in the header.
 pub const MODE_TOGGLE_TEST_TAG: &str = "date-picker-mode-toggle";
 
@@ -302,79 +308,121 @@ pub fn date_input_content_with_colors(
     colors: &DatePickerColors,
 ) {
     let model = state.calendar_model().clone();
-    let format = model.date_input_format().clone();
-    let pattern = format.pattern_with_delimiters().to_uppercase();
     let selected = state.selected_date_millis();
-
+    let year_range = state.year_range();
+    let selectable = state.selectable_dates();
     ctx.changed(colors);
+    ctx.changed(&selected);
+    let validate_state = state.clone();
+    let on_select_state = state.clone();
+    let _ = (year_range, selectable);
+    let field_box = Modifier::new()
+        .fill_max_width()
+        .padding_start(INPUT_TEXT_FIELD_PADDING)
+        .padding_end(INPUT_TEXT_FIELD_PADDING)
+        .padding_top(10.0);
+    // Wrap the field in a padding Box instead of attaching padding directly onto TextField:
+    // TextField places `self.modifier` INSIDE its own `min_width(280)` and border chrome, so
+    // padding there inflates the outlined border to 328 dp while keeping it flush left.
+    Stack::new().modifier(field_box).build(ctx, |ctx| {
+        date_input_text_field(
+            ctx,
+            DateInputFieldSpec {
+                label: DATE_INPUT_LABEL,
+                test_tag: INPUT_FIELD_TEST_TAG,
+                selected_millis: selected,
+                model,
+                auto_focus: true,
+                clear_on_external_none: true,
+                colors: colors.clone(),
+                validate: Arc::new(move |parsed| validate_state.validate_date_input(parsed)),
+                on_select: Arc::new(move |millis| on_select_state.set_selected_date_millis(millis)),
+                modifier: Modifier::new().fill_max_width(),
+            },
+        );
+    });
+}
+
+/// Configuration for one shared outlined date-entry text field (`DateInputTextField`,
+/// `DateInput.kt:115-266`).
+struct DateInputFieldSpec {
+    label: &'static str,
+    test_tag: &'static str,
+    selected_millis: Option<i64>,
+    model: CalendarModel,
+    auto_focus: bool,
+    clear_on_external_none: bool,
+    colors: DatePickerColors,
+    validate: Arc<dyn Fn(Option<CalendarDate>) -> String + Send + Sync>,
+    on_select: Arc<dyn Fn(Option<i64>) + Send + Sync>,
+    modifier: Modifier,
+}
+
+/// Shared outlined date-entry field used by single-date and date-range input modes.
+#[composable]
+fn date_input_text_field(ctx: &mut ComposeCtx, spec: DateInputFieldSpec) {
+    let format = spec.model.date_input_format().clone();
+    let pattern = format.pattern_with_delimiters().to_uppercase();
+    let selected = spec.selected_millis;
+
+    ctx.changed(&spec.colors);
     ctx.changed(&pattern);
     ctx.changed(&selected);
 
     let text: State<TextFieldValue> = ctx.remember(|| TextFieldValue::new(""));
     let error: State<String> = ctx.remember(String::new);
     let had_external_selection = ctx.remember(|| false);
+    let last_written = ctx.remember(|| None::<i64>);
+    let clear_on_external_none = spec.clear_on_external_none;
 
-    // A selection made outside the field — the calendar, the initial value — rewrites the digits,
-    // while edits typed in this field keep the user's caret intact (`DateInput.kt:238-258`).
+    // Sync external selection changes into the text field without resetting the caret on local edits.
     let effect_selected = selected;
-    let effect_model = model.clone();
+    let effect_model = spec.model.clone();
     let effect_format = format.clone();
     let effect_text = text.clone();
     let effect_error = error.clone();
-    let last_written = ctx.remember(|| None::<i64>);
     let effect_last_written = last_written.clone();
     let effect_had_external = had_external_selection.clone();
-    LaunchedEffect::new(selected).build(ctx, move |_scope| {
-        async move {
-            if effect_last_written.peek() == effect_selected {
-                return;
-            }
-            effect_last_written.set(effect_selected);
-            let Some(millis) = effect_selected else {
-                // Only clear the field when clearing a previously committed selection; leave
-                // partial/invalid typing alone while the user is still editing.
-                if effect_had_external.peek() {
-                    effect_had_external.set(false);
-                    effect_text.set(TextFieldValue::new(""));
-                    effect_error.set(String::new());
-                }
-                return;
-            };
-            effect_had_external.set(true);
-            // `TextFieldValue::new` puts the caret at the end, which is the right place for a value
-            // this field just filled in wholesale.
-            effect_text.set(TextFieldValue::new(
-                effect_model.format_with_pattern(millis, &effect_format),
-            ));
-            effect_error.set(String::new());
+    LaunchedEffect::new(selected).build(ctx, move |_scope| async move {
+        if effect_last_written.peek() == effect_selected {
+            return;
         }
+        effect_last_written.set(effect_selected);
+        let Some(millis) = effect_selected else {
+            if clear_on_external_none && effect_had_external.peek() {
+                effect_had_external.set(false);
+                effect_text.set(TextFieldValue::new(""));
+                effect_error.set(String::new());
+            }
+            return;
+        };
+        effect_had_external.set(true);
+        effect_text.set(TextFieldValue::new(
+            effect_model.format_with_pattern(millis, &effect_format),
+        ));
+        effect_error.set(String::new());
     });
 
-    // The field asks for focus once it is showing, but not straight away: the picker has just
-    // animated in, and a caret that arrives mid-motion is a caret the user never chose. Compose
-    // waits `MotionTokens.DurationMedium2` for the same reason
-    // (`LaunchedEffect(Unit) { delay(...); focusRequester?.requestFocus() }`, `DateInput.kt:259-266`).
     let focus = ctx.remember(crate::modifier::FocusRequester::new).get();
-    let effect_focus = focus.clone();
-    LaunchedEffect::new(()).build(ctx, move |_scope| async move {
-        tokio::time::sleep(std::time::Duration::from_millis(
-            MODAL_MODE_SWITCH_FOCUS_DELAY_MS,
-        ))
-        .await;
-        effect_focus.request_focus();
-    });
+    if spec.auto_focus {
+        let effect_focus = focus.clone();
+        LaunchedEffect::new(()).build(ctx, move |_scope| async move {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                MODAL_MODE_SWITCH_FOCUS_DELAY_MS,
+            ))
+            .await;
+            effect_focus.request_focus();
+        });
+    }
 
-    // Anything that is not a digit, or that runs past a full entry, is refused outright: the field
-    // keeps what it had (`DateInput.kt:166-169`). A shorter entry clears the error and empties the
-    // selection without being judged; a full one is parsed and judged, and only commits if it
-    // passes (`DateInput.kt:171-200`).
-    let on_value_change_model = model.clone();
+    let on_value_change_model = spec.model.clone();
     let on_value_change_format = format.clone();
     let on_value_change_text = text.clone();
     let on_value_change_error = error.clone();
-    let on_value_change_state = state.clone();
     let on_value_change_last = last_written.clone();
     let on_value_change_had_external = had_external_selection.clone();
+    let on_value_change_validate = spec.validate.clone();
+    let on_value_change_select = spec.on_select.clone();
 
     let message = error.get();
     let is_error = !message.trim().is_empty();
@@ -382,10 +430,7 @@ pub fn date_input_content_with_colors(
     let cached_transformation: Arc<dyn VisualTransformation> = ctx
         .remember(|| Arc::new(DateVisualTransformation::new(&format)) as Arc<dyn VisualTransformation>)
         .get();
-    let _ = colors;
 
-    // The message is the field's error semantics as well as its supporting text, so a reader is
-    // told what is wrong rather than left to find it on the screen (`DateInput.kt:211-214`).
     let field_semantics = if is_error {
         crate::semantics::SemanticsConfig::new()
             .state(crate::semantics::SemanticsState::new().error(message.clone()))
@@ -393,25 +438,26 @@ pub fn date_input_content_with_colors(
         crate::semantics::SemanticsConfig::new()
     };
 
+    let label_text = spec.label;
     let label_pattern = pattern.clone();
     let mut field = TextField::new(text.clone())
         .outlined()
         .single_line(true)
         .visual_transformation(cached_transformation)
         .label(move |ctx| {
-            Text::new(DATE_INPUT_LABEL)
+            Text::new(label_text)
                 .modifier(
                     Modifier::new().semantics(
                         crate::semantics::SemanticsConfig::new()
-                            // The label names the field and the shape it wants, so a reader says what to
-                            // type before the user types it (`DateInput.kt:93-98`).
-                            .content_description(format!("{DATE_INPUT_LABEL}, {label_pattern}")),
+                            .content_description(format!("{label_text}, {label_pattern}")),
                     ),
                 )
                 .build(ctx);
         })
         .placeholder(move |ctx| {
-            Text::new(pattern.clone()).build(ctx);
+            Text::new(pattern.clone())
+                .modifier(Modifier::new().clear_and_set_semantics(crate::semantics::SemanticsConfig::new()))
+                .build(ctx);
         })
         .on_value_change(move |value| {
             let raw = value.text.as_str();
@@ -425,14 +471,12 @@ pub fn date_input_content_with_colors(
                 on_value_change_error.set(String::new());
                 on_value_change_last.set(None);
                 on_value_change_had_external.set(false);
-                on_value_change_state.set_selected_date_millis(None);
+                on_value_change_select(None);
                 return;
             }
             let parsed = on_value_change_model.parse(&digits, &on_value_change_format);
-            let message = on_value_change_state.validate_date_input(parsed);
+            let message = on_value_change_validate(parsed);
             on_value_change_error.set(message.clone());
-            // Commit only what the validator passed, so the calendar never shows a date the field
-            // is currently calling wrong.
             let millis = if message.is_empty() {
                 parsed.map(|d| d.start_of_day_millis())
             } else {
@@ -440,39 +484,150 @@ pub fn date_input_content_with_colors(
             };
             on_value_change_last.set(millis);
             on_value_change_had_external.set(millis.is_some());
-            on_value_change_state.set_selected_date_millis(millis);
+            on_value_change_select(millis);
         })
         .is_error(is_error);
     if is_error {
-        field = field.supporting_text(message);
+        // Render error supporting text at 11 sp with compact padding so `MM/DD/YYYY` fits on one line
+        // inside the 312 dp modal field without crowding the Cancel/OK row.
+        let err_msg = message.clone();
+        field = field.supporting_text(message).supporting_text_content(move |ctx| {
+            Text::new(err_msg.clone()).font_size(11.0).max_lines(2).build(ctx);
+        });
     }
-    // The error's own line of supporting text brings its own padding, so the bottom padding is only
-    // there to keep the container the same height either way (`DateInput.kt:152-162`).
     let bottom = if is_error {
-        0.0
+        4.0
     } else {
         INPUT_TEXT_NON_ERROROUS_BOTTOM_PADDING
     };
-    // Wrap the field in a padding Box instead of attaching padding directly onto TextField:
-    // TextField places `self.modifier` INSIDE its own `min_width(280)` and border chrome, so
-    // padding there inflates the outlined border to 328 dp while keeping it flush left.
-    let field_box = Modifier::new()
-        .fill_max_width()
-        .padding_start(INPUT_TEXT_FIELD_PADDING)
-        .padding_end(INPUT_TEXT_FIELD_PADDING)
-        .padding_top(10.0)
+    let field_mod = spec
+        .modifier
+        .test_tag(spec.test_tag)
+        .semantics(field_semantics)
+        .focus_requester(focus)
         .padding_bottom(bottom);
-    Stack::new().modifier(field_box).build(ctx, |ctx| {
-        field
-            .modifier(
-                Modifier::new()
-                    .fill_max_width()
-                    .test_tag(INPUT_FIELD_TEST_TAG)
-                    .semantics(field_semantics)
-                    .focus_requester(focus.clone()),
-            )
-            .build(ctx);
-    });
+    field.modifier(field_mod).build(ctx);
+}
+
+/// Date-range dual text-entry fields (`DateRangeInputContent`, `DateRangeInput.kt:35-127`).
+///
+/// Unlike the single field, the start field alone auto-focuses. Validation checks pattern, year
+/// range, `SelectableDates`, and inverted endpoints against the opposing date.
+#[composable]
+pub fn date_range_input_content(ctx: &mut ComposeCtx, state: &DateRangePickerState) {
+    let colors = date_picker_colors_with_styles(&WiniaTheme::colors());
+    date_range_input_content_with_colors(ctx, state, &colors);
+}
+
+/// [`date_range_input_content`] painted with the caller's resolved [`DatePickerColors`].
+#[composable]
+pub fn date_range_input_content_with_colors(
+    ctx: &mut ComposeCtx,
+    state: &DateRangePickerState,
+    colors: &DatePickerColors,
+) {
+    let model = state.calendar_model().clone();
+    let start = state.selected_start_date_millis();
+    let end = state.selected_end_date_millis();
+    ctx.changed(colors);
+    ctx.changed(&start);
+    ctx.changed(&end);
+
+    let validate_start_state = state.clone();
+    let select_start_state = state.clone();
+    let validate_end_state = state.clone();
+    let select_end_state = state.clone();
+    // Keep the last non-None start/end values as opposing-endpoint drafts so a partial or
+    // invalid edit clears state cleanly via `set_selection` without wiping the sibling field
+    // (`DateRangeInput.kt:67-70`, `DateInput.kt:235-247`).
+    let draft_start = ctx.remember(|| start);
+    let draft_end = ctx.remember(|| end);
+    if let Some(s) = start {
+        draft_start.set(Some(s));
+    }
+    if let Some(e) = end {
+        draft_end.set(Some(e));
+    }
+    let vs_draft_start = draft_start.clone();
+    let vs_draft_end = draft_end.clone();
+    let ss_draft_start = draft_start.clone();
+    let ss_draft_end = draft_end.clone();
+    let ve_draft_start = draft_start.clone();
+    let ve_draft_end = draft_end.clone();
+    let se_draft_start = draft_start.clone();
+    let se_draft_end = draft_end.clone();
+    Row::new()
+        .modifier(
+            Modifier::new()
+                .fill_max_width()
+                .padding_start(INPUT_TEXT_FIELD_PADDING)
+                .padding_end(INPUT_TEXT_FIELD_PADDING)
+                .padding_top(10.0),
+        )
+        .spacing(DateRangePickerDefaults::INPUT_FIELD_SPACING)
+        .alignment(Alignment::Start)
+        .build(ctx, |ctx| {
+            // Start and end fields share equal halves (`weight(0.5)`). `Stack` isolates each
+            // field's slot and keeps its outer width clamped by the weighted constraint.
+            Stack::new()
+                .modifier(Modifier::new().layout_weight(0.5))
+                .build(ctx, |ctx| {
+                    date_input_text_field(
+                        ctx,
+                        DateInputFieldSpec {
+                            label: RANGE_START_HEADLINE,
+                            test_tag: RANGE_START_INPUT_TEST_TAG,
+                            selected_millis: start,
+                            model: model.clone(),
+                            auto_focus: true,
+                            clear_on_external_none: false,
+                            colors: colors.clone(),
+                            validate: Arc::new(move |parsed| {
+                                validate_start_state.validate_date_input(
+                                    parsed,
+                                    InputIdentifier::StartDateInput,
+                                    vs_draft_start.peek(),
+                                    vs_draft_end.peek(),
+                                )
+                            }),
+                            on_select: Arc::new(move |next_start| {
+                                ss_draft_start.set(next_start);
+                                select_start_state.set_selection(next_start, ss_draft_end.peek());
+                            }),
+                            modifier: Modifier::new().fill_max_width(),
+                        },
+                    );
+                });
+            Stack::new()
+                .modifier(Modifier::new().layout_weight(0.5))
+                .build(ctx, |ctx| {
+                    date_input_text_field(
+                        ctx,
+                        DateInputFieldSpec {
+                            label: RANGE_END_HEADLINE,
+                            test_tag: RANGE_END_INPUT_TEST_TAG,
+                            selected_millis: end,
+                            model,
+                            auto_focus: false,
+                            clear_on_external_none: false,
+                            colors: colors.clone(),
+                            validate: Arc::new(move |parsed| {
+                                validate_end_state.validate_date_input(
+                                    parsed,
+                                    InputIdentifier::EndDateInput,
+                                    ve_draft_start.peek(),
+                                    ve_draft_end.peek(),
+                                )
+                            }),
+                            on_select: Arc::new(move |next_end| {
+                                se_draft_end.set(next_end);
+                                select_end_state.set_selection(se_draft_start.peek(), next_end);
+                            }),
+                            modifier: Modifier::new().fill_max_width(),
+                        },
+                    );
+                });
+        });
 }
 
 /// The button that moves between the calendar and the text field

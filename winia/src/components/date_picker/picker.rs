@@ -1,5 +1,7 @@
 use super::calendar::format_string;
-use super::input::{date_input_content_with_colors, display_mode_toggle};
+use super::input::{
+    date_input_content_with_colors, date_range_input_content_with_colors, display_mode_toggle,
+};
 use super::*;
 
 /// The `test_tag` on the menu button shared by `DatePicker` and the docked picker, so a UI test can tap
@@ -42,6 +44,7 @@ pub const CHEVRON_RIGHT_PATH: &str = "M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 
 mod dialog;
 mod docked;
 mod picker;
+mod range;
 
 pub(crate) use dialog::*;
 pub(crate) use picker::*;
@@ -49,3 +52,7 @@ pub(crate) use picker::*;
 pub use dialog::DatePickerDialog;
 pub use docked::{CALENDAR_MONTH_PATH, CHECK_PATH, DOCKED_CONTAINER_CORNER, DockedDatePicker};
 pub use picker::DatePicker;
+pub use range::{
+    DateRangePicker, RANGE_DAY_TAG_PREFIX, RANGE_HEADLINE_TAG, RANGE_MONTHS_LIST_TAG,
+    range_background_rects,
+};

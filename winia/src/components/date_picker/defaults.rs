@@ -188,6 +188,12 @@ pub struct DatePickerColors {
     pub today_border: Color,
     /// The divider under the header.
     pub divider: Color,
+    /// Month subhead text inside `DateRangePicker` (`RangeSelectionMonthSubheadColor`).
+    pub subhead_content: Color,
+    /// Active range highlight band behind days in range (`RangeSelectionActiveIndicatorContainerColor`).
+    pub day_in_selection_range_container: Color,
+    /// Text color of days inside a selected range (`SelectionDateInRangeLabelTextColor`).
+    pub day_in_selection_range_content: Color,
 }
 
 /// The mutable view a [`DatePickerStyling`] writes into; starts from the theme's derivation.
@@ -242,6 +248,9 @@ impl DatePickerColors {
             today_content: theme.primary,
             today_border: theme.primary,
             divider: theme.outline_variant,
+            subhead_content: theme.on_surface_variant,
+            day_in_selection_range_container: theme.secondary_container,
+            day_in_selection_range_content: theme.on_secondary_container,
         }
     }
 
@@ -271,12 +280,31 @@ impl DatePickerColors {
     /// takes `Primary`, anything else takes the plain day role — and a disabled cell takes the plain role at
     /// `DisabledAlpha` even when it is today.
     pub fn day_label(&self, selected: bool, enabled: bool, is_today: bool) -> Color {
-        match (selected, enabled) {
-            (true, true) => self.selected_content,
-            (true, false) => Self::disabled(self.selected_content),
-            (false, true) if is_today => self.today_content,
-            (false, true) => self.day_content,
-            (false, false) => Self::disabled(self.day_content),
+        self.day_label_with_range(selected, false, enabled, is_today)
+    }
+
+    /// One day cell's label including the range state (`dayContentColor`, `DatePicker.kt:959-974`).
+    pub fn day_label_with_range(
+        &self,
+        selected: bool,
+        in_range: bool,
+        enabled: bool,
+        is_today: bool,
+    ) -> Color {
+        if selected && enabled {
+            self.selected_content
+        } else if selected && !enabled {
+            Self::disabled(self.selected_content)
+        } else if in_range && enabled {
+            self.day_in_selection_range_content
+        } else if in_range && !enabled {
+            Self::disabled(self.day_content)
+        } else if is_today && enabled {
+            self.today_content
+        } else if enabled {
+            self.day_content
+        } else {
+            Self::disabled(self.day_content)
         }
     }
 
@@ -323,4 +351,47 @@ impl DatePickerColors {
             (false, false) => Self::disabled(self.year_content),
         }
     }
+}
+
+/// Layout and text defaults for [`DateRangePicker`] (`DateRangePickerDefaults` and constants,
+/// `DateRangePicker.kt:369-535`, `:966`, `:1145-1153`).
+pub struct DateRangePickerDefaults;
+
+impl DateRangePickerDefaults {
+    /// `DateRangePickerTitle` in picker mode.
+    pub const TITLE: &'static str = RANGE_PICKER_TITLE;
+    /// `DateRangeInputTitle` in input mode.
+    pub const INPUT_TITLE: &'static str = RANGE_INPUT_TITLE;
+    /// Placeholder text for an unselected start date.
+    pub const START_HEADLINE: &'static str = RANGE_START_HEADLINE;
+    /// Placeholder text for an unselected end date.
+    pub const END_HEADLINE: &'static str = RANGE_END_HEADLINE;
+    /// `DateRangePickerTitlePadding` start (`DateRangePicker.kt:1145`).
+    pub const TITLE_START_PADDING: f32 = 64.0;
+    /// `DateRangePickerTitlePadding` end (`DateRangePicker.kt:1145`).
+    pub const TITLE_END_PADDING: f32 = 12.0;
+    /// `DateRangePickerHeadlinePadding` start (`DateRangePicker.kt:1146`).
+    pub const HEADLINE_START_PADDING: f32 = 64.0;
+    /// `DateRangePickerHeadlinePadding` end (`DateRangePicker.kt:1146`).
+    pub const HEADLINE_END_PADDING: f32 = 12.0;
+    /// `DateRangePickerHeadlinePadding` bottom (`DateRangePicker.kt:1146`).
+    pub const HEADLINE_BOTTOM_PADDING: f32 = 12.0;
+    /// `DatePickerModalTokens.RangeSelectionHeaderContainerHeight` (128 dp).
+    pub const HEADER_CONTAINER_HEIGHT: f32 = 128.0;
+    /// `HeaderHeightOffset` subtracted because default `DateRangePicker` omits Save/Close buttons.
+    pub const HEADER_HEIGHT_OFFSET: f32 = 60.0;
+    /// Minimum height of the range header (`128 - 60 = 68 dp`, `DateRangePicker.kt:158-159`).
+    pub const HEADER_MIN_HEIGHT: f32 = Self::HEADER_CONTAINER_HEIGHT - Self::HEADER_HEIGHT_OFFSET;
+    /// `CalendarMonthSubheadPadding` (`DateRangePicker.kt:966`).
+    pub const MONTH_SUBHEAD_START_PADDING: f32 = 24.0;
+    /// `CalendarMonthSubheadPadding` top (`DateRangePicker.kt:966`).
+    pub const MONTH_SUBHEAD_TOP_PADDING: f32 = 20.0;
+    /// `CalendarMonthSubheadPadding` bottom (`DateRangePicker.kt:966`).
+    pub const MONTH_SUBHEAD_BOTTOM_PADDING: f32 = 8.0;
+    /// Gap between start and end date inputs in `DateRangeInputContent` (`DateRangeInput.kt:129`).
+    pub const INPUT_FIELD_SPACING: f32 = 8.0;
+    /// Gap between headline start date, delimiter, and end date (`DateRangePicker.kt:521`).
+    pub const HEADLINE_SPACING: f32 = 4.0;
+    /// Default visible viewport height for `VerticalMonthsList` inside an unconstrained parent.
+    pub const DEFAULT_CALENDAR_VIEWPORT_HEIGHT: f32 = 340.0;
 }

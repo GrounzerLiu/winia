@@ -832,5 +832,10 @@ exactly as material3 writes it, and the box is the only thing that decides the h
 
 ### Still open
 
-- Day and year cells contribute no `Role.Button`, `selected` or `enabled`; the headline's
-  `headlineDescription` and the toggle's polite live region are done, the rest are not.
+- `DateRangePicker`, `DateRangePickerState`, `SelectedRangeInfo`, `range_background_rects` (with RTL),
+  `DateRangePickerDefaults`, `InputIdentifier` four-step validation, and `date_range_input_content`
+  are implemented under `winia/src/components/date_picker/` (`picker/range.rs`, `input.rs`, `state.rs`,
+  `calendar.rs`, `defaults.rs`), exported from `winia::prelude`, and exercised in `date_picker_demo`.
+- Remaining gaps: `DateRangePicker` does not yet expose `scroll_axis_range` or `pane_title` semantics
+  (neither exists in `winia/src/semantics/types.rs` yet), `DockedDatePicker::page_probe` remains for
+  existing tests/diagnostics, and `fixture_all.rs` does not yet include a `date_picker` UI scenario.

@@ -2189,3 +2189,209 @@ fn date_picker_resolves_colors_from_component_styles() {
     });
     assert!(has_styled_bg, "DatePicker must pick up colors from DatePickerStyling");
 }
+
+#[test]
+fn selected_range_info_clips_across_month_boundaries() {
+    let model = CalendarModel::new(CalendarLocale::default());
+    let march = model.month_of(2024, 3);
+    let april = model.month_of(2024, 4);
+    let may = model.month_of(2024, 5);
+    let start = CalendarDate::new(2024, 3, 25).unwrap();
+    let end = CalendarDate::new(2024, 5, 4).unwrap();
+
+    let m_info = SelectedRangeInfo::calculate(&march, start, end).unwrap();
+    assert!(m_info.first_is_selection_start);
+    assert!(!m_info.last_is_selection_end);
+    assert_eq!(m_info.grid_start, ((march.days_from_start_of_week_to_first_of_month + 24) % 7, (march.days_from_start_of_week_to_first_of_month + 24) / 7));
+    assert_eq!(m_info.grid_end, ((march.days_from_start_of_week_to_first_of_month + 30) % 7, (march.days_from_start_of_week_to_first_of_month + 30) / 7));
+
+    let a_info = SelectedRangeInfo::calculate(&april, start, end).unwrap();
+    assert!(!a_info.first_is_selection_start);
+    assert!(!a_info.last_is_selection_end);
+
+    let may_info = SelectedRangeInfo::calculate(&may, start, end).unwrap();
+    assert!(!may_info.first_is_selection_start);
+    assert!(may_info.last_is_selection_end);
+
+    let june = model.month_of(2024, 6);
+    assert!(SelectedRangeInfo::calculate(&june, start, end).is_none());
+}
+
+#[test]
+fn update_date_selection_follows_compose_transitions() {
+    let d1 = CalendarDate::new(2024, 3, 10).unwrap().start_of_day_millis();
+    let d2 = CalendarDate::new(2024, 3, 20).unwrap().start_of_day_millis();
+    let d3 = CalendarDate::new(2024, 3, 5).unwrap().start_of_day_millis();
+
+    assert_eq!(update_date_selection(d1, None, None), (Some(d1), None));
+    assert_eq!(update_date_selection(d2, Some(d1), None), (Some(d1), Some(d2)));
+    assert_eq!(update_date_selection(d1, Some(d1), None), (Some(d1), Some(d1)));
+    assert_eq!(update_date_selection(d3, Some(d1), None), (Some(d3), None));
+    assert_eq!(update_date_selection(d3, Some(d1), Some(d2)), (Some(d3), None));
+}
+
+#[test]
+fn date_range_state_coerces_out_of_range_and_inverted_selections() {
+    let state = DateRangePickerState::with(
+        CalendarLocale::default(),
+        DateRangePickerStateInit {
+            year_range: 2020..=2025,
+            ..DateRangePickerStateInit::default()
+        },
+    );
+    let s = CalendarDate::new(2024, 3, 15).unwrap().start_of_day_millis();
+    let e = CalendarDate::new(2024, 3, 20).unwrap().start_of_day_millis();
+    let out = CalendarDate::new(2030, 1, 1).unwrap().start_of_day_millis();
+
+    state.set_selection(Some(s), Some(e));
+    assert_eq!(state.selected_start_date_millis(), Some(s));
+    assert_eq!(state.selected_end_date_millis(), Some(e));
+
+    state.set_selection(Some(e), Some(s));
+    assert_eq!(state.selected_start_date_millis(), None);
+    assert_eq!(state.selected_end_date_millis(), None);
+
+    state.set_selection(Some(out), Some(e));
+    assert_eq!(state.selected_start_date_millis(), None);
+    assert_eq!(state.selected_end_date_millis(), None);
+
+    state.set_selection(Some(s), Some(out));
+    assert_eq!(state.selected_start_date_millis(), Some(s));
+    assert_eq!(state.selected_end_date_millis(), None);
+
+    let a = DateRangePickerStateInit::default();
+    let b = DateRangePickerStateInit::default();
+    assert!(std::sync::Arc::ptr_eq(&a.selectable_dates, &b.selectable_dates));
+}
+
+#[test]
+fn date_range_validator_enforces_four_step_precedence() {
+    let state = DateRangePickerState::with(
+        CalendarLocale::default(),
+        DateRangePickerStateInit {
+            year_range: 2020..=2025,
+            selectable_dates: std::sync::Arc::new(NoYear(2023)),
+            ..DateRangePickerStateInit::default()
+        },
+    );
+    let mar10 = CalendarDate::new(2024, 3, 10).unwrap();
+    let mar20 = CalendarDate::new(2024, 3, 20).unwrap();
+    let mar10_ms = mar10.start_of_day_millis();
+    let mar20_ms = mar20.start_of_day_millis();
+
+    assert!(state.validate_date_input(None, InputIdentifier::StartDateInput, None, None).contains("MM/DD/YYYY"));
+    assert!(state.validate_date_input(CalendarDate::new(2030, 1, 1), InputIdentifier::StartDateInput, None, None).contains("2020"));
+    assert!(state.validate_date_input(CalendarDate::new(2023, 5, 1), InputIdentifier::StartDateInput, None, None).contains("not allowed"));
+    assert_eq!(
+        state.validate_date_input(Some(mar20), InputIdentifier::StartDateInput, None, Some(mar10_ms)),
+        DATE_RANGE_INPUT_INVALID_RANGE,
+    );
+    assert_eq!(
+        state.validate_date_input(Some(mar10), InputIdentifier::EndDateInput, Some(mar20_ms), None),
+        DATE_RANGE_INPUT_INVALID_RANGE,
+    );
+    assert_eq!(
+        state.validate_date_input(Some(mar10), InputIdentifier::StartDateInput, None, Some(mar10_ms)),
+        "",
+    );
+}
+
+#[test]
+fn range_background_rects_mirror_horizontally_in_rtl() {
+    let info = SelectedRangeInfo {
+        grid_start: (2, 1),
+        grid_end: (5, 1),
+        first_is_selection_start: true,
+        last_is_selection_end: true,
+    };
+    let width = 336.0;
+    let ltr = range_background_rects(info, width, false);
+    let rtl = range_background_rects(info, width, true);
+    assert_eq!(ltr.len(), 1);
+    assert_eq!(rtl.len(), 1);
+    assert!((ltr[0].left + rtl[0].right - width).abs() < 0.01);
+    assert!((ltr[0].right + rtl[0].left - width).abs() < 0.01);
+    assert_eq!(ltr[0].height(), DatePickerDefaults::DAY_CELL);
+
+    let multi = SelectedRangeInfo {
+        grid_start: (5, 0),
+        grid_end: (2, 2),
+        first_is_selection_start: true,
+        last_is_selection_end: true,
+    };
+    let strips_ltr = range_background_rects(multi, width, false);
+    let strips_rtl = range_background_rects(multi, width, true);
+    assert_eq!(strips_ltr.len(), 3);
+    assert_eq!(strips_rtl.len(), 3);
+    assert!((strips_ltr[1].left - 0.0).abs() < 0.01);
+    assert!((strips_ltr[1].right - width).abs() < 0.01);
+}
+
+#[test]
+fn day_content_description_and_label_follow_range_precedence() {
+    let model = CalendarModel::new(CalendarLocale::default());
+    let cell = DayCell {
+        day: 15,
+        utc_time_millis: CalendarDate::new(2024, 3, 15).unwrap().start_of_day_millis(),
+        is_selected: false,
+        is_today: true,
+        is_enabled: true,
+        is_outside_month: false,
+    };
+    let desc = day_content_description_with_range(&model, &cell, true, true, false, true);
+    assert!(desc.starts_with("Start date, Today, "), "got {desc}");
+    let in_range_desc = day_content_description_with_range(&model, &cell, true, false, false, true);
+    assert!(in_range_desc.starts_with("In range, Today, "), "got {in_range_desc}");
+    let colors = DatePickerColors::from_theme(&crate::theme::ThemeColors::default_light());
+    assert_eq!(colors.day_label_with_range(false, true, true, true), colors.day_in_selection_range_content);
+    assert_eq!(colors.day_label_with_range(true, true, true, true), colors.selected_content);
+}
+
+#[test]
+fn date_range_picker_composes_with_component_styles_and_input_mode() {
+    let styled_bg = Color::from_argb(255, 22, 33, 44);
+    let styles = crate::components::component_styles::ComponentStyles::new().with(
+        DatePickerStyling::new(move |scope| {
+            scope.colors.container = styled_bg;
+        }),
+    );
+    let state = DateRangePickerState::with(
+        CalendarLocale::default(),
+        DateRangePickerStateInit {
+            initial_selected_start_date_millis: Some(CalendarDate::new(2024, 3, 10).unwrap().start_of_day_millis()),
+            initial_selected_end_date_millis: Some(CalendarDate::new(2024, 3, 20).unwrap().start_of_day_millis()),
+            ..DateRangePickerStateInit::default()
+        },
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = rt.enter();
+    let mut composer = crate::runtime::composer::Composer::new();
+    composer.compose(|ctx| {
+        crate::components::component_styles::with_component_styles(styles.clone(), || {
+            DateRangePicker::new(state.clone()).build(ctx);
+        });
+    });
+    let has_styled_bg = composer.arena_nodes().iter().any(|node| {
+        node.modifier.elements().iter().any(|el| match el {
+            crate::modifier::ModifierElement::Background { color, .. } => color.eval() == styled_bg,
+            _ => false,
+        })
+    });
+    assert!(has_styled_bg, "DateRangePicker must pick up DatePickerStyling");
+
+    state.set_display_mode(DisplayMode::Input);
+    composer.compose(|ctx| {
+        DateRangePicker::new(state.clone()).build(ctx);
+    });
+    let has_start = composer.arena_nodes().iter().any(|n| n.modifier.get_test_tag() == Some(RANGE_START_INPUT_TEST_TAG));
+    let has_end = composer.arena_nodes().iter().any(|n| n.modifier.get_test_tag() == Some(RANGE_END_INPUT_TEST_TAG));
+    assert!(has_start && has_end, "input mode must expose both range input tags");
+}
+
+struct NoYear(i32);
+impl SelectableDates for NoYear {
+    fn is_selectable_year(&self, year: i32) -> bool { year != self.0 }
+}

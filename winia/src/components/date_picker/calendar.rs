@@ -477,6 +477,25 @@ pub const MAX_CALENDAR_ROWS: u32 = 6;
 /// The word a today cell announces (`DatePickerTodayDescription`).
 pub const TODAY_DESCRIPTION: &str = "Today";
 
+/// What a range picker calls its start date (`DateRangePickerStartHeadline`).
+pub const RANGE_START_HEADLINE: &str = "Start date";
+
+/// What a range picker calls its end date (`DateRangePickerEndHeadline`).
+pub const RANGE_END_HEADLINE: &str = "End date";
+
+/// What a range picker announces for a day between start and end (`DateRangePickerDayInRange`).
+pub const RANGE_DAY_IN_RANGE_DESCRIPTION: &str = "In range";
+
+/// Default title while the range picker shows the vertical calendar (`DateRangePickerTitle`).
+pub const RANGE_PICKER_TITLE: &str = "Select dates";
+
+/// Default title while the range picker shows the input fields (`DateRangeInputTitle`).
+pub const RANGE_INPUT_TITLE: &str = "Enter dates";
+
+/// Validation message when a range start is after end or end is before start
+/// (`m3c_date_range_input_invalid_range_input`).
+pub const DATE_RANGE_INPUT_INVALID_RANGE: &str = "Invalid date range input";
+
 /// The mode toggle's content description while the calendar is showing, which is the button that
 /// moves to text entry (`m3c_date_picker_switch_to_input_mode`).
 pub const SWITCH_TO_INPUT_MODE_DESCRIPTION: &str = "Switch to text input mode";
@@ -565,6 +584,50 @@ pub struct DayCell {
     pub is_outside_month: bool,
 }
 
+/// Coordinates of a selected date range clipped to one month's 7 x 6 grid
+/// (`SelectedRangeInfo`, `DateRangePicker.kt:975-1031`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectedRangeInfo {
+    /// `(column, row)` of the first highlighted cell inside this month.
+    pub grid_start: (u32, u32),
+    /// `(column, row)` of the last highlighted cell inside this month.
+    pub grid_end: (u32, u32),
+    /// True when the actual selected start date lies in this month.
+    pub first_is_selection_start: bool,
+    /// True when the actual selected end date lies in this month.
+    pub last_is_selection_end: bool,
+}
+
+impl SelectedRangeInfo {
+    /// Computes the clipped highlight coordinates for `month`, or `None` when the range does not
+    /// intersect `month` (`SelectedRangeInfo.calculateRangeInfo`, `DateRangePicker.kt:989-1029`).
+    pub fn calculate(month: &CalendarMonth, start: CalendarDate, end: CalendarDate) -> Option<Self> {
+        let start_millis = start.start_of_day_millis();
+        let end_millis = end.start_of_day_millis();
+        if start_millis > month.end_utc_time_millis() || end_millis < month.start_utc_time_millis {
+            return None;
+        }
+        let first_is_selection_start = start_millis >= month.start_utc_time_millis;
+        let last_is_selection_end = end_millis <= month.end_utc_time_millis();
+        let start_offset = if first_is_selection_start {
+            month.days_from_start_of_week_to_first_of_month + start.day - 1
+        } else {
+            month.days_from_start_of_week_to_first_of_month
+        };
+        let end_offset = if last_is_selection_end {
+            month.days_from_start_of_week_to_first_of_month + end.day - 1
+        } else {
+            month.days_from_start_of_week_to_first_of_month + month.number_of_days - 1
+        };
+        Some(Self {
+            grid_start: (start_offset % DAYS_IN_WEEK, start_offset / DAYS_IN_WEEK),
+            grid_end: (end_offset % DAYS_IN_WEEK, end_offset / DAYS_IN_WEEK),
+            first_is_selection_start,
+            last_is_selection_end,
+        })
+    }
+}
+
 /// A month laid out the way the picker draws it: [`MAX_CALENDAR_ROWS`] rows of [`DAYS_IN_WEEK`] cells.
 ///
 /// Every cell carries a day. A month that does not start on the first day of the week, or does not end on
@@ -644,10 +707,39 @@ impl MonthGrid {
 /// comes from resources this checkout does not carry, so winia supplies its own — see
 /// `docs/date-picker.md`.
 pub fn day_content_description(model: &CalendarModel, cell: &DayCell) -> String {
-    let formatted = model.format_date(cell.utc_time_millis, true);
+    day_content_description_with_range(model, cell, false, false, false, false)
+}
+
+/// Formats a day cell's accessibility label including optional range status words in Compose's
+/// order (`dayContentDescription`, `DatePicker.kt:2216-2239`).
+pub fn day_content_description_with_range(
+    model: &CalendarModel,
+    cell: &DayCell,
+    range_selection_enabled: bool,
+    is_start_date: bool,
+    is_end_date: bool,
+    is_in_range: bool,
+) -> String {
+    let mut prefix = String::new();
+    if range_selection_enabled {
+        if is_start_date {
+            prefix.push_str(RANGE_START_HEADLINE);
+        } else if is_end_date {
+            prefix.push_str(RANGE_END_HEADLINE);
+        } else if is_in_range {
+            prefix.push_str(RANGE_DAY_IN_RANGE_DESCRIPTION);
+        }
+    }
     if cell.is_today {
-        format!("{TODAY_DESCRIPTION}, {formatted}")
-    } else {
+        if !prefix.is_empty() {
+            prefix.push_str(", ");
+        }
+        prefix.push_str(TODAY_DESCRIPTION);
+    }
+    let formatted = model.format_date(cell.utc_time_millis, true);
+    if prefix.is_empty() {
         formatted
+    } else {
+        format!("{prefix}, {formatted}")
     }
 }

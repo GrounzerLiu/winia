@@ -63,6 +63,8 @@ role.
 | `DatePicker` / `DockedDatePicker` (month/year menu button) | `Button` | `enabled`, `live_region(Polite)`, `merge_descendants` |
 | `DatePicker` (header headline) | *(none — a readout)* | `live_region(Polite)`, `content_description` |
 | `DatePicker` (weekday label cell) | *(none — a label)* | `clear_and_set_semantics`, `content_description` |
+| `DateRangePicker` (day cells) | `Button` | `selected`, `enabled`, `merge_descendants`, range prefix in `content_description` |
+| `DateRangePicker` (header headline) | *(none — a readout)* | `live_region(Polite)`, `content_description` |
 
 A progress bar reports its **value**, not just its role: `UIA_RangeValue` with `value`/`min`/`max`
 and `IsReadOnly` true (progress is reported, not set). Only a determinate bar has one — an

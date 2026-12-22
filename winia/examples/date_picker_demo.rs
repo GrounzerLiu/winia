@@ -8,8 +8,9 @@
 use std::sync::Arc;
 use winia::components::date_picker::{
     AllDates, CalendarLocale, CalendarModel, DatePicker, DatePickerColors, DatePickerDialog,
-    DatePickerState, DatePickerStateInit, DisplayMode, DockedDatePicker, SelectableDates,
-    remember_date_picker_state,
+    DatePickerState, DatePickerStateInit, DateRangePicker, DateRangePickerState,
+    DateRangePickerStateInit, DisplayMode, DockedDatePicker, SelectableDates,
+    remember_date_picker_state, remember_date_range_picker_state,
 };
 use winia::prelude::*;
 
@@ -135,6 +136,19 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
         },
     );
 
+    // Card 5: DateRangePicker with vertical months list and dual-field input mode.
+    let range_state = remember_date_range_picker_state(
+        ctx,
+        locale.clone(),
+        DateRangePickerStateInit {
+            initial_selected_start_date_millis: Some(millis_of(2024, 3, 10)),
+            initial_selected_end_date_millis: Some(millis_of(2024, 3, 20)),
+            initial_displayed_month_millis: Some(millis_of(2024, 3, 1)),
+            selectable_dates: all_dates.clone(),
+            ..DateRangePickerStateInit::default()
+        },
+    );
+
     Column::new()
         .spacing(14.0)
         .modifier(
@@ -257,6 +271,18 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                     .modifier(Modifier::new().test_tag("dp-custom-picker"))
                     .build(ctx);
             });
+
+            // 5. Date range picker (picker mode <-> dual input fields).
+            card(ctx, |ctx| {
+                caption(ctx, "DateRangePicker — vertical months list, range band, and dual inputs");
+                Text::new(describe_range(&range_state))
+                    .font_size(13.0)
+                    .modifier(Modifier::new().test_tag("drp-readout"))
+                    .build(ctx);
+                DateRangePicker::new(range_state.clone())
+                    .modifier(Modifier::new().test_tag("drp-picker"))
+                    .build(ctx);
+            });
         });
 }
 
@@ -280,4 +306,17 @@ fn card(ctx: &mut ComposeCtx, body: impl FnOnce(&mut ComposeCtx)) {
                 .modifier(Modifier::new().fill_max_width())
                 .build(ctx, |ctx| body(ctx));
         });
+}
+
+fn describe_range(state: &DateRangePickerState) -> String {
+    let model = state.calendar_model();
+    let start = state
+        .selected_start_date_millis()
+        .map(|m| model.format_date(m, false))
+        .unwrap_or_else(|| "none".to_string());
+    let end = state
+        .selected_end_date_millis()
+        .map(|m| model.format_date(m, false))
+        .unwrap_or_else(|| "none".to_string());
+    format!("{start} - {end}")
 }
