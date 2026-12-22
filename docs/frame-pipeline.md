@@ -159,6 +159,19 @@ Key properties of the current engine:
    unchanged items without shifting sibling `path_counters` (`[dup-key]`). `LazyGrid::shape_key`
    (`winia/src/layout/lazy/grid.rs:77-86`) folds `first` through the FNV prime and shift before
    `items`, preventing raw XOR cancellation (e.g. `0 ^ 4 == 7 ^ 3`) across span rechunking.
+   Inside `ctx.key`, `key_override_stack` stores `(key_hash, entry_depth)` and `try_stable_base()`
+   folds `SlotTable::relative_position(entry_depth)` (`winia/src/runtime/composer/slot_table.rs:514-530`,
+   `engine.rs:630-650`) so outer sibling reorders remain invariant while skipped siblings inside
+   a keyed item (e.g. `month_grid` rows on a Light-theme pass) cannot shift later descendant keys.
+   `LazyList` sticky headers stay decoupled from `[start, end)` under a dedicated `sticky_base`
+   namespace, and `ItemHeightCache` uses `Arc`/COW with a 1-indexed Fenwick tree and cached median.
+6. **Slot lifetime sweep and runtime isolation (Phase B/C).** Entered slots sweep unused
+   `remember` / `remember_on_forget` entries by `frame_no` and prune unvisited children in every
+   `end_scope`. Subcompositions bridge inner `State` writes to the host slot and retain removed
+   `Box<Composer>` instances until commit. `STRUCTURE_EPOCH` / `DIRTY_EPOCH` live on `NodeArena`,
+   `PAINT_REDRAW` / `VISUAL_EPOCH` are scoped per window (with global `0` fallback), and
+   `update_animations()` protects `UPDATE_IN_FLIGHT` / `IN_FLIGHT_STATE_IDS` with an RAII
+   `UpdateGuard` `Drop` guard.
 
 ### What one pass costs (historical synthetic probe)
 
@@ -362,6 +375,13 @@ acquire tear-free and non-blocking (p50 0.03 ms, p95 0.07 ms) without `Immediate
 | `Mailbox` | 233 / **300 / 299** / 208 | 0.03 / 0.06 ms |
 | `Immediate` | 275 / 299 / 301 / 277 | 0.02 / 0.05 ms |
 
+`desired_maximum_frame_latency` remains at `wgpu`'s default of `2` (configurable via
+`WINIA_MAX_FRAME_LATENCY` under `--features fps`). On `date_picker_demo` (release, 1000x1000,
+300 Hz background wheel stream), both `1` and `2` sustained near-300 fps steady scroll:
+`latency=2` hit 261 / 298 / 300 fps (`p50=1.60-1.78 ms`, `p95=2.50-2.75 ms`, `paint=0.56-0.59 ms`),
+while `latency=1` hit 297 / 286 / 292 fps (`p50=1.55-1.88 ms`, `p95=2.52-2.86 ms`, `paint=0.61-0.69 ms`).
+60 Hz comparison remains open.
+
 ## 7. Where the time goes today
 
 Latest release `date_picker_demo` (`--features fps`, 5 cards incl. `DateRangePicker`, 1500x1500,
@@ -373,6 +393,24 @@ RTX 5060 Vulkan @ 300 Hz):
 | sustained 300 Hz outer scroll (sec 2-3) | **300 / 300 fps** (`p50=1.77-1.79 ms`, `p95=2.73-2.87 ms`, `p99=3.10-3.11 ms`) |
 | jump to bottom + `DateRangePicker` scroll (sec 4) | 255 fps (`p50=2.39 ms`, `p95=5.45 ms`, `max=14.54 ms`) |
 | warm `draw` split (n=1257) | `acquire` 0.03 / 0.07, `paint` 0.82 / 1.36, `submit` 0.48 / 0.85, `present` 0.16 / 0.49, `total` 1.53 / 2.61 ms (p50 / p95) |
+
+Post-Phase-C probes on `v2` (`--features fps`, 1000x1000 background wheel / resize, RTX 5060):
+
+| probe | result |
+| --- | --- |
+| `date_picker_demo` `latency=2` (steady sec 2-4) | 261 / 298 / 300 fps (`p50=1.60-1.78 ms`, `p95=2.50-2.75 ms`, `raster=0`, `cache_clone=0`, `key_rebuild=0` in steady scroll; `para_layout=0` in sec 4) |
+| `date_picker_demo` `latency=1` (steady sec 2-4) | 297 / 286 / 292 fps (`p50=1.55-1.88 ms`, `p95=2.52-2.86 ms`, `max=5.60-13.68 ms`) |
+| `bottom_sheet_demo` (steady sec 2-3) | 297 / 297 fps (`p50=0.94-1.01 ms`, `p95=1.41-1.53 ms`, `raster=0`, `para_layout=0`) |
+| `date_picker_demo` drag-resize (50 `SetWindowPos`, 10 unchanged) | 38 rendered frames, `cfg=36` (<= 1 configure/frame, 0 on unchanged size) |
+| `LazyColumn` scroll scaling (release CPU, 120 steps) | `1k`: 102.2 us avg (p50 87.9, p95 166.4); `5k`: 108.5 us avg (p50 100.8, p95 167.1); `10k`: 133.0 us avg (p50 122.3, p95 220.6) |
+
+Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
+40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
+`FontMgr::default().legacy_make_typeface` on every FPS label change (and holding `STATE` across
+stderr logging). Caching `Font` by device pixel size and moving `eprintln!` outside the mutex
+eliminated those spikes on `latency=1` and `bottom_sheet_demo` (`max=5.60-13.68 ms`); redirected
+PowerShell stderr I/O or first-run DirectWrite glyph shaping can still produce an occasional
+single ~45 ms outlier.
 
 Dev builds spend 4.8-6.6 ms in `draw` alone (`paint` 1.43-2.15 ms, `submit` 2.51-3.60 ms,
 `present` 0.18-1.56 ms), which physically cannot hit 300 Hz. Judge smoothness in `--release`.
@@ -393,7 +431,9 @@ inspection and capture, never for frame timing.
 | switch | what it prints | feature gate |
 | --- | --- | --- |
 | `WINIA_FPS_TRACE=1` | `[draw] acquire= paint= submit= present= total=` (always with `fps`); `[frame] total= compose= layout= draw=` (via `debug_log!`, requires `debug-server` too) | `fps` (+ `debug-server` for `[frame]`) |
-| `WINIA_FPS_LOG=1` | one `[fps]` line per second with `p50/p95/p99/max` | `fps` |
+| `WINIA_FPS_LOG=1` | one `[fps]` line per second with `p50/p95/p99/max`, plus `>=16 ms` `[spike]` and `[draw-spike]` phase breakdowns | `fps` |
+| `WINIA_FRAME_STATS=1` | one `[stats]` line per second (`save_layer`, `unbounded`, `area`, `raster`, `para_layout`, `mod_scan`, `cfg`, `cf`, `wait_until`, `anim_tick`, `cache_clone`, `key_rebuild`, and `acq/paint/sub/pres` p50/p95) | `fps` |
+| `WINIA_MAX_FRAME_LATENCY` | override `desired_maximum_frame_latency` (positive integer; default remains `wgpu` 2) | `fps` |
 | `WINIA_RECOMPOSE_TRACE=1` | `[recompose] pending= needs= -> COMPOSE/SKIP` and triggering states | `debug-server` |
 
 The debug stdin (`r` captures the last committed frame, `save <path>` writes PNG, `px x y` reads
