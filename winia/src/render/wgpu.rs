@@ -409,6 +409,11 @@ impl WgpuWindow {
                 submit_ms as f32,
                 present_ms as f32,
             );
+            if std::env::var_os("WINIA_FPS_LOG").is_some() && total_ms >= 16.0 {
+                eprintln!(
+                    "[draw-spike] acquire={acquire_ms:.2}ms paint={paint_ms:.2}ms submit={submit_ms:.2}ms present={present_ms:.2}ms total={total_ms:.2}ms"
+                );
+            }
             if std::env::var_os("WINIA_FPS_TRACE").is_some() {
                 eprintln!(
                     "[draw] acquire={acquire_ms:.2}ms paint={paint_ms:.2}ms submit={submit_ms:.2}ms present={present_ms:.2}ms total={total_ms:.2}ms"

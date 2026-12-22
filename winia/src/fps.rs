@@ -201,6 +201,8 @@ struct State {
     /// again only when the window's scale changes the size.
     blob: Option<TextBlob>,
     blob_key: (String, u32),
+    /// Cached font keyed by device pixel size so label updates never re-query `FontMgr`.
+    font: Option<(u32, Font)>,
     /// Ascent and advance width of the cached blob's font, in device pixels.
     ascent: f32,
     text_width: f32,
@@ -218,6 +220,7 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         label: String::from("0 FPS"),
         blob: None,
         blob_key: (String::new(), 0),
+        font: None,
         ascent: 0.0,
         text_width: 0.0,
         frame_times: Vec::new(),
@@ -263,13 +266,14 @@ fn sample() -> String {
         return state.label.clone();
     }
     let elapsed = now.duration_since(state.last_sample);
+    let mut log_lines: Vec<String> = Vec::new();
     if elapsed >= Duration::from_secs(1) {
         let fps = state.frames_since_sample as f32 / elapsed.as_secs_f32();
         state.label = format!("{:.0} FPS", fps);
         if std::env::var_os("WINIA_FPS_LOG").is_some() {
             let mut times = std::mem::take(&mut state.frame_times);
             times.sort_by(|a, b| a.total_cmp(b));
-            eprintln!(
+            log_lines.push(format!(
                 "[fps] second={:.0} frames={} p50={:.2}ms p95={:.2}ms p99={:.2}ms max={:.2}ms",
                 fps,
                 state.frames_since_sample,
@@ -277,7 +281,7 @@ fn sample() -> String {
                 percentile(&times, 95.0),
                 percentile(&times, 99.0),
                 times.last().copied().unwrap_or(0.0),
-            );
+            ));
         }
         if stats_enabled() {
             let snap = take_frame_stats();
@@ -285,7 +289,7 @@ fn sample() -> String {
             let (pnt50, pnt95) = DrawHistograms::take_p50_p95(&mut state.draw_hist.paint_ms);
             let (sub50, sub95) = DrawHistograms::take_p50_p95(&mut state.draw_hist.submit_ms);
             let (pre50, pre95) = DrawHistograms::take_p50_p95(&mut state.draw_hist.present_ms);
-            eprintln!(
+            log_lines.push(format!(
                 "[stats] frames={} save_layer={} unbounded={} area={} raster={} para_layout={} mod_scan={} cfg={} cf={} wait_until={} anim_tick={} cache_clone={} key_rebuild={} acq={:.2}/{:.2}ms paint={:.2}/{:.2}ms sub={:.2}/{:.2}ms pres={:.2}/{:.2}ms",
                 state.frames_since_sample,
                 snap.save_layers,
@@ -301,12 +305,19 @@ fn sample() -> String {
                 snap.height_cache_clones,
                 snap.key_index_rebuilds,
                 acq50, acq95, pnt50, pnt95, sub50, sub95, pre50, pre95,
-            );
+            ));
         }
         state.frames_since_sample = 0;
         state.last_sample = now;
     }
-    state.label.clone()
+    let label = state.label.clone();
+    drop(state);
+    // Emit redirected stderr logs outside the lock (and note: redirected stderr writes under PowerShell
+    // can still stall occasionally; keep the mutex unheld across I/O).
+    for line in log_lines {
+        eprintln!("{line}");
+    }
+    label
 }
 
 fn font_for(pixels: f32) -> Font {
@@ -327,15 +338,22 @@ pub(crate) fn draw(canvas: &Canvas, scale: f32) {
     let mut state = STATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if state.blob.is_none() || state.blob_key.0 != label || state.blob_key.1 != pixels as u32 {
-        let font = font_for(pixels);
+    let pixel_key = pixels as u32;
+    if state.blob.is_none() || state.blob_key.0 != label || state.blob_key.1 != pixel_key {
+        if state.font.as_ref().is_none_or(|(k, _)| *k != pixel_key) {
+            state.font = Some((pixel_key, font_for(pixels)));
+        }
+        let Some((_, font)) = state.font.as_ref() else {
+            return;
+        };
         let (width, _bounds) = font.measure_str(&label, None);
-        match TextBlob::from_str(&label, &font) {
+        let ascent = -font.metrics().1.ascent;
+        match TextBlob::from_str(&label, font) {
             Some(blob) => {
-                state.ascent = -font.metrics().1.ascent;
+                state.ascent = ascent;
                 state.text_width = width;
                 state.blob = Some(blob);
-                state.blob_key = (label, pixels as u32);
+                state.blob_key = (label, pixel_key);
             }
             None => return,
         }
