@@ -43,7 +43,8 @@ pub use registry::{
 pub use tree::{click_node_by_id, semantics_tree};
 pub use types::{
     CollectionInfo, CollectionItemInfo, IndexForKeyAction, LiveRegionMode, ScrollToIndexAction,
-    SemanticsAction, SemanticsConfig, SemanticsNode, SemanticsRole, SemanticsState,
+    ScrollAxisRange, SemanticsAction, SemanticsConfig, SemanticsNode, SemanticsRole,
+    SemanticsState,
 };
 
 #[cfg(test)]

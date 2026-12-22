@@ -477,6 +477,10 @@ pub const MAX_CALENDAR_ROWS: u32 = 6;
 /// The word a today cell announces (`DatePickerTodayDescription`).
 pub const TODAY_DESCRIPTION: &str = "Today";
 
+/// Pane title announced while the year picker panel is visible
+/// (`DatePickerYearPickerPaneTitle`, `m3c_date_picker_year_picker_pane_title`).
+pub const YEAR_PICKER_PANE_TITLE: &str = "Year picker visible";
+
 /// What a range picker calls its start date (`DateRangePickerStartHeadline`).
 pub const RANGE_START_HEADLINE: &str = "Start date";
 

@@ -47,7 +47,10 @@ pub(crate) fn collect(
             || clear.collection_info_value().is_some()
             || clear.collection_item_info_value().is_some()
             || clear.scroll_to_index_action_value().is_some()
-            || clear.index_for_key_action_value().is_some();
+            || clear.index_for_key_action_value().is_some()
+            || clear.pane_title_value().is_some()
+            || clear.horizontal_scroll_axis_range_value().is_some()
+            || clear.vertical_scroll_axis_range_value().is_some();
         if declared {
             out.push(SemanticsNode {
                 node_id: node.id,
@@ -63,6 +66,9 @@ pub(crate) fn collect(
                 collection_item: clear.collection_item_info_value(),
                 scroll_to_index: clear.scroll_to_index_action_value().cloned(),
                 index_for_key: clear.index_for_key_action_value().cloned(),
+                pane_title: clear.pane_title_value().map(str::to_string),
+                horizontal_scroll_axis_range: clear.horizontal_scroll_axis_range_value(),
+                vertical_scroll_axis_range: clear.vertical_scroll_axis_range_value(),
                 bounds,
                 children: Vec::new(),
             });
@@ -128,6 +134,9 @@ pub(crate) fn collect(
             collection_item: config.collection_item_info_value(),
             scroll_to_index: config.scroll_to_index_action_value().cloned(),
             index_for_key: config.index_for_key_action_value().cloned(),
+            pane_title: config.pane_title_value().map(str::to_string),
+            horizontal_scroll_axis_range: config.horizontal_scroll_axis_range_value(),
+            vertical_scroll_axis_range: config.vertical_scroll_axis_range_value(),
             bounds,
             children: Vec::new(),
         });
@@ -154,6 +163,9 @@ pub(crate) fn collect(
         // must not be transparent.
         || config.scroll_to_index_action_value().is_some()
         || config.index_for_key_action_value().is_some()
+        || config.pane_title_value().is_some()
+        || config.horizontal_scroll_axis_range_value().is_some()
+        || config.vertical_scroll_axis_range_value().is_some()
     {
         // A declared node keeps its place and its children (nothing was claimed).
         out.push(SemanticsNode {
@@ -170,6 +182,9 @@ pub(crate) fn collect(
             collection_item: config.collection_item_info_value(),
             scroll_to_index: config.scroll_to_index_action_value().cloned(),
             index_for_key: config.index_for_key_action_value().cloned(),
+            pane_title: config.pane_title_value().map(str::to_string),
+            horizontal_scroll_axis_range: config.horizontal_scroll_axis_range_value(),
+            vertical_scroll_axis_range: config.vertical_scroll_axis_range_value(),
             bounds,
             children,
         });

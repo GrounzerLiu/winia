@@ -88,8 +88,23 @@ pub(crate) fn node_json(node: &SemanticsNode, out: &mut String) {
     // whether asking this element to scroll an item into view would do anything.
     let scroll_to_index = node.scroll_to_index.is_some();
     let index_for_key = node.index_for_key.is_some();
+    let pane_title = match node.pane_title.as_deref() {
+        Some(title) => json_string(title),
+        None => "null".to_string(),
+    };
+    let format_range = |range: Option<ScrollAxisRange>| match range {
+        Some(r) => format!(
+            "{{\"value\":{},\"maxValue\":{},\"reverseScrolling\":{}}}",
+            if r.value.is_finite() { r.value } else { 0.0 },
+            if r.max_value.is_finite() { r.max_value } else { 0.0 },
+            r.reverse_scrolling,
+        ),
+        None => "null".to_string(),
+    };
+    let h_range = format_range(node.horizontal_scroll_axis_range);
+    let v_range = format_range(node.vertical_scroll_axis_range);
     out.push_str(&format!(
-        "{{{}}},\"actions\":[{actions}],\"clickable\":{},\"focused\":{},\"liveRegion\":{},\"selectableGroup\":{},\"collection\":{collection},\"collectionItem\":{collection_item},\"scrollToIndex\":{scroll_to_index},\"indexForKey\":{index_for_key},\"bounds\":[{x:.0},{y:.0},{w:.0},{h:.0}],\"children\":[",
+        "{{{}}},\"actions\":[{actions}],\"clickable\":{},\"focused\":{},\"liveRegion\":{},\"selectableGroup\":{},\"collection\":{collection},\"collectionItem\":{collection_item},\"scrollToIndex\":{scroll_to_index},\"indexForKey\":{index_for_key},\"paneTitle\":{pane_title},\"horizontalScrollAxisRange\":{h_range},\"verticalScrollAxisRange\":{v_range},\"bounds\":[{x:.0},{y:.0},{w:.0},{h:.0}],\"children\":[",
         state.join(","),
         node.clickable,
         node.focused,

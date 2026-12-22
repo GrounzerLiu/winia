@@ -1174,7 +1174,19 @@ impl<A: LazyAxis> LazyList<A> {
             // stack instead of announcing "item 3 of 200" (Compose's `LazyListSemantics`).
             .then(Modifier::new().semantics({
                 let jump = state.clone();
-                crate::semantics::SemanticsConfig::new()
+                let scroll_range = {
+                    let max_val = state.fling_limit.peek();
+                    crate::semantics::ScrollAxisRange::new(
+                        state.offset.peek(),
+                        if max_val.is_finite() && max_val >= 0.0 && max_val < f32::MAX {
+                            max_val
+                        } else {
+                            0.0
+                        },
+                        mirror,
+                    )
+                };
+                let cfg = crate::semantics::SemanticsConfig::new()
                     .collection_info(if A::VERTICAL {
                         crate::semantics::CollectionInfo::rows(total)
                     } else {
@@ -1186,7 +1198,12 @@ impl<A: LazyAxis> LazyList<A> {
                     .scroll_to_index_action(move |index| jump.scroll_to_item(index, 0.0))
                     // Compose's `IndexForKey`: the key → index map this frame built, shared behind
                     // an Arc so the closure does not copy a hundred thousand entries.
-                    .index_for_key_action(move |key| key_source.get(&key).copied())
+                    .index_for_key_action(move |key| key_source.get(&key).copied());
+                if A::VERTICAL {
+                    cfg.vertical_scroll_axis_range(scroll_range)
+                } else {
+                    cfg.horizontal_scroll_axis_range(scroll_range)
+                }
             }))
             // The CALLER's modifier goes last (component-authoring §2.3) — the semantics above is the
             // documented exception that stays before it, so a caller's own description still wins.

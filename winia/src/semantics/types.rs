@@ -281,6 +281,38 @@ impl CollectionInfo {
     }
 }
 
+/// Scroll position and extent along one axis — Compose's `ScrollAxisRange`.
+///
+/// Unlike Compose's lazy `() -> Float` lambdas, winia snapshots the values when the semantics
+/// tree is built (or declared), matching [`CollectionInfo`] and progress state. Overriding a
+/// list's range to [`ScrollAxisRange::zero`] tells screen readers not to page-scroll the list
+/// automatically while traversing its children (as in Material 3 `DatePicker` / `DateRangePicker`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollAxisRange {
+    pub value: f32,
+    pub max_value: f32,
+    pub reverse_scrolling: bool,
+}
+
+impl ScrollAxisRange {
+    pub fn new(value: f32, max_value: f32, reverse_scrolling: bool) -> Self {
+        Self {
+            value: if value.is_finite() { value } else { 0.0 },
+            max_value: if max_value.is_finite() { max_value.max(0.0) } else { 0.0 },
+            reverse_scrolling,
+        }
+    }
+
+    /// A disabled scroll axis range (`0..0`), matching `ScrollAxisRange({ 0f }, { 0f })`.
+    pub fn zero() -> Self {
+        Self {
+            value: 0.0,
+            max_value: 0.0,
+            reverse_scrolling: false,
+        }
+    }
+}
+
 /// Compose's `ScrollToIndex` action: "bring item `index` into view".
 ///
 /// The one accessibility action that takes an ARGUMENT — a reader asks the collection to jump, and
@@ -451,6 +483,12 @@ pub struct SemanticsConfig {
     pub(crate) scroll_to_index: Option<ScrollToIndexAction>,
     /// The collection can map a key back to its index — Compose's `IndexForKey`.
     pub(crate) index_for_key: Option<IndexForKeyAction>,
+    /// Title announced for a pane container when it appears or disappears — Compose's `paneTitle`.
+    pub(crate) pane_title: Option<String>,
+    /// Horizontal scroll axis position and extent — Compose's `horizontalScrollAxisRange`.
+    pub(crate) horizontal_scroll_axis_range: Option<ScrollAxisRange>,
+    /// Vertical scroll axis position and extent — Compose's `verticalScrollAxisRange`.
+    pub(crate) vertical_scroll_axis_range: Option<ScrollAxisRange>,
 }
 
 impl SemanticsConfig {
@@ -602,6 +640,39 @@ impl SemanticsConfig {
         self.index_for_key.as_ref()
     }
 
+    /// Declare Compose's `paneTitle` on a pane container (e.g. a year-picker panel).
+    pub fn pane_title(mut self, title: impl Into<String>) -> Self {
+        self.pane_title = Some(title.into());
+        self
+    }
+
+    /// The pane title, if this node declared one.
+    pub fn pane_title_value(&self) -> Option<&str> {
+        self.pane_title.as_deref()
+    }
+
+    /// Declare Compose's `horizontalScrollAxisRange`.
+    pub fn horizontal_scroll_axis_range(mut self, range: ScrollAxisRange) -> Self {
+        self.horizontal_scroll_axis_range = Some(range);
+        self
+    }
+
+    /// The horizontal scroll axis range, if this node declared one.
+    pub fn horizontal_scroll_axis_range_value(&self) -> Option<ScrollAxisRange> {
+        self.horizontal_scroll_axis_range
+    }
+
+    /// Declare Compose's `verticalScrollAxisRange`.
+    pub fn vertical_scroll_axis_range(mut self, range: ScrollAxisRange) -> Self {
+        self.vertical_scroll_axis_range = Some(range);
+        self
+    }
+
+    /// The vertical scroll axis range, if this node declared one.
+    pub fn vertical_scroll_axis_range_value(&self) -> Option<ScrollAxisRange> {
+        self.vertical_scroll_axis_range
+    }
+
     /// Fill every field this config leaves open from `fallback` — how a caller's declaration is
     /// folded into the one the component already made: what the caller sets wins, and what it does
     /// not mention keeps the component's value, so adding a content description does not wipe the
@@ -635,6 +706,13 @@ impl SemanticsConfig {
             collection_item: self.collection_item.or(fallback.collection_item),
             scroll_to_index: self.scroll_to_index.or(fallback.scroll_to_index),
             index_for_key: self.index_for_key.or(fallback.index_for_key),
+            pane_title: self.pane_title.or(fallback.pane_title),
+            horizontal_scroll_axis_range: self
+                .horizontal_scroll_axis_range
+                .or(fallback.horizontal_scroll_axis_range),
+            vertical_scroll_axis_range: self
+                .vertical_scroll_axis_range
+                .or(fallback.vertical_scroll_axis_range),
         }
     }
 }
@@ -682,6 +760,12 @@ pub struct SemanticsNode {
     pub scroll_to_index: Option<ScrollToIndexAction>,
     /// This element can map an item key back to its index (Compose's `IndexForKey`).
     pub index_for_key: Option<IndexForKeyAction>,
+    /// Title for a pane container (Compose's `paneTitle`).
+    pub pane_title: Option<String>,
+    /// Horizontal scroll axis range (Compose's `horizontalScrollAxisRange`).
+    pub horizontal_scroll_axis_range: Option<ScrollAxisRange>,
+    /// Vertical scroll axis range (Compose's `verticalScrollAxisRange`).
+    pub vertical_scroll_axis_range: Option<ScrollAxisRange>,
     /// Absolute bounds in logical pixels: `(x, y, width, height)`, scroll offsets applied — the same
     /// space `hit_test` works in, so a platform bridge can hand these to the OS and an action can be
     /// fired by id without hit-testing.

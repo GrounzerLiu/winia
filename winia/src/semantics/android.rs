@@ -83,6 +83,7 @@ fn node_json(node: &SemanticsNode, path: &[usize], scale: f32) -> serde_json::Va
             || node.role == Some(SemanticsRole::RadioButton),
         "checked": matches!(node.state.checked_value(), Some(crate::selection::ToggleableState::On)),
         "scrollable": node.collection.is_some() || node.scroll_to_index.is_some(),
+        "paneTitle": node.pane_title.clone(),
         "text": node.state.editable_text_value(),
         "editable": node
             .state
@@ -207,6 +208,9 @@ mod tests {
             collection_item: None,
             scroll_to_index: None,
             index_for_key: None,
+            pane_title: None,
+            horizontal_scroll_axis_range: None,
+            vertical_scroll_axis_range: None,
             bounds,
             children: Vec::new(),
         }

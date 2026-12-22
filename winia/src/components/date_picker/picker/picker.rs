@@ -303,7 +303,13 @@ pub(crate) fn month_pages(
         .modifier(
             Modifier::new()
                 .fill_max_width()
-                .height(DatePickerDefaults::MONTH_HEIGHT),
+                .height(DatePickerDefaults::MONTH_HEIGHT)
+                // Override the list axis range to 0..0 so screen readers traverse days instead of
+                // scrolling to adjacent months (`DatePicker.kt:1834`).
+                .semantics(
+                    crate::semantics::SemanticsConfig::new()
+                        .horizontal_scroll_axis_range(crate::semantics::ScrollAxisRange::zero()),
+                ),
         )
         .items(
             page_count,

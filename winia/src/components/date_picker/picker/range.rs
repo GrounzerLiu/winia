@@ -369,7 +369,13 @@ fn vertical_months_list(
             Modifier::new()
                 .fill_max_width()
                 .height(DateRangePickerDefaults::DEFAULT_CALENDAR_VIEWPORT_HEIGHT)
-                .test_tag(RANGE_MONTHS_LIST_TAG),
+                .test_tag(RANGE_MONTHS_LIST_TAG)
+                // Override the list axis range to 0..0 so screen readers traverse outside the visible
+                // month list instead of scrolling it by default (`DateRangePicker.kt:883`).
+                .semantics(
+                    crate::semantics::SemanticsConfig::new()
+                        .vertical_scroll_axis_range(crate::semantics::ScrollAxisRange::zero()),
+                ),
         )
         .items(
             page_count,

@@ -63,8 +63,12 @@ role.
 | `DatePicker` / `DockedDatePicker` (month/year menu button) | `Button` | `enabled`, `live_region(Polite)`, `merge_descendants` |
 | `DatePicker` (header headline) | *(none — a readout)* | `live_region(Polite)`, `content_description` |
 | `DatePicker` (weekday label cell) | *(none — a label)* | `clear_and_set_semantics`, `content_description` |
+| `DatePicker` (months `LazyRow`) | *(collection)* | `collection`, `scroll_to_index`, `index_for_key`, `horizontal_scroll_axis_range(0..0)` |
+| `DatePicker` / `DockedDatePicker` (year panel) | *(pane)* | `pane_title("Year picker visible")` |
 | `DateRangePicker` (day cells) | `Button` | `selected`, `enabled`, `merge_descendants`, range prefix in `content_description` |
 | `DateRangePicker` (header headline) | *(none — a readout)* | `live_region(Polite)`, `content_description` |
+| `DateRangePicker` (months `LazyColumn`) | *(collection)* | `collection`, `scroll_to_index`, `index_for_key`, `vertical_scroll_axis_range(0..0)` |
+| `LazyColumn` / `LazyRow` | *(collection)* | `collection`, `scroll_to_index`, `index_for_key`, `vertical_scroll_axis_range` / `horizontal_scroll_axis_range` (snapshotted via `.peek()`) |
 
 A progress bar reports its **value**, not just its role: `UIA_RangeValue` with `value`/`min`/`max`
 and `IsReadOnly` true (progress is reported, not set). Only a determinate bar has one — an
@@ -92,6 +96,8 @@ is Compose's distinction too.
 | `SemanticsActions` incl. `SetProgress`, `ScrollBy`, `SetText` | click and `SetText` | Each action needs a platform pattern behind it; click (Invoke) and `SetText` (Value) are wired end to end. `SetProgress` and `ScrollBy` have no platform pattern yet. |
 | A masked field's `EditableText` is the raw text | the mask is announced | A desktop UIA client is a different audience from TalkBack on a phone: reading a password back to any assistive process that asks for the Value is a leak, and the mask is what the screen shows. |
 | `customActions` | `SemanticsConfig::custom_action(label, f)` — listed on the tree node and invokable | The Windows bridge still exposes only Invoke: UIA has no generic custom-action pattern. |
+| `ScrollAxisRange(() -> Float, () -> Float, Boolean)` | `ScrollAxisRange { value, max_value, reverse_scrolling }` | Snapshotted when semantics is declared/built (using `.peek()` in `LazyList` so scroll stays paint-only). Non-finite values sanitize to `0.0`. |
+| `paneTitle` | `SemanticsConfig::pane_title` (`paneTitle` in debug & Android JSON) | Year panel retains `.clickable(|| {})` as a hit-test backdrop, so `semantics_tree` currently folds year-button descendants under that node while preserving `pane_title`. |
 | Collections (`collectionInfo`, `indexForKey`), `heading`, `traversalIndex` | `collection_info` / `collection_item_info` / `index_for_key_action` declared, resolved into the tree and the debug JSON; the lazy lists set them | A reader can announce "row 3 of 200", skip by position, and find an item's index by key after the data changed. `heading` and `traversalIndex` are still absent: nothing needs them. |
 | `clearAndSetSemantics` | `Modifier::clear_and_set_semantics(config)` — replaces the declaration and hides the subtree | Implemented; an empty block hides the node (Compose's "invisible to the user"). The clickable flag is still taken from the modifier chain (Compose would drop it unless the block declares its own onClick action, which winia's config cannot express yet). |
 | `ContentDescription` and `Text` are separate properties | one `name` | One field until a consumer needs the distinction, which is what a screen reader's Name property resolves to anyway. |

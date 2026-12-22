@@ -2391,6 +2391,64 @@ fn date_range_picker_composes_with_component_styles_and_input_mode() {
     assert!(has_start && has_end, "input mode must expose both range input tags");
 }
 
+#[test]
+fn date_pickers_expose_zero_scroll_axis_range_and_year_panel_pane_title() {
+    let state = picker();
+    let composer = compose_picker_with(|ctx| {
+        DatePicker::new(state.clone()).build(ctx);
+    });
+    let root = composer.layout_root_idx().expect("root");
+    let tree = crate::semantics::semantics_tree(composer.arena_nodes(), root);
+    let mut found_zero_h = false;
+    for node in &tree {
+        node.walk(&mut |n| {
+            if n.horizontal_scroll_axis_range == Some(crate::semantics::ScrollAxisRange::zero()) {
+                found_zero_h = true;
+            }
+        });
+    }
+    assert!(found_zero_h, "DatePicker month LazyRow must override horizontalScrollAxisRange to 0..0");
+
+    let range_state = DateRangePickerState::with(
+        CalendarLocale::default(),
+        DateRangePickerStateInit {
+            initial_displayed_month_millis: Some(CalendarDate::new(2024, 3, 1).unwrap().start_of_day_millis()),
+            ..DateRangePickerStateInit::default()
+        },
+    );
+    let range_composer = compose_picker_with(|ctx| {
+        DateRangePicker::new(range_state.clone()).build(ctx);
+    });
+    let range_root = range_composer.layout_root_idx().expect("range root");
+    let range_tree = crate::semantics::semantics_tree(range_composer.arena_nodes(), range_root);
+    let mut found_zero_v = false;
+    for node in &range_tree {
+        node.walk(&mut |n| {
+            if n.vertical_scroll_axis_range == Some(crate::semantics::ScrollAxisRange::zero()) {
+                found_zero_v = true;
+            }
+        });
+    }
+    assert!(found_zero_v, "DateRangePicker month LazyColumn must override verticalScrollAxisRange to 0..0");
+
+    let colors = DatePickerColors::from_theme(&ThemeColors::default_light());
+    let year_composer = compose_picker_with(|ctx| {
+        let rows = ctx.remember(LazyListState::new).get();
+        super::picker::year_panel(ctx, &state, state.calendar_model(), &colors, &rows, |_| {});
+    });
+    let year_root = year_composer.layout_root_idx().expect("year root");
+    let year_tree = crate::semantics::semantics_tree(year_composer.arena_nodes(), year_root);
+    let mut found_pane_title = false;
+    for node in &year_tree {
+        node.walk(&mut |n| {
+            if n.pane_title.as_deref() == Some(YEAR_PICKER_PANE_TITLE) {
+                found_pane_title = true;
+            }
+        });
+    }
+    assert!(found_pane_title, "year_panel must declare YEAR_PICKER_PANE_TITLE");
+}
+
 struct NoYear(i32);
 impl SelectableDates for NoYear {
     fn is_selectable_year(&self, year: i32) -> bool { year != self.0 }

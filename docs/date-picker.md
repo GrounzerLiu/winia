@@ -836,6 +836,11 @@ exactly as material3 writes it, and the box is the only thing that decides the h
   `DateRangePickerDefaults`, `InputIdentifier` four-step validation, and `date_range_input_content`
   are implemented under `winia/src/components/date_picker/` (`picker/range.rs`, `input.rs`, `state.rs`,
   `calendar.rs`, `defaults.rs`), exported from `winia::prelude`, and exercised in `date_picker_demo`.
-- Remaining gaps: `DateRangePicker` does not yet expose `scroll_axis_range` or `pane_title` semantics
-  (neither exists in `winia/src/semantics/types.rs` yet), `DockedDatePicker::page_probe` remains for
-  existing tests/diagnostics, and `fixture_all.rs` does not yet include a `date_picker` UI scenario.
+- Semantics and UI fixture coverage landed: `ScrollAxisRange` (`horizontalScrollAxisRange` /
+  `verticalScrollAxisRange` overridden to `0..0` on month lists), `paneTitle` (`"Year picker visible"`
+  on `year_panel`), the `date_picker` scenario in `winia/tests/ui_fixtures/fixture_all.rs`, and
+  `winia/tests/ui_date_picker_test.rs` (range pick, invalid dual input, Light/Dark/Auto/RTL/LTR
+  regression, and semantics JSON checks).
+- Remaining gaps: `year_panel` still uses `.clickable(|| {})` as its click absorber (merging year
+  buttons beneath the `pane_title` node in `semantics_tree`), and `DockedDatePicker::page_probe`
+  remains for existing tests/diagnostics.

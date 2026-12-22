@@ -644,7 +644,11 @@ pub(crate) fn year_panel(
                 )
                 .background(container_color, Shape::Rectangle)
                 // Absorb pointer events so taps on gaps inside the year panel never hit days behind it.
-                .clickable(|| {}),
+                .clickable(|| {})
+                .semantics(
+                    crate::semantics::SemanticsConfig::new()
+                        .pane_title(YEAR_PICKER_PANE_TITLE),
+                ),
         )
         .arrangement(Arrangement::Start)
         .build(ctx, |ctx| {

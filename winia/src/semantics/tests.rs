@@ -362,6 +362,9 @@ fn a_text_field_state_reaches_the_debug_json() {
         collection_item: None,
         scroll_to_index: None,
         index_for_key: None,
+        pane_title: None,
+        horizontal_scroll_axis_range: None,
+        vertical_scroll_axis_range: None,
         bounds: (0.0, 0.0, 280.0, 56.0),
         children: Vec::new(),
     };
@@ -403,6 +406,9 @@ fn the_structure_fingerprint_notices_an_overlay() {
             collection_item: None,
             scroll_to_index: None,
             index_for_key: None,
+            pane_title: None,
+            horizontal_scroll_axis_range: None,
+            vertical_scroll_axis_range: None,
             bounds: (0.0, 0.0, 50.0, 50.0),
             children: Vec::new(),
         }],
@@ -781,6 +787,53 @@ fn json_escapes_a_name_that_would_break_the_document() {
     let json = semantics_json(&tree);
     serde_json::from_str::<serde_json::Value>(&json)
         .expect("a quote or a newline in a label must not produce invalid JSON");
+}
+
+#[test]
+fn pane_title_and_scroll_axis_ranges_merge_survive_and_serialize() {
+    let base = SemanticsConfig::new()
+        .horizontal_scroll_axis_range(ScrollAxisRange::new(10.0, 200.0, false))
+        .vertical_scroll_axis_range(ScrollAxisRange::new(5.0, 100.0, true));
+    let override_cfg = SemanticsConfig::new()
+        .pane_title("Year picker visible")
+        .horizontal_scroll_axis_range(ScrollAxisRange::zero());
+    let merged = override_cfg.or(base);
+    assert_eq!(merged.pane_title_value(), Some("Year picker visible"));
+    assert_eq!(merged.horizontal_scroll_axis_range_value(), Some(ScrollAxisRange::zero()));
+    assert_eq!(
+        merged.vertical_scroll_axis_range_value(),
+        Some(ScrollAxisRange::new(5.0, 100.0, true))
+    );
+
+    let tree = tree_of(|ctx| {
+        Column::new()
+            .modifier(Modifier::new().semantics(merged.clone()))
+            .build(ctx, |ctx| {
+                Text::new("child").build(ctx);
+            });
+    });
+    let parsed: serde_json::Value =
+        serde_json::from_str(&semantics_json(&tree)).expect("valid JSON");
+    assert_eq!(parsed[0]["paneTitle"], "Year picker visible");
+    assert_eq!(parsed[0]["horizontalScrollAxisRange"]["value"], 0.0);
+    assert_eq!(parsed[0]["horizontalScrollAxisRange"]["maxValue"], 0.0);
+    assert_eq!(parsed[0]["horizontalScrollAxisRange"]["reverseScrolling"], false);
+    assert_eq!(parsed[0]["verticalScrollAxisRange"]["value"], 5.0);
+    assert_eq!(parsed[0]["verticalScrollAxisRange"]["maxValue"], 100.0);
+    assert_eq!(parsed[0]["verticalScrollAxisRange"]["reverseScrolling"], true);
+
+    let cleared = tree_of(|ctx| {
+        Column::new()
+            .modifier(Modifier::new().clear_and_set_semantics(
+                SemanticsConfig::new().pane_title("Cleared pane"),
+            ))
+            .build(ctx, |ctx| {
+                Text::new("hidden").build(ctx);
+            });
+    });
+    assert_eq!(cleared.len(), 1);
+    assert_eq!(cleared[0].pane_title.as_deref(), Some("Cleared pane"));
+    assert!(cleared[0].children.is_empty());
 }
 
 #[test]
