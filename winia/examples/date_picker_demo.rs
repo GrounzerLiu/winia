@@ -17,18 +17,6 @@ use winia::prelude::*;
 #[path = "common/settings.rs"]
 mod settings;
 
-const CARD: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 
 /// A weekdays-only policy: Saturday and Sunday refuse selection. The day of week comes from
 /// the epoch offset — day 0 (1970-01-01) was a Thursday, which is 4 with Sunday as 0.
@@ -163,7 +151,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 "Modal dialog, docked inline picker, typed input mode, and a custom policy with colours.",
             )
                 .font_size(13.0)
-                .color(MUTED)
+                .color(WiniaTheme::colors().on_surface_variant)
                 .build(ctx);
 
             // 1. The modal dialog.
@@ -288,17 +276,21 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
 
 #[composable]
 fn caption(ctx: &mut ComposeCtx, text: &str) {
-    Text::new(text).font_size(12.0).color(MUTED).build(ctx);
+    Text::new(text)
+        .font_size(12.0)
+        .color(WiniaTheme::colors().on_surface_variant)
+        .build(ctx);
 }
 
 #[composable]
 fn card(ctx: &mut ComposeCtx, body: impl FnOnce(&mut ComposeCtx)) {
+    let bg = WiniaTheme::colors().surface_container_low;
     Stack::new()
         .modifier(
             Modifier::new()
                 .fill_max_width()
                 .padding(16.0)
-                .background(CARD, Shape::rounded(12.0)),
+                .background(bg, Shape::rounded(12.0)),
         )
         .build(ctx, |ctx| {
             Column::new()
