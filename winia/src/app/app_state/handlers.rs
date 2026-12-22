@@ -348,8 +348,12 @@ impl ApplicationHandler for AppState {
         self.apply_window_commands(event_loop);
         let now = std::time::Instant::now();
         if let Some(d) = self.earliest_wakeup_deadline(now) {
+            #[cfg(feature = "fps")]
+            crate::fps::note_control_flow(true);
             event_loop.set_control_flow(ControlFlow::WaitUntil(d));
         } else {
+            #[cfg(feature = "fps")]
+            crate::fps::note_control_flow(false);
             event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
@@ -386,6 +390,8 @@ impl ApplicationHandler for AppState {
         }
         // Advance the animations on every pass (independent of windows, so multi-window and child-window animations advance correctly).
         // Animations (ripples and state-layer transitions register in the global animation list too — they drive redraws automatically).
+        #[cfg(feature = "fps")]
+        crate::fps::note_animation_tick();
         let animating = crate::animation::update_animations();
         if animating {
             // Animations active: WaitUntil wakes on a timer (aligned to the refresh rate) so every
@@ -1556,6 +1562,8 @@ impl AppState {
                 // RedrawRequested is the only event that keeps arriving during a drag, so ticking here
                 // is what makes animations move while dragging). Ticking in both places is harmless:
                 // Animatable advances by the real dt.
+                #[cfg(feature = "fps")]
+                crate::fps::note_animation_tick();
                 crate::animation::update_animations();
                 // Consume focus requests (handled before compose so none are lost).
                 let _focus_window = pw.composer.focus_window(window_id.into_raw() as u64);

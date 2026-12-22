@@ -172,6 +172,8 @@ impl<'a> ItemCanvasGuard<'a> {
         if layer {
             // Bounds are in the current local space. The CTM already has `translate(offset)`; do
             // not add the offset again or Skia's parameter-space bounds move the layer twice.
+            #[cfg(feature = "fps")]
+            crate::fps::note_save_layer(Some(bounds));
             canvas.save_layer_alpha_f(Some(bounds), alpha);
         }
         Self {
@@ -482,6 +484,8 @@ pub(super) fn render_pass1(
             let mut paint = skia_safe::Paint::default();
             paint.set_alpha_f(alpha);
             let local_bounds = Rect::from_xywh(x, y, w, h);
+            #[cfg(feature = "fps")]
+            crate::fps::note_save_layer(Some(local_bounds));
             canvas.save_layer(
                 &skia_safe::canvas::SaveLayerRec::default()
                     .bounds(&local_bounds)
@@ -633,6 +637,8 @@ pub(super) fn render_pass1(
                     .paint(&paint),
                 None => skia_safe::canvas::SaveLayerRec::default().paint(&paint),
             };
+            #[cfg(feature = "fps")]
+            crate::fps::note_save_layer(layer_bounds);
             canvas.save_layer(&rec);
         } else {
             canvas.save();
@@ -737,11 +743,15 @@ pub(super) fn render_pass1(
             draw_shadow_layer(canvas, rect, &shape, &params);
         }
     }
+    #[cfg(feature = "fps")]
+    crate::fps::note_modifier_scan();
 
     // The background painted last in this node's chain (colour and shape). When a border's colour
     // and shape both match it, the stroke is skipped and the two merge into one fill, so a
     // translucent colour is not blended twice.
     let mut last_background: Option<(crate::graphics::Color, crate::graphics::Shape)> = None;
+    #[cfg(feature = "fps")]
+    crate::fps::note_modifier_scan();
     for el in node.modifier.elements() {
         match el {
             ModifierElement::Blur { radius } => {
@@ -968,6 +978,8 @@ pub(super) fn render_pass1(
         let rec = skia_safe::canvas::SaveLayerRec::default()
             .bounds(&bounds)
             .paint(&paint);
+        #[cfg(feature = "fps")]
+        crate::fps::note_save_layer(Some(bounds));
         canvas.save_layer(&rec);
     }
 
@@ -1082,6 +1094,8 @@ pub(super) fn render_pass1(
             // when it was built (`build_text_paragraph_at`), so re-laying it at the raw content width
             // undid that and shifted every centred scaled run right (measured: 224 for a centre at 150).
             if soft_wrap {
+                #[cfg(feature = "fps")]
+                crate::fps::note_para_layout();
                 para.layout(content_w / scale_x.max(0.0001));
             }
             // Compose's `LineHeightStyle`: where the text sits inside a taller line box. The box was
@@ -1503,6 +1517,8 @@ pub(super) fn render_pass1(
                 true,
             ));
         if rich_soft_wrap {
+            #[cfg(feature = "fps")]
+            crate::fps::note_para_layout();
             para.layout(content_w);
         }
         let drawn_width = if rich_soft_wrap {
@@ -1755,6 +1771,8 @@ pub(super) fn render_pass1(
 
     // Inner shadow: painted ABOVE the content (Compose's appearance draws it after the shape fill
     // and its children) and clipped to the shape.
+    #[cfg(feature = "fps")]
+    crate::fps::note_modifier_scan();
     for el in node.modifier.elements() {
         if let ModifierElement::InnerShadow {
             shape,
@@ -1863,6 +1881,8 @@ pub(super) fn draw_ripple(
     node_x: f32,
     node_y: f32,
 ) {
+    #[cfg(feature = "fps")]
+    crate::fps::note_modifier_scan();
     for el in node.modifier.elements() {
         let ModifierElement::Ripple {
             source,

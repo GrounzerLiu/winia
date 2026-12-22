@@ -97,6 +97,8 @@ pub(super) fn draw_inner_shadow(
     let cut = shape_path(rect, shape).with_offset(skia_safe::Vector::new(offset_x, offset_y));
     canvas.save();
     canvas.clip_path(&path, None, Some(true));
+    #[cfg(feature = "fps")]
+    crate::fps::note_save_layer(Some(rect));
     canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&rect));
     let mut fill = Paint::default();
     fill.set_anti_alias(true);

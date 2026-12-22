@@ -123,6 +123,8 @@ pub(crate) fn render_overlays(
         if anim_alpha < 1.0 {
             // Content fade in/out: an overall alpha layer (save_layer_alpha_f — Skia layers the alpha).
             let bounds = skia_safe::Rect::from_xywh(0.0, 0.0, size.0 * scale, size.1 * scale);
+            #[cfg(feature = "fps")]
+            crate::fps::note_save_layer(Some(bounds));
             canvas.save_layer_alpha_f(Some(bounds), anim_alpha);
         }
         // Overlay content is drawn with the same scale as the main tree (all coordinates are logical units) —

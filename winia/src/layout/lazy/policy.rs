@@ -208,6 +208,8 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
         // Global index mapping: the registration order runs start..end. `build` hands the policy
         // only the anchor's first index, so the children's global order comes from `globals`
         // (build passes (start, end) to the policy) and is written back here positionally.
+        #[cfg(feature = "fps")]
+        crate::fps::note_height_cache_clone();
         let mut cache = self.cache.get();
         // `fill_items` pins every item to the viewport, so unmeasured items can be priced exactly. It
         // has to be declared, or the flat estimate is used and every position outside the measured

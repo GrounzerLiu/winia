@@ -87,6 +87,8 @@ impl IntervalList {
 
     /// Rebuild the per-interval start indices and the total, and build the key → index map.
     pub fn rebuild(&mut self) {
+        #[cfg(feature = "fps")]
+        crate::fps::note_key_index_rebuild();
         self.starts.clear();
         self.total = 0;
         self.has_sticky = false;

@@ -709,6 +709,8 @@ impl<A: LazyAxis> LazyList<A> {
         }
         if data_changed {
             data_sig.set(sig);
+            #[cfg(feature = "fps")]
+            crate::fps::note_height_cache_clone();
             let mut c = cache.get();
             c.rebase(&keys);
             cache.set(c);
@@ -750,7 +752,9 @@ impl<A: LazyAxis> LazyList<A> {
             && !at_start
             && let Some(last_key) = state.last_known_first_key.get()
         {
-            let cache_ref = cache.get();
+        let cache_ref = cache.get();
+        #[cfg(feature = "fps")]
+        crate::fps::note_height_cache_clone();
             if let Some(new_index) = intervals.index_of_key(last_key) {
                 // Preserve the anchor's position INSIDE the viewport: the correction moves the
                 // offset to where that key now starts, so the pixel offset it had must be added
@@ -791,6 +795,8 @@ impl<A: LazyAxis> LazyList<A> {
 
         let offset = state.offset.get();
         let mut cache_ref = cache.get();
+        #[cfg(feature = "fps")]
+        crate::fps::note_height_cache_clone();
         // Seed uniform item extent before the first measure so `anchor_from_offset` and
         // `visible_range` do not fall back to the 48 dp estimate and over-compose frame 0.
         if self.item_main_size.is_some() && cache_ref.uniform != self.item_main_size {

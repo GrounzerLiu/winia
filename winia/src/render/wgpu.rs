@@ -397,19 +397,23 @@ impl WgpuWindow {
         self.window.pre_present_notify();
         renderer.gpu.queue.present(frame);
         #[cfg(feature = "fps")]
-        if std::env::var_os("WINIA_FPS_TRACE").is_some() {
-            eprintln!(
-                "[draw] acquire={:.2}ms paint={:.2}ms submit={:.2}ms present={:.2}ms total={:.2}ms",
-                fps_acquired.as_secs_f64() * 1000.0,
-                (fps_painted.saturating_sub(fps_acquired)).as_secs_f64() * 1000.0,
-                (fps_submitted.saturating_sub(fps_painted)).as_secs_f64() * 1000.0,
-                fps_draw_started
-                    .elapsed()
-                    .saturating_sub(fps_submitted)
-                    .as_secs_f64()
-                    * 1000.0,
-                fps_draw_started.elapsed().as_secs_f64() * 1000.0
+        {
+            let acquire_ms = fps_acquired.as_secs_f64() * 1000.0;
+            let paint_ms = (fps_painted.saturating_sub(fps_acquired)).as_secs_f64() * 1000.0;
+            let submit_ms = (fps_submitted.saturating_sub(fps_painted)).as_secs_f64() * 1000.0;
+            let total_ms = fps_draw_started.elapsed().as_secs_f64() * 1000.0;
+            let present_ms = (total_ms - fps_submitted.as_secs_f64() * 1000.0).max(0.0);
+            crate::fps::note_draw_phases(
+                acquire_ms as f32,
+                paint_ms as f32,
+                submit_ms as f32,
+                present_ms as f32,
             );
+            if std::env::var_os("WINIA_FPS_TRACE").is_some() {
+                eprintln!(
+                    "[draw] acquire={acquire_ms:.2}ms paint={paint_ms:.2}ms submit={submit_ms:.2}ms present={present_ms:.2}ms total={total_ms:.2}ms"
+                );
+            }
         }
         true
     }
@@ -502,6 +506,7 @@ struct GpuSurface {
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    configured: bool,
 }
 
 impl GpuSurface {
@@ -593,20 +598,38 @@ impl GpuSurface {
         if capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox) {
             config.present_mode = wgpu::PresentMode::Mailbox;
         }
+        #[cfg(feature = "fps")]
+        if let Some(latency) = std::env::var("WINIA_MAX_FRAME_LATENCY")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+        {
+            config.desired_maximum_frame_latency = latency;
+        }
         Ok(Self {
             surface,
             config,
             device,
             queue,
+            configured: false,
         })
     }
 
-    fn configure(&self) {
+    fn configure(&mut self) {
+        #[cfg(feature = "fps")]
+        crate::fps::note_surface_configure();
         self.surface.configure(&self.device, &self.config);
+        self.configured = true;
     }
 
     fn resize(&mut self, width: u32, height: u32) {
-        if !should_reconfigure_surface(self.config.width, self.config.height, width, height) {
+        if !should_reconfigure_surface(
+            self.configured,
+            self.config.width,
+            self.config.height,
+            width,
+            height,
+        ) {
             return;
         }
         self.config.width = width;
@@ -626,12 +649,13 @@ impl GpuSurface {
 }
 
 fn should_reconfigure_surface(
+    configured: bool,
     current_width: u32,
     current_height: u32,
     width: u32,
     height: u32,
 ) -> bool {
-    width > 0 && height > 0 && (current_width != width || current_height != height)
+    width > 0 && height > 0 && (!configured || current_width != width || current_height != height)
 }
 
 struct WgpuRenderer {
@@ -668,7 +692,7 @@ impl WgpuRenderer {
         })
     }
 
-    fn configure(&self) {
+    fn configure(&mut self) {
         self.gpu.configure();
     }
 
@@ -820,10 +844,12 @@ mod tests {
 
     #[test]
     fn surface_resize_skips_zero_and_unchanged_dimensions() {
-        assert!(!should_reconfigure_surface(800, 600, 0, 600));
-        assert!(!should_reconfigure_surface(800, 600, 800, 0));
-        assert!(!should_reconfigure_surface(800, 600, 800, 600));
-        assert!(should_reconfigure_surface(800, 600, 801, 600));
-        assert!(should_reconfigure_surface(800, 600, 800, 601));
+        assert!(should_reconfigure_surface(false, 800, 600, 800, 600));
+        assert!(!should_reconfigure_surface(false, 800, 600, 0, 600));
+        assert!(!should_reconfigure_surface(true, 800, 600, 0, 600));
+        assert!(!should_reconfigure_surface(true, 800, 600, 800, 0));
+        assert!(!should_reconfigure_surface(true, 800, 600, 800, 600));
+        assert!(should_reconfigure_surface(true, 800, 600, 801, 600));
+        assert!(should_reconfigure_surface(true, 800, 600, 800, 601));
     }
 }

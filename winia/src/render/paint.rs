@@ -334,6 +334,8 @@ pub(super) fn draw_shadow_layer(
     else {
         return;
     };
+    #[cfg(feature = "fps")]
+    crate::fps::note_raster_surface();
     let sc = surface.canvas();
     sc.clear(skia_safe::Color::TRANSPARENT);
     let local = Rect::new(0.0, 0.0, w, h);
@@ -978,6 +980,8 @@ pub(super) fn draw_svg_dom(
             paint.set_alpha_f(alpha.clamp(0.0, 1.0));
         }
         let local_bounds = Rect::from_xywh(0.0, 0.0, dst.width(), dst.height());
+        #[cfg(feature = "fps")]
+        crate::fps::note_save_layer(Some(local_bounds));
         Some(
             canvas.save_layer(
                 &skia_safe::canvas::SaveLayerRec::default()
