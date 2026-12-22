@@ -992,3 +992,22 @@ fn update_cas_and_pending_queue_dedup_preserve_order() {
     assert!(queue.enqueue(s.signal_id()));
     assert_eq!(queue.pending_ids(), vec![s2.signal_id(), s.signal_id()]);
 }
+
+#[test]
+fn state_update_cas_preserves_concurrent_increments() {
+    let s = State::new(0u64);
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                for _ in 0..250 {
+                    s.update_cas(|v| *v += 1);
+                }
+            })
+        })
+        .collect();
+    for handle in threads {
+        handle.join().expect("worker panicked");
+    }
+    assert_eq!(s.peek(), 1000, "concurrent update_cas writes must not be lost");
+}

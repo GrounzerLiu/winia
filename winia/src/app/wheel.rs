@@ -314,12 +314,12 @@ pub(crate) fn pulse_refused_wheel(
         && consumed.y == 0.0
         && let Some(ss) = node.modifier.vertical_scroll_state()
     {
-        ss.scroll_pulse.update(|v| *v = v.wrapping_add(1));
+        ss.scroll_pulse.update_cas(|v| *v = v.wrapping_add(1));
     }
     if dx != 0.0
         && consumed.x == 0.0
         && let Some(ss) = node.modifier.horizontal_scroll_state()
     {
-        ss.scroll_pulse.update(|v| *v = v.wrapping_add(1));
+        ss.scroll_pulse.update_cas(|v| *v = v.wrapping_add(1));
     }
 }

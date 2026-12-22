@@ -406,7 +406,7 @@ impl WindowState {
             return;
         }
         with_cell(self.id, |cell| {
-            cell.snapshot.update(|snapshot| snapshot.visible = visible);
+            cell.snapshot.update_cas(|snapshot| snapshot.visible = visible);
             cell.push(Command::Visible(visible));
         });
     }
@@ -1195,7 +1195,7 @@ pub(crate) fn apply_geometry(id: WindowId, geometry: &WindowGeometry) {
         .map(|position| WindowPosition::At(position.x, position.y))
         .unwrap_or(WindowPosition::Default);
     with_cell(id, |cell| {
-        cell.snapshot.update(|snapshot| {
+        cell.snapshot.update_cas(|snapshot| {
             snapshot.size = (geometry.width, geometry.height);
             snapshot.position = position;
             snapshot.placement = geometry.placement;
@@ -1259,7 +1259,7 @@ pub(crate) fn realize(id: WindowId, size: (f32, f32)) {
         let Some(cell) = cells.get(&id.0) else {
             return;
         };
-        cell.snapshot.update(|snapshot| {
+        cell.snapshot.update_cas(|snapshot| {
             snapshot.realized = true;
             snapshot.size = size;
         });
@@ -1326,7 +1326,7 @@ pub(crate) fn observed_size(id: WindowId, size: (f32, f32)) {
         if cell.snapshot.peek().size == size {
             return false;
         }
-        cell.snapshot.update(|snapshot| snapshot.size = size);
+        cell.snapshot.update_cas(|snapshot| snapshot.size = size);
         if cell.snapshot.peek().placement == WindowPlacement::Windowed {
             cell.normal_size.set(size);
         }
@@ -1410,7 +1410,7 @@ pub(crate) fn observed_focus(id: WindowId, focused: bool) {
         if cell.snapshot.peek().focused == focused {
             return false;
         }
-        cell.snapshot.update(|snapshot| snapshot.focused = focused);
+        cell.snapshot.update_cas(|snapshot| snapshot.focused = focused);
         true
     })
     .unwrap_or(false);

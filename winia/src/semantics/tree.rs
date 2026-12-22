@@ -85,12 +85,12 @@ pub(crate) fn collect(
     // testing do it, so bounds stay in one coordinate space.
     let (scroll_x, scroll_y) = scroll_offset_for_node(node);
     let (child_x, child_y) = (x - scroll_x, y - scroll_y);
-    let children_of = node.children.clone();
+    let children_of = node.children.as_slice();
 
     if clickable || config.merges_descendants() {
         // Claimed subtree: fold every descendant into this one element and drop them from the tree.
         let mut absorbed = Vec::new();
-        for child in children_of {
+        for &child in children_of {
             collect(nodes, child, child_x, child_y, &mut absorbed);
         }
         // Every absorbed descendant's state is folded in, not just the first one that says
@@ -144,7 +144,7 @@ pub(crate) fn collect(
     }
 
     let mut children = Vec::new();
-    for child in children_of {
+    for &child in children_of {
         collect(nodes, child, child_x, child_y, &mut children);
     }
 

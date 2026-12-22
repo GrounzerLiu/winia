@@ -603,7 +603,6 @@ impl<T: 'static> RawState<T> {
 
     /// Versioned compare-and-swap update loop for repeatable `FnMut` mutations: concurrent
     /// writes retry cleanly against the latest committed value without losing updates.
-    #[allow(dead_code)]
     pub(crate) fn update_cas(&self, mut f: impl FnMut(&mut T))
     where
         T: Clone + PartialEq,
@@ -806,6 +805,14 @@ impl<T: PartialEq + 'static> Reactive<T> {
         T: Clone,
     {
         self.0.update_reactive(f);
+    }
+
+    /// Retry-safe compare-and-swap update for repeatable `FnMut` mutations.
+    pub fn update_cas(&self, f: impl FnMut(&mut T))
+    where
+        T: Clone,
+    {
+        self.0.update_cas(f);
     }
 }
 
@@ -1307,6 +1314,13 @@ impl<T: Clone + PartialEq + 'static> State<T> {
     /// `set` does (clone-compare-swap; no lock held while running `f`).
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         self.raw.update_reactive(f);
+    }
+
+    /// Retry-safe compare-and-swap update for repeatable `FnMut` mutations.
+    /// Unlike [`Self::update`] (which accepts `FnOnce` and cannot retry a conflicting write),
+    /// concurrent writers retry against the latest committed version without losing updates.
+    pub fn update_cas(&self, f: impl FnMut(&mut T)) {
+        self.raw.update_cas(f);
     }
 
     /// Observe this state from outside a composition: the current value first, then each change.

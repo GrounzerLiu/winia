@@ -4656,6 +4656,37 @@ fn item_height_cache_fenwick_matches_linear_prefix_and_anchor() {
 }
 
 #[test]
+fn height_cache_incremental_bit_grow_matches_full_queries() {
+    let mut cache = ItemHeightCache::new();
+    cache.record(0, 10.0);
+    cache.record(2, 25.0);
+    cache.record(5, 40.0);
+    // Grow past multiple power-of-two boundaries without rebuilding existing ranges.
+    cache.record(17, 12.0);
+    cache.record(63, 30.0);
+    cache.record(64, 15.0);
+    cache.record(100, 8.0);
+    let expected = |limit: usize| -> (f64, usize) {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for &h in cache.heights.iter().take(limit) {
+            if h > 0.0 {
+                sum += h as f64;
+                count += 1;
+            }
+        }
+        (sum, count)
+    };
+    for limit in [0, 1, 2, 3, 5, 6, 8, 16, 17, 18, 32, 63, 64, 65, 100, 101] {
+        assert_eq!(
+            cache.prefix_measured(limit),
+            expected(limit),
+            "incremental Fenwick grow mismatch at limit={limit}"
+        );
+    }
+}
+
+#[test]
 fn interval_list_binary_search_locate_and_reused_key_index() {
     let mut il = IntervalList::new();
     il.add(3, Some(std::sync::Arc::new(|i| 10 + i as u64)), std::sync::Arc::new(|_, _| {}), false);

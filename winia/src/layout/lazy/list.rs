@@ -401,11 +401,36 @@ impl ItemHeightCache {
     fn bit_ensure_len(&mut self, len: usize) {
         let needed = len + 1;
         if self.bit_sum.len() < needed {
-            let old_len = self.bit_sum.len();
+            let old_n = self.bit_sum.len().saturating_sub(1);
             self.bit_sum.resize(needed, 0.0);
             self.bit_count.resize(needed, 0);
-            if old_len == 0 && len > 0 {
-                // Seed index 0 as unused sentinel already zeroed.
+            if old_n > 0 {
+                // Trailing appended heights in (old_n, len] are zero, so every new bucket
+                // covering (start, p] with start < old_n equals prefix(old_n) - prefix(start).
+                let mut total_sum = 0.0f64;
+                let mut total_count = 0i32;
+                let mut hi = old_n;
+                while hi > 0 {
+                    total_sum += self.bit_sum[hi];
+                    total_count += self.bit_count[hi];
+                    hi -= hi & hi.wrapping_neg();
+                }
+                for p in (old_n + 1)..=len {
+                    let lowbit = p & p.wrapping_neg();
+                    let start = p - lowbit;
+                    if start < old_n {
+                        let mut sum = total_sum;
+                        let mut count = total_count;
+                        let mut lo = start;
+                        while lo > 0 {
+                            sum -= self.bit_sum[lo];
+                            count -= self.bit_count[lo];
+                            lo -= lo & lo.wrapping_neg();
+                        }
+                        self.bit_sum[p] = sum;
+                        self.bit_count[p] = count;
+                    }
+                }
             }
         }
     }
@@ -547,7 +572,11 @@ impl ItemHeightCache {
         let old_len = self.heights.len();
         if old_len <= index {
             self.heights.resize(index + 1, 0.0);
-            self.bit_rebuild();
+            if self.bit_sum.len() <= old_len {
+                self.bit_rebuild();
+            } else {
+                self.bit_ensure_len(index + 1);
+            }
         }
         let old = self.heights[index];
         if old != h {
