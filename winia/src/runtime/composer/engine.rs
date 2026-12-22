@@ -219,6 +219,9 @@ pub struct Composer {
     pub(crate) subcompositions: Vec<(NodeHandle, crate::layout::subcompose::Subcomposition)>,
     /// Slot tables belong to this host and to a specific allocation, never a bare index.
     pub(crate) subcomposition_cache: HashMap<NodeHandle, Box<Composer>>,
+    /// Cached inner composers temporarily removed during the active layout pass; restored on
+    /// panic rollback and discarded only when the layout transaction commits.
+    pub(crate) subcomposition_removed: Vec<(NodeHandle, Box<Composer>)>,
     /// How many skipped subtrees the last `materialize` claimed in place, instead of re-encoding them
     /// into descriptors (`SlotTable::try_claim_skipped_subtree`). Test-visible so the tests can tell
     /// "the fast path ran" from "it bailed" — the two are deliberately indistinguishable in the tree.
@@ -432,6 +435,7 @@ impl Composer {
             reused_nodes: crate::layout::node::NodeMarks::default(),
             subcompositions: Vec::new(),
             subcomposition_cache: HashMap::new(),
+            subcomposition_removed: Vec::new(),
             acknowledged_request_epoch: 0,
             #[cfg(test)]
             skip_claims: 0,
@@ -870,6 +874,7 @@ impl Composer {
 
     /// Ends the current node: pops the composition side (tree building during materialization is handled uniformly by materialize)
     pub fn end_node(&mut self) {
+        self.slot_table.sweep_current_slot();
         self.slot_table.end_slot();
         GROUP_STACK.with(|s| {
             s.borrow_mut().pop();
@@ -1009,25 +1014,22 @@ impl Composer {
             // removal sites do. `retain` alone silently discarded them: a `LaunchedEffect` inside a
             // branch that stopped composing kept its task running (caught by
             // `animation::test_infinite_transition_auto_dispose`).
-            let slot = self.slot_table.current_slot();
-            let mut orphaned = Vec::new();
-            let mut kept = Vec::with_capacity(slot.children.len());
-            for child in slot.children.drain(..) {
-                if child.visited {
-                    kept.push(child);
-                } else {
-                    SlotTable::collect_forgets(child, &mut orphaned);
-                }
-            }
-            slot.children = kept;
-            self.slot_table.push_forgets(orphaned);
+            self.slot_table.finish_entered_slot();
+            self.slot_table.end_slot();
+            GROUP_STACK.with(|s| {
+                s.borrow_mut().pop();
+            });
+            return;
         }
         // Skip: the content did not run — the slot tree is kept (last frame's children structure); at materialization
         // the whole subtree is restored by key from prev_node_by_key (the stub mechanism has been superseded by materialization)
         // The GROUP_STACK pop is handled uniformly by end_node (paired with start_restartable_group's
         // push — an extra pop here used to give container components two pops for one push →
         // stack disorder → later dependencies registered to the wrong Group → State changes did not mark the container dirty)
-        self.end_node();
+        self.slot_table.end_slot();
+        GROUP_STACK.with(|s| {
+            s.borrow_mut().pop();
+        });
     }
 
     /// Whether this container's modifier matches the one the frame is running against — the second half
@@ -1411,6 +1413,33 @@ impl Composer {
         registry: std::sync::Arc<crate::runtime::saveable::SaveableStateRegistry>,
     ) {
         self.saveable = Some(registry);
+    }
+
+    /// Weak subscription handle used by subcompositions to forward inner invalidations to this
+    /// host composer.
+    pub(crate) fn subscription_weak(&self) -> std::sync::Weak<crate::runtime::state::ComposerSubscription> {
+        std::sync::Arc::downgrade(&self.pending_states)
+    }
+
+    /// Attach this subcomposition's queue to its host owner so inner-only State writes mark the
+    /// host node dirty in layout.
+    pub(crate) fn attach_subcomposition_bridge(
+        &self,
+        host: std::sync::Weak<crate::runtime::state::ComposerSubscription>,
+        owner_slot_key: u64,
+    ) {
+        self.pending_states.set_parent_bridge(host, owner_slot_key);
+    }
+
+    /// Record every StateId currently subscribed inside this subcomposition into the active host
+    /// measure frame under `owner_slot_key`, so subsequent writes invalidate the owner cleanly.
+    pub(crate) fn export_subcomposition_reads_to_host(&self, owner_slot_key: u64) {
+        for signal in self.signal_handles.values() {
+            crate::runtime::state::record_dep(signal.clone(), owner_slot_key);
+        }
+        for signal in self.layout_signal_handles.values() {
+            crate::runtime::state::record_dep(signal.clone(), owner_slot_key);
+        }
     }
 
     fn compose_inner(&mut self, content: impl FnOnce(&mut ComposeCtx)) {
@@ -2217,6 +2246,7 @@ impl Composer {
         // The pass succeeded, so the pre-image log is dead; a later frame must not replay it.
         self.layout_slot_reads_undo.clear();
         self.place_slot_reads_undo.clear();
+        self.subcomposition_removed.clear();
         self.prune_subcomposition_cache();
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::Commit);

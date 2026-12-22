@@ -135,6 +135,7 @@ pub struct LazyGrid<A: LazyAxis> {
     state: Option<LazyListState>,
     modifier: Modifier,
     content: Option<GridContent>,
+    content_version: Option<u64>,
     marker: PhantomData<A>,
 }
 
@@ -162,8 +163,16 @@ impl<A: LazyAxis> LazyGrid<A> {
             state: None,
             modifier: Modifier::new(),
             content: None,
+            content_version: None,
             marker: PhantomData,
         }
+    }
+
+    /// Explicit content revision mixed into the skip signature so same-key payload updates
+    /// invalidate active cells.
+    pub fn content_version(mut self, version: u64) -> Self {
+        self.content_version = Some(version);
+        self
     }
 
     /// How many cells a line holds.
@@ -292,16 +301,16 @@ impl<A: LazyAxis> LazyGrid<A> {
         let line_keys: Vec<u64> = lines
             .iter()
             .map(|line| {
-                let first = line
-                    .items
-                    .first()
-                    .map(|(index, _)| (content.key)(*index))
-                    .unwrap_or(0);
                 // The line's identity carries its SHAPE as well as its first item's key: appending an
                 // item INSIDE the last line (or changing the cell count or the cross spacing) changes
                 // nothing else the lazy list compares, so the stale line was skipped and the new items
                 // never appeared (measured: 7 items fixed(3) then 9 items stayed 3/3/1).
-                shape_key(first, line.items.len(), cells_per_line, self.cross_spacing)
+                let mut line_sig = 0xcbf29ce484222325u64;
+                for &(index, span) in &line.items {
+                    line_sig = crate::runtime::composer::mix_key(line_sig, (content.key)(index));
+                    line_sig = crate::runtime::composer::mix_key(line_sig, span as u64);
+                }
+                shape_key(line_sig, line.items.len(), cells_per_line, self.cross_spacing)
             })
             .collect();
         let lines = Arc::new(lines);
@@ -318,6 +327,9 @@ impl<A: LazyAxis> LazyGrid<A> {
             .reverse_layout(self.reverse_layout);
         if let Some(lines) = self.beyond_bounds {
             list = list.beyond_bounds(lines);
+        }
+        if let Some(version) = self.content_version {
+            list = list.content_version(version);
         }
         list.items(
             lines.len(),

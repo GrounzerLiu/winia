@@ -771,7 +771,6 @@ fn run_app_with_event_loop(
         platform,
         init: Some(Box::new(app)),
         root: None,
-        was_animating: false,
         saveable: HashMap::new(),
         windows: HashMap::new(),
         pending_content: Vec::new(),

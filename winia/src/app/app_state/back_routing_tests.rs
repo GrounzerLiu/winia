@@ -57,7 +57,6 @@ fn state_with_two_windows(focus_first: bool) -> (AppState, Rc<RefCell<Vec<&'stat
         parent_window_id: None,
         init: None,
         root: None,
-        was_animating: false,
     };
     (state, log)
 }

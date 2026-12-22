@@ -69,6 +69,9 @@ pub(crate) struct ComposerSubscription {
     /// it drained and acknowledges only up to it after a successful pass, so a write that lands
     /// during the pass leaves a newer request outstanding.
     request_epoch: std::sync::atomic::AtomicU64,
+    /// Optional host queue bridged from a subcomposition's private `Composer` so an inner-only
+    /// `State::set` wakes the host window and dirties the subcomposing owner node.
+    parent_bridge: Mutex<Option<(Weak<ComposerSubscription>, u64)>>,
 }
 
 static NEXT_SUBSCRIPTION_ID: AtomicU64 = AtomicU64::new(1);
@@ -81,7 +84,26 @@ impl ComposerSubscription {
             signals: Mutex::new(HashMap::new()),
             closed: std::sync::atomic::AtomicBool::new(false),
             request_epoch: std::sync::atomic::AtomicU64::new(0),
+            parent_bridge: Mutex::new(None),
         })
+    }
+
+    /// Attach a host composer subscription and its owner slot key so notifications queued on this
+    /// child subscription propagate upward without sharing the child's internal read maps.
+    pub(crate) fn set_parent_bridge(
+        &self,
+        host: Weak<ComposerSubscription>,
+        owner_slot_key: u64,
+    ) {
+        *self.parent_bridge.lock() = Some((host, owner_slot_key));
+    }
+
+    /// Return the bridged host slot key if this subscription belongs to a subcomposition.
+    pub(crate) fn bridged_owner_slot_key(&self) -> Option<u64> {
+        self.parent_bridge
+            .lock()
+            .as_ref()
+            .map(|(_, slot_key)| *slot_key)
     }
 
     pub(crate) fn id(&self) -> u64 {
@@ -160,14 +182,20 @@ impl ComposerSubscription {
     /// Returns false when the queue was closed, allowing StateSignal to avoid a
     /// wake for a queue that raced with Composer teardown.
     pub(crate) fn enqueue(&self, state_id: StateId) -> bool {
-        let mut pending = self.pending.lock();
-        if self.closed.load(Ordering::Acquire) {
-            return false;
+        let host = {
+            let mut pending = self.pending.lock();
+            if self.closed.load(Ordering::Acquire) {
+                return false;
+            }
+            if !pending.contains(&state_id) {
+                pending.push(state_id);
+            }
+            self.request_epoch.fetch_add(1, Ordering::AcqRel);
+            self.parent_bridge.lock().as_ref().and_then(|(weak, _)| weak.upgrade())
+        };
+        if let Some(host) = host {
+            let _ = host.enqueue(state_id);
         }
-        if !pending.contains(&state_id) {
-            pending.push(state_id);
-        }
-        self.request_epoch.fetch_add(1, Ordering::AcqRel);
         true
     }
 
@@ -516,6 +544,10 @@ impl<T: 'static> RawState<T> {
     where
         T: PartialEq,
     {
+        debug_assert!(
+            crate::layout::node::intrinsic_probe_query().is_none(),
+            "State::set() must not be called during an intrinsic probe"
+        );
         let mut current = self.inner.value.write();
         if *current == value {
             return;
@@ -532,6 +564,10 @@ impl<T: 'static> RawState<T> {
     where
         T: Clone + PartialEq,
     {
+        debug_assert!(
+            crate::layout::node::intrinsic_probe_query().is_none(),
+            "State::update() must not be called during an intrinsic probe"
+        );
         // Fast path: mutate a clone, compare, swap only on change.
         // Holds no lock while running user code.
         let mut staged = self.inner.value.read().clone();
@@ -552,6 +588,10 @@ impl<T: 'static> RawState<T> {
     where
         T: PartialEq,
     {
+        debug_assert!(
+            crate::layout::node::intrinsic_probe_query().is_none(),
+            "Animating::set() must not be called during an intrinsic probe"
+        );
         let mut current = self.inner.value.write();
         if *current == value {
             return;
@@ -565,6 +605,10 @@ impl<T: 'static> RawState<T> {
     /// Draw-layer write: no dedup, no notify, no wake. The animation engine
     /// drives repaint via `request_redraw`; values are consumed via `peek`.
     pub(crate) fn set_visual(&self, value: T) {
+        debug_assert!(
+            crate::layout::node::intrinsic_probe_query().is_none(),
+            "Visual::set() must not be called during an intrinsic probe"
+        );
         *self.inner.value.write() = value;
         VISUAL_EPOCH.fetch_add(1, Ordering::Relaxed);
         // A draw-layer write is a repaint, not a recomposition: ask for a frame so the paint side
@@ -575,6 +619,10 @@ impl<T: 'static> RawState<T> {
     /// Write-back write: no dedup, no notify, no wake. For measure/layout
     /// write-back and cross-frame staging; the next frame reads the value.
     pub(crate) fn set_backchannel(&self, value: T) {
+        debug_assert!(
+            crate::layout::node::intrinsic_probe_query().is_none(),
+            "Backchannel::set() must not be called during an intrinsic probe"
+        );
         *self.inner.value.write() = value;
     }
 }

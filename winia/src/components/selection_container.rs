@@ -58,9 +58,7 @@ impl SelectionContainer {
         // to survive recomposition.
         let registrar = ctx.remember_at_key(key, SelectionRegistrar::new).get();
         // Whether the context menu is open, plus the relay the pointer path calls to open it.
-        let menu_open = ctx
-            .remember(|| crate::runtime::state::State::new(false))
-            .get();
+        let menu_open = ctx.remember(|| false);
         {
             let menu_open = menu_open.clone();
             registrar.set_context_menu_requested(move |_x, _y| menu_open.set(true));

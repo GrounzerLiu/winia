@@ -68,20 +68,20 @@ impl<T: PartialEq + Clone + Send + 'static> DisposableEffect<T> {
                 s.prev_key = Some(key);
             });
 
-            // Registered once per (re)start: the callback lives in this slot's map until the slot
-            // is dropped, and it only reads the stable `Arc` captured above.
-            let state_for_remove = Arc::clone(&state_clone);
-            ctx.remember_on_forget(move || {
-                let taken = {
-                    let mut s = state_for_remove.lock().unwrap();
-                    s.cleanup.take()
-                };
-                // Outside the lock, same reason as above: this runs during composition teardown and
-                // a panic here must not take the whole effect mechanism down with it.
-                if let Some(cleanup) = taken {
-                    cleanup();
-                }
-            });
         }
+
+        // Re-register every pass so per-pass sweeping keeps teardown alive while composed.
+        let state_for_remove = Arc::clone(&state_clone);
+        ctx.remember_on_forget(move || {
+            let taken = {
+                let mut s = state_for_remove.lock().unwrap();
+                s.cleanup.take()
+            };
+            // Outside the lock, same reason as above: this runs during composition teardown and
+            // a panic here must not take the whole effect mechanism down with it.
+            if let Some(cleanup) = taken {
+                cleanup();
+            }
+        });
     }
 }

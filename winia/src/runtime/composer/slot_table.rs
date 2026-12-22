@@ -81,7 +81,8 @@ impl NodeDesc {
 /// One slot of a composed node. Each composable call corresponds to one Slot.
 pub(super) struct Slot {
     pub(super) key: u64,
-    pub(super) remembered: HashMap<u64, Box<dyn Any>>,
+    /// Remembered values keyed by call-site key alongside the compose pass that last used them.
+    pub(super) remembered: HashMap<u64, (u64, Box<dyn Any>)>,
     pub(super) children: Vec<Slot>,
     /// Whether execution is needed on recomposition (flagged by State changes)
     pub(super) dirty: bool,
@@ -126,7 +127,8 @@ pub(super) struct Slot {
     /// `onForgotten` in reverse order of registration, so a callback that was set up last is torn
     /// down first; a hash map answered in bucket order, which meant the relative order of two
     /// dependent effects was effectively random.
-    pub(super) forget: Vec<(u64, Box<dyn FnOnce() + Send>)>,
+    /// `(slot_key, last_used_pass, callback)` in registration order.
+    pub(super) forget: Vec<(u64, u64, Box<dyn FnOnce() + Send>)>,
 }
 
 impl Drop for Slot {
@@ -140,7 +142,7 @@ impl Drop for Slot {
     /// The explicit sites drain `forget` before dropping, so this fires only for the paths they do
     /// not cover, and never twice.
     fn drop(&mut self) {
-        for (_, f) in self.forget.drain(..).rev() {
+        for (_, _, f) in self.forget.drain(..).rev() {
             f();
         }
     }
@@ -170,31 +172,71 @@ impl Slot {
     pub(super) fn remember<T: Clone + 'static>(
         &mut self,
         slot_key: u64,
+        pass: u64,
         init: impl FnOnce() -> State<T>,
     ) -> State<T> {
-        if let Some(existing) = self.remembered.get(&slot_key)
+        if let Some((used_pass, existing)) = self.remembered.get_mut(&slot_key)
             && let Some(state) = existing.downcast_ref::<State<T>>()
         {
+            *used_pass = pass;
             return state.clone();
         }
         let state = init();
-        self.remembered.insert(slot_key, Box::new(state.clone()));
+        self.remembered
+            .insert(slot_key, (pass, Box::new(state.clone())));
         state
     }
 
     pub(super) fn remember_handle<H: Clone + 'static>(
         &mut self,
         slot_key: u64,
+        pass: u64,
         init: impl FnOnce() -> H,
     ) -> H {
-        if let Some(existing) = self.remembered.get(&slot_key)
+        if let Some((used_pass, existing)) = self.remembered.get_mut(&slot_key)
             && let Some(handle) = existing.downcast_ref::<H>()
         {
+            *used_pass = pass;
             return handle.clone();
         }
         let handle = init();
-        self.remembered.insert(slot_key, Box::new(handle.clone()));
+        self.remembered
+            .insert(slot_key, (pass, Box::new(handle.clone())));
         handle
+    }
+
+    /// Drop remembered values and queue `remember_on_forget` callbacks not touched in `pass`.
+    /// Forgotten callbacks are emitted in reverse registration order, matching Compose.
+    pub(super) fn sweep_unused(&mut self, pass: u64, out: &mut Vec<Box<dyn FnOnce() + Send>>) {
+        self.remembered.retain(|_, (used_pass, _)| *used_pass == pass);
+        if self.forget.iter().any(|(_, used_pass, _)| *used_pass != pass) {
+            let mut kept = Vec::with_capacity(self.forget.len());
+            let mut dropped = Vec::new();
+            for entry in self.forget.drain(..) {
+                if entry.1 == pass {
+                    kept.push(entry);
+                } else {
+                    dropped.push(entry.2);
+                }
+            }
+            self.forget = kept;
+            out.extend(dropped.into_iter().rev());
+        }
+    }
+
+    /// Prune child slots not visited during this entered pass, collecting their forget callbacks.
+    pub(super) fn prune_unvisited_children(&mut self, out: &mut Vec<Box<dyn FnOnce() + Send>>) {
+        if self.children.iter().any(|child| !child.visited) {
+            let mut kept = Vec::with_capacity(self.children.len());
+            for child in self.children.drain(..) {
+                if child.visited {
+                    kept.push(child);
+                } else {
+                    SlotTable::collect_forgets(child, out);
+                }
+            }
+            self.children = kept;
+        }
     }
 }
 
@@ -932,6 +974,7 @@ impl SlotTable {
     /// Register a lifecycle callback on the CURRENT slot, replacing any earlier one at the same
     /// key. It runs when the slot is dropped, never on a plain recomposition.
     pub(super) fn remember_on_forget(&mut self, slot_key: u64, f: Box<dyn FnOnce() + Send>) {
+        let pass = self.frame_no;
         let wrapped: Box<dyn FnOnce() + Send> = Box::new(move || {
             // Teardown runs after the pass, while the next composition's dependency frame may be
             // active. A cleanup read must not subscribe the surviving tree to that State.
@@ -941,11 +984,12 @@ impl SlotTable {
         // Replace in place, so a recomposition swaps the callback without moving it later in the
         // teardown order.
         let slot = self.current_slot();
-        if let Some(existing) = slot.forget.iter_mut().find(|(key, _)| *key == slot_key) {
-            existing.1 = wrapped;
+        if let Some(existing) = slot.forget.iter_mut().find(|(key, _, _)| *key == slot_key) {
+            existing.1 = pass;
+            existing.2 = wrapped;
             return;
         }
-        slot.forget.push((slot_key, wrapped));
+        slot.forget.push((slot_key, pass, wrapped));
     }
 
     /// Drain a whole removed subtree's callbacks into `out`. Moves out of the slot rather than
@@ -956,7 +1000,7 @@ impl SlotTable {
             std::mem::take(&mut slot.forget)
                 .into_iter()
                 .rev()
-                .map(|(_, f)| f),
+                .map(|(_, _, f)| f),
         );
         for child in std::mem::take(&mut slot.children) {
             SlotTable::collect_forgets(child, out);
@@ -982,7 +1026,8 @@ impl SlotTable {
         slot_key: u64,
         init: impl FnOnce() -> State<T>,
     ) -> State<T> {
-        self.current_slot().remember(slot_key, init)
+        let pass = self.frame_no;
+        self.current_slot().remember(slot_key, pass, init)
     }
 
     pub(super) fn remember_handle<H: Clone + 'static>(
@@ -990,7 +1035,26 @@ impl SlotTable {
         slot_key: u64,
         init: impl FnOnce() -> H,
     ) -> H {
-        self.current_slot().remember_handle(slot_key, init)
+        let pass = self.frame_no;
+        self.current_slot().remember_handle(slot_key, pass, init)
+    }
+
+    /// Sweep unused remembered entries and forget callbacks on the current entered slot.
+    pub(super) fn sweep_current_slot(&mut self) {
+        let pass = self.frame_no;
+        let mut orphaned = Vec::new();
+        self.current_slot().sweep_unused(pass, &mut orphaned);
+        self.push_forgets(orphaned);
+    }
+
+    /// Prune unvisited children and sweep unused remembered entries on the current entered slot.
+    pub(super) fn finish_entered_slot(&mut self) {
+        let pass = self.frame_no;
+        let mut orphaned = Vec::new();
+        let slot = self.current_slot();
+        slot.prune_unvisited_children(&mut orphaned);
+        slot.sweep_unused(pass, &mut orphaned);
+        self.push_forgets(orphaned);
     }
 
     /// Accept cleanup callbacks whose slots just went away. They run at the commit drain, together
@@ -1029,10 +1093,13 @@ impl SlotTable {
     }
 
     pub(super) fn truncate(&mut self) {
+        let pass = self.frame_no;
+        let mut orphaned = Vec::new();
         if let Some(&idx) = self.child_counters.first() {
-            let orphaned = SlotTable::truncate_children(&mut self.root_slot.children, idx);
-            self.push_forgets(orphaned);
+            orphaned = SlotTable::truncate_children(&mut self.root_slot.children, idx);
         }
+        self.root_slot.sweep_unused(pass, &mut orphaned);
+        self.push_forgets(orphaned);
     }
 
     pub(super) fn dispose_unplaced_movable(&mut self) {
@@ -1221,11 +1288,14 @@ impl SlotTable {
             "unbalanced nodes inside movable content"
         );
         let count = self.child_counters.first().copied().unwrap_or(0);
+        let pass = self.frame_no;
         // This root is not closed by end_restartable_group. Trim its uncomposed tail here, otherwise
         // descriptor replay resurrects removed conditional/list children.
-        let orphaned = {
+        let mut orphaned = {
             let slot = self.current_slot();
-            SlotTable::truncate_children(&mut slot.children, count)
+            let mut out = SlotTable::truncate_children(&mut slot.children, count);
+            slot.sweep_unused(pass, &mut out);
+            out
         };
         self.push_forgets(orphaned);
         self.movable_composing = None;
@@ -1255,11 +1325,9 @@ impl SlotTable {
 
     /// Ends the composition scope
     pub(super) fn end_scope(&mut self) {
-        if self.movable_composing.is_some() {
-            // Compiler-only scopes have no restartable container to prune their removed children.
-            // Their bodies ran, so unvisited descendants are absent, not cached movable state.
-            self.current_slot().children.retain(|child| child.visited);
-        }
+        // Compiler-only scopes always execute their bodies when reached, so unvisited children
+        // and unused remembered values/effects are absent and must be disposed with their forgets.
+        self.finish_entered_slot();
         self.end_slot();
     }
 

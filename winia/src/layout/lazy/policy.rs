@@ -587,4 +587,86 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
         }
         self.state.item_animations.finish_frame(Some(&self.key_set));
     }
+
+    fn min_intrinsic_width(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        height: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MinWidth, height)
+    }
+
+    fn max_intrinsic_width(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        height: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MaxWidth, height)
+    }
+
+    fn min_intrinsic_height(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        width: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MinHeight, width)
+    }
+
+    fn max_intrinsic_height(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        width: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MaxHeight, width)
+    }
+}
+
+impl<A: LazyAxis> LazyListPolicy<A> {
+    /// Side-effect-free intrinsic sizing for lazy lists: reads only composed children via
+    /// `child_intrinsic` and immutable policy parameters, never mutating cache, viewport, offset,
+    /// fling limits, or `layout_info`.
+    fn pure_intrinsic(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        query: crate::layout::node::IntrinsicQuery,
+        other: f32,
+    ) -> f32 {
+        let query_is_main = query.is_width() != A::VERTICAL;
+        let (pad_before, pad_after) = if query_is_main {
+            self.content_padding
+        } else {
+            self.cross_padding
+        };
+        let cross_pad = self.cross_padding.0 + self.cross_padding.1;
+        if query_is_main {
+            let main_pad = pad_before + pad_after;
+            if let Some(fixed) = self.item_main_size {
+                let items = self.total as f32 * fixed
+                    + self.total.saturating_sub(1) as f32 * self.spacing;
+                return items + main_pad;
+            }
+            let child_other = if other < f32::MAX {
+                (other - cross_pad).max(0.0)
+            } else {
+                f32::MAX
+            };
+            let mut sum = 0.0f32;
+            for &child in children {
+                sum += ctx.child_intrinsic(child, query, child_other);
+            }
+            let gaps = children.len().saturating_sub(1) as f32 * self.spacing;
+            sum + gaps + main_pad
+        } else {
+            let mut max_cross = 0.0f32;
+            for &child in children {
+                max_cross = max_cross.max(ctx.child_intrinsic(child, query, other));
+            }
+            max_cross + pad_before + pad_after
+        }
+    }
 }

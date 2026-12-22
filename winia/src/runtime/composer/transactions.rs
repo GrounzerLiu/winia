@@ -359,6 +359,7 @@ impl LayoutTransaction {
         // teardown cannot leave stale undo records for the next pass to replay.
         composer.layout_slot_reads_undo.clear();
         composer.place_slot_reads_undo.clear();
+        composer.subcomposition_removed.clear();
         // Nodes a replacement detached were kept intact for a possible rollback; the pass
         // committed, so this is where they actually go away. Keep freeing every entry even if an
         // earlier `on_remove` panics, then rethrow the first panic.
@@ -383,6 +384,14 @@ impl LayoutTransaction {
         let composer = unsafe { &mut *self.composer };
         let journal_entries =
             super::geometry_journal::end_geometry_journal(self.geometry_journal, true);
+        for (owner, inner) in composer.subcomposition_removed.drain(..).rev() {
+            composer.subcomposition_cache.insert(owner, inner);
+        }
+        for (owner, entry) in composer.subcompositions.drain(..) {
+            composer
+                .subcomposition_cache
+                .insert(owner, Box::new(entry.into_composer()));
+        }
 
         composer.pending_states.restore_pending(&snapshot.pending);
         composer.layout_dirty_keys = snapshot.layout_dirty_keys;

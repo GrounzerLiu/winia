@@ -6732,11 +6732,9 @@ fn test_live_keys_exclude_unvisited_slots() {
     *holder.borrow_mut() = (3, 1);
     tick.set(tick.get() + 1);
     build(&mut composer, &holder);
-    assert!(
-        composer.live_residue > 0,
-        "shrinking the interior of a visited group must leave unvisited slots behind — if this is 0, \
-         the tree prunes them somewhere and `collect_live_keys` could be replaced by 'the keys in the \
-         tree' (in which case that replacement FIXES this test, it does not break it)"
+    assert_eq!(
+        composer.live_residue, 0,
+        "non-movable end_scope now prunes unvisited children immediately, leaving no stale residue"
     );
 }
 
@@ -7106,6 +7104,7 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
     let mut composer = Composer::new();
     let show = crate::runtime::state::State::new(true);
     let a_holder = std::cell::RefCell::new(None::<crate::runtime::state::State<i32>>);
+    let b_holder = std::cell::RefCell::new(None::<crate::runtime::state::State<i32>>);
     let c_holder = std::cell::RefCell::new(None::<crate::runtime::state::State<i32>>);
 
     let build = |composer: &mut Composer| {
@@ -7114,7 +7113,8 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
             *a_holder.borrow_mut() = Some(a.clone());
             if show.get() {
                 // remember inside statement 1 (injected by the if) — the whole branch is added/removed when show toggles
-                let _b = ctx.remember(|| 1i32);
+                let b = ctx.remember(|| 1i32);
+                *b_holder.borrow_mut() = Some(b.clone());
             }
             let c = ctx.remember(|| 2i32); // statement 2 — independent base
             *c_holder.borrow_mut() = Some(c.clone());
@@ -7124,6 +7124,7 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
     // Frame 1: show=true — a/c plus b inside the if are all created
     build(&mut composer);
     let a1 = a_holder.borrow().clone().unwrap().id();
+    let b1 = b_holder.borrow().clone().unwrap().id();
     let c1 = c_holder.borrow().clone().unwrap().id();
 
     // Frame 2: show=false — the if branch's remember disappears (structural change) → the ordinals inside the if shift
@@ -7144,9 +7145,55 @@ fn test_conditional_branch_remember_does_not_drift_siblings() {
     show.set(true);
     build(&mut composer);
     let a3 = a_holder.borrow().clone().unwrap().id();
+    let b3 = b_holder.borrow().clone().unwrap().id();
     let c3 = c_holder.borrow().clone().unwrap().id();
     assert_eq!(a1, a3, "a 恢复帧仍应保留");
     assert_eq!(c1, c3, "c 恢复帧仍应保留");
+    assert_ne!(b1, b3, "b must be recreated after leaving and re-entering the branch");
+}
+
+#[test]
+fn conditional_forget_runs_on_branch_exit_and_scope_prunes_unvisited_children() {
+    use std::sync::{Arc, Mutex};
+    let mut composer = Composer::new();
+    let show = crate::runtime::state::State::new(true);
+    let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let build = |composer: &mut Composer| {
+        let log = log.clone();
+        let show = show.clone();
+        composer.compose(crate::compose!(|ctx| {
+            let _scope = ctx.start_scope_callchain(0xB100_0001);
+            if show.get() {
+                let log_a = log.clone();
+                ctx.remember_on_forget(move || log_a.lock().unwrap().push("branch_a"));
+                let log_b = log.clone();
+                ctx.remember_on_forget(move || log_b.lock().unwrap().push("branch_b"));
+                let _child = ctx.start_scope_callchain(0xB100_0002);
+                let log_c = log.clone();
+                ctx.remember_on_forget(move || log_c.lock().unwrap().push("child_scope"));
+            }
+        }));
+    };
+    build(&mut composer);
+    assert!(log.lock().unwrap().is_empty(), "active branch must not run forgets");
+    // Leaving the branch must run child-scope forget and branch forgets in reverse order.
+    show.set(false);
+    build(&mut composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["child_scope", "branch_b", "branch_a"]
+    );
+    // Re-entering and exiting again confirms fresh registration works cleanly.
+    log.lock().unwrap().clear();
+    show.set(true);
+    build(&mut composer);
+    assert!(log.lock().unwrap().is_empty());
+    show.set(false);
+    build(&mut composer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["child_scope", "branch_b", "branch_a"]
+    );
 }
 
 /// Semantic boundary verification (not a bug — Compose behaves the same): **within the same statement**, a change in the remember count

@@ -39,6 +39,9 @@ thread_local! {
     /// measurement; nested measurements swap it in and out (as the frame's own TLS guards do), so a
     /// policy deep inside a subtree still registers against its OWN node.
     static MEASURING_NODE: std::cell::Cell<Option<NodeHandle>> = const { std::cell::Cell::new(None) };
+    /// The slot key of `MEASURING_NODE`, captured before `measure_node` borrows `nodes` mutably
+    /// so `subcompose` never re-borrows the host arena.
+    static MEASURING_SLOT_KEY: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 
     /// The composer whose `layout()` is running, while it is running. A `MeasurePolicy::measure` gets
     /// no access to the composer, so this is how a subcomposing policy reaches the registry it parks
@@ -73,18 +76,23 @@ impl Drop for LayoutHostGuard {
 }
 
 /// Restore the enclosing measurement even if a nested policy unwinds.
-pub(crate) struct MeasuringNodeGuard(Option<NodeHandle>);
+pub(crate) struct MeasuringNodeGuard(Option<NodeHandle>, Option<u64>);
 
 impl MeasuringNodeGuard {
     pub(crate) fn enter(nodes: &[LayoutNode], index: usize) -> Self {
         let node = NodeHandle::capture(nodes, index);
-        Self(MEASURING_NODE.with(|m| m.replace(Some(node))))
+        let slot_key = nodes.get(index).map(|n| n.slot_key);
+        Self(
+            MEASURING_NODE.with(|m| m.replace(Some(node))),
+            MEASURING_SLOT_KEY.with(|k| k.replace(slot_key)),
+        )
     }
 }
 
 impl Drop for MeasuringNodeGuard {
     fn drop(&mut self) {
         MEASURING_NODE.with(|m| m.set(self.0));
+        MEASURING_SLOT_KEY.with(|k| k.set(self.1));
     }
 }
 
@@ -208,27 +216,58 @@ fn subcompose_sized(
 ) -> Size {
     let host = LAYOUT_HOST.get();
     let owner = MEASURING_NODE.get();
+    let owner_slot_key = MEASURING_SLOT_KEY.get();
     // SAFETY: the layout guard owns the host for this pass. Only the cache is accessed;
     // the measurement already holds the node vector. Do not borrow it again here.
     let remembered = host.zip(owner).and_then(|(host, node)| unsafe {
-        (*host).subcomposition_cache.remove(&node)
+        let removed = (*host).subcomposition_cache.remove(&node)?;
+        (*host).subcomposition_removed.push((node, removed));
+        (*host)
+            .subcomposition_removed
+            .last_mut()
+            .map(|(_, inner)| (&mut **inner) as *mut Composer)
     });
-    let mut inner = match remembered {
-        Some(mut inner) => {
+    let mut owned_fresh: Option<Box<Composer>> = None;
+    let inner: &mut Composer = match remembered {
+        Some(ptr) => {
+            // SAFETY: the Box stays pinned inside `host.subcomposition_removed` until compose
+            // and layout finish, so a panic leaves it intact for `LayoutTransaction::rollback`.
+            let inner = unsafe { &mut *ptr };
             inner.prepare_subcomposition_for_recompose();
             inner
         }
-        None => Box::new(Composer::new()),
+        None => owned_fresh.insert(Box::new(Composer::new())),
     };
-    inherit_window(host, &mut inner);
+    inherit_window(host, inner);
+    if let (Some(host), Some(slot_key)) = (host, owner_slot_key) {
+        let host_sub = unsafe { (*host).subscription_weak() };
+        inner.attach_subcomposition_bridge(host_sub, slot_key);
+    }
     inner.compose(|ctx| compose_keyed(ctx, owner.map(|node| node.index), content));
     inner.layout(constraints);
+    if let Some(slot_key) = owner_slot_key {
+        inner.export_subcomposition_reads_to_host(slot_key);
+    }
     let size = match inner.layout_root_idx() {
         Some(root) => inner.arena_nodes()[root].measured_size,
         None => Size::new(0.0, 0.0),
     };
+    let inner_box = match owned_fresh {
+        Some(fresh) => fresh,
+        None => {
+            let host_ptr = host.expect("remembered subcomposition requires host");
+            unsafe {
+                let removed = &mut (*host_ptr).subcomposition_removed;
+                let pos = removed
+                    .iter()
+                    .rposition(|(h, _)| Some(*h) == owner)
+                    .expect("remembered subcomposition stays parked in subcomposition_removed");
+                removed.swap_remove(pos).1
+            }
+        }
+    };
     let entry = Subcomposition {
-        composer: *inner,
+        composer: *inner_box,
         constraints,
         sized_by_content,
     };
@@ -775,5 +814,130 @@ mod tests {
         let _ = subcompose(Constraints::new(0.0, 100.0, 0.0, 100.0), |ctx| {
             crate::components::Text::new("nowhere").build(ctx);
         });
+    }
+
+    #[test]
+    fn inner_only_state_write_invalidates_host_layout_and_remeasures() {
+        use crate::layout::{IntrinsicCtx, MeasurePolicy};
+        use crate::runtime::state::State;
+        #[derive(Debug)]
+        struct InnerStatePolicy(State<bool>);
+        impl MeasurePolicy for InnerStatePolicy {
+            fn measure(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _policies: &[Box<dyn MeasurePolicy>],
+                _children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<crate::layout::node::Placement>) {
+                let flag = self.0.clone();
+                let size = subcompose(constraints, move |ctx| {
+                    let h = if flag.get() { 60.0 } else { 20.0 };
+                    crate::layout::Stack::new()
+                        .modifier(crate::modifier::Modifier::new().size(40.0, h))
+                        .build(ctx, |_| {});
+                });
+                (size, vec![])
+            }
+            fn place(&self, _n: &mut Vec<LayoutNode>, _c: &[usize], _p: &[crate::layout::node::Placement]) {}
+            fn min_intrinsic_width(&self, _c: &mut IntrinsicCtx<'_>, _ch: &[usize], _h: f32) -> f32 { 0.0 }
+            fn max_intrinsic_width(&self, _c: &mut IntrinsicCtx<'_>, _ch: &[usize], _h: f32) -> f32 { 0.0 }
+            fn min_intrinsic_height(&self, _c: &mut IntrinsicCtx<'_>, _ch: &[usize], _w: f32) -> f32 { 0.0 }
+            fn max_intrinsic_height(&self, _c: &mut IntrinsicCtx<'_>, _ch: &[usize], _w: f32) -> f32 { 0.0 }
+        }
+        let inner_flag = State::new(false);
+        let mut composer = Composer::new();
+        let flag_for_compose = inner_flag.clone();
+        composer.compose(move |ctx| {
+            let key = ctx.next_key();
+            ctx.start_container(
+                key,
+                crate::modifier::Modifier::new(),
+                InnerStatePolicy(flag_for_compose.clone()),
+            );
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 200.0));
+        let root = composer.layout_root_idx().expect("root");
+        assert_eq!(composer.arena_nodes()[root].measured_size.height, 20.0);
+        // Mutate the state read ONLY inside the subcomposition, then re-run host layout directly.
+        inner_flag.set(true);
+        assert!(composer.has_pending_states(), "host queue must receive inner state notification");
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 200.0));
+        assert_eq!(composer.arena_nodes()[root].measured_size.height, 60.0);
+    }
+
+    #[test]
+    fn panic_inside_subcompose_preserves_cached_inner_composer() {
+        use crate::layout::MeasurePolicy;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        #[derive(Debug)]
+        struct PanicSubPolicy {
+            boom: Arc<AtomicBool>,
+            seen: Arc<std::sync::Mutex<Vec<u32>>>,
+        }
+        impl MeasurePolicy for PanicSubPolicy {
+            fn measure(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _policies: &[Box<dyn MeasurePolicy>],
+                _children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<crate::layout::node::Placement>) {
+                let boom = self.boom.clone();
+                let seen = self.seen.clone();
+                let size = subcompose(constraints, move |ctx| {
+                    let tok = ctx.remember(|| 42u64);
+                    if boom.load(Ordering::Relaxed) {
+                        panic!("inner subcompose boom");
+                    }
+                    seen.lock().unwrap().push(tok.id());
+                    crate::layout::Stack::new()
+                        .modifier(crate::modifier::Modifier::new().size(24.0, 24.0))
+                        .build(ctx, |_| {});
+                });
+                (size, vec![])
+            }
+            fn place(&self, _n: &mut Vec<LayoutNode>, _c: &[usize], _p: &[crate::layout::node::Placement]) {}
+        }
+        let boom = Arc::new(AtomicBool::new(false));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut composer = Composer::new();
+        let b = boom.clone();
+        let s = seen.clone();
+        composer.compose(move |ctx| {
+            let key = ctx.next_key();
+            ctx.start_container(
+                key,
+                crate::modifier::Modifier::new(),
+                PanicSubPolicy { boom: b.clone(), seen: s.clone() },
+            );
+            ctx.end_node();
+        });
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        assert_eq!(composer.subcomposition_cache.len(), 1);
+        // Trigger a panic on the second measure and confirm the cache survives rollback.
+        boom.store(true, Ordering::Relaxed);
+        let root = composer.layout_root_idx().unwrap();
+        let root_key = composer.arena.nodes[root].slot_key;
+        composer.arena.nodes[root].layout_dirty = true;
+        composer.arena.nodes[root].cached_constraints = None;
+        composer.layout_dirty_keys.insert(root_key);
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        }));
+        assert!(err.is_err());
+        assert_eq!(
+            composer.subcomposition_cache.len(),
+            1,
+            "panic rollback must restore the cached subcomposition"
+        );
+        // Recovering after the panic must reuse the exact same remembered StateId.
+        boom.store(false, Ordering::Relaxed);
+        composer.layout(Constraints::new(0.0, 100.0, 0.0, 100.0));
+        let ids = seen.lock().unwrap().clone();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], ids[1], "remembered state must survive a rolled-back subcompose panic");
     }
 }

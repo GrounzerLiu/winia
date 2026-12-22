@@ -3101,6 +3101,97 @@ fn a_scroll_does_not_fade_items_in() {
     crate::animation::clear_all_animations();
 }
 
+/// B3: querying intrinsics on a LazyColumn must not mutate its height cache, viewport, or offset,
+/// and must not trigger `request_compose_after_layout`.
+#[test]
+fn lazy_list_intrinsic_queries_are_side_effect_free() {
+    let state = LazyListState::new();
+    let mut composer = Composer::new();
+    let st = state.clone();
+    composer.compose(crate::compose!(|ctx| {
+        LazyColumn::new()
+            .state(st)
+            .spacing(4.0)
+            .modifier(Modifier::new().width(200.0).height(120.0))
+            .items(5, |i| i as u64, |ctx, _i| {
+                crate::layout::Stack::new()
+                    .modifier(Modifier::new().size(80.0, 30.0))
+                    .build(ctx, |_| {});
+            })
+            .build(ctx);
+    }));
+    composer.layout(Constraints::new(0.0, 200.0, 0.0, 120.0));
+    let root = composer.layout_root_idx().expect("root");
+    let offset_before = state.offset();
+    let viewport_before = state.viewport_main.peek();
+    let limit_before = state.fling_limit.peek();
+    let max_h = {
+        let nodes = &mut composer.arena.nodes;
+        let policies = &composer.arena.policies;
+        crate::layout::node::intrinsic_size_of(
+            nodes,
+            policies,
+            root,
+            crate::layout::node::IntrinsicQuery::MaxHeight,
+            200.0,
+        )
+    };
+    let max_w = {
+        let nodes = &mut composer.arena.nodes;
+        let policies = &composer.arena.policies;
+        crate::layout::node::intrinsic_size_of(
+            nodes,
+            policies,
+            root,
+            crate::layout::node::IntrinsicQuery::MaxWidth,
+            120.0,
+        )
+    };
+    assert!(max_h > 0.0 && max_w >= 80.0, "got max_w={max_w} max_h={max_h}");
+    assert_eq!(state.offset(), offset_before);
+    assert_eq!(state.viewport_main.peek(), viewport_before);
+    assert_eq!(state.fling_limit.peek(), limit_before);
+    assert!(!crate::runtime::composer::take_compose_after_layout());
+}
+
+/// B3: bumping `content_version` recomposes active LazyList items even when keys stay identical.
+#[test]
+fn lazy_list_content_version_invalidates_same_key_payload() {
+    use std::sync::{Arc, Mutex};
+    let payload = Arc::new(Mutex::new("v1"));
+    let seen = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let state = LazyListState::new();
+    let mut composer = Composer::new();
+    let run = |composer: &mut Composer, version: u64, value: &'static str| {
+        *payload.lock().unwrap() = value;
+        seen.lock().unwrap().clear();
+        let st = state.clone();
+        let p = payload.clone();
+        let s = seen.clone();
+        composer.compose(crate::compose!(|ctx| {
+            let p_inner = p.clone();
+            let s_inner = s.clone();
+            LazyColumn::new()
+                .state(st)
+                .content_version(version)
+                .modifier(Modifier::new().width(200.0).height(120.0))
+                .items(2, |i| i as u64, move |ctx, _i| {
+                    let v = *p_inner.lock().unwrap();
+                    s_inner.lock().unwrap().push(v);
+                    crate::layout::Stack::new()
+                        .modifier(Modifier::new().size(80.0, 30.0))
+                        .build(ctx, |_| {});
+                })
+                .build(ctx);
+        }));
+        composer.layout(Constraints::new(0.0, 200.0, 0.0, 120.0));
+    };
+    run(&mut composer, 1, "v1");
+    assert_eq!(*seen.lock().unwrap(), vec!["v1", "v1"]);
+    run(&mut composer, 2, "v2");
+    assert_eq!(*seen.lock().unwrap(), vec!["v2", "v2"]);
+}
+
 /// The other half of the rule: when the DATA changed, the new key still fades in.
 #[test]
 fn an_insert_fades_the_new_item_in() {

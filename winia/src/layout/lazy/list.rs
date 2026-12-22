@@ -52,6 +52,9 @@ pub struct LazyList<A: LazyAxis> {
     pub(crate) snap_max_pages: usize,
     /// The fling strategy the assembled scroll state runs with (`None` = the built-in snapping one).
     pub(crate) fling_behavior: Option<std::sync::Arc<dyn crate::fling::FlingBehavior>>,
+    /// Optional explicit revision mixed into the skip signature so same-key payload changes
+    /// recompose visible items.
+    pub(crate) content_version: Option<u64>,
 }
 
 /// A vertical lazy list (Compose's `LazyColumn`).
@@ -94,7 +97,15 @@ impl<A: LazyAxis> LazyList<A> {
             snap_animation_spec: crate::fling::default_snap_settle(),
             snap_max_pages: 1,
             fling_behavior: None,
+            content_version: None,
         }
+    }
+
+    /// Explicit content revision mixed into the skip signature so same-key payload updates
+    /// invalidate active items without changing item keys.
+    pub fn content_version(mut self, version: u64) -> Self {
+        self.content_version = Some(version);
+        self
     }
 
     /// Main-axis content padding (Compose's `contentPadding`): top/bottom for a vertical list,
@@ -722,7 +733,11 @@ impl<A: LazyAxis> LazyList<A> {
         // compared, which is why it is the keys that are declared.) This became load-bearing only once
         // the `LazyScroll` element could compare equal: before that every lazy list re-entered each
         // frame by accident, and an undeclared data change was simply invisible.
-        ctx.changed(&sig);
+        let skip_sig = match self.content_version {
+            Some(version) => crate::runtime::composer::mix_key(sig, version),
+            None => sig,
+        };
+        ctx.changed(&skip_sig);
 
         // Key correction: after items were inserted or removed at the head, `last_known_first_key`
         // finds the item that used to be first visible.
@@ -1069,6 +1084,9 @@ impl<A: LazyAxis> LazyList<A> {
                         // Isolate each item's internal key namespace so skipping one item does
                         // not shift `path_counters` for newly entered siblings (prevents dup-key).
                         ctx.key(ik, |ctx| {
+                            if let Some(version) = self.content_version {
+                                ctx.changed(&version);
+                            }
                             match ctx.start_restartable_group(ik, item_modifier, BoxLayout::new()) {
                                 GroupStatus::Skip => {}
                                 GroupStatus::Enter => {

@@ -217,7 +217,6 @@ fn earliest_wakeup_deadline_ignores_disabled_window_and_picks_min_timer() {
         parent_window_id: None,
         init: None,
         root: None,
-        was_animating: false,
     };
     let mut pw = PerWindow::new(Box::new(|_| {}), 100.0, 100.0, theme);
     pw.clock.render_disabled = true;

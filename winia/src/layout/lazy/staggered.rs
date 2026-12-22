@@ -286,6 +286,89 @@ impl<A: LazyAxis> MeasurePolicy for StaggeredPolicy<A> {
             }
         }
     }
+
+    fn min_intrinsic_width(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        height: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MinWidth, height)
+    }
+
+    fn max_intrinsic_width(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        height: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MaxWidth, height)
+    }
+
+    fn min_intrinsic_height(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        width: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MinHeight, width)
+    }
+
+    fn max_intrinsic_height(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        width: f32,
+    ) -> f32 {
+        self.pure_intrinsic(ctx, children, crate::layout::node::IntrinsicQuery::MaxHeight, width)
+    }
+}
+
+impl<A: LazyAxis> StaggeredPolicy<A> {
+    fn pure_intrinsic(
+        &self,
+        ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+        children: &[usize],
+        query: crate::layout::node::IntrinsicQuery,
+        other: f32,
+    ) -> f32 {
+        let lanes = self.lanes.max(1);
+        let query_is_main = query.is_width() != A::VERTICAL;
+        let cross_pad = self.cross_before + self.cross_after;
+        let main_pad = self.main_before + self.main_after;
+        if query_is_main {
+            let available = if other < f32::MAX {
+                (other - cross_pad).max(0.0)
+            } else {
+                self.cross_extent.max(0.0)
+            };
+            let cell = ((available - self.cross_spacing * lanes.saturating_sub(1) as f32)
+                / lanes as f32)
+                .max(0.0);
+            let child_other = if available > 0.0 { cell } else { f32::MAX };
+            let mut cursors = vec![0.0f32; lanes];
+            let mut lane_counts = vec![0usize; lanes];
+            for (slot, &child) in children.iter().enumerate() {
+                let lane = self.lanes_of.get(slot).copied().unwrap_or(0).min(lanes - 1);
+                cursors[lane] += ctx.child_intrinsic(child, query, child_other);
+                lane_counts[lane] += 1;
+            }
+            let max_lane = cursors
+                .into_iter()
+                .zip(lane_counts)
+                .map(|(h, count)| h + count.saturating_sub(1) as f32 * self.spacing)
+                .fold(0.0f32, f32::max);
+            max_lane + main_pad
+        } else {
+            let max_child = children
+                .iter()
+                .map(|&child| ctx.child_intrinsic(child, query, other))
+                .fold(0.0f32, f32::max);
+            max_child * lanes as f32
+                + self.cross_spacing * lanes.saturating_sub(1) as f32
+                + cross_pad
+        }
+    }
 }
 
 /// A staggered (waterfall) grid — Compose's `LazyStaggeredGrid`. The axis is the type parameter.
@@ -301,6 +384,7 @@ pub struct LazyStaggeredGrid<A: LazyAxis> {
     count: usize,
     key: Option<Arc<dyn Fn(usize) -> u64 + Send + Sync>>,
     content: Option<Arc<dyn Fn(&mut ComposeCtx, usize) + Send + Sync>>,
+    content_version: Option<u64>,
     marker: PhantomData<A>,
 }
 
@@ -330,8 +414,16 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
             count: 0,
             key: None,
             content: None,
+            content_version: None,
             marker: PhantomData,
         }
+    }
+
+    /// Explicit content revision mixed into the container's skip signature so same-key payload
+    /// updates still recompose active items.
+    pub fn content_version(mut self, version: u64) -> Self {
+        self.content_version = Some(version);
+        self
     }
 
     /// How many lanes the waterfall has (`GridCells::Fixed`).
@@ -571,6 +663,9 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
         let mut signature = 0u64;
         for index in &window {
             signature = signature.wrapping_mul(31).wrapping_add(key(*index));
+        }
+        if let Some(version) = self.content_version {
+            signature = crate::runtime::composer::mix_key(signature, version);
         }
         ctx.changed(&signature);
 

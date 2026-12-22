@@ -61,6 +61,9 @@ pub(crate) struct PerWindow {
     /// Whether the platform reports this window as focused. Not the same as `focused_id`, which is the
     /// focused *node* inside the window.
     pub(crate) window_focused: bool,
+    /// Whether this window had an active animation on the previous event-loop pass (forces one
+    /// final frame when its last animation stops without waking static sibling windows).
+    pub(crate) was_animating: bool,
     /// Stable key this window saves its saveable state under (see `PendingWindow::saveable_key`).
     pub(crate) saveable_key: Option<u64>,
     /// Key for state written to disk: only set when the window declared `.key(..)`.
@@ -321,6 +324,7 @@ impl PerWindow {
             occluded: false,
             revealed: false,
             window_focused: false,
+            was_animating: false,
             saveable_key: None,
             persist_key: None,
             owner: None,

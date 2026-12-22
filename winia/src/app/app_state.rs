@@ -33,8 +33,6 @@ pub(crate) struct AppState {
     /// The persistent root composition. Dropping it after the first frame made dynamic root
     /// declarations impossible.
     pub(crate) root: Option<crate::runtime::composer::Composer>,
-    /// Whether animations were active on the previous pass (forces a final frame when they stop).
-    pub(crate) was_animating: bool,
 }
 
 impl AppState {
@@ -46,15 +44,16 @@ impl AppState {
         now: std::time::Instant,
     ) -> Option<std::time::Instant> {
         let mut deadline: Option<std::time::Instant> = None;
-        let animating = crate::animation::is_animating();
-        for pw in self.windows.values() {
+        for (window_id, pw) in &self.windows {
             let can_render = !pw.clock.render_disabled
                 && pw
                     .skia_window
                     .as_ref()
                     .is_some_and(|sw| !sw.renderer_unavailable());
             if can_render {
-                if animating {
+                let window_animating =
+                    crate::animation::is_animating_for_window(window_id.into_raw() as u64);
+                if window_animating {
                     if let Some(due) = pw.clock.next_frame_deadline {
                         deadline = crate::app::min_deadline(deadline, due.max(now));
                     }

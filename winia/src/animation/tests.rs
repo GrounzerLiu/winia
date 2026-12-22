@@ -2946,3 +2946,52 @@ fn a_spline_spec_compares_by_value() {
             .same_parameter(&AnimationSpec::KeyframesWithSpline(c))
     );
 }
+
+/// B4: window-owned animations only report active for their owning window, leaving static
+/// sibling windows asleep; canceling during update_animations stays cancelled.
+#[test]
+fn window_owned_animation_does_not_mark_sibling_window_animating() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_animations();
+    let s = State::new(0.0f32);
+    {
+        let _owner = AnimationOwnerGuard::enter(101);
+        push_animatable(
+            s.clone(),
+            100.0,
+            AnimationSpec::Tween(TweenSpec::new(Duration::from_millis(200), interpolator::fast_out_slow_in())),
+        );
+    }
+    assert!(is_animating_for_window(101));
+    assert!(!is_animating_for_window(202));
+    assert!(is_animating());
+    clear_all_animations();
+}
+
+/// B4: `is_animating` and `has_animation_for_state` remain true while `update_animations` is
+/// executing, and calling `cancel_animation` inside an `on_finish` / reactive path drops it.
+#[test]
+fn cancel_during_update_animations_is_not_reinserted() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_animations();
+    let _clock = TestClock::install();
+    let s = State::new(0.0f32);
+    let sid = s.state_id();
+    push_animatable(
+        s.clone(),
+        100.0,
+        AnimationSpec::Tween(TweenSpec::new(Duration::from_millis(200), interpolator::fast_out_slow_in())),
+    );
+    assert!(has_animation_for_state(sid));
+    UPDATE_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    IN_FLIGHT_STATE_IDS.lock().unwrap().push(sid);
+    assert!(is_animating());
+    assert!(has_animation_for_state(sid));
+    cancel_animation_by_id(sid);
+    assert!(!has_animation_for_state(sid));
+    assert!(!is_animating());
+    IN_FLIGHT_STATE_IDS.lock().unwrap().clear();
+    CANCELLED_IN_FLIGHT.lock().unwrap().clear();
+    UPDATE_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    clear_all_animations();
+}

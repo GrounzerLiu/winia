@@ -99,6 +99,10 @@ thread_local! {
 /// list scrolling one row per frame, that loop took 2 passes on 4 of 5 frames; this request is raised
 /// only by the "I am short of content" case.
 pub fn request_compose_after_layout() {
+    debug_assert!(
+        crate::layout::node::intrinsic_probe_query().is_none(),
+        "request_compose_after_layout() must not be called during an intrinsic probe"
+    );
     COMPOSE_AFTER_LAYOUT.with(|c| c.set(true));
 }
 

@@ -195,6 +195,55 @@ impl Drop for ItemCanvasGuard<'_> {
     }
 }
 
+/// Whether this node clips descendants to its own bounds (so an off-screen clipped node can cull
+/// its entire subtree in O(1) without risking overflowing children).
+pub(super) fn node_clips_children(node: &LayoutNode) -> bool {
+    node.modifier.elements().iter().any(|el| match el {
+        ModifierElement::Clip { .. }
+        | ModifierElement::VerticalScroll { .. }
+        | ModifierElement::HorizontalScroll { .. } => true,
+        ModifierElement::Shadow { clip, .. } => *clip,
+        ModifierElement::GraphicsLayer { params } => params.eval().clip,
+        _ => false,
+    })
+}
+
+/// Whether this node's own draw can extend past `margin` outside its layout box.
+pub(super) fn node_may_overflow_cull_margin(node: &LayoutNode, margin: f32) -> bool {
+    if node.modifier.draw_nodes().next().is_some()
+        || node.modifier.draw_wrap_nodes().next().is_some()
+    {
+        return true;
+    }
+    let clips = node_clips_children(node);
+    node.modifier.elements().iter().any(|el| match el {
+        ModifierElement::GraphicsLayer { params } => {
+            let gl = params.eval();
+            gl.translation_x.abs() > margin
+                || gl.translation_y.abs() > margin
+                || gl.scale_x != 1.0
+                || gl.scale_y != 1.0
+                || gl.rotation_x != 0.0
+                || gl.rotation_y != 0.0
+                || gl.rotation_z != 0.0
+                || (gl.shadow_elevation * 2.0 + 4.0) > margin
+        }
+        ModifierElement::Shadow { params, .. } => {
+            let p = params.eval();
+            let spread = p.radius * 2.0 + p.spread * 2.0;
+            p.offset_x.abs() + spread > margin || p.offset_y.abs() + spread > margin
+        }
+        ModifierElement::Blur { radius } => (radius.eval() * 3.0) > margin,
+        ModifierElement::TextContent { overflow, .. } => {
+            !clips && *overflow == crate::text::TextOverflow::Visible
+        }
+        ModifierElement::RichTextContent { overflow, .. } => {
+            !clips && *overflow == crate::text::TextOverflow::Visible
+        }
+        _ => false,
+    })
+}
+
 pub(super) fn render_pass1(
     nodes: &[LayoutNode],
     root_idx: usize,
@@ -267,7 +316,25 @@ pub(super) fn render_pass1(
             && rect.bottom + CULL_MARGIN > clip.top
             && rect.top - CULL_MARGIN < clip.bottom;
         if !reachable {
-            return;
+            let own_overflow = node_may_overflow_cull_margin(node, CULL_MARGIN);
+            if !own_overflow {
+                if node_clips_children(node) || node.children.is_empty() {
+                    return;
+                }
+                // This node cannot paint inside the clip, but it does not clip its children.
+                // Skip its own paint work while still visiting descendants so overflowing text,
+                // large translations, wide shadows, or custom draw nodes cannot vanish silently.
+                if node.children_have_z {
+                    for child in crate::layout::node::paint_order(nodes, &node.children) {
+                        render_pass1(nodes, root_idx, child, canvas, x, y, false, rootless);
+                    }
+                } else {
+                    for &child in &node.children {
+                        render_pass1(nodes, root_idx, child, canvas, x, y, false, rootless);
+                    }
+                }
+                return;
+            }
         }
     }
 

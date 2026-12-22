@@ -35,45 +35,93 @@ pub(super) fn spec_kind(spec: &AnimationSpec) -> String {
     }
 }
 
+/// Advance every active animation using one shared frame timestamp.
+pub fn update_animations_at(frame_now: Instant) -> bool {
+    let _guard = FrameTimeGuard::enter(frame_now);
+    update_animations()
+}
+
 /// Update every active animation; returns whether any is still running.
 pub fn update_animations() -> bool {
+    UPDATE_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     // Take the animations out under the lock and run update outside it (running user code under the lock could deadlock).
     let anims = std::mem::take(&mut *ACTIVE_ANIMATIONS.lock().unwrap());
+    let canims = std::mem::take(&mut *ACTIVE_COLOR_ANIMATIONS.lock().unwrap());
+    {
+        let mut in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap();
+        for a in &anims {
+            in_flight.push(a.state_id());
+        }
+        for c in &canims {
+            in_flight.push(c.state.state_id());
+        }
+    }
+    let mut finished_ids = Vec::new();
     let mut still = Vec::new();
     for mut a in anims {
-        if a.update() {
+        let sid = a.state_id();
+        let keep = a.update()
+            && !CANCELLED_IN_FLIGHT.lock().unwrap().contains(&sid);
+        if keep {
             still.push(a);
+        } else {
+            finished_ids.push(sid);
         }
     }
-    let mut list = ACTIVE_ANIMATIONS.lock().unwrap();
-    // De-duplicate: an animation pushed outside the lock wins, so drop the older one for the same state.
-    for a in still {
-        if !list.iter().any(|x| x.state_id() == a.state_id()) {
-            list.push(a);
-        }
-    }
-    // Colour animations
-    let canims = std::mem::take(&mut *ACTIVE_COLOR_ANIMATIONS.lock().unwrap());
     let mut cstill = Vec::new();
     for mut c in canims {
-        if c.update() {
+        let sid = c.state.state_id();
+        let keep = c.update()
+            && !CANCELLED_IN_FLIGHT.lock().unwrap().contains(&sid);
+        if keep {
             cstill.push(c);
+        } else {
+            finished_ids.push(sid);
         }
     }
-    let mut clist = ACTIVE_COLOR_ANIMATIONS.lock().unwrap();
-    for c in cstill {
-        if !clist
-            .iter()
-            .any(|x| x.state.state_id() == c.state.state_id())
-        {
-            clist.push(c);
+    let has_active = {
+        let mut list = ACTIVE_ANIMATIONS.lock().unwrap();
+        let mut clist = ACTIVE_COLOR_ANIMATIONS.lock().unwrap();
+        let mut cancelled = CANCELLED_IN_FLIGHT.lock().unwrap();
+        // De-duplicate: an animation pushed outside the lock wins, so drop the older one for the same state.
+        for a in still {
+            let sid = a.state_id();
+            if !cancelled.contains(&sid) && !list.iter().any(|x| x.state_id() == sid) {
+                list.push(a);
+            }
         }
-    }
-    !list.is_empty() || !clist.is_empty()
+        for c in cstill {
+            let sid = c.state.state_id();
+            if !cancelled.contains(&sid) && !clist.iter().any(|x| x.state.state_id() == sid) {
+                clist.push(c);
+            }
+        }
+        let mut in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap();
+        in_flight.clear();
+        let depth = UPDATE_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        if depth == 1 {
+            cancelled.clear();
+        }
+        // Drop owner records only for states that are no longer active in either list.
+        let mut owners = ANIMATION_OWNERS.lock().unwrap();
+        for sid in finished_ids {
+            let still_present = list.iter().any(|x| x.state_id() == sid)
+                || clist.iter().any(|x| x.state.state_id() == sid);
+            if !still_present {
+                owners.remove(&sid);
+            }
+        }
+        !list.is_empty() || !clist.is_empty()
+    };
+    has_active
 }
 
 /// Remove the animation for one state from every list (used by `InfiniteTransition::dispose`).
 pub fn remove_animation_by_state(state_id: StateId) {
+    if UPDATE_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        CANCELLED_IN_FLIGHT.lock().unwrap().insert(state_id);
+    }
+    remove_animation_owner(state_id);
     ACTIVE_ANIMATIONS
         .lock()
         .unwrap()
@@ -89,10 +137,18 @@ pub fn remove_animation_by_state(state_id: StateId) {
 pub(crate) fn clear_all_animations() {
     ACTIVE_ANIMATIONS.lock().unwrap().clear();
     ACTIVE_COLOR_ANIMATIONS.lock().unwrap().clear();
+    ANIMATION_OWNERS.lock().unwrap().clear();
+    IN_FLIGHT_STATE_IDS.lock().unwrap().clear();
+    CANCELLED_IN_FLIGHT.lock().unwrap().clear();
 }
 
 /// Whether the state already has an animation in either list (checked across lists to avoid advancing it twice).
 pub fn has_animation_for_state(state_id: StateId) -> bool {
+    let in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap().contains(&state_id)
+        && !CANCELLED_IN_FLIGHT.lock().unwrap().contains(&state_id);
+    if in_flight {
+        return true;
+    }
     ACTIVE_ANIMATIONS
         .lock()
         .unwrap()
@@ -117,6 +173,10 @@ pub fn cancel_animation<T: 'static>(state: &State<T>) {
 /// Cancel by raw StateId (for `Animating`/`Visual` handles that share the
 /// same signal but are not `State<T>`).
 pub fn cancel_animation_by_id(sid: crate::runtime::state::StateId) {
+    if UPDATE_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        CANCELLED_IN_FLIGHT.lock().unwrap().insert(sid);
+    }
+    remove_animation_owner(sid);
     ACTIVE_ANIMATIONS
         .lock()
         .unwrap()
@@ -352,6 +412,44 @@ pub fn active_animations_report() -> Vec<String> {
 
 /// Whether any animation is running (used to pick Poll or Wait for the event loop).
 pub fn is_animating() -> bool {
+    let has_in_flight = {
+        let in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap();
+        if in_flight.is_empty() {
+            false
+        } else {
+            let cancelled = CANCELLED_IN_FLIGHT.lock().unwrap();
+            in_flight.iter().any(|sid| !cancelled.contains(sid))
+        }
+    };
+    if has_in_flight {
+        return true;
+    }
     !ACTIVE_ANIMATIONS.lock().unwrap().is_empty()
         || !ACTIVE_COLOR_ANIMATIONS.lock().unwrap().is_empty()
+}
+
+/// Whether any active or in-flight animation belongs to `window_id` (or is unowned / global `0`).
+pub fn is_animating_for_window(window_id: u64) -> bool {
+    let owners = ANIMATION_OWNERS.lock().unwrap();
+    let cancelled = CANCELLED_IN_FLIGHT.lock().unwrap();
+    let matches = |sid: StateId| {
+        if cancelled.contains(&sid) {
+            return false;
+        }
+        match owners.get(&sid).copied() {
+            Some(owner) => owner == 0 || owner == window_id,
+            None => true,
+        }
+    };
+    if IN_FLIGHT_STATE_IDS.lock().unwrap().iter().copied().any(matches) {
+        return true;
+    }
+    if ACTIVE_ANIMATIONS.lock().unwrap().iter().any(|a| matches(a.state_id())) {
+        return true;
+    }
+    ACTIVE_COLOR_ANIMATIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|a| matches(a.state.state_id()))
 }

@@ -53,9 +53,11 @@ pub fn observe_watch<T: Clone + Send + Sync + PartialEq + 'static>(
             None => true,
         }
     };
+    // Keep the scope alive unconditionally so per-pass sweeping does not abort an active task
+    // when `needs_subscribe` is false on subsequent passes.
+    let scope = remember_coroutine_scope(ctx);
 
     if needs_subscribe {
-        let scope = remember_coroutine_scope(ctx);
         // Take the old handle out of the slot OUTSIDE the lock, then abort it: the abort itself is
         // not user code, but this file keeps every task-handle call off the shared guard.
         let previous = {
@@ -88,22 +90,20 @@ pub fn observe_watch<T: Clone + Send + Sync + PartialEq + 'static>(
             s.task = Some(handle);
         }
 
-        // Leaving the composition stops the subscription too. The task is spawned on the runtime
-        // directly (`rt.spawn`, not `CoroutineScope::spawn`), so `ScopeState::drop` does not know
-        // about it, and dropping an `AbortHandle` cancels nothing: without this the task outlived
-        // the slot and kept following a channel whose `State` had no readers left. Registered once
-        // per subscription — the callback lives in this slot's map and only reads the stable `Arc`.
-        let slot_for_remove = Arc::clone(&slot_arc);
-        ctx.remember_on_forget(move || {
-            let taken = {
-                let mut s = slot_for_remove.lock().unwrap();
-                s.task.take()
-            };
-            if let Some(task) = taken {
-                task.abort();
-            }
-        });
     }
+
+    // Leaving the composition stops the subscription too; re-register every pass so per-pass
+    // sweeping keeps the abort callback alive while the channel remains observed.
+    let slot_for_remove = Arc::clone(&slot_arc);
+    ctx.remember_on_forget(move || {
+        let taken = {
+            let mut s = slot_for_remove.lock().unwrap();
+            s.task.take()
+        };
+        if let Some(task) = taken {
+            task.abort();
+        }
+    });
 
     state
 }

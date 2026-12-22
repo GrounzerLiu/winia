@@ -42,7 +42,51 @@ fn now() -> Instant {
             return t;
         }
     }
+    if let Some(t) = FRAME_NOW.with(|c| c.get()) {
+        return t;
+    }
     Instant::now()
+}
+
+thread_local! {
+    /// Unified frame timestamp active during one admitted render/animation tick.
+    static FRAME_NOW: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    /// Active window id registering animations on this thread (`0` = global / unowned).
+    static ANIMATION_OWNER_WINDOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// RAII guard restoring the previous [`FRAME_NOW`] timestamp on drop (including panics).
+pub(crate) struct FrameTimeGuard(Option<Instant>);
+
+impl FrameTimeGuard {
+    pub(crate) fn enter(timestamp: Instant) -> Self {
+        Self(FRAME_NOW.with(|c| c.replace(Some(timestamp))))
+    }
+}
+
+impl Drop for FrameTimeGuard {
+    fn drop(&mut self) {
+        FRAME_NOW.with(|c| c.set(self.0));
+    }
+}
+
+/// RAII guard attributing newly pushed animations on this thread to `window_id`.
+pub(crate) struct AnimationOwnerGuard(u64);
+
+impl AnimationOwnerGuard {
+    pub(crate) fn enter(window_id: u64) -> Self {
+        Self(ANIMATION_OWNER_WINDOW.with(|c| c.replace(window_id)))
+    }
+}
+
+impl Drop for AnimationOwnerGuard {
+    fn drop(&mut self) {
+        ANIMATION_OWNER_WINDOW.with(|c| c.set(self.0));
+    }
+}
+
+fn current_owner_window() -> u64 {
+    ANIMATION_OWNER_WINDOW.with(|c| c.get())
 }
 
 #[cfg(test)]
@@ -170,6 +214,28 @@ static ACTIVE_ANIMATIONS: LazyLock<Mutex<Vec<Box<dyn AnimationInstance>>>> =
 /// Colour animations, kept apart from the f32 ones to avoid type erasure.
 static ACTIVE_COLOR_ANIMATIONS: LazyLock<Mutex<Vec<Motion<crate::graphics::Color>>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
+/// Owning window id per active animation `StateId` (`0` = unowned / drives all windows).
+static ANIMATION_OWNERS: LazyLock<Mutex<std::collections::HashMap<StateId, u64>>> =
+    LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+/// Animation ids currently outside the global lists while `update_animations` invokes updates.
+/// Keeps `is_animating` / `has_animation_for_state` honest during callbacks and prevents a
+/// cancelled animation from being re-inserted when `update()` returns.
+static IN_FLIGHT_STATE_IDS: LazyLock<Mutex<Vec<StateId>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+static CANCELLED_IN_FLIGHT: LazyLock<Mutex<std::collections::HashSet<StateId>>> =
+    LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+static UPDATE_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn record_animation_owner(state_id: StateId) {
+    let owner = current_owner_window();
+    if owner != 0 {
+        ANIMATION_OWNERS.lock().unwrap().insert(state_id, owner);
+    }
+}
+
+fn remove_animation_owner(state_id: StateId) {
+    ANIMATION_OWNERS.lock().unwrap().remove(&state_id);
+}
 
 /// Drop all animations owned by a Composer. State IDs remain globally unique,
 /// so this is safe even when another Composer owns a different animation.
@@ -185,6 +251,14 @@ pub fn clear_animations_for_states(state_ids: &[StateId]) {
         .lock()
         .unwrap()
         .retain(|anim| !state_ids.contains(&anim.state.state_id()));
+    let mut owners = ANIMATION_OWNERS.lock().unwrap();
+    for sid in state_ids {
+        owners.remove(sid);
+    }
+    if UPDATE_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        let mut cancelled = CANCELLED_IN_FLIGHT.lock().unwrap();
+        cancelled.extend(state_ids.iter().copied());
+    }
 }
 
 #[cfg(test)]

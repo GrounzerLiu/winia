@@ -388,22 +388,20 @@ impl ApplicationHandler for AppState {
         for pw in self.windows.values_mut() {
             pw.poll_pending_refresh_check(pass_now);
         }
-        // Advance the animations on every pass (independent of windows, so multi-window and child-window animations advance correctly).
-        // Animations (ripples and state-layer transitions register in the global animation list too — they drive redraws automatically).
-        #[cfg(feature = "fps")]
-        crate::fps::note_animation_tick();
-        let animating = crate::animation::update_animations();
-        if animating {
-            // Animations active: WaitUntil wakes on a timer (aligned to the refresh rate) so every
-            // frame is woken (no freeze), while request throttling (at least a frame interval since
-            // the last render) limits WM_PAINT production — fixing the 55k/s self-driven spin.
-            let now = std::time::Instant::now();
-            for pw in self.windows.values_mut() {
-                if pw.clock.render_disabled {
-                    pw.clock.force_redraw = false;
-                    pw.clock.next_frame_deadline = None;
-                    continue;
-                }
+        // Request redraws only for windows that own an active (or unowned/global) animation;
+        // animations themselves advance inside `RedrawRequested` after the throttle gate passes,
+        // on one unified `frame_now` timestamp.
+        let now = std::time::Instant::now();
+        for (window_id, pw) in &mut self.windows {
+            if pw.clock.render_disabled {
+                pw.clock.force_redraw = false;
+                pw.clock.next_frame_deadline = None;
+                pw.was_animating = false;
+                continue;
+            }
+            let window_animating =
+                crate::animation::is_animating_for_window(window_id.into_raw() as u64);
+            if window_animating {
                 let due = pw.clock.next_frame_deadline.unwrap_or(now);
                 if now >= due {
                     pw.clock.last_request_time = now;
@@ -413,15 +411,9 @@ impl ApplicationHandler for AppState {
                         sw.request_redraw();
                     }
                 }
-            }
-        } else if self.was_animating {
-            // Animations just stopped: force a final frame (the request from the last set may have been skipped).
-            for pw in self.windows.values_mut() {
+            } else if pw.was_animating {
+                // This window's last animation just stopped: force one final frame for it only.
                 pw.clock.next_frame_deadline = None;
-                if pw.clock.render_disabled {
-                    pw.clock.force_redraw = false;
-                    continue;
-                }
                 if let Some(ref sw) = pw.skia_window
                     && !sw.renderer_unavailable()
                 {
@@ -429,6 +421,7 @@ impl ApplicationHandler for AppState {
                     sw.request_redraw();
                 }
             }
+            pw.was_animating = window_animating;
         }
         // Fallback: request a redraw when a pending state exists (a State changed and awaits
         // recomposition — a click or an async callback) or a render is owed (force_redraw — an
@@ -529,7 +522,6 @@ impl ApplicationHandler for AppState {
                 self.consume_ui_actions(wid);
             }
         }
-        self.was_animating = animating;
     }
 
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -666,6 +658,7 @@ impl ApplicationHandler for AppState {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        let _anim_owner = crate::animation::AnimationOwnerGuard::enter(window_id.into_raw() as u64);
         if matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed)
             && let Some(pw) = self.windows.get_mut(&window_id)
             && let crate::app::WindowRole::NativePopup { overlay_id, .. } = pw.role
@@ -1532,10 +1525,6 @@ impl AppState {
                 }
             }
             WindowEvent::RedrawRequested => {
-                // Frame clock tick: the global one (with_frame_nanos, any window's frame) and this
-                // window's own (ctx.frame_clock(), woken only by its own frames).
-                crate::effect::frame_tick();
-                crate::effect::FrameClock::for_window(window_id.into_raw() as u64).tick();
                 // Size self-healing calibration: trust winit's actual surface size. Stale events of
                 // the winit #2094 kind (an old size event can arrive late when maximising) are
                 // corrected on the next frame — a deviation above 0.5 logical pixels updates pw and
@@ -1557,14 +1546,6 @@ impl AppState {
                         }
                     }
                 }
-                // Advance animations (redundant with new_events — a Windows drag-resize runs a modal
-                // loop, so new_events/AboutToWait are blocked and never fire; the WM_PAINT-driven
-                // RedrawRequested is the only event that keeps arriving during a drag, so ticking here
-                // is what makes animations move while dragging). Ticking in both places is harmless:
-                // Animatable advances by the real dt.
-                #[cfg(feature = "fps")]
-                crate::fps::note_animation_tick();
-                crate::animation::update_animations();
                 // Consume focus requests (handled before compose so none are lost).
                 let _focus_window = pw.composer.focus_window(window_id.into_raw() as u64);
                 let mut focus_requests: Vec<u64> = Vec::new();
@@ -1769,6 +1750,16 @@ impl AppState {
                         pw.clock.frame_interval,
                     );
                     pw.clock.next_frame_deadline = Some(next_due);
+                    // Advance animations and frame clocks only for admitted frames, using the
+                    // exact `now` timestamp that passed the throttle gate.
+                    crate::effect::frame_tick();
+                    crate::effect::FrameClock::for_window(window_id.into_raw() as u64).tick();
+                    #[cfg(feature = "fps")]
+                    crate::fps::note_animation_tick();
+                    let _ = crate::animation::update_animations_at(now);
+                    pw.was_animating = crate::animation::is_animating_for_window(
+                        window_id.into_raw() as u64,
+                    );
                     // Crash boundary (P3-3): a panic in compose/layout/draw (user content code, a skia
                     // exception) does not crash the window — it is caught, the frame is skipped (the
                     // previous picture stays) and the next frame retries normally. The consecutive-panic
@@ -1859,7 +1850,9 @@ impl AppState {
                             // freezes at its start value until the next external event (a mouse move) converges
                             // it in one large dt. An explicit request_redraw keeps animation frames coming
                             // without depending on that possibly-lost wake-up.
-                            if crate::animation::is_animating() {
+                            if crate::animation::is_animating_for_window(
+                                window_id.into_raw() as u64,
+                            ) {
                                 let after = std::time::Instant::now();
                                 let due = pw
                                     .clock

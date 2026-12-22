@@ -298,6 +298,7 @@ pub fn push_infinite_visual<T: AnimatableValue + Send + Sync + 'static>(
         spec,
         start: now(),
     };
+    record_animation_owner(sid);
     ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
 }
 
@@ -416,6 +417,7 @@ pub fn push_animatable_with_velocity_and_done<
     // A motion that completes on its first update is not registered: its writes and callbacks already
     // happened, and a finished entry would keep `is_animating`/`has_animation_for_state` true for a frame.
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
     }
     crate::runtime::state::wake_loop();
@@ -502,6 +504,7 @@ fn push_animatable_handle_inner<T: Clone + PartialEq + AnimatableValue + Send + 
     // A motion that completes on its first update is not registered: its writes and callbacks already
     // happened, and a finished entry would keep `is_animating`/`has_animation_for_state` true for a frame.
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
     }
     // Wake the event loop for a tick round (registering during a render would otherwise stall the
@@ -595,6 +598,7 @@ pub fn push_animatable_color(
     let mut anim = Motion::new(state);
     anim.start_with_velocity(target, spec, inherited_velocity);
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_COLOR_ANIMATIONS.lock().unwrap().push(anim);
     }
     // Wake the event loop for a tick round (same as `push_animatable`).
@@ -678,6 +682,7 @@ pub fn push_decay(state: State<f32>, initial_velocity: f32, spec: DecaySpec) {
     // A motion that completes on its first update is not registered: its writes and callbacks already
     // happened, and a finished entry would keep `is_animating`/`has_animation_for_state` true for a frame.
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
     }
     // Wake the event loop for a tick round (same as `push_animatable`).
@@ -705,6 +710,7 @@ pub fn push_decay_vector<T: Clone + PartialEq + AnimatableValue + Send + Sync + 
     // A motion that completes on its first update is not registered: its writes and callbacks already
     // happened, and a finished entry would keep `is_animating`/`has_animation_for_state` true for a frame.
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
     }
     crate::runtime::state::wake_loop();
@@ -771,6 +777,7 @@ fn push_fling_internal(
     // A motion that completes on its first update is not registered: its writes and callbacks already
     // happened, and a finished entry would keep `is_animating`/`has_animation_for_state` true for a frame.
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
     }
     crate::runtime::state::wake_loop();
@@ -931,6 +938,7 @@ fn push_animatable_with_result_inner<
     // A motion that completes on its first update is not registered: its writes and callbacks already
     // happened, and a finished entry would keep `is_animating`/`has_animation_for_state` true for a frame.
     if anim.update() {
+        record_animation_owner(sid);
         ACTIVE_ANIMATIONS.lock().unwrap().push(Box::new(anim));
     }
     crate::runtime::state::wake_loop();

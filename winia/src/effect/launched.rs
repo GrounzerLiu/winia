@@ -203,21 +203,23 @@ impl<T: PartialEq + Clone + Send + 'static> LaunchedEffect<T> {
                 s.prev_key = Some(key);
             });
 
-            let state_for_remove = Arc::clone(&state_clone);
-            ctx.remember_on_forget(move || {
-                let (current, retired) = {
-                    let mut s = state_for_remove.lock().unwrap();
-                    (s.current.take(), std::mem::take(&mut s.retired))
-                };
-                for generation in retired.iter().chain(current.iter()) {
-                    cancel_generation(generation);
-                }
-                // No replacement needs the join chain after removal. Aborting the newest
-                // supervisors is safe because every older generation is already cancelled.
-                for generation in retired.into_iter().chain(current) {
-                    generation.supervisor.abort();
-                }
-            });
         }
+
+        // Re-register every pass so per-pass sweeping keeps teardown alive while composed.
+        let state_for_remove = Arc::clone(&state_clone);
+        ctx.remember_on_forget(move || {
+            let (current, retired) = {
+                let mut s = state_for_remove.lock().unwrap();
+                (s.current.take(), std::mem::take(&mut s.retired))
+            };
+            for generation in retired.iter().chain(current.iter()) {
+                cancel_generation(generation);
+            }
+            // No replacement needs the join chain after removal. Aborting the newest
+            // supervisors is safe because every older generation is already cancelled.
+            for generation in retired.into_iter().chain(current) {
+                generation.supervisor.abort();
+            }
+        });
     }
 }

@@ -138,13 +138,12 @@ pub fn remember_coroutine_scope(ctx: &mut ComposeCtx) -> CoroutineScope {
 /// on every recomposition. Every place that creates a scope for a composition point has to call it;
 /// `LaunchedEffect` did not, which is how a `scope.spawn` inside an effect body outlived its slot.
 pub(super) fn hook_scope_teardown(ctx: &mut ComposeCtx, scope: &CoroutineScope) {
-    if scope
+    scope
         .state
         .forget_hooked
-        .swap(true, std::sync::atomic::Ordering::Relaxed)
-    {
-        return;
-    }
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    // Re-register every pass so per-pass sweeping keeps teardown alive while this scope stays
+    // composed (`remember_on_forget` replaces in place at the same slot key).
     let state = Arc::clone(&scope.state);
     ctx.remember_on_forget(move || state.abort_all());
 }

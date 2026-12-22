@@ -994,3 +994,47 @@ fn the_selection_menu_grows_into_its_box() {
     );
     assert!(settled > 60, "the settled menu covers it (sum {settled})");
 }
+
+/// B5: unclipped nodes with overflowing text, wide shadows, large translations, or custom draw
+/// nodes are never culled purely by `CULL_MARGIN`, while clipped containers still cull in O(1).
+#[test]
+fn safe_cull_preserves_overflow_sources_and_allows_clipped_containers() {
+    use crate::graphics::{Color, GraphicsLayerParams, ShadowParams, Shape};
+    use crate::text::TextOverflow;
+    let mut plain = LayoutNode::default();
+    assert!(!node_clips_children(&plain));
+    assert!(!node_may_overflow_cull_margin(&plain, 128.0));
+
+    let mut clipped = LayoutNode::default();
+    clipped.modifier = crate::modifier::Modifier::new().clip(Shape::Rectangle);
+    assert!(node_clips_children(&clipped));
+    assert!(!node_may_overflow_cull_margin(&clipped, 128.0));
+
+    let mut visible_text = LayoutNode::default();
+    visible_text.modifier = crate::modifier::Modifier::new().text_content(
+        "overflowing".to_string(),
+        14.0,
+        Color::BLACK,
+        crate::text::FontWeight::NORMAL,
+        crate::text::FontSlant::Upright,
+        1,
+        crate::text::TextAlign::Left,
+        TextOverflow::Visible,
+        false,
+    );
+    assert!(node_may_overflow_cull_margin(&visible_text, 128.0));
+
+    let mut translated = LayoutNode::default();
+    let mut gl = GraphicsLayerParams::default();
+    gl.translation_x = 300.0;
+    translated.modifier = crate::modifier::Modifier::new().graphics_layer(gl);
+    assert!(node_may_overflow_cull_margin(&translated, 128.0));
+
+    let mut wide_shadow = LayoutNode::default();
+    wide_shadow.modifier = crate::modifier::Modifier::new().drop_shadow(
+        Shape::Rectangle,
+        ShadowParams::new(80.0, 0.0, 0.0, Color::BLACK, 0.5),
+    );
+    assert!(node_may_overflow_cull_margin(&wide_shadow, 128.0));
+    plain.children.clear();
+}
