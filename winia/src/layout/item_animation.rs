@@ -618,7 +618,7 @@ impl ItemAnimationHost {
             alpha: item.alpha.clone(),
             key,
             content_epoch: nodes[child].content_epoch,
-            paint_epoch: crate::runtime::state::visual_epoch(),
+            paint_epoch: crate::runtime::state::visual_epoch_for_window(crate::animation::current_owner_window()),
             fade_out: spec.fade_out.clone(),
             exit_store: self.store.clone(),
         });

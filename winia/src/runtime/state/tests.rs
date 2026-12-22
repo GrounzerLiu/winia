@@ -827,6 +827,37 @@ fn a_visual_write_requests_a_repaint() {
     );
 }
 
+#[test]
+fn paint_redraw_and_visual_epoch_are_scoped_per_window_with_global_fallback() {
+    let _ = crate::runtime::state::take_paint_redraw_targets();
+    let e1_before = crate::runtime::state::visual_epoch_for_window(1001);
+    let e2_before = crate::runtime::state::visual_epoch_for_window(1002);
+    {
+        let _owner = crate::animation::AnimationOwnerGuard::enter(1001);
+        let v = State::new(1.0f32).into_visual();
+        v.set(2.0);
+    }
+    assert!(crate::runtime::state::visual_epoch_for_window(1001) > e1_before);
+    assert_eq!(crate::runtime::state::visual_epoch_for_window(1002), e2_before);
+    let (broadcast, windows) = crate::runtime::state::take_paint_redraw_targets();
+    assert!(!broadcast);
+    assert!(windows.contains(&1001));
+    assert!(!windows.contains(&1002));
+
+    // Unowned writes (`0`) broadcast and bump every window epoch.
+    let e2_mid = crate::runtime::state::visual_epoch_for_window(1002);
+    {
+        let _owner = crate::animation::AnimationOwnerGuard::enter(0);
+        let v = State::new(1.0f32).into_visual();
+        v.set(3.0);
+    }
+    assert!(crate::runtime::state::visual_epoch_for_window(1002) > e2_mid);
+    let (broadcast, _) = crate::runtime::state::take_paint_redraw_targets();
+    assert!(broadcast);
+    crate::runtime::state::forget_paint_window(1001);
+    crate::runtime::state::forget_paint_window(1002);
+}
+
 /// A write that stores an equal value is not a change: no version stamp, no notification — inside a
 /// batch as much as outside one. This is what makes `set` "a batch of one" rather than a pure notify.
 #[test]

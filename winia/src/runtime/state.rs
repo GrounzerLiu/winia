@@ -477,6 +477,10 @@ impl<T> RawState<T> {
         self.state_id()
     }
 
+    pub(crate) fn owner_window(&self) -> u64 {
+        self.inner.owner_window.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn notify(&self, wake: bool) {
         self.inner.signal.notify(wake);
     }
@@ -519,6 +523,7 @@ impl<T: 'static> RawState<T> {
             signal: StateSignal::new(id),
             public_id,
             version: AtomicU64::new(0),
+            owner_window: AtomicU64::new(crate::animation::current_owner_window()),
             value: RwLock::new(value),
         });
         Self { inner }
@@ -661,10 +666,18 @@ impl<T: 'static> RawState<T> {
         );
         *self.inner.value.write() = value;
         self.inner.version.fetch_add(1, Ordering::AcqRel);
-        VISUAL_EPOCH.fetch_add(1, Ordering::Relaxed);
-        // A draw-layer write is a repaint, not a recomposition: ask for a frame so the paint side
-        // actually reads the new value.
-        request_paint_redraw();
+        let owner = {
+            let stored = self.inner.owner_window.load(Ordering::Relaxed);
+            if stored != 0 {
+                stored
+            } else {
+                crate::animation::current_owner_window()
+            }
+        };
+        bump_visual_epoch_for_window(owner);
+        // A draw-layer write is a repaint, not a recomposition: ask only the owning window
+        // (or all windows when unowned/global `0`) for a frame.
+        request_paint_redraw_for_window(owner);
     }
 
     /// Write-back write: no dedup, no notify, no wake. For measure/layout
@@ -930,6 +943,8 @@ pub(crate) struct StateInner<T> {
     /// Internal Composer routing uses `signal.id()` exclusively.
     public_id: u32,
     version: AtomicU64,
+    /// Owning winit window raw id captured at creation (`0` = unowned / global fallback).
+    owner_window: AtomicU64,
     value: RwLock<T>,
 }
 
@@ -939,24 +954,86 @@ static NEXT_STATE_ID: AtomicU64 = AtomicU64::new(1);
 /// Incremented by draw-layer writes (`Visual<T>`). The item exit-picture cache uses it to
 /// invalidate a ghost after a paint-only change that never measures a node.
 static VISUAL_EPOCH: AtomicU64 = AtomicU64::new(1);
-/// Set when a DRAW-LAYER value moved and the windows must repaint (no recomposition, no layout).
-/// The app loop drains it and asks each window for a frame — the only place that knows them.
+/// Per-window paint epochs (`0` = global/unowned writes that invalidate every window).
+static VISUAL_EPOCH_GLOBAL: AtomicU64 = AtomicU64::new(0);
+static VISUAL_EPOCHS_BY_WINDOW: std::sync::LazyLock<Mutex<HashMap<u64, u64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Fast-path gate avoiding locking `PAINT_REDRAW_WINDOWS` on idle event-loop passes.
 static PAINT_REDRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Pending window ids needing a paint-only redraw (`0` = broadcast to all renderable windows).
+static PAINT_REDRAW_WINDOWS: std::sync::LazyLock<Mutex<std::collections::HashSet<u64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
 
-/// Whether some window must repaint for a paint-only change (the app loop's check).
-pub(crate) fn take_paint_redraw() -> bool {
-    PAINT_REDRAW.swap(false, Ordering::Relaxed)
+fn bump_visual_epoch_for_window(window_id: u64) {
+    VISUAL_EPOCH.fetch_add(1, Ordering::Relaxed);
+    if window_id == 0 {
+        VISUAL_EPOCH_GLOBAL.fetch_add(1, Ordering::Relaxed);
+    } else {
+        let mut map = VISUAL_EPOCHS_BY_WINDOW.lock();
+        let entry = map.entry(window_id).or_insert(0);
+        *entry = entry.wrapping_add(1);
+    }
 }
 
-/// Ask for a frame after a draw-layer write. Safe from a background thread.
-pub(crate) fn request_paint_redraw() {
-    PAINT_REDRAW.store(true, Ordering::Relaxed);
+/// Whether some window must repaint for a paint-only change (drains all queued targets).
+pub(crate) fn take_paint_redraw() -> bool {
+    let (broadcast, windows) = take_paint_redraw_targets();
+    broadcast || !windows.is_empty()
+}
+
+/// Drain pending paint-only redraw targets: `(broadcast_all, specific_window_ids)`.
+pub(crate) fn take_paint_redraw_targets() -> (bool, Vec<u64>) {
+    if !PAINT_REDRAW.swap(false, Ordering::AcqRel) {
+        return (false, Vec::new());
+    }
+    let mut pending = PAINT_REDRAW_WINDOWS.lock();
+    if pending.is_empty() {
+        return (false, Vec::new());
+    }
+    let broadcast = pending.remove(&0);
+    let windows: Vec<u64> = pending.drain().collect();
+    (broadcast, windows)
+}
+
+/// Ask for a paint-only frame for `window_id` (`0` = broadcast to all windows).
+pub(crate) fn request_paint_redraw_for_window(window_id: u64) {
+    {
+        let mut pending = PAINT_REDRAW_WINDOWS.lock();
+        pending.insert(window_id);
+    }
+    PAINT_REDRAW.store(true, Ordering::Release);
     wake_loop();
 }
 
-/// The current paint-only change epoch (see `RawState::set_visual`).
+/// Ask for a frame after a draw-layer write using the current thread's owner window (`0` = all).
+pub(crate) fn request_paint_redraw() {
+    request_paint_redraw_for_window(crate::animation::current_owner_window());
+}
+
+/// The current global paint-only change epoch (see `RawState::set_visual`).
+#[allow(dead_code)]
 pub(crate) fn visual_epoch() -> u64 {
     VISUAL_EPOCH.load(Ordering::Relaxed)
+}
+
+/// The paint-only change epoch for one window (includes unowned/global writes).
+pub(crate) fn visual_epoch_for_window(window_id: u64) -> u64 {
+    let global = VISUAL_EPOCH_GLOBAL.load(Ordering::Relaxed);
+    if window_id == 0 {
+        return VISUAL_EPOCH.load(Ordering::Relaxed);
+    }
+    let local = VISUAL_EPOCHS_BY_WINDOW
+        .lock()
+        .get(&window_id)
+        .copied()
+        .unwrap_or(0);
+    global.wrapping_add(local)
+}
+
+/// Drop per-window paint-only bookkeeping when a window closes.
+pub(crate) fn forget_paint_window(window_id: u64) {
+    VISUAL_EPOCHS_BY_WINDOW.lock().remove(&window_id);
+    PAINT_REDRAW_WINDOWS.lock().remove(&window_id);
 }
 static NEXT_PUBLIC_STATE_ID: AtomicU32 = AtomicU32::new(1);
 

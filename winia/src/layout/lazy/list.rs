@@ -1001,7 +1001,7 @@ impl<A: LazyAxis> LazyList<A> {
         // stable; under wrap-content the measure falls back to the cache when the axis is unbounded (it
         // does not write infinity), so reading it here is safe. The 1.0 floor guards against 0/negative.
         let viewport_h = viewport.get().max(1.0);
-        let (mut start, end) = visible_range(
+        let (start, end) = visible_range(
             &cache_ref,
             first_index,
             first_item_offset,
@@ -1054,12 +1054,9 @@ impl<A: LazyAxis> LazyList<A> {
                 }
             }
         }
-        if let Some(p) = pin {
-            start = start.min(p);
-        }
-        if let Some(pp) = prev_pin {
-            start = start.min(pp);
-        }
+        // Keep pinned sticky headers decoupled from the contiguous [start, end) window so
+        // scrolling deep inside a long section never composes off-screen items between the header
+        // and the viewport.
 
         // Install the custom measure policy: real measurement, height write-back, placement, and the
         // viewport write-back.
@@ -1082,11 +1079,21 @@ impl<A: LazyAxis> LazyList<A> {
         // registration order, so the sticky one paints on top and covers the content sliding under it).
         // `globals[i]` is the global index of child `i`, which the policy places and writes back with —
         // a positional `start + i` mapping no longer holds.
-        let mut globals: Vec<usize> = Vec::with_capacity(end - start);
+        let mut globals: Vec<usize> = Vec::with_capacity((end - start) + 2);
         let mut sticky_children: Vec<usize> = Vec::new();
         for g in start..end {
             if !intervals.is_sticky(g) {
                 globals.push(g);
+            }
+        }
+        let mut pinned_headers: [Option<usize>; 2] = [prev_pin, pin];
+        if pinned_headers[0] == pinned_headers[1] {
+            pinned_headers[0] = None;
+        }
+        for header in pinned_headers.into_iter().flatten() {
+            if header < start {
+                sticky_children.push(globals.len());
+                globals.push(header);
             }
         }
         for g in start..end {
@@ -1123,6 +1130,8 @@ impl<A: LazyAxis> LazyList<A> {
             keys,
             key_set,
             sticky_children,
+            window_start: start,
+            window_end: end,
             pin,
             reverse: mirror,
             rtl,
@@ -1198,9 +1207,15 @@ impl<A: LazyAxis> LazyList<A> {
                 // slot key from one loop-invariant base plus the item key so shifting the visible
                 // window keeps existing item slots reusable instead of re-entering every item.
                 let item_base = ctx.next_key();
+                let sticky_base = ctx.next_key();
                 for g in child_globals {
                     let item_key = intervals.key_of(g).unwrap_or(g as u64);
-                    let ik = crate::runtime::composer::mix_key(item_base, item_key);
+                    let base = if intervals.is_sticky(g) {
+                        sticky_base
+                    } else {
+                        item_base
+                    };
+                    let ik = crate::runtime::composer::mix_key(base, item_key);
                     if let Some((iv_idx, local)) = intervals.locate(g) {
                         let content = intervals.intervals[iv_idx].content.clone();
                         // The item's position in the collection — a reader says "3 of 200" from these

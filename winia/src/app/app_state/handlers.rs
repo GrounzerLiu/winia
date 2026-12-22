@@ -617,9 +617,13 @@ impl ApplicationHandler for AppState {
                 }
             }
         }
-        // A draw-layer (paint-only) change: repaint, do not recompose.
-        if crate::runtime::state::take_paint_redraw() {
-            for pw in self.windows.values() {
+        // A draw-layer (paint-only) change: repaint only affected windows (or all on global `0`).
+        let (paint_all, paint_windows) = crate::runtime::state::take_paint_redraw_targets();
+        if paint_all || !paint_windows.is_empty() {
+            for (window_id, pw) in &self.windows {
+                if !paint_all && !paint_windows.contains(&(window_id.into_raw() as u64)) {
+                    continue;
+                }
                 if pw.clock.render_disabled {
                     continue;
                 }

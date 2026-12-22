@@ -623,6 +623,7 @@ impl TextField {
         // ⚠ must be called unconditionally outside the if (the internal remember needs a stable composition-position key —
         // putting it in a conditional branch would misalign later remembers)
         let scope = crate::effect::remember_coroutine_scope(ctx);
+        let owner_window_id = ctx.raw_window_id();
         if !blink_started.get() {
             blink_started.set(true);
             let cv2 = cv.clone();
@@ -652,7 +653,7 @@ impl TextField {
                         *last2.lock() = std::time::Instant::now();
                         let next = !cv2.load(std::sync::atomic::Ordering::Relaxed);
                         cv2.store(next, std::sync::atomic::Ordering::Relaxed);
-                        crate::runtime::state::request_paint_redraw();
+                        crate::runtime::state::request_paint_redraw_for_window(owner_window_id);
                     }
                 }
             });
@@ -664,7 +665,7 @@ impl TextField {
             move || {
                 *last2.lock() = std::time::Instant::now();
                 cv2.store(true, std::sync::atomic::Ordering::Relaxed); // paint-only: no recomposition
-                crate::runtime::state::request_paint_redraw();
+                crate::runtime::state::request_paint_redraw_for_window(owner_window_id);
             }
         };
 

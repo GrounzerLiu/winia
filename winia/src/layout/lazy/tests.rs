@@ -4680,3 +4680,39 @@ fn interval_list_binary_search_locate_and_reused_key_index() {
     assert_eq!(il2.index_of_key(22), Some(5));
     assert_eq!(il2.index_of_key(8), Some(8));
 }
+
+#[test]
+fn sticky_header_deep_scroll_does_not_compose_offscreen_gap() {
+    let composed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let state = LazyListState::new();
+    state.offset.set(6000.0);
+    let c0 = composed.clone();
+    let s0 = state.clone();
+    let (_px, _w) = render_lazy(move |ctx| {
+        let c_head = c0.clone();
+        let c_item = c0.clone();
+        LazyColumn::new()
+            .state(s0.clone())
+            .modifier(Modifier::new().fill_max_width().fill_max_height())
+            .sticky_header(0, move |ctx| {
+                c_head.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::components::text::Text::new("PINNED")
+                    .font_size(18.0)
+                    .modifier(Modifier::new().height(40.0).fill_max_width())
+                    .build(ctx);
+            })
+            .items(300, |i| 1000 + i as u64, move |ctx, i| {
+                c_item.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::components::text::Text::new(format!("Row {i}"))
+                    .font_size(14.0)
+                    .modifier(Modifier::new().height(40.0).fill_max_width())
+                    .build(ctx);
+            })
+            .build(ctx);
+    });
+    let count = composed.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        count < 60,
+        "deep scroll under a section-0 sticky header must not compose the off-screen gap; got {count}"
+    );
+}

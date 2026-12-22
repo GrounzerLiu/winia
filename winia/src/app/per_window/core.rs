@@ -214,6 +214,7 @@ impl PerWindow {
         let raw = window_id.into_raw() as u64;
         crate::app::overlay_host::retain_back_close_requests(|w| w != raw);
         crate::effect::forget_window(raw);
+        crate::runtime::state::forget_paint_window(raw);
         crate::debug::remove_tree(raw);
     }
 
@@ -1539,6 +1540,7 @@ impl PerWindow {
         let _focus_window = self.composer.focus_window(window_id.into_raw() as u64);
         // The frame clock is dispatched per window: `ComposeCtx::frame_clock()` uses it to bind
         // waiters to this window's frames.
+        let _anim_owner = crate::animation::AnimationOwnerGuard::enter(window_id.into_raw() as u64);
         self.composer.set_window_id(window_id.into_raw() as u64);
         // Vsync study: render frame counter (renders per second — should be ~60 under Fifo).
         self.clock.frame_counter += 1;

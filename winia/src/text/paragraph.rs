@@ -386,6 +386,9 @@ impl Paragraph {
 
     pub fn paint(&self, canvas: &Canvas, x: f32, y: f32) {
         self.paragraph.paint(canvas, (x, y));
+        if self.placeholders.is_empty() {
+            return;
+        }
         self.paragraph
             .get_rects_for_placeholders()
             .iter()

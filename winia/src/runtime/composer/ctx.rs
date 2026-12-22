@@ -109,6 +109,11 @@ impl<'a> ComposeCtx<'a> {
         crate::app::window_state::WindowId::new(self.composer.created_id())
     }
 
+    /// Raw winit window id owning this composer (`0` when unwired or in tests).
+    pub(crate) fn raw_window_id(&self) -> u64 {
+        self.composer.window_id()
+    }
+
     /// Every live window, in creation order.
     ///
     /// On Android this is also the compositing order inside the single Activity surface.

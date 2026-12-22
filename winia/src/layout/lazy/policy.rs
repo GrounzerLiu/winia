@@ -40,6 +40,9 @@ pub(crate) struct LazyListPolicy<A: LazyAxis> {
     pub key_set: std::sync::Arc<std::collections::HashSet<u64>>,
     /// Child indices of the sticky items in registration order (global index ascending).
     pub sticky_children: Vec<usize>,
+    /// Contiguous composed window range `[window_start, window_end)`, excluding out-of-window pinned sticky headers.
+    pub window_start: usize,
+    pub window_end: usize,
     /// The global index of the sticky header currently PINNED, found by walking back at `build`;
     /// while pinned the anchor is `(pin, 0)`.
     pub pin: Option<usize>,
@@ -403,11 +406,8 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
                 self.total,
                 self.beyond_bounds,
             );
-            // `globals` is the composed window in registration order (sticky items are appended last,
-            // so min/max — not first/last — give the range).
-            let composed_start = self.globals.iter().copied().min().unwrap_or(usize::MAX);
-            let composed_end = self.globals.iter().copied().max().map_or(0, |m| m + 1);
-            if need_end > composed_end || need_start < composed_start {
+            // Check against the contiguous window, never out-of-window pinned sticky headers.
+            if need_end > self.window_end || need_start < self.window_start {
                 crate::runtime::composer::request_compose_after_layout();
             }
         }
@@ -458,17 +458,18 @@ impl<A: LazyAxis> crate::layout::node::MeasurePolicy for LazyListPolicy<A> {
             fin.insert(prev, pf.min(nf - h_prev));
         }
         let mut main_pos = 0.0f32;
-        let mut main_init = false;
+        let mut prev_ordinary: Option<usize> = None;
         for (i, _c) in children.iter().enumerate() {
             let (h, w) = measured[i];
             let pos = match fin.get(&i) {
                 Some(f) => *f + offset,
                 None => {
-                    if !main_init {
-                        main_pos =
-                            pad_before + prefix_height(&cache, self.globals[i], self.spacing);
-                        main_init = true;
+                    let g = self.globals[i];
+                    let contiguous = prev_ordinary.is_some_and(|p| p + 1 == g);
+                    if !contiguous {
+                        main_pos = pad_before + prefix_height(&cache, g, self.spacing);
                     }
+                    prev_ordinary = Some(g);
                     // The snap offset moves every item forward, which is what makes a page smaller
                     // than the viewport rest where `SnapPosition` asks (Compose shifts the page in
                     // layout, it does not skew the snap positions).

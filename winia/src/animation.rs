@@ -85,7 +85,7 @@ impl Drop for AnimationOwnerGuard {
     }
 }
 
-fn current_owner_window() -> u64 {
+pub(crate) fn current_owner_window() -> u64 {
     ANIMATION_OWNER_WINDOW.with(|c| c.get())
 }
 
