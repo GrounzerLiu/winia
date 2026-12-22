@@ -2127,11 +2127,15 @@ fn year_panel_paints_container_background_and_absorbs_clicks() {
         crate::modifier::ModifierElement::Background { color, .. } => color.eval() == custom,
         _ => false,
     });
+    let consumes_pointer = root.modifier.elements().iter().any(|el| {
+        matches!(el, crate::modifier::ModifierElement::PointerEvent { on_ptr: Some(_), .. })
+    });
     let has_click = root.modifier.elements().iter().any(|el| {
         matches!(el, crate::modifier::ModifierElement::Clickable { .. })
     });
     assert!(has_bg, "year_panel must paint colors.container so calendar rows cannot bleed through");
-    assert!(has_click, "year_panel must absorb clicks across its container");
+    assert!(consumes_pointer, "year_panel must consume pointer events across its container");
+    assert!(!has_click, "year_panel must not add clickable semantics that fold year buttons");
 }
 
 #[test]
@@ -2439,14 +2443,30 @@ fn date_pickers_expose_zero_scroll_axis_range_and_year_panel_pane_title() {
     let year_root = year_composer.layout_root_idx().expect("year root");
     let year_tree = crate::semantics::semantics_tree(year_composer.arena_nodes(), year_root);
     let mut found_pane_title = false;
+    let mut found_year_button_child = false;
     for node in &year_tree {
         node.walk(&mut |n| {
             if n.pane_title.as_deref() == Some(YEAR_PICKER_PANE_TITLE) {
                 found_pane_title = true;
+                found_year_button_child = n.children.iter().any(|child| {
+                    let mut has_btn = false;
+                    child.walk(&mut |desc| {
+                        if desc.role == Some(crate::semantics::SemanticsRole::Button)
+                            && desc.name.as_deref().is_some_and(|s| s.starts_with("Navigate to "))
+                        {
+                            has_btn = true;
+                        }
+                    });
+                    has_btn
+                });
             }
         });
     }
     assert!(found_pane_title, "year_panel must declare YEAR_PICKER_PANE_TITLE");
+    assert!(
+        found_year_button_child,
+        "year_panel must keep year buttons as descendants under its pane_title node"
+    );
 }
 
 struct NoYear(i32);

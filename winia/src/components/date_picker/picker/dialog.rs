@@ -643,8 +643,10 @@ pub(crate) fn year_panel(
                     DatePickerDefaults::YEAR_PANEL_HEIGHT + DatePickerDefaults::DIVIDER_THICKNESS,
                 )
                 .background(container_color, Shape::Rectangle)
-                // Absorb pointer events so taps on gaps inside the year panel never hit days behind it.
-                .clickable(|| {})
+                // Consume raw pointer events without adding clickable semantics (so year buttons remain
+                // navigable descendants under `pane_title`, matching Compose `DatePicker.kt:1695`).
+                // `hit_test_recursive` also stops inside this panel before reaching the calendar behind it.
+                .on_pointer_event(|_| true)
                 .semantics(
                     crate::semantics::SemanticsConfig::new()
                         .pane_title(YEAR_PICKER_PANE_TITLE),
