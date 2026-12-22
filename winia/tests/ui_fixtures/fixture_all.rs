@@ -37,6 +37,9 @@ mod text_demo;
 #[path = "../../examples/selection_demo.rs"]
 mod selection_demo;
 
+#[path = "../../examples/date_picker_demo.rs"]
+mod date_picker_demo;
+
 const SCENARIOS: &[(&str, fn())] = &[
     ("flow_features", flow_features::main),
     ("item_animation", item_animation::main),
@@ -51,6 +54,7 @@ const SCENARIOS: &[(&str, fn())] = &[
     ("flexbox", flexbox_demo::main),
     ("text", text_demo::main),
     ("selection", selection_demo::main),
+    ("date_picker", date_picker_demo::main),
     ("window_lifecycle", window_lifecycle::main),
 ];
 
