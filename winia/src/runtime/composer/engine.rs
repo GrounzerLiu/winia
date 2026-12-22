@@ -2905,8 +2905,9 @@ fn register_modifier_deps_recursive(arena: &crate::layout::node::NodeArena, idx:
     // explicitly so scroll State dependencies do not all attach to the last node.
     set_active_slot_key(arena.nodes[idx].slot_key);
     arena.nodes[idx].modifier.register_state_deps();
-    let children = arena.nodes[idx].children.clone();
-    for c in children {
+    let child_count = arena.nodes[idx].children.len();
+    for i in 0..child_count {
+        let c = arena.nodes[idx].children[i];
         register_modifier_deps_recursive(arena, c);
     }
 }

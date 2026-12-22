@@ -4330,10 +4330,12 @@ fn test_mixed_compose_layout_pending_reaches_recompose() {
     );
 }
 
-/// Regression test (found in review): register_modifier_deps_recursive (State::get inside
-/// modifiers such as scroll) must run before take_deps — otherwise the dependency is silently dropped and scrolling never refreshes.
+/// Scroll offsets are paint-only: `render_pass1` and `semantics_tree` read `state.offset`
+/// directly at paint/export time, so plain scrolling must not dirty composition scopes
+/// (which added 1.5-1.9 ms in release on `date_picker_demo` and prevented hitting 300 Hz).
+/// Components that need offset in composition (`LazyList`, `Scrollbar`) read it in `build`.
 #[test]
-fn test_modifier_scroll_dep_registered() {
+fn plain_scroll_offset_stays_paint_only_and_wakes_redraw() {
     let mut composer = Composer::new();
     let holder = std::cell::RefCell::new(None::<crate::modifier::ScrollState>);
 
@@ -4364,16 +4366,20 @@ fn test_modifier_scroll_dep_registered() {
     build(&mut composer);
     let sid = holder.borrow().as_ref().unwrap().offset.signal_id();
     assert!(
-        composer.slot_deps.contains_key(&sid),
-        "scroll offset 应注册组合依赖（register_modifier_deps_recursive）——丢失则滚动不刷新"
+        !composer.slot_deps.contains_key(&sid),
+        "plain scroll modifier must not register a compose-phase dependency"
     );
 
-    // offset changes → next frame that slot goes composition-level dirty (scrolling triggers recomposition)
-    holder.borrow().as_ref().unwrap().offset.set(50.0);
+    let _ = crate::runtime::state::take_paint_redraw();
+    holder.borrow().as_ref().unwrap().scroll_to(50.0, 200.0);
+    assert!(
+        crate::runtime::state::take_paint_redraw(),
+        "programmatic scroll_to must request a paint-only redraw"
+    );
     build(&mut composer);
     assert!(
-        composer.compose_dirty_count > 0,
-        "scroll 变化应触发组合级 dirty（dirty_count={}）",
+        composer.compose_dirty_count == 0,
+        "scroll offset change must not dirty composition slots (dirty_count={})",
         composer.compose_dirty_count
     );
 }

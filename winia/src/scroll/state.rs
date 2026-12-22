@@ -157,6 +157,7 @@ impl ScrollState {
             return 0.0;
         }
         self.offset.set(next);
+        crate::runtime::state::request_paint_redraw();
         next - current
     }
 
@@ -236,6 +237,7 @@ impl ScrollState {
         // (measured: `scroll_to(0)` during a fling left 260.26 on the next frame).
         self.cancel_fling();
         self.offset.set(value.clamp(0.0, max_offset.max(0.0)));
+        crate::runtime::state::request_paint_redraw();
     }
 
     /// Animate to `value` (Compose's `animateScrollTo`): a spring drives the offset, and the target is

@@ -381,28 +381,31 @@ impl ApplicationHandler for AppState {
             // Animations active: WaitUntil wakes on a timer (aligned to the refresh rate) so every
             // frame is woken (no freeze), while request throttling (at least a frame interval since
             // the last render) limits WM_PAINT production — fixing the 55k/s self-driven spin.
-            let interval = self
-                .windows
-                .values()
-                .map(|pw| pw.clock.frame_interval)
-                .min()
-                .unwrap_or(std::time::Duration::from_millis(16));
-            event_loop
-                .set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + interval));
             let now = std::time::Instant::now();
+            let mut next_anim_deadline: Option<std::time::Instant> = None;
             for pw in self.windows.values_mut() {
-                if now.duration_since(pw.clock.last_request_time) >= pw.clock.frame_interval {
+                let due = pw.clock.next_frame_deadline.unwrap_or(now);
+                if now >= due {
                     pw.clock.last_request_time = now;
                     if let Some(ref sw) = pw.skia_window
                         && !sw.renderer_unavailable()
                     {
                         sw.request_redraw();
                     }
+                } else {
+                    next_anim_deadline = Some(match next_anim_deadline {
+                        Some(existing) => existing.min(due),
+                        None => due,
+                    });
                 }
+            }
+            if let Some(d) = next_anim_deadline {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(d));
             }
         } else if self.was_animating {
             // Animations just stopped: force a final frame (the request from the last set may have been skipped).
             for pw in self.windows.values_mut() {
+                pw.clock.next_frame_deadline = None;
                 if let Some(ref sw) = pw.skia_window
                     && !sw.renderer_unavailable()
                 {
@@ -1746,18 +1749,29 @@ impl AppState {
                     return;
                 }
                 if !pw.clock.force_redraw
-                    && now.duration_since(pw.clock.last_render_time) < pw.clock.frame_interval
+                    && pw
+                        .clock
+                        .next_frame_deadline
+                        .is_some_and(|due| now < due)
                 {
                     // Frame throttling hit: do not drop this update — record a render owed (force_redraw),
                     // and the next available frame re-sends request_redraw from new_events. The original
                     // implementation skipped outright, so a one-off state change (a deferred double-tap
                     // tap) only refreshed on the next external event.
                     pw.clock.force_redraw = true;
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(
-                        pw.clock.last_render_time + pw.clock.frame_interval,
-                    ));
+                    let retry_due = pw
+                        .clock
+                        .next_frame_deadline
+                        .unwrap_or(pw.clock.last_render_time + pw.clock.frame_interval);
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(retry_due));
                 } else {
                     pw.clock.last_render_time = now;
+                    let interval = pw.clock.frame_interval;
+                    let next_due = match pw.clock.next_frame_deadline {
+                        Some(prev) if now.duration_since(prev) < interval => prev + interval,
+                        _ => now + interval,
+                    };
+                    pw.clock.next_frame_deadline = Some(next_due);
                     // Crash boundary (P3-3): a panic in compose/layout/draw (user content code, a skia
                     // exception) does not crash the window — it is caught, the frame is skipped (the
                     // previous picture stays) and the next frame retries normally. The consecutive-panic
@@ -1848,11 +1862,23 @@ impl AppState {
                             // freezes at its start value until the next external event (a mouse move) converges
                             // it in one large dt. An explicit request_redraw keeps animation frames coming
                             // without depending on that possibly-lost wake-up.
-                            if crate::animation::is_animating()
-                                && let Some(ref sw) = pw.skia_window
-                                && !sw.renderer_unavailable()
-                            {
-                                sw.request_redraw();
+                            if crate::animation::is_animating() {
+                                let after = std::time::Instant::now();
+                                let due = pw
+                                    .clock
+                                    .next_frame_deadline
+                                    .unwrap_or(after + pw.clock.frame_interval);
+                                if after >= due {
+                                    pw.clock.last_request_time = after;
+                                    if let Some(ref sw) = pw.skia_window
+                                        && !sw.renderer_unavailable()
+                                    {
+                                        sw.request_redraw();
+                                    }
+                                } else {
+                                    pw.clock.force_redraw = true;
+                                    event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+                                }
                             }
                         }
                         Err(e) => {

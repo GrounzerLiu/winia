@@ -573,6 +573,13 @@ impl GpuSurface {
         if cancel.load(Ordering::Acquire) {
             return Err("surface initialization cancelled".into());
         }
+        // Prefer Mailbox (non-blocking tear-free triple buffering) over Fifo when the driver
+        // offers it: on 300 Hz Windows Vulkan swapchains, Fifo stalled `get_current_texture()` for
+        // 2.2-4.7 ms per frame and capped scrolling at 216-240 fps, while Mailbox sustained 300 fps
+        // with ~0.03 ms acquire.
+        if capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            config.present_mode = wgpu::PresentMode::Mailbox;
+        }
         Ok(Self {
             surface,
             config,

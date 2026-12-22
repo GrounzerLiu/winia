@@ -371,6 +371,9 @@ pub(crate) struct FrameClock {
     /// Last render time (frame-rate cap: on Windows acquire does not block on vsync, so the app
     /// throttles to 60 fps).
     pub(crate) last_render_time: std::time::Instant,
+    /// Phase-locked target instant for the next frame tick, preventing timer wakeup overshoot
+    /// from accumulating drift and lowering sustained animation fps below the panel refresh rate.
+    pub(crate) next_frame_deadline: Option<std::time::Instant>,
     /// Last refresh-rate query (Moved/ScaleFactorChanged fire often, so this debounces for 300 ms).
     pub(crate) last_refresh_check: std::time::Instant,
 }
@@ -385,6 +388,7 @@ impl Default for FrameClock {
             consecutive_panics: 0,
             render_disabled: false,
             last_render_time: std::time::Instant::now(),
+            next_frame_deadline: None,
             last_refresh_check: std::time::Instant::now(),
         }
     }
