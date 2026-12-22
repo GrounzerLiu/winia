@@ -1999,12 +1999,14 @@ impl Composer {
             });
             #[cfg(feature = "bench-internals")]
             if let Some(slow_keys) = &slow_keys {
+                self.arena.layout_dirty_full = true;
                 crate::layout::node::apply_layout_dirty_std(
                     &mut self.arena.nodes,
                     root_idx,
                     slow_keys,
                 );
             } else if !self.propagate_layout_dirty_up_parents(root_idx) {
+                self.arena.layout_dirty_full = true;
                 crate::layout::node::apply_layout_dirty(
                     &mut self.arena.nodes,
                     root_idx,
@@ -2014,6 +2016,7 @@ impl Composer {
             #[cfg(not(feature = "bench-internals"))]
             {
                 if !self.propagate_layout_dirty_up_parents(root_idx) {
+                    self.arena.layout_dirty_full = true;
                     crate::layout::node::apply_layout_dirty(
                         &mut self.arena.nodes,
                         root_idx,
@@ -2082,6 +2085,8 @@ impl Composer {
                     root_idx,
                     &mut self.prev_node_by_key,
                 );
+                self.arena.dirty_nodes.clear();
+                self.arena.dirty_bubble_full = false;
                 self.index_structure_epoch = structure;
                 self.index_dirty_epoch = dirty;
                 #[cfg(feature = "bench-internals")]
@@ -2089,7 +2094,11 @@ impl Composer {
             } else if dirty != self.index_dirty_epoch {
                 // The shape is the same, so the map still describes the tree; only the parent chain of
                 // the newly dirty nodes has to be refreshed.
-                crate::runtime::materialize::collect_layout_bubble(&mut self.arena.nodes, root_idx);
+                if self.arena.dirty_bubble_full || !self.propagate_dirty_up_parents(root_idx) {
+                    crate::runtime::materialize::collect_layout_bubble(&mut self.arena.nodes, root_idx);
+                }
+                self.arena.dirty_nodes.clear();
+                self.arena.dirty_bubble_full = false;
                 self.index_dirty_epoch = dirty;
                 #[cfg(test)]
                 INDEX_BUBBLES.with(|count| count.set(count.get() + 1));
@@ -2295,12 +2304,7 @@ impl Composer {
         // on), and that container still holds the segments this walk is supposed to drop. Measured
         // before this: the text stopped registering, the node's registrar was cleared, and the
         // container still answered `total_text_len() == 4`.
-        if !self
-            .arena
-            .nodes
-            .iter()
-            .any(|n| n.registrar.borrow().is_some())
-        {
+        if self.arena.registrar_nodes.is_empty() {
             // Only the registrars THIS composer saw: a thread-wide sweep emptied every other
             // window's table (measured: 11 runs -> 0, selection Some -> None, when a second window
             // with no selectable text laid out).
@@ -2401,11 +2405,7 @@ impl Composer {
     fn dispatch_layout_callbacks(&mut self) {
         let Some(root) = self.arena.root else { return };
         // Cheap guard: most trees use neither feature, and the guarded work is a full tree walk.
-        let has_positions = self
-            .arena
-            .nodes
-            .iter()
-            .any(|node| node.modifier.has_position_callbacks());
+        let has_positions = !self.arena.position_callback_nodes.is_empty();
         if has_positions {
             // The collector starts at this composer's origin, so its change gate stores WINDOW-space
             // boxes: an overlay layer whose origin moves re-fires the callback instead of reporting
@@ -2422,11 +2422,7 @@ impl Composer {
                 callback(position);
             }
         }
-        let has_requests = self
-            .arena
-            .nodes
-            .iter()
-            .any(|node| node.modifier.has_bring_into_view_requester());
+        let has_requests = !self.arena.bring_into_view_nodes.is_empty();
         if has_requests {
             #[cfg(feature = "bench-internals")]
             if self.bench_relocation_clone_children {
@@ -2515,7 +2511,7 @@ impl Composer {
                 return false;
             };
             loop {
-                self.arena.nodes[idx].layout_dirty = true;
+                self.arena.mark_layout_dirty_at(idx);
                 if idx == root_idx {
                     break;
                 }
@@ -2564,9 +2560,49 @@ impl Composer {
             if parent_idx == cur || !self.arena.nodes[parent_idx].children.contains(&cur) {
                 return false;
             }
-            self.arena.nodes[parent_idx].layout_dirty = true;
+            self.arena.mark_layout_dirty_at(parent_idx);
             cur = parent_idx;
         }
+    }
+
+    /// Propagate `dirty = true` from nodes recorded in `arena.dirty_nodes` up to `root_idx`
+    /// using `prev_node_by_key` parent links, avoiding a full-tree `collect_layout_bubble` walk.
+    /// Returns `false` when any link cannot be resolved so the caller falls back cleanly.
+    pub(super) fn propagate_dirty_up_parents(&mut self, root_idx: usize) -> bool {
+        if self.arena.dirty_nodes.is_empty() {
+            return false;
+        }
+        let seeds = std::mem::take(&mut self.arena.dirty_nodes);
+        for idx in seeds {
+            if idx >= self.arena.nodes.len() {
+                return false;
+            }
+            if !self.arena.nodes[idx].dirty {
+                continue;
+            }
+            let mut cur = idx;
+            while cur != root_idx {
+                let Some(parent_key) = self.arena.nodes[cur].parent_slot_key else {
+                    return false;
+                };
+                let Some(parent_idx) = self
+                    .prev_node_by_key
+                    .get(&parent_key)
+                    .and_then(|handle| handle.resolve_slot(&self.arena.nodes, parent_key))
+                else {
+                    return false;
+                };
+                if parent_idx == cur || !self.arena.nodes[parent_idx].children.contains(&cur) {
+                    return false;
+                }
+                if self.arena.nodes[parent_idx].dirty {
+                    break;
+                }
+                self.arena.nodes[parent_idx].dirty = true;
+                cur = parent_idx;
+            }
+        }
+        true
     }
 
     pub(super) fn consume_layout_pending(&mut self) {
@@ -2800,17 +2836,14 @@ impl Composer {
                 let mut patched = None;
                 {
                     let node = &mut self.arena.nodes[idx];
-                    let mut dirtied = false;
                     if let Some(content) = node.modifier.plain_label_content_mut() {
                         *content = value.clone();
                         node.refresh_text_snapshot();
-                        node.dirty = true;
-                        dirtied = true;
                         patched = Some(node.slot_key);
                     }
-                    if dirtied {
-                        self.arena.dirty_epoch = self.arena.dirty_epoch.wrapping_add(1);
-                    }
+                }
+                if patched.is_some() {
+                    self.arena.mark_dirty_at(idx);
                 }
                 if let Some(slot_key) = patched {
                     self.layout_dirty_keys.insert(slot_key);

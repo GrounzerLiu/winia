@@ -202,13 +202,11 @@ impl LayoutTransaction {
             Vec::new()
         };
         let mut scroll_limits = Vec::new();
-        for (idx, node) in composer.arena.nodes.iter_mut().enumerate() {
-            #[cfg(test)]
-            PREP_VISITS.set(PREP_VISITS.get() + 1);
-            if geometry_oracle {
+        if geometry_oracle {
+            for (idx, node) in composer.arena.nodes.iter_mut().enumerate() {
+                #[cfg(test)]
+                PREP_VISITS.set(PREP_VISITS.get() + 1);
                 node_state.push(LayoutNodeTransactionState::capture(idx, node));
-            }
-            if geometry_oracle {
                 // The oracle arm keeps the old whole-tree scan; production collects only the
                 // limits a writer actually touches, through `record_scroll_limit_preimage`.
                 if let Some(scroll) = node.modifier.vertical_scroll_state() {
@@ -217,10 +215,34 @@ impl LayoutTransaction {
                 if let Some(scroll) = node.modifier.horizontal_scroll_state() {
                     scroll_limits.push((scroll.fling_limit.clone(), scroll.fling_limit.peek()));
                 }
+                if reset_marks {
+                    node.layout_dirty = false;
+                }
             }
-            if reset_marks {
-                node.layout_dirty = false;
+            composer.arena.layout_dirty_nodes.clear();
+            composer.arena.layout_dirty_full = false;
+        } else if reset_marks {
+            if composer.arena.layout_dirty_full {
+                for node in composer.arena.nodes.iter_mut() {
+                    #[cfg(test)]
+                    PREP_VISITS.set(PREP_VISITS.get() + 1);
+                    node.layout_dirty = false;
+                }
+                composer.arena.layout_dirty_nodes.clear();
+                composer.arena.layout_dirty_full = false;
+            } else {
+                let dirty = std::mem::take(&mut composer.arena.layout_dirty_nodes);
+                for idx in dirty {
+                    if let Some(node) = composer.arena.nodes.get_mut(idx) {
+                        #[cfg(test)]
+                        PREP_VISITS.set(PREP_VISITS.get() + 1);
+                        node.layout_dirty = false;
+                    }
+                }
             }
+        } else {
+            composer.arena.layout_dirty_nodes.clear();
+            composer.arena.layout_dirty_full = false;
         }
         #[cfg(feature = "bench-internals")]
         let nodes_elapsed = capture_start.elapsed();
@@ -443,6 +465,8 @@ impl LayoutTransaction {
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
         composer.arena.policies.truncate(snapshot.policies_len);
+        composer.arena.truncate_tracking(snapshot.nodes_len);
+        composer.arena.layout_dirty_full = false;
         composer.index_structure_epoch = snapshot.index_structure_epoch;
         composer.index_dirty_epoch = snapshot.index_dirty_epoch;
         // Re-link every parent the pass re-parented. The replaced node was deferred, not freed, so
@@ -546,6 +570,8 @@ impl LayoutTransaction {
         // Force a complete retry. This is safer than restoring a partially rebuilt paragraph or
         // measurement cache.
         composer.arena.mark_node_dirtied();
+        composer.arena.dirty_nodes.clear();
+        composer.arena.dirty_bubble_full = true;
         for node in composer.arena.nodes.iter_mut() {
             node.dirty = true;
             node.layout_dirty = false;

@@ -911,6 +911,21 @@ pub struct NodeArena {
     pub(crate) structure_epoch: u64,
     /// Monotonic dirty counter for this arena only (bumped whenever a node enters the dirty set).
     pub(crate) dirty_epoch: u64,
+    /// Nodes whose modifier carries `on_globally_positioned` / `on_placed` callbacks.
+    pub(crate) position_callback_nodes: std::collections::HashSet<usize>,
+    /// Nodes whose modifier carries a `BringIntoViewRequester`.
+    pub(crate) bring_into_view_nodes: std::collections::HashSet<usize>,
+    /// Nodes currently holding a text selection `SelectionRegistrar`.
+    pub(crate) registrar_nodes: std::collections::HashSet<usize>,
+    /// Arena indices marked `layout_dirty = true` since the last `LayoutTransaction::new`.
+    pub(crate) layout_dirty_nodes: Vec<usize>,
+    /// Set when a caller may have marked `layout_dirty` outside `mark_layout_dirty_at`
+    /// (e.g., the fallback `apply_layout_dirty` tree walk), forcing one full clear.
+    pub(crate) layout_dirty_full: bool,
+    /// Arena indices marked `dirty = true` since the last reuse-index build/bubble.
+    pub(crate) dirty_nodes: Vec<usize>,
+    /// Set after rollback or an untracked dirty write, forcing one full `collect_layout_bubble`.
+    pub(crate) dirty_bubble_full: bool,
 }
 
 impl NodeArena {
@@ -923,6 +938,13 @@ impl NodeArena {
             root: None,
             structure_epoch: 1,
             dirty_epoch: 1,
+            position_callback_nodes: std::collections::HashSet::new(),
+            bring_into_view_nodes: std::collections::HashSet::new(),
+            registrar_nodes: std::collections::HashSet::new(),
+            layout_dirty_nodes: Vec::new(),
+            layout_dirty_full: false,
+            dirty_nodes: Vec::new(),
+            dirty_bubble_full: false,
         }
     }
 
@@ -939,7 +961,92 @@ impl NodeArena {
     #[inline]
     pub(crate) fn mark_dirty_at(&mut self, idx: usize) {
         self.nodes[idx].dirty = true;
+        self.dirty_nodes.push(idx);
         self.mark_node_dirtied();
+    }
+
+    /// Mark `idx` as `layout_dirty` and record it so `LayoutTransaction::new` clears only
+    /// dirtied indices instead of scanning every node in the arena.
+    #[inline]
+    pub(crate) fn mark_layout_dirty_at(&mut self, idx: usize) {
+        let node = &mut self.nodes[idx];
+        if !node.layout_dirty {
+            node.layout_dirty = true;
+            self.layout_dirty_nodes.push(idx);
+        }
+    }
+
+    /// Sync modifier-derived feature indices for `idx` after `node.modifier` changes.
+    #[inline]
+    pub(crate) fn refresh_modifier_features(&mut self, idx: usize) {
+        let node = &self.nodes[idx];
+        if node.modifier.has_position_callbacks() {
+            self.position_callback_nodes.insert(idx);
+        } else if !self.position_callback_nodes.is_empty() {
+            self.position_callback_nodes.remove(&idx);
+        }
+        if node.modifier.has_bring_into_view_requester() {
+            self.bring_into_view_nodes.insert(idx);
+        } else if !self.bring_into_view_nodes.is_empty() {
+            self.bring_into_view_nodes.remove(&idx);
+        }
+    }
+
+    /// Update `idx`'s selection registrar and its tracked membership in `registrar_nodes`.
+    #[inline]
+    pub(crate) fn set_node_registrar(
+        &mut self,
+        idx: usize,
+        reg: Option<crate::text::selection::SelectionRegistrar>,
+    ) {
+        let is_some = reg.is_some();
+        *self.nodes[idx].registrar.borrow_mut() = reg;
+        if is_some {
+            self.registrar_nodes.insert(idx);
+        } else if !self.registrar_nodes.is_empty() {
+            self.registrar_nodes.remove(&idx);
+        }
+    }
+
+    /// Sync all tracked feature indices for a node pushed directly (e.g. subcomposition adopt).
+    #[inline]
+    pub(crate) fn refresh_node_features(&mut self, idx: usize) {
+        self.refresh_modifier_features(idx);
+        let has_reg = self.nodes[idx].registrar.borrow().is_some();
+        if has_reg {
+            self.registrar_nodes.insert(idx);
+        } else if !self.registrar_nodes.is_empty() {
+            self.registrar_nodes.remove(&idx);
+        }
+    }
+
+    /// Drop `idx` from all feature sets when freeing or resetting a slot.
+    #[inline]
+    pub(crate) fn remove_node_tracking(&mut self, idx: usize) {
+        if !self.position_callback_nodes.is_empty() {
+            self.position_callback_nodes.remove(&idx);
+        }
+        if !self.bring_into_view_nodes.is_empty() {
+            self.bring_into_view_nodes.remove(&idx);
+        }
+        if !self.registrar_nodes.is_empty() {
+            self.registrar_nodes.remove(&idx);
+        }
+    }
+
+    /// Prune all tracked indices past `len` after truncating `nodes` during rollback.
+    pub(crate) fn truncate_tracking(&mut self, len: usize) {
+        if !self.position_callback_nodes.is_empty() {
+            self.position_callback_nodes.retain(|&i| i < len);
+        }
+        if !self.bring_into_view_nodes.is_empty() {
+            self.bring_into_view_nodes.retain(|&i| i < len);
+        }
+        if !self.registrar_nodes.is_empty() {
+            self.registrar_nodes.retain(|&i| i < len);
+        }
+        self.layout_dirty_nodes.retain(|&i| i < len);
+        self.dirty_nodes.retain(|&i| i < len);
     }
 
     /// The current `(structure, dirty)` epoch pair for THIS arena only.
@@ -986,14 +1093,16 @@ impl NodeArena {
     /// Allocates or reuses a slot (the free list first) and returns its index.
     pub fn alloc(&mut self, node: LayoutNode) -> usize {
         self.mark_structure_changed();
-        if let Some(idx) = self.free.pop() {
+        let idx = if let Some(idx) = self.free.pop() {
             crate::runtime::composer::record_node_allocated(idx);
             self.nodes[idx] = node;
             idx
         } else {
             self.nodes.push(node);
             self.nodes.len() - 1
-        }
+        };
+        self.refresh_node_features(idx);
+        idx
     }
 
     /// Frees a node and its subtree (recursively, firing `on_remove`).
@@ -1037,6 +1146,7 @@ impl NodeArena {
             f();
         }
         self.nodes[idx] = LayoutNode::default();
+        self.remove_node_tracking(idx);
         crate::runtime::composer::record_node_freed(idx);
         self.free.push(idx);
     }
@@ -1062,6 +1172,7 @@ impl NodeArena {
         self.detach_modifier_nodes(idx);
         let on_remove = self.nodes[idx].on_remove.take();
         self.nodes[idx] = LayoutNode::default();
+        self.remove_node_tracking(idx);
         crate::runtime::composer::record_node_freed(idx);
         self.free.push(idx);
         if let Some(f) = on_remove {

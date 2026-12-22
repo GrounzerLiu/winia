@@ -345,6 +345,7 @@ fn adopt_one(
         node.parent_id = None;
         node.parent_slot_key = None;
         arena.nodes.push(node);
+        arena.refresh_node_features(node_base + i);
         reused.insert(node_base + i);
     }
     // REPLACE, don't stack: the previous frame's adopted subtree for this parent is released first.
@@ -564,7 +565,7 @@ mod tests {
         // whose constraints did not change, and a folded node would prove nothing about the content.
         composer.compose(build());
         composer.arena.nodes[root].cached_constraints = None;
-        composer.arena.nodes[root].layout_dirty = true;
+        composer.arena.mark_layout_dirty_at(root);
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
         let second = composer.arena.nodes[root].measured_size;
         assert!(
@@ -698,7 +699,7 @@ mod tests {
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
         let root = composer.arena.root.expect("root");
         composer.arena.nodes[root].cached_constraints = None;
-        composer.arena.nodes[root].layout_dirty = true;
+        composer.arena.mark_layout_dirty_at(root);
         composer.compose(build());
         composer.layout(Constraints::new(0.0, 300.0, 0.0, 300.0));
 
@@ -921,7 +922,7 @@ mod tests {
         boom.store(true, Ordering::Relaxed);
         let root = composer.layout_root_idx().unwrap();
         let root_key = composer.arena.nodes[root].slot_key;
-        composer.arena.nodes[root].layout_dirty = true;
+        composer.arena.mark_layout_dirty_at(root);
         composer.arena.nodes[root].cached_constraints = None;
         composer.layout_dirty_keys.insert(root_key);
         let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

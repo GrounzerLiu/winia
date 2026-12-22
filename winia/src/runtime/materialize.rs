@@ -318,6 +318,7 @@ fn patch_leaves(composer: &mut Composer, updates: Vec<LeafUpdate>, children: Vec
                 let mut dirtied = false;
                 {
                     let node = &mut composer.arena.nodes[idx];
+                    let was_dirty = node.dirty;
                     if let Some(modifier) = modifier {
                         #[cfg(test)]
                         TEXT_WRITES.set(TEXT_WRITES.get() + 1);
@@ -327,12 +328,15 @@ fn patch_leaves(composer: &mut Composer, updates: Vec<LeafUpdate>, children: Vec
                         dirtied = true;
                     }
                     node.dirty |= dirty;
+                    if dirty && !was_dirty {
+                        dirtied = true;
+                    }
                     if let Some(color) = color {
                         node.selection_color.set(color);
                     }
                 }
                 if dirtied {
-                    composer.arena.mark_node_dirtied();
+                    composer.arena.mark_dirty_at(idx);
                 }
             }
         }
@@ -396,6 +400,9 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
             crate::layout::node::sync_modifier_nodes(n);
             n.layout_direction = direction;
         }
+        if !preserve_modifier {
+            composer.arena.refresh_modifier_features(idx);
+        }
         Some(idx)
     } else if skip {
         // Skip: restore last frame's node (key match — measurements/content kept; children are cleared then
@@ -443,6 +450,9 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
                             _ => None,
                         })
                     );
+                }
+                if !preserve_modifier {
+                    composer.arena.refresh_modifier_features(idx);
                 }
                 // Restore cache — measurement folding (keep the measurements). ⚠ Do not clear dirty unconditionally:
                 // on a same-frame second compose (triggered while animation/interaction state is pending), the parent's
@@ -600,7 +610,9 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
             // Bold` gave `desc_dirty=true now_dirty=true weight=700` and then, in the same frame,
             // `desc_dirty=false now_dirty=false weight=700` — the sample painted its old paragraph
             // (intrinsic 595.3) forever, while the slot and summary had already moved to Bold.
+            let was_dirty = n.dirty;
             n.dirty = n.dirty || dirty || children_changed;
+            let became_dirty = n.dirty && !was_dirty;
             // A subcomposing node is re-measured when the COMPOSITION changed, not every frame: the
             // descriptor's `dirty` (a slot that re-ran, or a node that was rebuilt) is what says its
             // content may differ, and the assignment above already carries it. The unconditional
@@ -633,9 +645,16 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
             // what the node now carries: this needs no map lookup (that lookup was one hash per reused
             // node per frame), and it is gated on the text flags so a node with no text — the vast
             // majority in a box tree — never walks its modifier here at all.
-            if !dirty && !n.text_snapshot_matches() {
-                n.dirty = true;
-                composer.arena.dirty_epoch = composer.arena.dirty_epoch.wrapping_add(1);
+            let text_changed = !dirty && !n.text_snapshot_matches();
+            if became_dirty {
+                composer.arena.dirty_nodes.push(idx);
+            }
+            if text_changed {
+                composer.arena.mark_dirty_at(idx);
+            }
+            composer.arena.refresh_modifier_features(idx);
+            if composer.arena.nodes[idx].registrar.borrow().is_none() && !composer.arena.registrar_nodes.is_empty() {
+                composer.arena.registrar_nodes.remove(&idx);
             }
             idx
         } else {
@@ -666,9 +685,9 @@ fn apply_node(composer: &mut Composer, desc: DescNode, attachment: Attachment) -
     // Apply the text selection registrar (written to desc at compose time — lands on the node at materialization;
     // nodes on the Skip restore path keep their cached registrar and do not go through here)
     if let Some(reg) = registrar {
-        *composer.arena.nodes[index].registrar.borrow_mut() = Some(reg);
+        composer.arena.set_node_registrar(index, Some(reg));
     } else if clear_registrar {
-        *composer.arena.nodes[index].registrar.borrow_mut() = None;
+        composer.arena.set_node_registrar(index, None);
     }
     // Apply the focus ring color (captured at compose time — written by the Enter path; Skip restore keeps the cached value)
     if let Some(color) = focus_color {

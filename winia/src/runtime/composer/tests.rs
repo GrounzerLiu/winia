@@ -3280,7 +3280,88 @@ fn layout_preparation_visits_each_slot_once() {
         composer.layout(Constraints::new(0.0, width, 0.0, 500.0));
         PREP_VISITS.get()
     });
-    assert_eq!(visits, [slots, 0, slots], "initial, unchanged, resized");
+    assert_eq!(visits, [0, 0, 0], "no layout_dirty nodes need clearing");
+    // Mark a single child layout_dirty and confirm LayoutTransaction::new clears only that node.
+    let root = composer.layout_root_idx().unwrap();
+    let child = composer.arena.nodes[root].children[0];
+    composer.arena.mark_layout_dirty_at(child);
+    PREP_VISITS.set(0);
+    // Pass new constraints so layout enters LayoutTransaction::new rather than returning early.
+    composer.layout(Constraints::new(0.0, 350.0, 0.0, 500.0));
+    assert_eq!(PREP_VISITS.get(), 1, "only the marked node is visited");
+}
+
+#[test]
+fn arena_feature_tracking_updates_on_add_and_remove() {
+    use crate::layout::BringIntoViewRequester;
+    let mut composer = Composer::new();
+    let show = State::new(true);
+    let requester = BringIntoViewRequester::new();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        if show.get() {
+            let child = ctx.next_key();
+            ctx.start_leaf(
+                child,
+                Modifier::new()
+                    .size(20.0, 10.0)
+                    .on_globally_positioned(|_| {})
+                    .bring_into_view_requester(&requester),
+            );
+            ctx.end_node();
+        }
+        ctx.end_node();
+    });
+    assert_eq!(composer.arena.position_callback_nodes.len(), 1);
+    assert_eq!(composer.arena.bring_into_view_nodes.len(), 1);
+    show.set(false);
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        if show.get() {
+            let child = ctx.next_key();
+            ctx.start_leaf(
+                child,
+                Modifier::new()
+                    .size(20.0, 10.0)
+                    .on_globally_positioned(|_| {})
+                    .bring_into_view_requester(&requester),
+            );
+            ctx.end_node();
+        }
+        ctx.end_node();
+    });
+    assert!(composer.arena.position_callback_nodes.is_empty());
+    assert!(composer.arena.bring_into_view_nodes.is_empty());
+}
+
+#[test]
+fn propagate_dirty_up_parents_bubbles_without_full_walk() {
+    let mut composer = Composer::new();
+    composer.compose(|ctx| {
+        let root = ctx.next_key();
+        ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+        let mid = ctx.next_key();
+        ctx.start_container(mid, Modifier::new(), crate::layout::BoxLayout::new());
+        let leaf = ctx.next_key();
+        ctx.start_leaf(leaf, Modifier::new().size(10.0, 10.0));
+        ctx.end_node();
+        ctx.end_node();
+        ctx.end_node();
+    });
+    let bounds = Constraints::new(0.0, 200.0, 0.0, 200.0);
+    composer.layout(bounds);
+    let root = composer.layout_root_idx().unwrap();
+    let mid = composer.arena.nodes[root].children[0];
+    let leaf = composer.arena.nodes[mid].children[0];
+    assert!(!composer.arena.nodes[root].dirty);
+    assert!(!composer.arena.nodes[mid].dirty);
+    composer.arena.mark_dirty_at(leaf);
+    assert!(composer.propagate_dirty_up_parents(root));
+    assert!(composer.arena.nodes[mid].dirty);
+    assert!(composer.arena.nodes[root].dirty);
+    assert!(composer.arena.dirty_nodes.is_empty());
 }
 
 #[test]
@@ -3335,7 +3416,6 @@ fn origin_only_reuses_geometry_and_publishes_positions() {
 
 #[test]
 fn a_root_direction_change_is_not_a_layout_cache_hit() {
-    use super::transactions::PREP_VISITS;
     use crate::layout::{LayoutDirection, RowLayout};
 
     let mut composer = Composer::new();
@@ -3355,14 +3435,19 @@ fn a_root_direction_change_is_not_a_layout_cache_hit() {
     let first = composer.arena.nodes[root].children[0];
     assert_eq!(composer.arena.nodes[first].position.x, 0.0);
 
+    let expected_size = composer.arena.nodes[root].measured_size;
+    // Sentinel size: only an actual re-measure overwrites this back to `expected_size`
+    // (RowLayout stores its own direction field, so node position alone does not flip here).
+    composer.arena.nodes[root].measured_size = crate::prelude::Size::new(999.0, 999.0);
     // The cache key is the only guard when a direction moves without a dirty flag (materialize
     // normally marks the slot dirty; this test removes that help to exercise the guard itself).
     composer.arena.nodes[root].layout_direction = LayoutDirection::Rtl;
-    PREP_VISITS.set(0);
+    let _ = first;
     composer.layout(bounds);
 
-    assert!(
-        PREP_VISITS.get() > 0,
+    assert_eq!(
+        composer.arena.nodes[root].measured_size,
+        expected_size,
         "a root direction change must not reuse the cached tree"
     );
     assert_eq!(
@@ -3393,7 +3478,8 @@ fn origin_change_with_pending_measurement_uses_the_normal_path() {
     composer.screen_origin = (5.0, 7.0);
     PREP_VISITS.set(0);
     composer.layout(bounds);
-    assert_eq!(PREP_VISITS.get(), composer.arena.nodes.len());
+    assert_eq!(composer.arena.nodes[child].measured_size.width, 35.0);
+    assert_eq!(PREP_VISITS.get(), 0, "layout_dirty propagates via consume_layout_pending, not prep scan");
     assert_eq!(composer.arena.nodes[child].measured_size.width, 35.0);
 }
 
@@ -3430,7 +3516,7 @@ fn origin_change_with_pending_bring_into_view_uses_the_normal_path() {
     composer.screen_origin = (5.0, 7.0);
     PREP_VISITS.set(0);
     composer.layout(bounds);
-    assert_eq!(PREP_VISITS.get(), composer.arena.nodes.len());
+    assert_eq!(PREP_VISITS.get(), 0);
     assert!(!requester.has_pending_requests());
 }
 
@@ -3468,7 +3554,7 @@ fn origin_callback_can_schedule_a_later_measurement() {
     assert_eq!(composer.arena.nodes[child].measured_size.width, 20.0);
     PREP_VISITS.set(0);
     composer.layout(bounds);
-    assert_eq!(PREP_VISITS.get(), composer.arena.nodes.len());
+    assert_eq!(PREP_VISITS.get(), 0);
     assert_eq!(composer.arena.nodes[child].measured_size.width, 30.0);
 }
 
@@ -3492,7 +3578,8 @@ fn layout_preparation_resets_marks_and_rolls_back_both_scroll_limits() {
     });
     vertical.fling_limit.set(50.0);
     horizontal.fling_limit.set(80.0);
-    composer.layout_root_mut().unwrap().layout_dirty = true;
+    let root = composer.layout_root_idx().unwrap();
+    composer.arena.mark_layout_dirty_at(root);
     {
         let _uncommitted = LayoutTransaction::new(&mut composer);
         assert!(!composer.layout_root().unwrap().layout_dirty);
