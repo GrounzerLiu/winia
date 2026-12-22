@@ -43,77 +43,119 @@ pub fn update_animations_at(frame_now: Instant) -> bool {
 
 /// Update every active animation; returns whether any is still running.
 pub fn update_animations() -> bool {
+    struct UpdateGuard {
+        still: Vec<Box<dyn AnimationInstance>>,
+        cstill: Vec<Motion<crate::graphics::Color>>,
+        finished_ids: Vec<StateId>,
+        pushed_base: usize,
+        finalized: bool,
+    }
+
+    impl UpdateGuard {
+        fn finalize(&mut self) -> bool {
+            if self.finalized {
+                return false;
+            }
+            self.finalized = true;
+            let mut list = ACTIVE_ANIMATIONS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut clist = ACTIVE_COLOR_ANIMATIONS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cancelled = CANCELLED_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+            // De-duplicate: an animation pushed outside the lock wins, so drop the older one for the same state.
+            for a in self.still.drain(..) {
+                let sid = a.state_id();
+                if !cancelled.contains(&sid) && !list.iter().any(|x| x.state_id() == sid) {
+                    list.push(a);
+                }
+            }
+            for c in self.cstill.drain(..) {
+                let sid = c.state.state_id();
+                if !cancelled.contains(&sid) && !clist.iter().any(|x| x.state.state_id() == sid) {
+                    clist.push(c);
+                }
+            }
+            let mut in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+            if self.pushed_base <= in_flight.len() {
+                in_flight.truncate(self.pushed_base);
+            } else {
+                in_flight.clear();
+            }
+            let depth = UPDATE_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            if depth == 1 {
+                in_flight.clear();
+                cancelled.clear();
+            }
+            // Drop owner records only for states that are no longer active in either list.
+            let mut owners = ANIMATION_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+            for sid in self.finished_ids.drain(..) {
+                let still_present = list.iter().any(|x| x.state_id() == sid)
+                    || clist.iter().any(|x| x.state.state_id() == sid);
+                if !still_present {
+                    owners.remove(&sid);
+                }
+            }
+            !list.is_empty() || !clist.is_empty()
+        }
+    }
+
+    impl Drop for UpdateGuard {
+        fn drop(&mut self) {
+            if !self.finalized {
+                let _ = self.finalize();
+            }
+        }
+    }
+
     UPDATE_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     // Take the animations out under the lock and run update outside it (running user code under the lock could deadlock).
-    let anims = std::mem::take(&mut *ACTIVE_ANIMATIONS.lock().unwrap());
-    let canims = std::mem::take(&mut *ACTIVE_COLOR_ANIMATIONS.lock().unwrap());
-    {
-        let mut in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap();
+    let anims = std::mem::take(&mut *ACTIVE_ANIMATIONS.lock().unwrap_or_else(|e| e.into_inner()));
+    let canims = std::mem::take(&mut *ACTIVE_COLOR_ANIMATIONS.lock().unwrap_or_else(|e| e.into_inner()));
+    let pushed_base = {
+        let mut in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = in_flight.len();
         for a in &anims {
             in_flight.push(a.state_id());
         }
         for c in &canims {
             in_flight.push(c.state.state_id());
         }
-    }
-    let mut finished_ids = Vec::new();
-    let mut still = Vec::new();
-    for mut a in anims {
+        base
+    };
+    let mut guard = UpdateGuard {
+        still: Vec::with_capacity(anims.len()),
+        cstill: Vec::with_capacity(canims.len()),
+        finished_ids: Vec::new(),
+        pushed_base,
+        finalized: false,
+    };
+    let mut anim_iter = anims.into_iter();
+    while let Some(mut a) = anim_iter.next() {
         let sid = a.state_id();
         let keep = a.update()
-            && !CANCELLED_IN_FLIGHT.lock().unwrap().contains(&sid);
+            && !CANCELLED_IN_FLIGHT
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&sid);
         if keep {
-            still.push(a);
+            guard.still.push(a);
         } else {
-            finished_ids.push(sid);
+            guard.finished_ids.push(sid);
         }
     }
-    let mut cstill = Vec::new();
-    for mut c in canims {
+    let mut canim_iter = canims.into_iter();
+    while let Some(mut c) = canim_iter.next() {
         let sid = c.state.state_id();
         let keep = c.update()
-            && !CANCELLED_IN_FLIGHT.lock().unwrap().contains(&sid);
+            && !CANCELLED_IN_FLIGHT
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&sid);
         if keep {
-            cstill.push(c);
+            guard.cstill.push(c);
         } else {
-            finished_ids.push(sid);
+            guard.finished_ids.push(sid);
         }
     }
-    let has_active = {
-        let mut list = ACTIVE_ANIMATIONS.lock().unwrap();
-        let mut clist = ACTIVE_COLOR_ANIMATIONS.lock().unwrap();
-        let mut cancelled = CANCELLED_IN_FLIGHT.lock().unwrap();
-        // De-duplicate: an animation pushed outside the lock wins, so drop the older one for the same state.
-        for a in still {
-            let sid = a.state_id();
-            if !cancelled.contains(&sid) && !list.iter().any(|x| x.state_id() == sid) {
-                list.push(a);
-            }
-        }
-        for c in cstill {
-            let sid = c.state.state_id();
-            if !cancelled.contains(&sid) && !clist.iter().any(|x| x.state.state_id() == sid) {
-                clist.push(c);
-            }
-        }
-        let mut in_flight = IN_FLIGHT_STATE_IDS.lock().unwrap();
-        in_flight.clear();
-        let depth = UPDATE_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-        if depth == 1 {
-            cancelled.clear();
-        }
-        // Drop owner records only for states that are no longer active in either list.
-        let mut owners = ANIMATION_OWNERS.lock().unwrap();
-        for sid in finished_ids {
-            let still_present = list.iter().any(|x| x.state_id() == sid)
-                || clist.iter().any(|x| x.state.state_id() == sid);
-            if !still_present {
-                owners.remove(&sid);
-            }
-        }
-        !list.is_empty() || !clist.is_empty()
-    };
-    has_active
+    guard.finalize()
 }
 
 /// Remove the animation for one state from every list (used by `InfiniteTransition::dispose`).

@@ -529,12 +529,8 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
         // build READS them, so the write wakes this group. A Mutex field changes nothing the Skip
         // decision compares, and the recomputed window/lane count/extent were silently discarded
         // (that was the root cause of both ignored tests).
-        let viewport_main = ctx
-            .remember(|| crate::runtime::state::State::new(0.0f32))
-            .peek();
-        let viewport_cross = ctx
-            .remember(|| crate::runtime::state::State::new(0.0f32))
-            .peek();
+        let viewport_main = ctx.remember(|| 0.0f32);
+        let viewport_cross = ctx.remember(|| 0.0f32);
         let cached_cross = viewport_cross.get();
         let lanes = match self.cells {
             GridCells::Fixed(cells) => cells.max(1),
@@ -579,7 +575,7 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
                 priced.push(height);
             }
             let mut shared = shared;
-            if shared.heights.keyed.len() > live_keys.len() {
+            if !shared.heights.keyed.is_empty() {
                 shared.heights.keyed.retain(|k, _| live_keys.contains(k));
             }
             let estimate = if measured_count > 0 {
@@ -758,6 +754,9 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
                 let item_key = key(index);
                 let group = crate::runtime::composer::mix_key(item_base, item_key);
                 ctx.key(group, |ctx| {
+                    if let Some(version) = self.content_version {
+                        ctx.changed(&version);
+                    }
                     // The item's position in the collection, so a reader says "3 of 40" instead of
                     // walking anonymous children (Compose's CollectionItemInfo on ogni item).
                     Stack::new()
@@ -1391,5 +1390,57 @@ mod tests {
             before.keys().collect::<Vec<_>>(),
             after.keys().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn staggered_grid_prunes_replaced_same_count_keys_and_honors_content_version() {
+        use std::sync::{Arc, Mutex};
+        let state = ScrollState::new();
+        let key_offset = Arc::new(Mutex::new(0u64));
+        let payload = Arc::new(Mutex::new("v1"));
+        let seen = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let mut composer = Composer::new();
+
+        let run = |composer: &mut Composer, offset: u64, version: u64, value: &'static str| {
+            *key_offset.lock().unwrap() = offset;
+            *payload.lock().unwrap() = value;
+            seen.lock().unwrap().clear();
+            let st = state.clone();
+            let ko = key_offset.clone();
+            let pl = payload.clone();
+            let sn = seen.clone();
+            composer.compose(crate::compose!(|ctx| {
+                let ko_k = ko.clone();
+                let pl_b = pl.clone();
+                let sn_b = sn.clone();
+                LazyVerticalStaggeredGrid::new()
+                    .lanes(GridCells::Fixed(2))
+                    .state(st)
+                    .content_version(version)
+                    .modifier(Modifier::new().width(200.0).height(200.0))
+                    .items_with(
+                        4,
+                        move |index| *ko_k.lock().unwrap() + index as u64,
+                        move |ctx, _index| {
+                            sn_b.lock().unwrap().push(*pl_b.lock().unwrap());
+                            Stack::new()
+                                .modifier(Modifier::new().height(40.0).fill_max_width())
+                                .build(ctx, |_| {});
+                        },
+                    )
+                    .build(ctx);
+            }));
+            composer.layout(Constraints::new(0.0, 200.0, 0.0, 200.0));
+        };
+
+        run(&mut composer, 0, 1, "v1");
+        assert_eq!(*seen.lock().unwrap(), vec!["v1", "v1", "v1", "v1"]);
+        // Same count, same keys, bumped content_version must refresh active tiles.
+        run(&mut composer, 0, 2, "v2");
+        assert_eq!(*seen.lock().unwrap(), vec!["v2", "v2", "v2", "v2"]);
+        // Same count, replaced keys must prune old keys from the keyed height cache on next build.
+        run(&mut composer, 100, 2, "v2");
+        run(&mut composer, 100, 3, "v3");
+        assert_eq!(*seen.lock().unwrap(), vec!["v3", "v3", "v3", "v3"]);
     }
 }

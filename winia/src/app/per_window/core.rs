@@ -1801,6 +1801,23 @@ impl PerWindow {
                     #[cfg(feature = "fps")]
                     crate::fps::note_frame_time(frame_total.as_secs_f32() * 1000.0);
                     #[cfg(feature = "fps")]
+                    if std::env::var_os("WINIA_FPS_LOG").is_some()
+                        && frame_total >= std::time::Duration::from_millis(16)
+                    {
+                        eprintln!(
+                            "[spike] total={:.2}ms compose={:.2}ms layout={:.2}ms draw={:.2}ms after_draw={:.2}ms",
+                            frame_total.as_secs_f64() * 1000.0,
+                            compose_elapsed.as_secs_f64() * 1000.0,
+                            layout_elapsed.saturating_sub(compose_elapsed).as_secs_f64() * 1000.0,
+                            draw_elapsed.as_secs_f64() * 1000.0,
+                            frame_total
+                                .saturating_sub(layout_elapsed)
+                                .saturating_sub(draw_elapsed)
+                                .as_secs_f64()
+                                * 1000.0,
+                        );
+                    }
+                    #[cfg(feature = "fps")]
                     if std::env::var_os("WINIA_FPS_TRACE").is_some() {
                         let total = frame_total;
                         debug_log!(

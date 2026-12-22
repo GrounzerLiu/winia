@@ -228,8 +228,8 @@ pub(super) fn node_may_overflow_cull_margin(node: &LayoutNode, margin: f32) -> b
     node.modifier.elements().iter().any(|el| match el {
         ModifierElement::GraphicsLayer { params } => {
             let gl = params.eval();
-            gl.translation_x.abs() > margin
-                || gl.translation_y.abs() > margin
+            gl.translation_x != 0.0
+                || gl.translation_y != 0.0
                 || gl.scale_x != 1.0
                 || gl.scale_y != 1.0
                 || gl.rotation_x != 0.0
@@ -296,19 +296,12 @@ pub(super) fn render_pass1(
 
     // Item animation (Compose's `animateItem`): the item is painted where it WAS, and the offset
     // travels to 0 as the layout settles; the alpha layer covers the whole item for enter/exit fade.
-    let item_host = node.modifier.item_animation_host().cloned();
+    let rect = Rect::new(x, y, x + w, y + h);
     let item_paint = if CAPTURING_ITEM.with(|c| c.get()) {
         None
     } else {
         node.item_paint.clone()
     };
-    if let Some(paint) = &item_paint {
-        capture_item(nodes, root_idx, idx, x, y, paint);
-    }
-    let _item_canvas =
-        ItemCanvasGuard::new(canvas, item_paint.as_ref(), Rect::new(x, y, x + w, y + h));
-
-    let rect = Rect::new(x, y, x + w, y + h);
 
     // VIEWPORT CULL. A node whose box cannot reach the visible region is skipped together with its
     // whole subtree. Compose gets the same effect from Skia's clip quick-reject — but that only
@@ -318,8 +311,11 @@ pub(super) fn render_pass1(
     //
     // MARGIN covers what paints OUTSIDE the node's own box: elevation shadows and their blur, the
     // focus ring, and the slack the scroll clip already grants its content.
+    // Item animation offsets can shift a node back into the viewport, so skip culling when active.
     const CULL_MARGIN: f32 = 128.0;
-    if let Some(clip) = canvas.local_clip_bounds() {
+    if item_paint.is_none()
+        && let Some(clip) = canvas.local_clip_bounds()
+    {
         let reachable = rect.right + CULL_MARGIN > clip.left
             && rect.left - CULL_MARGIN < clip.right
             && rect.bottom + CULL_MARGIN > clip.top
@@ -332,7 +328,7 @@ pub(super) fn render_pass1(
                 }
                 // This node cannot paint inside the clip, but it does not clip its children.
                 // Skip its own paint work while still visiting descendants so overflowing text,
-                // large translations, wide shadows, or custom draw nodes cannot vanish silently.
+                // translations, wide shadows, or custom draw nodes cannot vanish silently.
                 if node.children_have_z {
                     for child in crate::layout::node::paint_order(nodes, &node.children) {
                         render_pass1(nodes, root_idx, child, canvas, x, y, false, rootless);
@@ -346,6 +342,14 @@ pub(super) fn render_pass1(
             }
         }
     }
+
+    // Item animation (Compose's `animateItem`): run exit-picture capture after viewport culling so
+    // off-screen non-animating nodes never record pictures.
+    let item_host = node.modifier.item_animation_host().cloned();
+    if let Some(paint) = &item_paint {
+        capture_item(nodes, root_idx, idx, x, y, paint);
+    }
+    let _item_canvas = ItemCanvasGuard::new(canvas, item_paint.as_ref(), rect);
 
     // The box this node's OWN content occupies: `rect` minus whatever its
     // `Modifier::minimum_interactive_size` moved inward. Compose gets the same split by nesting —

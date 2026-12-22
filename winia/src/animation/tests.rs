@@ -2968,30 +2968,70 @@ fn window_owned_animation_does_not_mark_sibling_window_animating() {
     clear_all_animations();
 }
 
-/// B4: `is_animating` and `has_animation_for_state` remain true while `update_animations` is
-/// executing, and calling `cancel_animation` inside an `on_finish` / reactive path drops it.
+/// B4: `is_animating` and `has_animation_for_state` stay honest inside a real `on_finish`
+/// callback during `update_animations`, and canceling a sibling motion inside that callback
+/// prevents re-insertion.
 #[test]
 fn cancel_during_update_animations_is_not_reinserted() {
     let _guard = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     clear_all_animations();
-    let _clock = TestClock::install();
-    let s = State::new(0.0f32);
-    let sid = s.state_id();
-    push_animatable(
-        s.clone(),
+    let clock = TestClock::install();
+    let finisher = State::new(0.0f32);
+    let sibling = State::new(0.0f32);
+    let sibling_id = sibling.state_id();
+    let saw_sibling_in_flight = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_sibling_cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_in = saw_sibling_in_flight.clone();
+    let saw_cancel = saw_sibling_cancelled.clone();
+    let sib_handle = sibling.clone();
+    push_animatable_with_velocity_and_done(
+        finisher,
         100.0,
-        AnimationSpec::Tween(TweenSpec::new(Duration::from_millis(200), interpolator::fast_out_slow_in())),
+        AnimationSpec::Tween(TweenSpec::new(Duration::from_millis(50), interpolator::fast_out_slow_in())),
+        0.0,
+        move || {
+            let live_before = is_animating() && has_animation_for_state(sibling_id);
+            saw_in.store(live_before, std::sync::atomic::Ordering::Release);
+            cancel_animation(&sib_handle);
+            saw_cancel.store(!has_animation_for_state(sibling_id), std::sync::atomic::Ordering::Release);
+        },
     );
-    assert!(has_animation_for_state(sid));
-    UPDATE_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    IN_FLIGHT_STATE_IDS.lock().unwrap().push(sid);
-    assert!(is_animating());
-    assert!(has_animation_for_state(sid));
-    cancel_animation_by_id(sid);
-    assert!(!has_animation_for_state(sid));
+    push_animatable(
+        sibling.clone(),
+        100.0,
+        AnimationSpec::Tween(TweenSpec::new(Duration::from_millis(500), interpolator::fast_out_slow_in())),
+    );
+    clock.advance(Duration::from_millis(80));
+    let still_active = update_animations();
+    assert!(saw_sibling_in_flight.load(std::sync::atomic::Ordering::Acquire));
+    assert!(saw_sibling_cancelled.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!still_active, "sibling cancelled during on_finish must not be reinserted");
     assert!(!is_animating());
-    IN_FLIGHT_STATE_IDS.lock().unwrap().clear();
-    CANCELLED_IN_FLIGHT.lock().unwrap().clear();
-    UPDATE_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    clear_all_animations();
+}
+
+/// B4: a panic inside an animation callback must unwind cleanly without leaking `IN_FLIGHT` or
+/// leaving `is_animating()` stuck true forever.
+#[test]
+fn panic_during_update_animations_cleans_in_flight_guard() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_animations();
+    let clock = TestClock::install();
+    let panicker = State::new(0.0f32);
+    let panicker_id = panicker.state_id();
+    push_animatable_with_velocity_and_done(
+        panicker,
+        100.0,
+        AnimationSpec::Tween(TweenSpec::new(Duration::from_millis(50), interpolator::fast_out_slow_in())),
+        0.0,
+        || panic!("simulated animation callback panic"),
+    );
+    clock.advance(Duration::from_millis(80));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(update_animations));
+    assert!(res.is_err());
+    assert_eq!(UPDATE_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire), 0);
+    assert!(IN_FLIGHT_STATE_IDS.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
+    assert!(!has_animation_for_state(panicker_id));
+    assert!(!is_animating());
     clear_all_animations();
 }

@@ -1030,6 +1030,12 @@ fn safe_cull_preserves_overflow_sources_and_allows_clipped_containers() {
     translated.modifier = crate::modifier::Modifier::new().graphics_layer(gl);
     assert!(node_may_overflow_cull_margin(&translated, 128.0));
 
+    let mut small_translated = LayoutNode::default();
+    let mut gl_small = GraphicsLayerParams::default();
+    gl_small.translation_x = 24.0;
+    small_translated.modifier = crate::modifier::Modifier::new().graphics_layer(gl_small);
+    assert!(node_may_overflow_cull_margin(&small_translated, 128.0));
+
     let mut wide_shadow = LayoutNode::default();
     wide_shadow.modifier = crate::modifier::Modifier::new().drop_shadow(
         Shape::Rectangle,
