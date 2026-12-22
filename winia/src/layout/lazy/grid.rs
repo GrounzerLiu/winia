@@ -76,8 +76,10 @@ struct Line {
 /// and different as soon as the shape changes — what the Skip decision needs.
 fn shape_key(first: u64, items: usize, cells: usize, spacing: f32) -> u64 {
     const PRIME: u64 = 0x1000_0000_01b3;
-    let mut hash = first ^ 0xcbf2_9ce4_8422_2325;
-    for value in [items as u64, cells as u64, spacing.to_bits() as u64] {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    // Mix `first` with the prime BEFORE folding `items`: XOR-ing both directly made
+    // `(first=0, items=4)` collide with `(first=7, items=3)` because `0 ^ 4 == 7 ^ 3`.
+    for value in [first, items as u64, cells as u64, spacing.to_bits() as u64] {
         hash ^= value;
         hash = hash.wrapping_mul(PRIME);
         hash ^= hash >> 29;
@@ -859,6 +861,42 @@ mod tests {
         assert!(
             shapes.iter().all(|cells| *cells == 3),
             "three 100 dp cells fit the 320 dp width without an external state: {shapes:?}"
+        );
+    }
+
+    /// Regression test for lazy_grid_demo clicking `cells +` (3 -> 4) with every 5th item spanning
+    /// two slots: line 0 (`first=0, items=4`) and line 2 (`first=7, items=3`) used to share the
+    /// exact same `shape_key` because `0 ^ 4 == 7 ^ 3`, panicking in `IntervalList::rebuild`.
+    #[test]
+    fn rechunking_with_spans_keeps_every_line_key_unique() {
+        let state = LazyListState::new();
+        let mut composer = Composer::new();
+        for cells in [3usize, 4, 5, 6, 2, 1, 4] {
+            let s = state.clone();
+            grid_frame(
+                &mut composer,
+                Constraints::new(0.0, 480.0, 0.0, 240.0),
+                |ctx| {
+                    LazyVerticalGrid::new()
+                        .cells(GridCells::Fixed(cells))
+                        .state(s.clone())
+                        .spacing(8.0)
+                        .cross_spacing(8.0)
+                        .modifier(Modifier::new().fill_max_width().height(240.0))
+                        .items_with(
+                            62,
+                            |index| index as u64,
+                            |index| if index % 5 == 4 { 2 } else { 1 },
+                            cell,
+                        )
+                        .build(ctx);
+                },
+            );
+        }
+        assert_ne!(
+            shape_key(0, 4, 4, 8.0),
+            shape_key(7, 3, 4, 8.0),
+            "distinct (first, items) pairs must not cancel out via raw XOR"
         );
     }
 }
