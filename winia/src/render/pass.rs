@@ -559,14 +559,24 @@ pub(super) fn render_pass1(
         if alpha < 0.999 {
             let mut paint = skia_safe::Paint::default();
             paint.set_alpha_f(alpha);
-            let local_bounds = Rect::from_xywh(x, y, w, h);
-            #[cfg(feature = "fps")]
-            crate::fps::note_save_layer(Some(local_bounds));
-            canvas.save_layer(
-                &skia_safe::canvas::SaveLayerRec::default()
-                    .bounds(&local_bounds)
-                    .paint(&paint),
+            let clip_none = matches!(
+                crate::transition::overlay_clip_of(&node.modifier),
+                crate::transition::OverlayClip::None
             );
+            let layer_bounds = if clip_none {
+                None
+            } else {
+                Some(Rect::from_xywh(x, y, w, h))
+            };
+            #[cfg(feature = "fps")]
+            crate::fps::note_save_layer(layer_bounds);
+            let rec = match layer_bounds.as_ref() {
+                Some(bounds) => skia_safe::canvas::SaveLayerRec::default()
+                    .bounds(bounds)
+                    .paint(&paint),
+                None => skia_safe::canvas::SaveLayerRec::default().paint(&paint),
+            };
+            canvas.save_layer(&rec);
             layered = true;
         }
         (
