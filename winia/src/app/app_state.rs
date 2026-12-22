@@ -37,6 +37,64 @@ pub(crate) struct AppState {
     pub(crate) was_animating: bool,
 }
 
+impl AppState {
+    /// Earliest scheduled wakeup across all windows and timer sources (animations, owed retries,
+    /// pending state requests, pending double-tap timeouts, long-press deadlines, and trailing
+    /// refresh-rate checks).
+    pub(crate) fn earliest_wakeup_deadline(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        let mut deadline: Option<std::time::Instant> = None;
+        let animating = crate::animation::is_animating();
+        for pw in self.windows.values() {
+            let can_render = !pw.clock.render_disabled
+                && pw
+                    .skia_window
+                    .as_ref()
+                    .is_some_and(|sw| !sw.renderer_unavailable());
+            if can_render {
+                if animating {
+                    if let Some(due) = pw.clock.next_frame_deadline {
+                        deadline = crate::app::min_deadline(deadline, due.max(now));
+                    }
+                }
+                if pw.clock.force_redraw {
+                    if let Err(due) = crate::app::frame_throttle_due(
+                        pw.clock.next_frame_deadline,
+                        pw.clock.last_render_time,
+                        pw.clock.frame_interval,
+                        now,
+                    ) {
+                        deadline = crate::app::min_deadline(deadline, due);
+                    }
+                }
+                if pw.composer.has_pending_states() {
+                    let due = pw.clock.last_request_time + pw.clock.frame_interval;
+                    if due > now {
+                        deadline = crate::app::min_deadline(deadline, due);
+                    }
+                }
+            }
+            if let Some(due) = pw.clock.pending_refresh_check_at {
+                deadline = crate::app::min_deadline(deadline, due);
+            }
+            for tap in &pw.input.pending_taps {
+                deadline = crate::app::min_deadline(deadline, tap.deadline);
+            }
+            if let Some(due) = pw
+                .input
+                .tracker
+                .as_ref()
+                .and_then(|tracker| tracker.long_press_deadline())
+            {
+                deadline = crate::app::min_deadline(deadline, due);
+            }
+        }
+        deadline
+    }
+}
+
 mod handlers;
 
 #[cfg(test)]

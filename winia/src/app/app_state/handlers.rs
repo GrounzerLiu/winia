@@ -346,6 +346,12 @@ impl ApplicationHandler for AppState {
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.pump_back_events();
         self.apply_window_commands(event_loop);
+        let now = std::time::Instant::now();
+        if let Some(d) = self.earliest_wakeup_deadline(now) {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(d));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
     }
 
     fn new_events(&mut self, event_loop: &dyn ActiveEventLoop, _cause: StartCause) {
@@ -374,6 +380,10 @@ impl ApplicationHandler for AppState {
         }
         // Wait + request_redraw drives the animation itself (avoids dropping frames when racing between Poll and Wait).
         event_loop.set_control_flow(ControlFlow::Wait);
+        let pass_now = std::time::Instant::now();
+        for pw in self.windows.values_mut() {
+            pw.poll_pending_refresh_check(pass_now);
+        }
         // Advance the animations on every pass (independent of windows, so multi-window and child-window animations advance correctly).
         // Animations (ripples and state-layer transitions register in the global animation list too — they drive redraws automatically).
         let animating = crate::animation::update_animations();
@@ -382,8 +392,12 @@ impl ApplicationHandler for AppState {
             // frame is woken (no freeze), while request throttling (at least a frame interval since
             // the last render) limits WM_PAINT production — fixing the 55k/s self-driven spin.
             let now = std::time::Instant::now();
-            let mut next_anim_deadline: Option<std::time::Instant> = None;
             for pw in self.windows.values_mut() {
+                if pw.clock.render_disabled {
+                    pw.clock.force_redraw = false;
+                    pw.clock.next_frame_deadline = None;
+                    continue;
+                }
                 let due = pw.clock.next_frame_deadline.unwrap_or(now);
                 if now >= due {
                     pw.clock.last_request_time = now;
@@ -392,20 +406,16 @@ impl ApplicationHandler for AppState {
                     {
                         sw.request_redraw();
                     }
-                } else {
-                    next_anim_deadline = Some(match next_anim_deadline {
-                        Some(existing) => existing.min(due),
-                        None => due,
-                    });
                 }
-            }
-            if let Some(d) = next_anim_deadline {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(d));
             }
         } else if self.was_animating {
             // Animations just stopped: force a final frame (the request from the last set may have been skipped).
             for pw in self.windows.values_mut() {
                 pw.clock.next_frame_deadline = None;
+                if pw.clock.render_disabled {
+                    pw.clock.force_redraw = false;
+                    continue;
+                }
                 if let Some(ref sw) = pw.skia_window
                     && !sw.renderer_unavailable()
                 {
@@ -419,22 +429,28 @@ impl ApplicationHandler for AppState {
         // update skipped by frame throttling). A throttled pass is not dropped: WaitUntil retries
         // at the next available moment, so a one-off update does not wait for an external event.
         let now = std::time::Instant::now();
-        let mut retry_deadline: Option<std::time::Instant> = None;
         for pw in self.windows.values_mut() {
-            // An owed render aligns on last_render (force_redraw is set when frame throttling skips one).
+            if pw.clock.render_disabled {
+                pw.clock.force_redraw = false;
+                continue;
+            }
+            // An owed render uses the same deadline gate as `RedrawRequested` so retry timing
+            // cannot disagree with the phase-locked frame clock.
             if pw.clock.force_redraw {
-                if now.duration_since(pw.clock.last_render_time) >= pw.clock.frame_interval {
-                    if let Some(ref sw) = pw.skia_window
-                        && !sw.renderer_unavailable()
-                    {
-                        sw.request_redraw();
+                match crate::app::frame_throttle_due(
+                    pw.clock.next_frame_deadline,
+                    pw.clock.last_render_time,
+                    pw.clock.frame_interval,
+                    now,
+                ) {
+                    Ok(()) => {
+                        if let Some(ref sw) = pw.skia_window
+                            && !sw.renderer_unavailable()
+                        {
+                            sw.request_redraw();
+                        }
                     }
-                } else {
-                    let d = pw.clock.last_render_time + pw.clock.frame_interval;
-                    retry_deadline = Some(match retry_deadline {
-                        Some(e) => e.min(d),
-                        None => d,
-                    });
+                    Err(_due) => {}
                 }
             }
             // Pending states throttle on last_request (at most once per frame while an animation keeps them pending).
@@ -446,42 +462,24 @@ impl ApplicationHandler for AppState {
                     {
                         sw.request_redraw();
                     }
-                } else {
-                    let d = pw.clock.last_request_time + pw.clock.frame_interval;
-                    retry_deadline = Some(match retry_deadline {
-                        Some(e) => e.min(d),
-                        None => d,
-                    });
                 }
             }
-        }
-        if let Some(d) = retry_deadline {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(d));
         }
         // Fire a deferred tap when its timeout expires (Compose detectTapGestures: with an
         // onDoubleTap, onTap fires after a delay) — fired at once when overdue, otherwise a WaitUntil
         // timer wakes us (an idle window still fires it after the double-tap window closes, with no
         // input event needed).
         let now = std::time::Instant::now();
-        let mut next_tap_deadline: Option<std::time::Instant> = None;
         for pw in self.windows.values_mut() {
             let mut kept = Vec::new();
             for t in std::mem::take(&mut pw.input.pending_taps) {
                 if t.deadline <= now {
                     pw.fire_pending_tap(t);
                 } else {
-                    let d = t.deadline;
                     kept.push(t);
-                    next_tap_deadline = Some(match next_tap_deadline {
-                        Some(e) => e.min(d),
-                        None => d,
-                    });
                 }
             }
             pw.input.pending_taps = kept;
-        }
-        if let Some(d) = next_tap_deadline {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(d));
         }
         // Long press fires AT its deadline, while the finger is still down (Compose
         // `detectTapGestures`: `onLongPress` arrives during the press, not on release). The tracker
@@ -489,7 +487,6 @@ impl ApplicationHandler for AppState {
         //
         // Nothing is duplicated for it: the gesture, its slot and its arena are already on the
         // window, so the deadline only has to be remembered until it passes.
-        let mut next_long_press: Option<std::time::Instant> = None;
         for pw in self.windows.values_mut() {
             let fired = pw
                 .input
@@ -505,20 +502,6 @@ impl ApplicationHandler for AppState {
                     }
                 }
             }
-            if let Some(deadline) = pw
-                .input
-                .tracker
-                .as_ref()
-                .and_then(|tracker| tracker.long_press_deadline())
-            {
-                next_long_press = Some(match next_long_press {
-                    Some(existing) => existing.min(deadline),
-                    None => deadline,
-                });
-            }
-        }
-        if let Some(d) = next_long_press {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(d));
         }
         // Fallback consumption of DevTools events: only walk windows with queued events, so an event
         // batch does not spin through every window; legacy target 0 only ever matches the parent.
@@ -639,7 +622,12 @@ impl ApplicationHandler for AppState {
         // A draw-layer (paint-only) change: repaint, do not recompose.
         if crate::runtime::state::take_paint_redraw() {
             for pw in self.windows.values() {
-                if let Some(ref sw) = pw.skia_window {
+                if pw.clock.render_disabled {
+                    continue;
+                }
+                if let Some(ref sw) = pw.skia_window
+                    && !sw.renderer_unavailable()
+                {
                     sw.request_redraw();
                 }
             }
@@ -647,26 +635,22 @@ impl ApplicationHandler for AppState {
         // An async State change wakes the event loop and then needs request_redraw (throttled to at
         // most one per frame interval — an animation notifies every frame and would otherwise storm).
         let now = std::time::Instant::now();
-        let mut retry_deadline: Option<std::time::Instant> = None;
         for pw in self.windows.values_mut() {
+            if pw.clock.render_disabled {
+                pw.clock.force_redraw = false;
+                continue;
+            }
             if pw.composer.has_pending_states() {
                 if now.duration_since(pw.clock.last_request_time) >= pw.clock.frame_interval {
                     pw.clock.last_request_time = now;
-                    if let Some(ref sw) = pw.skia_window {
+                    if let Some(ref sw) = pw.skia_window
+                        && !sw.renderer_unavailable()
+                    {
                         sw.request_redraw();
                     }
-                } else {
-                    // A throttled pass is not dropped: retry when due (a one-off update does not wait for an external event).
-                    let d = pw.clock.last_request_time + pw.clock.frame_interval;
-                    retry_deadline = Some(match retry_deadline {
-                        Some(e) => e.min(d),
-                        None => d,
-                    });
                 }
             }
-        }
-        if let Some(d) = retry_deadline {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(d));
+            let _ = pw.poll_pending_refresh_check(now);
         }
     }
 
@@ -1167,7 +1151,6 @@ impl AppState {
                 if let Some(ref sw) = pw.skia_window {
                     sw.request_redraw();
                 }
-                event_loop.set_control_flow(ControlFlow::Poll);
                 let nodes = pw.composer.arena_nodes();
                 if let Some(r) = pw.composer.layout_root_idx() {
                     let fid = crate::layout::node::get_focus_id(nodes, r);
@@ -1293,7 +1276,6 @@ impl AppState {
                     if let Some(ref sw) = pw.skia_window {
                         sw.request_redraw();
                     }
-                    event_loop.set_control_flow(ControlFlow::Poll);
                 }
             }
             WindowEvent::Ime(ime) => {
@@ -1516,8 +1498,11 @@ impl AppState {
                 let l = s.to_logical::<f32>(pw.scale_factor);
                 pw.width = l.width;
                 pw.height = l.height;
-                if let Some(ref mut sw) = pw.skia_window {
-                    sw.resize();
+                // Coalesce swapchain reconfiguration into RedrawRequested: `Surface::configure`
+                // waits for GPU idle on every call, so reconfiguring on every ~125 Hz drag event
+                // stalls the GPU pipeline.
+                if s.width > 0 && s.height > 0 {
+                    pw.clock.pending_resize = Some((s.width, s.height));
                 }
                 // No force_redraw here: while dragging, SurfaceResized arrives at mouse rate (~125 Hz),
                 // and rendering unconditionally would bypass frame throttling (measured 3.6 ms/frame).
@@ -1746,31 +1731,35 @@ impl AppState {
                 let now = std::time::Instant::now();
                 if pw.clock.render_disabled {
                     // Crash boundary (P3-3): stop updating after repeated panics — keep the last picture.
+                    pw.clock.force_redraw = false;
+                    pw.clock.next_frame_deadline = None;
                     return;
                 }
-                if !pw.clock.force_redraw
-                    && pw
-                        .clock
-                        .next_frame_deadline
-                        .is_some_and(|due| now < due)
+                if crate::app::frame_throttle_due(
+                    pw.clock.next_frame_deadline,
+                    pw.clock.last_render_time,
+                    pw.clock.frame_interval,
+                    now,
+                )
+                .is_err()
                 {
                     // Frame throttling hit: do not drop this update — record a render owed (force_redraw),
                     // and the next available frame re-sends request_redraw from new_events. The original
                     // implementation skipped outright, so a one-off state change (a deferred double-tap
                     // tap) only refreshed on the next external event.
                     pw.clock.force_redraw = true;
-                    let retry_due = pw
-                        .clock
-                        .next_frame_deadline
-                        .unwrap_or(pw.clock.last_render_time + pw.clock.frame_interval);
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(retry_due));
                 } else {
+                    if let Some((w, h)) = pw.clock.pending_resize.take()
+                        && let Some(ref mut sw) = pw.skia_window
+                    {
+                        sw.resize_to(w, h);
+                    }
                     pw.clock.last_render_time = now;
-                    let interval = pw.clock.frame_interval;
-                    let next_due = match pw.clock.next_frame_deadline {
-                        Some(prev) if now.duration_since(prev) < interval => prev + interval,
-                        _ => now + interval,
-                    };
+                    let next_due = crate::app::advance_frame_deadline(
+                        pw.clock.next_frame_deadline,
+                        now,
+                        pw.clock.frame_interval,
+                    );
                     pw.clock.next_frame_deadline = Some(next_due);
                     // Crash boundary (P3-3): a panic in compose/layout/draw (user content code, a skia
                     // exception) does not crash the window — it is caught, the frame is skipped (the
@@ -1877,7 +1866,6 @@ impl AppState {
                                     }
                                 } else {
                                     pw.clock.force_redraw = true;
-                                    event_loop.set_control_flow(ControlFlow::WaitUntil(due));
                                 }
                             }
                         }
@@ -1899,6 +1887,8 @@ impl AppState {
                                     "[render-panic] 30 consecutive panics — stopping rendering for this window (avoiding a panic storm)"
                                 );
                                 pw.clock.render_disabled = true;
+                                pw.clock.force_redraw = false;
+                                pw.clock.next_frame_deadline = None;
                             }
                             // force_redraw stays true — the next frame tries again (unless rendering stopped).
                         }

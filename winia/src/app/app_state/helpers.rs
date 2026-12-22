@@ -227,14 +227,10 @@ impl AppState {
         let window_id = w.id();
         let sf = w.scale_factor();
         // Match the frame interval to the screen refresh rate (refresh_rate_millihertz: 60000 = 60 Hz) — must be read before `w` is moved.
-        let mhz_opt = w
-            .current_monitor()
-            .and_then(|m| m.current_video_mode())
-            .and_then(|v| v.refresh_rate_millihertz())
-            .map(|m| m.get());
+        let mhz_opt = crate::app::query_window_refresh_mhz(&**w);
         let frame_interval = mhz_opt
-            .map(|mhz| std::time::Duration::from_nanos(1_000_000_000_000 / mhz as u64))
-            .unwrap_or(std::time::Duration::from_millis(16));
+            .and_then(crate::app::interval_from_millihertz)
+            .unwrap_or(crate::app::DEFAULT_FRAME_INTERVAL);
         // Which refresh rate the window was actually created under, and the interval derived from it:
         // the number every pacing decision below uses, and until now it was never printed (a 300 Hz
         // panel and a 60 Hz one differ by 5x here, so "how many frames did that animation cost" cannot

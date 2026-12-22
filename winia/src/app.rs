@@ -304,16 +304,89 @@ pub(crate) enum FocusDir {
 }
 
 /// Queries the refresh rate of the monitor the window is on and returns the frame interval (mHz:
-/// 300000 = 300 Hz). None when the query fails; the caller keeps the old value (creation falls back to 16 ms).
-fn current_frame_interval(sw: &WgpuWindow) -> Option<std::time::Duration> {
-    let mhz = sw
+/// Default frame interval used when the monitor refresh rate is unavailable (60 Hz: 16.667 ms).
+pub(crate) const DEFAULT_FRAME_INTERVAL: std::time::Duration =
+    std::time::Duration::from_nanos(16_666_667);
+
+/// Convert a monitor refresh rate in millihertz (300000 = 300 Hz) to a frame interval.
+pub(crate) fn interval_from_millihertz(mhz: u32) -> Option<std::time::Duration> {
+    if mhz == 0 {
+        return None;
+    }
+    Some(std::time::Duration::from_nanos(1_000_000_000_000 / mhz as u64))
+}
+
+/// Queries the refresh rate of the monitor the window is on and returns the frame interval (mHz:
+/// 300000 = 300 Hz). None when the query fails; the caller keeps the old value (creation falls back
+/// to [`DEFAULT_FRAME_INTERVAL`]).
+pub(crate) fn query_window_refresh_mhz(window: &dyn winit::window::Window) -> Option<u32> {
+    window
         .current_monitor()
         .and_then(|m| m.current_video_mode())
         .and_then(|v| v.refresh_rate_millihertz())
-        .map(|m| m.get())?;
-    Some(std::time::Duration::from_nanos(
-        1_000_000_000_000 / mhz as u64,
-    ))
+        .map(|m| m.get())
+}
+
+fn current_frame_interval(sw: &WgpuWindow) -> Option<std::time::Duration> {
+    query_window_refresh_mhz(sw.window()).and_then(interval_from_millihertz)
+}
+
+/// Accumulate the earliest wakeup deadline across independent scheduling sources.
+pub(crate) fn min_deadline(
+    current: Option<std::time::Instant>,
+    candidate: std::time::Instant,
+) -> Option<std::time::Instant> {
+    Some(match current {
+        Some(existing) => existing.min(candidate),
+        None => candidate,
+    })
+}
+
+/// Decide whether a `RedrawRequested` pass may render now under the phase-locked frame clock.
+///
+/// Even when `force_redraw` marks an owed frame (after a throttled pass, stopped animation, or
+/// panic retry), early OS redraws must wait for `next_frame_deadline` so wheel/resize/pointer
+/// events cannot bypass the display refresh cap.
+pub(crate) fn frame_throttle_due(
+    next_frame_deadline: Option<std::time::Instant>,
+    last_render_time: std::time::Instant,
+    frame_interval: std::time::Duration,
+    now: std::time::Instant,
+) -> Result<(), std::time::Instant> {
+    match next_frame_deadline {
+        Some(due) if now < due => Err(due),
+        Some(_) => Ok(()),
+        None => {
+            let fallback = last_render_time + frame_interval;
+            if now < fallback && frame_interval > std::time::Duration::ZERO {
+                Err(fallback)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Advance the phase-locked target deadline after admitting a render at `now`.
+pub(crate) fn advance_frame_deadline(
+    previous: Option<std::time::Instant>,
+    now: std::time::Instant,
+    interval: std::time::Duration,
+) -> std::time::Instant {
+    match previous {
+        Some(prev) if now >= prev && now.duration_since(prev) < interval => prev + interval,
+        _ => now + interval,
+    }
+}
+
+/// Recompute the next wakeup deadline when a window's refresh interval changes mid-flight.
+pub(crate) fn rephase_deadline_for_interval(
+    next_frame_deadline: Option<std::time::Instant>,
+    last_render_time: std::time::Instant,
+    now: std::time::Instant,
+    new_interval: std::time::Duration,
+) -> Option<std::time::Instant> {
+    next_frame_deadline.map(|_| (last_render_time + new_interval).max(now))
 }
 
 // ── WindowThemeState ──
@@ -359,10 +432,11 @@ pub(crate) struct FrameClock {
     /// now - last_render = I - ε < I and is always rejected).
     pub(crate) last_request_time: std::time::Instant,
     /// Frame interval, aligned to the screen refresh rate (read from the monitor at window creation;
-    /// a refresh-rate change needs a new window, since there is no dynamic tracking today).
+    /// dynamically re-queried after `Moved`/`ScaleFactorChanged` with a 300 ms trailing debounce).
     pub(crate) frame_interval: std::time::Duration,
-    /// Forced render: frames that must be drawn (resize, animations stopping), fixing the broken
-    /// request chain when a frame is skipped.
+    /// Owed render: marks that a frame must still be drawn when `next_frame_deadline` arrives
+    /// (after a throttled pass, stopped animation, resize, or caught panic). Does not bypass the
+    /// throttle gate.
     pub(crate) force_redraw: bool,
     /// Crash boundary (P3-3): consecutive render panics, so a panic storm stops redrawing.
     pub(crate) consecutive_panics: u32,
@@ -376,6 +450,10 @@ pub(crate) struct FrameClock {
     pub(crate) next_frame_deadline: Option<std::time::Instant>,
     /// Last refresh-rate query (Moved/ScaleFactorChanged fire often, so this debounces for 300 ms).
     pub(crate) last_refresh_check: std::time::Instant,
+    /// Deadline for a trailing refresh-rate check when a burst arrived inside the 300 ms debounce.
+    pub(crate) pending_refresh_check_at: Option<std::time::Instant>,
+    /// Latest physical surface size reported by `SurfaceResized`, applied once before rendering.
+    pub(crate) pending_resize: Option<(u32, u32)>,
 }
 
 impl Default for FrameClock {
@@ -383,13 +461,15 @@ impl Default for FrameClock {
         Self {
             frame_counter: 0,
             last_request_time: std::time::Instant::now(),
-            frame_interval: std::time::Duration::from_millis(16),
+            frame_interval: DEFAULT_FRAME_INTERVAL,
             force_redraw: false,
             consecutive_panics: 0,
             render_disabled: false,
             last_render_time: std::time::Instant::now(),
             next_frame_deadline: None,
             last_refresh_check: std::time::Instant::now(),
+            pending_refresh_check_at: None,
+            pending_resize: None,
         }
     }
 }

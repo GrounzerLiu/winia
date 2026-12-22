@@ -275,8 +275,18 @@ impl PerWindow {
 
     /// Record platform occlusion (hidden, minimised, off-desktop) and move accordingly.
     pub(crate) fn set_occluded(&mut self, occluded: bool) {
+        let was_occluded = self.occluded;
         self.occluded = occluded;
         self.sync_lifecycle();
+        if !occluded && !self.clock.render_disabled {
+            if let Some(ref mut sw) = self.skia_window {
+                if was_occluded || sw.renderer_occluded() {
+                    sw.clear_occluded();
+                    self.clock.force_redraw = true;
+                    sw.request_redraw();
+                }
+            }
+        }
     }
 
     pub(crate) fn new(
@@ -599,8 +609,29 @@ impl PerWindow {
         const RECHECK_MIN: std::time::Duration = std::time::Duration::from_millis(300);
         let now = std::time::Instant::now();
         if now.duration_since(self.clock.last_refresh_check) < RECHECK_MIN {
+            let due = self.clock.last_refresh_check + RECHECK_MIN;
+            self.clock.pending_refresh_check_at = Some(match self.clock.pending_refresh_check_at {
+                Some(existing) => existing.min(due),
+                None => due,
+            });
             return;
         }
+        self.run_refresh_interval_check(now);
+    }
+
+    /// Run a scheduled trailing refresh-rate check if its deadline has elapsed.
+    pub(crate) fn poll_pending_refresh_check(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let due = self.clock.pending_refresh_check_at?;
+        if now >= due {
+            self.run_refresh_interval_check(now);
+            self.clock.pending_refresh_check_at
+        } else {
+            Some(due)
+        }
+    }
+
+    fn run_refresh_interval_check(&mut self, now: std::time::Instant) {
+        self.clock.pending_refresh_check_at = None;
         self.clock.last_refresh_check = now;
         let Some(ref sw) = self.skia_window else {
             return;
@@ -615,6 +646,13 @@ impl PerWindow {
                 interval
             );
             self.clock.frame_interval = interval;
+            self.clock.next_frame_deadline = rephase_deadline_for_interval(
+                self.clock.next_frame_deadline,
+                self.clock.last_render_time,
+                now,
+                interval,
+            );
+            self.clock.last_request_time = now.checked_sub(interval).unwrap_or(now);
             if let Some(ref sw) = self.skia_window {
                 sw.request_redraw();
             }

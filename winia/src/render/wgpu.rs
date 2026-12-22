@@ -288,6 +288,19 @@ impl WgpuWindow {
         }
     }
 
+    /// Reconfigure the swapchain only when the target physical size differs from the current
+    /// surface configuration (wgpu waits for GPU idle on every `Surface::configure`).
+    pub(crate) fn resize_to(&mut self, width: u32, height: u32) {
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.resize(width, height);
+        }
+    }
+
+    /// Clear cached occlusion when the platform reports the window is visible again.
+    pub(crate) fn clear_occluded(&mut self) {
+        self.occluded = false;
+    }
+
     pub(crate) fn draw(&mut self, draw_fn: impl FnOnce(&mut Surface)) -> bool {
         if !self.ensure_renderer() {
             return false;
@@ -304,7 +317,7 @@ impl WgpuWindow {
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 let size = self.window.surface_size();
-                renderer.resize(size.width.max(1), size.height.max(1));
+                renderer.reconfigure(size.width.max(1), size.height.max(1));
                 self.window.request_redraw();
                 return false;
             }
@@ -593,6 +606,16 @@ impl GpuSurface {
     }
 
     fn resize(&mut self, width: u32, height: u32) {
+        if !should_reconfigure_surface(self.config.width, self.config.height, width, height) {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.configure();
+    }
+
+    /// Always reconfigure the swapchain (used for `Outdated`/`Lost` recovery even at the same size).
+    fn reconfigure(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
         }
@@ -600,6 +623,15 @@ impl GpuSurface {
         self.config.height = height;
         self.configure();
     }
+}
+
+fn should_reconfigure_surface(
+    current_width: u32,
+    current_height: u32,
+    width: u32,
+    height: u32,
+) -> bool {
+    width > 0 && height > 0 && (current_width != width || current_height != height)
 }
 
 struct WgpuRenderer {
@@ -642,6 +674,10 @@ impl WgpuRenderer {
 
     fn resize(&mut self, width: u32, height: u32) {
         self.gpu.resize(width, height);
+    }
+
+    fn reconfigure(&mut self, width: u32, height: u32) {
+        self.gpu.reconfigure(width, height);
     }
 }
 
@@ -780,5 +816,14 @@ mod tests {
         );
         state.reset();
         assert!(state.start_async());
+    }
+
+    #[test]
+    fn surface_resize_skips_zero_and_unchanged_dimensions() {
+        assert!(!should_reconfigure_surface(800, 600, 0, 600));
+        assert!(!should_reconfigure_surface(800, 600, 800, 0));
+        assert!(!should_reconfigure_surface(800, 600, 800, 600));
+        assert!(should_reconfigure_surface(800, 600, 801, 600));
+        assert!(should_reconfigure_surface(800, 600, 800, 601));
     }
 }
