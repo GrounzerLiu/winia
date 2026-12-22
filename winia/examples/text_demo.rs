@@ -57,18 +57,6 @@ const FAMILIES: [(&str, Option<&str>); 3] = [
     ("Consolas", Some("Consolas")),
 ];
 
-const CARD_BG: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 const ACCENT: Color = Color {
     r: 0xD0,
     g: 0xBC,
@@ -164,7 +152,7 @@ fn card(ctx: &mut ComposeCtx, tag: &str, title: &str, body: impl FnOnce(&mut Com
             Modifier::new()
                 .fill_max_width()
                 .padding(16.0)
-                .background(CARD_BG, Shape::rounded(12.0))
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0))
                 .test_tag(format!("tx-{tag}-card")),
         )
         .build(ctx, |ctx| {
@@ -172,7 +160,7 @@ fn card(ctx: &mut ComposeCtx, tag: &str, title: &str, body: impl FnOnce(&mut Com
                 .spacing(10.0)
                 .modifier(Modifier::new().fill_max_width())
                 .build(ctx, |ctx| {
-                    Text::new(title).font_size(12.0).color(MUTED).build(ctx);
+                    Text::new(title).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
                     body(ctx);
                 });
         });
@@ -188,7 +176,7 @@ fn labelled(ctx: &mut ComposeCtx, title: &str, control: impl FnOnce(&mut Compose
             Stack::new()
                 .modifier(Modifier::new().width(120.0))
                 .build(ctx, |ctx| {
-                    Text::new(title).font_size(12.0).color(MUTED).build(ctx)
+                    Text::new(title).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx)
                 });
             Stack::new()
                 .modifier(Modifier::new().layout_weight(1.0))
@@ -232,7 +220,7 @@ fn segmented(
         .modifier(Modifier::new().fill_max_width())
         .spacing(8.0)
         .build(ctx, |ctx| {
-            Text::new(title).font_size(11.0).color(MUTED).build(ctx);
+            Text::new(title).font_size(11.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
             SingleChoiceSegmentedButtonRow::new().build(ctx, |ctx| {
                 let selected = state.get();
                 for (index, label) in options.iter().enumerate() {
@@ -305,7 +293,7 @@ fn text_demo(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                             switch(ctx, k.wrap.clone(), "tx-play-wrap");
                             Text::new(if k.wrap.get() { "wraps at the box width" } else { "one line, at its own width" })
                                 .font_size(12.0)
-                                .color(MUTED)
+                                .color(WiniaTheme::colors().on_surface_variant)
                                 .build(ctx);
                         });
                     });
@@ -353,7 +341,7 @@ fn text_demo(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                         k.wrap.get(),
                     ))
                     .font_size(11.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .modifier(Modifier::new().test_tag("tx-play-knobs"))
                     .build(ctx);
 

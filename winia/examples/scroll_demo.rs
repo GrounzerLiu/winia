@@ -19,30 +19,6 @@ use winia::prelude::*;
 #[path = "common/settings.rs"]
 mod settings;
 
-const CARD_BG: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const ROW_BG: Color = Color {
-    r: 0x35,
-    g: 0x31,
-    b: 0x3B,
-    a: 255,
-};
-const ROW_ALT: Color = Color {
-    r: 0x3E,
-    g: 0x39,
-    b: 0x45,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 const ACCENT: Color = Color {
     r: 0xD0,
     g: 0xBC,
@@ -65,7 +41,7 @@ fn card(ctx: &mut ComposeCtx, title: &str, body: impl FnOnce(&mut ComposeCtx)) {
             Modifier::new()
                 .fill_max_width()
                 .padding(12.0)
-                .background(CARD_BG, Shape::rounded(12.0)),
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0)),
         )
         .build(ctx, |ctx| {
             Text::new(title).font_size(12.0).color(ACCENT).build(ctx);
@@ -78,7 +54,8 @@ fn card(ctx: &mut ComposeCtx, title: &str, body: impl FnOnce(&mut ComposeCtx)) {
 fn rows(ctx: &mut ComposeCtx, count: usize, row_height: f32, prefix: &str) {
     Column::new().spacing(4.0).build(ctx, |ctx| {
         for i in 0..count {
-            let bg = if i % 2 == 0 { ROW_BG } else { ROW_ALT };
+            let theme = WiniaTheme::colors();
+            let bg = if i % 2 == 0 { theme.surface_container } else { theme.surface_container_high };
             Text::new(format!("{prefix} {i}"))
                 .font_size(13.0)
                 .modifier(
@@ -105,7 +82,7 @@ fn scroll_demo(ctx: &mut ComposeCtx) {
 it can still move.",
         )
         .font_size(11.0)
-        .color(MUTED)
+        .color(WiniaTheme::colors().on_surface_variant)
         .build(ctx);
 
         // ---- 1. plain scrolling + scrollbar + the programmatic API -----------------
@@ -144,7 +121,7 @@ it can still move.",
             .build(ctx);
             Text::new(last.get())
                 .font_size(11.0)
-                .color(MUTED)
+                .color(WiniaTheme::colors().on_surface_variant)
                 .modifier(Modifier::new().test_tag("scroll-last-by"))
                 .build(ctx);
             Row::new().spacing(8.0).build(ctx, |ctx| {
@@ -226,7 +203,7 @@ it can still move.",
                                         Modifier::new()
                                             .width(72.0)
                                             .height(56.0)
-                                            .background(ROW_ALT, Shape::rounded(6.0))
+                                            .background(WiniaTheme::colors().surface_container_high, Shape::rounded(6.0))
                                             .padding_sides(8.0, 0.0, 8.0, 0.0),
                                     )
                                     .build(ctx);
@@ -249,7 +226,7 @@ it can still move.",
             Text::new("A wheel or drag over the strip moves the strip first; at its end the delta \
 falls through to the outer list, in that order (pre -> child -> post).")
                 .font_size(11.0)
-                .color(MUTED)
+                .color(WiniaTheme::colors().on_surface_variant)
                 .build(ctx);
         });
 
@@ -263,7 +240,7 @@ falls through to the outer list, in that order (pre -> child -> post).")
             ] {
                 let scroll = ctx.remember(ScrollState::new).get();
                 let effect = ctx.remember(move || effect).get();
-                Text::new(label).font_size(11.0).color(MUTED).build(ctx);
+                Text::new(label).font_size(11.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
                 Column::new()
                     .modifier(
                         Modifier::new()
@@ -283,7 +260,7 @@ of the way there, so a smaller reach is stiffer. It springs back 60 ms after the
 fling that dies at an edge bends by velocity/40 through the same curve.",
             )
             .font_size(11.0)
-            .color(MUTED)
+            .color(WiniaTheme::colors().on_surface_variant)
             .build(ctx);
         });
 
@@ -320,7 +297,7 @@ move 48 px, PageUp/PageDown one viewport, Home/End an end. At an end the key fal
 focus navigation instead of being swallowed.",
             )
             .font_size(11.0)
-            .color(MUTED)
+            .color(WiniaTheme::colors().on_surface_variant)
             .build(ctx);
         });
 
@@ -334,7 +311,7 @@ focus navigation instead of being swallowed.",
                         .modifier(
                             Modifier::new()
                                 .fill_max_size()
-                                .background(if page % 2 == 0 { ROW_BG } else { ROW_ALT }, Shape::rounded(8.0)),
+                                .background(if page % 2 == 0 { WiniaTheme::colors().surface_container } else { WiniaTheme::colors().surface_container_high }, Shape::rounded(8.0)),
                         )
                         .build(ctx, |ctx| {
                             Text::new(format!("page {page}"))
@@ -353,7 +330,7 @@ focus navigation instead of being swallowed.",
 Compose nudges it a few pixels and the wheel reads as broken).",
             )
             .font_size(11.0)
-            .color(MUTED)
+            .color(WiniaTheme::colors().on_surface_variant)
             .build(ctx);
         });
     });

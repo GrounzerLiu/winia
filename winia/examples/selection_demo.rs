@@ -17,18 +17,6 @@ use winia::prelude::*;
 #[path = "common/settings.rs"]
 mod settings;
 
-const CARD_BG: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 const ACCENT: Color = Color {
     r: 0xD0,
     g: 0xBC,
@@ -51,7 +39,7 @@ fn card(ctx: &mut ComposeCtx, title: &str, body: impl FnOnce(&mut ComposeCtx)) {
             Modifier::new()
                 .fill_max_width()
                 .padding(12.0)
-                .background(CARD_BG, Shape::rounded(12.0)),
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0)),
         )
         .build(ctx, |ctx| {
             Text::new(title).font_size(12.0).color(ACCENT).build(ctx);
@@ -86,7 +74,7 @@ fn readout(ctx: &mut ComposeCtx, label: &str, state: &SelectionState) {
     };
     Text::new(format!("[{label}] {quoted}"))
         .font_size(12.0)
-        .color(MUTED)
+        .color(WiniaTheme::colors().on_surface_variant)
         .max_lines(2)
         .modifier(Modifier::new().test_tag(format!("sel-text-{label}")))
         .build(ctx);
@@ -130,7 +118,7 @@ fn selection_demo(ctx: &mut ComposeCtx) {
     Text::new("Drag, click, copy").font_size(22.0).build(ctx);
     Text::new("Drag to select, double click for a word, triple click for a line, Ctrl+C to copy.")
         .font_size(12.0)
-        .color(MUTED)
+        .color(WiniaTheme::colors().on_surface_variant)
         .build(ctx);
 
     // Every remembered state is created HERE: `remember_selection_state` needs `ctx` exclusively, so
@@ -211,7 +199,7 @@ fn selection_demo(ctx: &mut ComposeCtx) {
                         DisableSelection::new().build(ctx, |ctx| {
                             Text::new("This line is excluded — Select all skips it.")
                                 .font_size(14.0)
-                                .color(MUTED)
+                                .color(WiniaTheme::colors().on_surface_variant)
                                 .modifier(Modifier::new().fill_max_width().test_tag("sel-off"))
                                 .build(ctx);
                         });
@@ -278,7 +266,7 @@ fn selection_demo(ctx: &mut ComposeCtx) {
                     .unwrap_or_else(|| "(none)".to_string())
             ))
             .font_size(11.0)
-            .color(MUTED)
+            .color(WiniaTheme::colors().on_surface_variant)
             .max_lines(2)
             .modifier(Modifier::new().test_tag("sel-nested-readout"))
             .build(ctx);
@@ -327,7 +315,7 @@ fn selection_demo(ctx: &mut ComposeCtx) {
                     .unwrap_or_else(|| "(none)".to_string())
             ))
             .font_size(11.0)
-            .color(MUTED)
+            .color(WiniaTheme::colors().on_surface_variant)
             .max_lines(2)
             .modifier(Modifier::new().test_tag("sel-siblings-readout"))
             .build(ctx);
@@ -353,6 +341,6 @@ fn selection_demo(ctx: &mut ComposeCtx) {
 
     Text::new("Ctrl+C copies the current selection of whichever container it belongs to.")
         .font_size(11.0)
-        .color(MUTED)
+        .color(WiniaTheme::colors().on_surface_variant)
         .build(ctx);
 }

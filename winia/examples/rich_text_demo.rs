@@ -20,18 +20,6 @@ const SAMPLE: &str =
 /// A small star, so the inline-image cards do not need a file.
 const STAR: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><path d='M8 1l2.1 4.6 5 .5-3.8 3.3 1.1 4.9L8 11.7 3.6 14.3l1.1-4.9L1 6.1l5-.5z' fill='#D0BCFF'/></svg>";
 
-const CARD_BG: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 const ACCENT: Color = Color {
     r: 0xD0,
     g: 0xBC,
@@ -162,7 +150,7 @@ fn card(ctx: &mut ComposeCtx, tag: &str, title: &str, body: impl FnOnce(&mut Com
             Modifier::new()
                 .fill_max_width()
                 .padding(16.0)
-                .background(CARD_BG, Shape::rounded(12.0))
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0))
                 .test_tag(format!("rt-{tag}-card")),
         )
         .build(ctx, |ctx| {
@@ -170,7 +158,7 @@ fn card(ctx: &mut ComposeCtx, tag: &str, title: &str, body: impl FnOnce(&mut Com
                 .spacing(8.0)
                 .modifier(Modifier::new().fill_max_width())
                 .build(ctx, |ctx| {
-                    Text::new(title).font_size(12.0).color(MUTED).build(ctx);
+                    Text::new(title).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
                     body(ctx);
                 });
         });
@@ -185,7 +173,7 @@ fn labelled(ctx: &mut ComposeCtx, title: &str, control: impl FnOnce(&mut Compose
             Stack::new()
                 .modifier(Modifier::new().width(120.0))
                 .build(ctx, |ctx| {
-                    Text::new(title).font_size(12.0).color(MUTED).build(ctx)
+                    Text::new(title).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx)
                 });
             Stack::new()
                 .modifier(Modifier::new().layout_weight(1.0))
@@ -211,7 +199,7 @@ fn switch(ctx: &mut ComposeCtx, state: State<bool>, tag: &str, title: &str) {
             .modifier(Modifier::new().test_tag(tag.to_string()))
             .on_checked_change(move |checked| state.set(checked))
             .build(ctx, |_| {});
-        Text::new(title).font_size(12.0).color(MUTED).build(ctx);
+        Text::new(title).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
     });
 }
 
@@ -232,7 +220,7 @@ fn segmented(
         .modifier(Modifier::new().fill_max_width())
         .spacing(8.0)
         .build(ctx, |ctx| {
-            Text::new(title).font_size(11.0).color(MUTED).build(ctx);
+            Text::new(title).font_size(11.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
             SingleChoiceSegmentedButtonRow::new().build(ctx, |ctx| {
                 let selected = state.get();
                 for (index, label) in options.iter().enumerate() {
@@ -412,7 +400,7 @@ fn rich_text_demo(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
             card(ctx, "params", "paragraph parameters", |ctx| {
                 Text::new("max_lines(1) + Ellipsis, nowrap")
                     .font_size(11.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .build(ctx);
                 RichText::new()
                     .soft_wrap(false)
@@ -428,7 +416,7 @@ fn rich_text_demo(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
 
                 Text::new("max_lines(1) + Clip")
                     .font_size(11.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .build(ctx);
                 RichText::new()
                     .max_lines(1)
@@ -436,7 +424,7 @@ fn rich_text_demo(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                     .modifier(Modifier::new().width(300.0).test_tag("rt-params-clip"))
                     .build(ctx, |x| x.text(SAMPLE));
 
-                Text::new("centred").font_size(11.0).color(MUTED).build(ctx);
+                Text::new("centred").font_size(11.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
                 RichText::new()
                     .align(TextAlign::Center)
                     .modifier(
@@ -451,7 +439,7 @@ fn rich_text_demo(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
 
                 Text::new("min_lines(3) reserves the box")
                     .font_size(11.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .build(ctx);
                 RichText::new()
                     .min_lines(3)

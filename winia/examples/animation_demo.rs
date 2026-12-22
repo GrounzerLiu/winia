@@ -19,24 +19,6 @@ use winia::prelude::*;
 #[path = "common/settings.rs"]
 mod settings;
 
-const CARD_BG: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const TRACK_BG: Color = Color {
-    r: 0x1E,
-    g: 0x1C,
-    b: 0x22,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 const ACCENT: Color = Color {
     r: 0xD0,
     g: 0xBC,
@@ -65,12 +47,12 @@ fn card(ctx: &mut ComposeCtx, title: &str, caption: &str, body: impl FnOnce(&mut
             Modifier::new()
                 .fill_max_width()
                 .padding(12.0)
-                .background(CARD_BG, Shape::rounded(12.0)),
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0)),
         )
         .build(ctx, |ctx| {
             Text::new(title).font_size(12.0).color(ACCENT).build(ctx);
             body(ctx);
-            Text::new(caption).font_size(10.0).color(MUTED).build(ctx);
+            Text::new(caption).font_size(10.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
         });
 }
 
@@ -82,7 +64,7 @@ fn track(ctx: &mut ComposeCtx, height: f32, body: impl FnOnce(&mut ComposeCtx)) 
             Modifier::new()
                 .fill_max_width()
                 .height(height)
-                .background(TRACK_BG, Shape::rounded(8.0))
+                .background(WiniaTheme::colors().surface_container_high, Shape::rounded(8.0))
                 .padding_sides(8.0, 8.0, 8.0, 8.0),
         )
         .build(ctx, |scope| body(scope));
@@ -238,7 +220,7 @@ fn keyframes_card(ctx: &mut ComposeCtx) {
                 Row::new().spacing(8.0).build(ctx, |ctx| {
                     Text::new(label)
                         .font_size(10.0)
-                        .color(MUTED)
+                        .color(WiniaTheme::colors().on_surface_variant)
                         .modifier(Modifier::new().width(64.0))
                         .build(ctx);
                     Spacer::new()
@@ -360,7 +342,7 @@ fn infinite_card(ctx: &mut ComposeCtx) {
                     Modifier::new()
                         .fill_max_width()
                         .height(72.0)
-                        .background(TRACK_BG, Shape::rounded(8.0))
+                        .background(WiniaTheme::colors().surface_container_high, Shape::rounded(8.0))
                         .draw_node(InfiniteDots {
                             restart: restart.clone(),
                             reverse: reverse.clone(),
@@ -398,7 +380,7 @@ fn animatable_card(ctx: &mut ComposeCtx) {
                 value, velocity
             ))
             .font_size(10.0)
-            .color(MUTED)
+            .color(WiniaTheme::colors().on_surface_variant)
             .build(ctx);
             Row::new().spacing(8.0).build(ctx, |ctx| {
                 small_button(ctx, "to 0", {

@@ -21,30 +21,6 @@ use winia::prelude::*;
 #[path = "common/settings.rs"]
 mod settings;
 
-const CARD_BG: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const ROW_BG: Color = Color {
-    r: 0x35,
-    g: 0x31,
-    b: 0x3B,
-    a: 255,
-};
-const ROW_ALT: Color = Color {
-    r: 0x3E,
-    g: 0x39,
-    b: 0x45,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 const ACCENT: Color = Color {
     r: 0xD0,
     g: 0xBC,
@@ -67,12 +43,12 @@ fn card(ctx: &mut ComposeCtx, title: &str, caption: &str, body: impl FnOnce(&mut
             Modifier::new()
                 .fill_max_width()
                 .padding(12.0)
-                .background(CARD_BG, Shape::rounded(12.0)),
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0)),
         )
         .build(ctx, |ctx| {
             Text::new(title).font_size(12.0).color(ACCENT).build(ctx);
             body(ctx);
-            Text::new(caption).font_size(10.0).color(MUTED).build(ctx);
+            Text::new(caption).font_size(10.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
         });
 }
 
@@ -81,7 +57,8 @@ fn card(ctx: &mut ComposeCtx, title: &str, caption: &str, body: impl FnOnce(&mut
 fn rows(ctx: &mut ComposeCtx, count: usize, row_height: f32, prefix: &str) {
     Column::new().spacing(4.0).build(ctx, |ctx| {
         for i in 0..count {
-            let bg = if i % 2 == 0 { ROW_BG } else { ROW_ALT };
+            let theme = WiniaTheme::colors();
+            let bg = if i % 2 == 0 { theme.surface_container } else { theme.surface_container_high };
             Text::new(format!("{prefix} {i}"))
                 .font_size(13.0)
                 .modifier(
@@ -163,7 +140,8 @@ fn scrollbar_demo(ctx: &mut ComposeCtx) {
                     )
                     .build(ctx, |ctx| {
                         for i in 0..14 {
-                            let bg = if i % 2 == 0 { ROW_BG } else { ROW_ALT };
+                            let theme = WiniaTheme::colors();
+            let bg = if i % 2 == 0 { theme.surface_container } else { theme.surface_container_high };
                             Text::new(format!("cell {i}"))
                                 .font_size(13.0)
                                 .modifier(
@@ -201,7 +179,8 @@ fn scrollbar_demo(ctx: &mut ComposeCtx) {
                             200,
                             |i| i as u64,
                             |ctx, i| {
-                                let bg = if i % 2 == 0 { ROW_BG } else { ROW_ALT };
+                                let theme = WiniaTheme::colors();
+            let bg = if i % 2 == 0 { theme.surface_container } else { theme.surface_container_high };
                                 Text::new(format!("item {i}"))
                                     .font_size(13.0)
                                     .modifier(
@@ -288,7 +267,7 @@ fn scrollbar_demo(ctx: &mut ComposeCtx) {
             fading.can_scroll_backward(),
         ))
         .font_size(12.0)
-        .color(MUTED)
+        .color(WiniaTheme::colors().on_surface_variant)
         .build(ctx);
     });
 }

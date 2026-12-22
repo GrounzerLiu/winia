@@ -21,18 +21,6 @@ use winia::text::transformation::PasswordTransformation;
 #[path = "common/settings.rs"]
 mod settings;
 
-const CARD: Color = Color {
-    r: 0x2A,
-    g: 0x27,
-    b: 0x2E,
-    a: 255,
-};
-const MUTED: Color = Color {
-    r: 0x9E,
-    g: 0x9A,
-    b: 0xA6,
-    a: 255,
-};
 
 /// Material Symbols `search`.
 const SEARCH_ICON: &str = "M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z";
@@ -122,19 +110,19 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                 "Every builder method; each card pairs filled with outlined, each side its own State.",
             )
                 .font_size(13.0)
-                .color(MUTED)
+                .color(WiniaTheme::colors().on_surface_variant)
                 .build(ctx);
 
             // 1. The callback.
             card(ctx, |ctx| {
                 Text::new("on_value_change — text AND selection")
                     .font_size(12.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .build(ctx);
                 Text::new(last_change.get()).font_size(13.0).build(ctx);
                 Text::new("Arrow keys, Home/End, Ctrl+A and mouse drags update this too.")
                     .font_size(11.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .build(ctx);
             });
 
@@ -274,7 +262,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                         Column::new().spacing(4.0).build(row, |ctx| {
                             Text::new("bare plain")
                                 .font_size(11.0)
-                                .color(MUTED)
+                                .color(WiniaTheme::colors().on_surface_variant)
                                 .build(ctx);
                             TextField::new(bare_a.clone())
                                 .no_container()
@@ -285,7 +273,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                         Column::new().spacing(4.0).build(row, |ctx| {
                             Text::new("bare + label + supporting")
                                 .font_size(11.0)
-                                .color(MUTED)
+                                .color(WiniaTheme::colors().on_surface_variant)
                                 .build(ctx);
                             TextField::new(bare_b.clone())
                                 .no_container()
@@ -444,7 +432,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                             .build(ctx);
                     },
                 );
-                Text::new(search_status.get()).font_size(12.0).color(MUTED).build(ctx);
+                Text::new(search_status.get()).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
             });
 
             // 7. Multi-line.
@@ -562,7 +550,7 @@ fn demo_body(ctx: &mut ComposeCtx, scaffold: ScaffoldContentPadding) {
                     interaction_plain.is_focused()
                 ))
                 .font_size(12.0)
-                .color(MUTED)
+                .color(WiniaTheme::colors().on_surface_variant)
                 .build(ctx);
             });
         });
@@ -590,7 +578,7 @@ fn describe(v: &TextFieldValue) -> String {
 
 #[composable]
 fn caption(ctx: &mut ComposeCtx, text: &str) {
-    Text::new(text).font_size(12.0).color(MUTED).build(ctx);
+    Text::new(text).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
 }
 
 /// The two M3 containers side by side, each column labelled and weighted equally.
@@ -606,13 +594,13 @@ fn twins(
         .modifier(Modifier::new().fill_max_width())
         .build(ctx, |row| {
             Column::new().spacing(4.0).build(row, |ctx| {
-                Text::new("filled").font_size(11.0).color(MUTED).build(ctx);
+                Text::new("filled").font_size(11.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
                 filled(ctx);
             });
             Column::new().spacing(4.0).build(row, |ctx| {
                 Text::new("outlined")
                     .font_size(11.0)
-                    .color(MUTED)
+                    .color(WiniaTheme::colors().on_surface_variant)
                     .build(ctx);
                 outlined(ctx);
             });
@@ -626,7 +614,7 @@ fn card(ctx: &mut ComposeCtx, body: impl FnOnce(&mut ComposeCtx)) {
             Modifier::new()
                 .fill_max_width()
                 .padding(16.0)
-                .background(CARD, Shape::rounded(12.0)),
+                .background(WiniaTheme::colors().surface_container_low, Shape::rounded(12.0)),
         )
         .build(ctx, |ctx| {
             Column::new()
@@ -642,7 +630,7 @@ fn labelled_switch(ctx: &mut ComposeCtx, title: &str, tag: &str, state: State<bo
         .spacing(12.0)
         .modifier(Modifier::new().fill_max_width())
         .build(ctx, |ctx| {
-            Text::new(title).font_size(12.0).color(MUTED).build(ctx);
+            Text::new(title).font_size(12.0).color(WiniaTheme::colors().on_surface_variant).build(ctx);
             Switch::new(state.get())
                 .modifier(Modifier::new().test_tag(tag.to_owned()))
                 .on_checked_change(move |checked| state.set(checked))
