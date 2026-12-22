@@ -12,6 +12,7 @@ phases cost on measured demos. Read it before changing anything that decides *wh
 | why is a frame still expensive when nothing changed? | [§5 Drawing](#5-drawing) |
 | why is scrolling below the panel refresh rate? | [§6 Frame pacing and presentation](#6-frame-pacing-and-presentation) |
 | how do I measure any of this? | [§8 Measuring](#8-measuring-it) |
+| what is the refactor design and plan? | [`frame-pipeline-refactor-plan.md`](frame-pipeline-refactor-plan.md) |
 
 Unless noted otherwise, the latest measurements are from `examples/date_picker_demo.rs` — five
 cards (including `DateRangePicker`), a `TextField`, and `LazyRow`/`LazyColumn` pickers — in a

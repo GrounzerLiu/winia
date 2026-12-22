@@ -1,0 +1,314 @@
+# Frame pipeline refactor: design and delivery plan
+
+Baseline: `v2` at `e00ea01` (`e00ea015ad7c644d3c60fb0588ae98209d1c73f1`).
+Companions: [`frame-pipeline.md`](frame-pipeline.md) describes how a frame works today;
+[`retained-runtime-design.md`](retained-runtime-design.md) and
+[`retained-runtime-plan.md`](retained-runtime-plan.md) record the previous runtime migration.
+This document turns the six-subsystem read-only audit (recomposition, materialization, layout,
+drawing, frame scheduling, presentation) into a concrete target design and phased delivery plan.
+
+## 1. Goals and non-goals
+
+### Goals
+
+1. **Restore correctness and atomicity** across slot lifetimes, compose/layout rollback,
+   concurrent state updates, subcomposition invalidation, lazy keys/intrinsics, drawing clip and
+   border merging, and frame deadline scheduling.
+2. **Align frame timing with real display frames**: one unified `frame_now` timestamp, no skipped
+   animation deadlines, no throttle bypass on `force_redraw`, and no synchronous GPU-idle
+   `Surface::configure` storms while dragging a window edge.
+3. **Remove whole-tree / whole-dataset work from hot paths**: turn scrolling, single-node updates,
+   and paint-only frames into work proportional to the affected owners and visible nodes.
+4. **Keep public APIs compatible**: preserve `#[composable]`, `remember`, `State`, `Modifier`,
+   and `skia-safe` Graphite/wgpu without introducing a parallel UI tree or rewriting text shaping.
+
+### Non-goals (deliberately not pursued here)
+
+- **Universal subtree Skia `Picture` caching**: measured in
+  [`frame-pipeline.md`](frame-pipeline.md) at only ~11% replay gain (3.18 ms record vs 2.83 ms
+  replay on 1400 nodes) because Graphite still walks the ops to emit GPU commands.
+- **Full React-style interruptible rendering / JS lane scheduling**: conflicts with synchronous
+  desktop rendering and current invariants.
+- **Replacing Skia with a custom compute rasterizer (Vello) or SDF engine (Makepad)**, or
+  **multi-process Chromium Viz compositing**.
+- **Sharing one `wgpu::Device` across Graphite contexts**: `winia/src/render/wgpu.rs:439-441`
+  documents that closing one window invalidates Graphite resources on a shared device.
+- **Porting Compose gap-buffer `SlotTable` before atomicity and lifetime sweeping land**.
+
+## 2. Verified problem baseline (`v2@e00ea01`)
+
+Every item below was verified against source at `e00ea01`. Runtime performance estimates are
+marked as needing measurement before final sizing.
+
+### 2.1 Recomposition, state, and materialization
+
+| ID | Finding | Evidence | Impact |
+| --- | --- | --- | --- |
+| R1 | `remember` and `remember_on_forget` never sweep entries unused in the current pass | `winia/src/runtime/composer/slot_table.rs:170-198`, `932-949` | Conditional branch re-entry resurrects stale `State`; forgotten callbacks leak |
+| R2 | Non-movable `end_scope` does not prune unvisited child slots | `winia/src/runtime/composer/slot_table.rs:1257-1264` | Dead slots stay live in memory and walks; stale state revives |
+| R3 | Compose rollback is partial and drops concurrent external notifications | `winia/src/runtime/composer/transactions.rs:648-659`, `engine.rs:1368-1387` | `pending_states.drain()` wipes writes from other threads after a panic; `Slot`/`arena` mutations remain |
+| R4 | `State` lacks snapshot isolation; `update_reactive` can lose updates | `winia/src/runtime/state.rs:531-547` | Lockless `read().clone()` -> closure -> write lock overwrite drops concurrent writes |
+| R5 | `ComposeDependencyTransaction::new` eagerly deep-clones 6 dependency/signal maps | `winia/src/runtime/composer/transactions.rs:599-621` | O(all slots + edges) heap churn on every compose pass |
+| R6 | `State::get` takes locks and runs `retain` twice per read; `push_dependency_frame` clones all `signal_ids` | `winia/src/runtime/state/deps.rs:255-276`, `state.rs:93-107,307-332,486-505` | High per-read overhead on compose/layout passes |
+| R7 | `materialize()` unconditionally bumps `STRUCTURE_EPOCH`, and `register_modifier_deps_recursive` calls a no-op | `winia/src/runtime/materialize.rs:76`, `engine.rs:1621-1623`, `winia/src/modifier/query.rs:981-983` | Forces full reuse-index rebuild after every compose; pointless full-tree DFS |
+| R8 | `pending_states.enqueue` and `write_batch` deduplicate linearly (`O(P^2)`); `same_position` uses `key >> 32` | `winia/src/runtime/state.rs:162-172,932-939`, `slot_table.rs:855-877` | Quadratic batching; low-probability slot identity aliasing under `mix_key` |
+
+Note: `ComposeCtx::independent_label` and `place_dirty` / `replay_place_from_recipe` already exist;
+however `rebuild_layout_reverse_deps` (`winia/src/runtime/composer/engine.rs:1094-1114`) still
+merges `place_slot_reads` into `layout_deps`, and placement-only replay still dirties ancestors
+so the walk can reach the target (`engine.rs:1925-1958`).
+
+### 2.2 Layout, transactions, and lazy containers
+
+| ID | Finding | Evidence | Impact |
+| --- | --- | --- | --- |
+| L1 | Subcomposition inner `State` writes never notify the host `Composer` | `winia/src/layout/subcompose.rs:210-225` | Inner-only state inside `BoxWithConstraints` / `TabRow` stalls while host stays `layout_valid` |
+| L2 | Lazy containers miss payload updates and have key-identity gaps | `winia/src/layout/lazy/list.rs:659-664,716-723`, `grid.rs:77-88,291-306,471-473`, `staggered.rs:655-657` | Same-key payload updates Skip; `LazyGrid` lacks per-cell `ctx.key`; `LazyStaggeredGrid` calls `ctx.next_key()` inside the loop |
+| L3 | `LazyListPolicy` / `StaggeredPolicy` run side-effecting `measure` during intrinsic queries | `winia/src/layout/node/measure/policy.rs:55-113`, `winia/src/layout/lazy/policy.rs:171-506` | Intrinsic queries pollute height cache, `viewport`, `offset`, `jump_request`, and schedule extra compose |
+| L4 | Layout rollback drops `subcomposition_cache` and skips external `State` writes | `winia/src/layout/subcompose.rs:213-215`, `winia/src/runtime/composer/transactions.rs:110-150`, `geometry_journal.rs:75-104` | Panic mid-measure discards inner `Composer`s; `geometry_journal` does not verify owning arena |
+| L5 | Sticky headers pull the entire section from `pin` back into the composed window | `winia/src/layout/lazy/list.rs:871-912` | `start = start.min(p)` defeats laziness for long sections |
+| L6 | Per-scroll/per-layout `O(total)` rebuilds and deep clones | `winia/src/layout/lazy/interval.rs:89-111`, `list.rs:338-360,404-427,793`, `lazy/policy.rs:211,236-244`, `staggered.rs:470-560` | Rebuilds `key_index`, clones `ItemHeightCache`, sorts `recent_median` inside `coverage_height`, unbounded staggered `keyed` map |
+| L7 | Whole-arena scans persist even on paint-only frames; epochs are thread-local globals | `winia/src/runtime/composer/transactions.rs:205-224`, `engine.rs:2266-2270,2372-2397` | `dispatch_layout_callbacks` scans all nodes twice per layout; windows/overlays invalidate each other |
+| L8 | Single-slot `cached_constraints` and no `relayoutBoundary` | `winia/src/layout/node/arena.rs:319`, `engine.rs:2475-2509` | FlexBox probe/tight/stretch passes evict each other; dirty leaves re-run ancestor policies |
+
+### 2.3 Drawing and GPU resources
+
+| ID | Finding | Evidence | Impact |
+| --- | --- | --- | --- |
+| D1 | `BackgroundBrush` never clears `last_background` | `winia/src/render/paint.rs:516-556` | `background(X) -> backgroundBrush(grad) -> border(X)` silently drops the border |
+| D2 | Uncached text fallback clips differently from the cached path | `winia/src/render/pass.rs:1062-1071` vs `winia/src/render/text_field.rs:454-460` | Fallback clips outer box and paragraph height instead of content box |
+| D3 | Fixed `CULL_MARGIN = 128.0` subtree cull can clip overflowing draws | `winia/src/render/pass.rs:261-270` | Unclipped `TextOverflow::Visible`, large `graphics_layer` translations, custom `DrawNode`, or wide shadows can vanish |
+| D4 | Six `save_layer` calls omit local bounds; identity `graphics_layer` still saves/transforms | `winia/src/render/pass.rs:484,569-595,923`, `paint.rs:966`, `helpers.rs:100`, `app/overlay_host/render.rs:125` | Full-window offscreens for small elements; redundant save + 5 transforms + restore on Cards/Buttons/Chips |
+| D5 | `Modifier::shadow` allocates a raster surface and new `Image` every frame | `winia/src/render/paint.rs:313-329,458`, `wgpu.rs:648-693` | Guaranteed `CachingImageProvider` miss + GPU upload per frame; linear `O(n)` LRU with no byte budget |
+| D6 | 13-15 modifier-chain scans per plain text node plus dead `_rich_paint_dy` call | `winia/src/render/pass.rs:222-1821`, `pass.rs:1206` | Repeated enum scans and redundant `line_geometry` work on every visible node |
+| D7 | Focused `TextField` calls `find_node_by_id` (cloning `children` per level); `VISUAL_EPOCH` is global | `winia/src/layout/node/focus.rs:58-69`, `winia/src/runtime/state.rs:567-573,841` | Multi-pass DFS + heap churn per frame; one window's visual write repaints all windows and invalidates all exit pictures |
+| D8 | `CompositingStrategy::ModulateAlpha` is unimplemented | `winia/src/graphics/layer.rs:69-73,85-86`, `paint.rs:121-126` | Fades and alpha modifiers always pay an offscreen `save_layer` |
+
+Note: `debug-server` / `accessibility` builds also run `debug::build_tree_json` (~4 ms on
+`date_picker_demo`), `semantics_tree` (`winia/src/semantics/tree.rs:82` clones `children` per node),
+and `UIA notify` inside `draw_fn`. Pure `--features fps` builds exclude those.
+
+### 2.4 Frame scheduling and presentation
+
+| ID | Finding | Evidence | Impact |
+| --- | --- | --- | --- |
+| P1 | Multiple `ControlFlow::WaitUntil` writes overwrite each other instead of taking `min` | `winia/src/app/app_state/handlers.rs:459,484,521,669` | A 300 ms pending tap can overwrite a 3.3 ms animation wake-up and stall frames by ~297 ms |
+| P2 | `force_redraw` bypasses frame throttling; two deadline formulas coexist | `winia/src/app/app_state/handlers.rs:424-438,1751-1767` | Early wheel/resize/pointer `RedrawRequested` renders ahead of `next_frame_deadline` |
+| P3 | Every `SurfaceResized` calls `Surface::configure` unconditionally | `winia/src/app/app_state/handlers.rs:1509-1521`, `winia/src/render/wgpu.rs:595-602`, `wgpu-31.0.1/src/api/surface.rs:103-106` | Re-configuring a live surface waits for GPU idle on every ~125 Hz drag event |
+| P4 | Animations and `frame_tick` advance before throttling and read independent `Instant::now()` | `winia/src/app/app_state/handlers.rs:379,1546-1547,1574`, `animation/motion.rs:297` | Throttled/non-presented passes still mutate animations and fire callbacks; `render_disabled` (`:1747-1749`) does not halt scheduling |
+| P5 | `update_animations` leaves global `ACTIVE_ANIMATIONS` empty while running callbacks, and drives every window | `winia/src/animation/engine.rs:39-73,354-356`, `handlers.rs:386-400` | `is_animating`/`cancel_animation` see a fake empty table during callbacks; one animating window wakes static windows at their refresh rate |
+| P6 | `refresh_frame_interval` drops trailing moves and keeps old phase; fallback is 16 ms instead of 16.667 ms | `winia/src/app/per_window/core.rs:598-622`, `app.rs:386`, `helpers.rs:237` | Window moved across monitors in <300 ms stays on old refresh rate |
+| P7 | `Mailbox` is hardcoded without `desired_maximum_frame_latency`, battery/background policy, or `Occluded` recovery | `winia/src/render/wgpu.rs:237-242,315-318,576-582` | Defaults to latency 2 (3 images on Vulkan); occluded window can miss self-recovery; no present feedback or async init for normal windows |
+| P8 | Wheel/pointer input is not coalesced; leftover `ControlFlow::Poll` | `winia/src/app/app_state/handlers.rs:782-896,1170,1296` | Extra event-loop turns and redundant hit-tests under high-rate input |
+
+## 3. Target design (aligned with SOTA engines)
+
+```mermaid
+---
+title: target incremental frame architecture
+---
+flowchart TB
+    subgraph sched["Per-window frame scheduler (Choreographer / BeginMainFrame)"]
+        ev["coalesced input + pending resize"]
+        dl["single WakeupDeadline = min(anim, retry, tap, long_press)"]
+        tick["frame_now snapshot (once per committed frame)"]
+    end
+    subgraph rt["Retained runtime & layout"]
+        snap["atomic compose tx + versioned State writes"]
+        sub["owner-scoped invalidation + live slot/remember sweep"]
+        lay["per-composer epochs + subcompose host bridge + O(visible log n) Lazy"]
+        bnd["relayoutBoundary + multi-slot constraint cache + pure intrinsics"]
+    end
+    subgraph ren["Draw & presentation"]
+        plan["per-node PaintPlan + bounded save_layer + ModulateAlpha"]
+        cache["draw-time/cached shadow + O(1) byte-budgeted image LRU"]
+        sw["size-deduped configure + explicit latency/present policy"]
+    end
+    ev --> dl --> tick --> snap --> sub --> lay --> bnd --> plan --> cache --> sw
+```
+
+### 3.1 Scheduling and presentation contract
+
+- **Single wake-up arbiter**: every pass accumulates candidate deadlines (animation, retry,
+  pending tap, long press, refresh-rate trailing check) into one `Option<Instant>` via `min`,
+  writing `event_loop.set_control_flow(...)` exactly once before returning.
+- **Strict throttle gate**: separate *render owed* (`dirty_render: bool`) from *bypass throttle*
+  (`immediate: bool`, reserved for explicit non-drag recovery if ever needed). Ordinary
+  `force_redraw` must still respect `next_frame_deadline` so early OS redraws cannot break pacing.
+  All retry checks read `next_frame_deadline`.
+- **Frame-bound animation & effect clock**: advance animations, `frame_tick`, and
+  `FrameClock::for_window` only inside the throttle-admitted render path with one shared
+  `frame_now: Instant` (later upgraded to DWM/PresentWait/Wayland/Choreographer frame timestamps).
+  If `render_disabled`, clear pending flags and schedule no animation redraws.
+- **Per-window animation ownership**: tag active animations with owning `WindowId` (or derive it
+  from subscribed composers) and keep per-window `was_animating`, so one window animating never
+  repaints static windows. Keep an `in_flight` flag/slot during `update()` instead of `mem::take`
+  emptying the table.
+- **Coalesced resize and explicit swapchain policy**: `SurfaceResized` stores `pending_size` only;
+  `RedrawRequested` calls `resize()` once before `draw()`, and `GpuSurface::resize` returns early
+  when `(width, height)` is unchanged. Expose explicit `PresentPolicy` (`Mailbox` vs `Fifo` /
+  `FifoRelaxed`, `desired_maximum_frame_latency` measured at 1 vs 2, background/battery downgrade).
+  Track `occluded` separately from permanent renderer failure so visibility restoration always
+  requests a recovery frame.
+
+### 3.2 Recomposition, materialization, and state contract
+
+- **Pass-scoped lifetime sweeping**: track a `used_pass: u64` stamp per `remembered` entry and
+  `remember_on_forget` entry inside each `Slot`; on Enter commit, run forgets in reverse order
+  for unused entries and delete them. Prune unvisited children in every `end_scope`, not only
+  movable composition.
+- **Atomic rollback without dropping concurrent work**: replace `pending_states.drain()` on
+  compose rollback with an undo journal that records only edges/pending ids consumed by the failed
+  pass, preserving external writes arriving mid-pass. Snapshot or journal `Slot` and `arena`
+  structural edits (or build a staged edit list before committing).
+- **Safe concurrent `State` writes**: add a version counter per `StateInner`; `update_reactive`
+  retries on version mismatch (CAS loop) so concurrent writers never lose updates. Define
+  `write_batch` isolation clearly (staged overlay map flushed under lock, or documented as
+  notification-coalescing only with a separate atomic transaction API).
+- **Incremental dependency graph & hot-path reads**: replace `ComposeDependencyTransaction`
+  deep clones with touched-entry undo logs (matching `LayoutTransaction`'s journal pattern).
+  In `record_dep`, subscribe each signal at most once per pass per composer using a dense
+  pass-stamp/set instead of locking `subscribers` + `signals` twice per `get()`. Replace
+  `Vec::contains` in pending/batch queues with a `HashSet` / generation-stamped set.
+- **Per-composer epochs & real structural tracking**: move `STRUCTURE_EPOCH` / `DIRTY_EPOCH` onto
+  `Composer`. Bump structure epoch only when child lists, slot keys, or arena membership actually
+  change (not unconditionally at `materialize.rs:76`). Delete the dead
+  `register_modifier_deps_recursive` walk until a modifier actually requires compose-time
+  subscription. Remove `key >> 32` `same_position` aliasing.
+- **Scoped `changed` safety**: wrap parameter staging in an RAII guard bound to the next group
+  key (debug-asserting empty remainder on scope exit) and avoid cloning unchanged large params.
+
+### 3.3 Layout, subcomposition, and lazy container contract
+
+- **Subcomposition host bridge & rollback**: connect each inner `Composer` subscription queue to
+  its host `NodeHandle` so an inner-only `State` write marks that subcomposing node dirty in the
+  host. Keep removed `Box<Composer>` entries parked in the transaction until commit so a panic
+  restores them.
+- **Pure intrinsics**: implement all four intrinsic methods on `LazyListPolicy` and
+  `StaggeredPolicy` without writing cache/viewport/offset/snap/`jump_request`. Add a debug
+  assertion forbidding state writes and `request_compose_after_layout` while `INTRINSIC_PROBE` is
+  active.
+- **Lazy identity and content versioning**:
+  - Require or accept an explicit content revision (`data_version` or `Arc` pointer identity) so
+    same-key payload edits invalidate active items.
+  - `LazyGrid`: wrap every cell in `ctx.key(item_key, ...)` and include full line item/span
+    identity in line invalidation.
+  - `LazyStaggeredGrid`: hoist `item_base = ctx.next_key()` outside the loop and mix with
+    `item_key`, matching `LazyList`, and prune dead entries from `keyed`.
+- **O(log n + visible) lazy layout**:
+  - Store `ItemHeightCache` behind `Arc` / COW with a Fenwick tree for prefix sums and
+    `anchor_from_offset`; maintain running `total_extent` and cached `recent_median`.
+  - Build `IntervalList::key_index` lazily only on data change and binary-search `starts` in
+    `locate` / `key_of`.
+  - Separate sticky pinned headers (Compose `PinnableContainer` style) from the contiguous
+    `start..end` item window, eliminating `start = start.min(pin)`.
+  - Convert `LazyStaggeredGrid` from per-frame `O(total * lanes)` to cached lane prefixes extended
+    on demand.
+- **Scoped invalidation and layout caching**:
+  - Replace full-arena scans in `LayoutTransaction::new`, `dispatch_layout_callbacks`,
+    `reindex_selection_registrars`, and `collect_layout_bubble` with dirty lists and registered
+    capability sets (position callbacks, bring-into-view, selection registrars).
+  - Separate `place_deps` from `layout_deps` so place-only states do not enter measure paths;
+    evaluate conservative `relayoutBoundary` (fixed constraints, parent ignores child size and
+    baselines) and a small multi-slot constraint cache for FlexBox.
+  - Add arena/composer identity checks to `geometry_journal` frames and replace raw TLS pointers
+    (`LAYOUT_HOST`) with an explicit `LayoutCtx` or checked session guard.
+
+### 3.4 Drawing and GPU resource contract
+
+- **Correctness first**: clear `last_background = None` on `BackgroundBrush`; unify fallback
+  text clipping with the cached content-box clip; cull subtrees only when `clips_children` holds
+  or against conservative `subtree_paint_bounds` (covering visible overflow, transforms, custom
+  draws, and shadow outset).
+- **Bounded layers and identity skip**: pass explicit local bounds (`paint_rect`, lerped morph
+  rect, content box, icon/SVG dst, overlay box) to all six `save_layer` sites. Skip `save` /
+  `apply_gl_transform` / `restore` when a `graphics_layer` needs no layer, clip, or shadow and
+  its transform is identity. Implement `CompositingStrategy::ModulateAlpha` for simple fills and
+  images where per-draw alpha is exact.
+- **Per-node `PaintPlan`**: pre-resolve modifier paint concerns (shadows, clip, border,
+  inner shadow, ripple, text-field container, focusable, draw node slices) once per Enter/update
+  into compact flags/indices, collapsing 13-15 chain scans per node into 1 pass and removing dead
+  `_rich_paint_dy`.
+- **Shadow, text, and image cache hygiene**:
+  - Replace `Modifier::shadow` per-frame raster `Surface` + new `Image` with draw-time Skia
+    blur/shadow or a keyed GPU cache.
+  - Upgrade `CachingImageProvider` to an O(1) LRU with a byte budget (not only 256 entries).
+  - Cache `parent_idx` (or `id -> idx` map) to remove `find_node_by_id` `children.clone()` on
+    focused `TextField`s; skip `para.layout` when width is unchanged; skip
+    `get_rects_for_placeholders()` when `placeholders.is_empty()`; cache supporting-text
+    paragraphs.
+- **Per-window paint invalidation & telemetry separation**: scope `VISUAL_EPOCH` / `PAINT_REDRAW`
+  per window and move `capture_item` after culling. Move `debug::build_tree_json`,
+  `semantics_tree` (eliminating per-node `children.clone()`), and `UIA notify` out of the `paint`
+  timing interval and gate UIA notifications on active listeners.
+
+### 3.5 Reference comparison summary
+
+| Engine | Adopt | Do not copy |
+| --- | --- | --- |
+| Jetpack Compose | Scope-driven invalidation, minimal snapshot/CAS semantics, `PinnableContainer`, `Modifier.Node` `PaintPlan`, `CacheDraw`, `ModulateAlpha` | Gap-buffer `SlotTable` before rollback/sweep land; manual `$changed` bitmask |
+| Flutter | Conservative `relayoutBoundary`, explicit opt-in `RepaintBoundary`, eventual UI/Raster split | Heavy per-node `Widget/Element/RenderObject` heap hierarchy; universal `Picture` caching |
+| Android Choreographer / Chromium cc | Single `frame_now` / vsync timestamp, platform frame callbacks, per-window damage, present feedback | Multi-process Viz compositor; JS interruptible lanes |
+| SwiftUI AttributeGraph / Taffy / React Fiber | Dirty-set scheduling, multi-slot constraint cache, atomic commit/rollback | Black-box implicit graph evaluation; preemptive async layout |
+| Bevy / wgpu pipelining | Explicit `PresentMode` + `desired_maximum_frame_latency`, per-composer change ticks | Full ECS rewrite; shared `Device` across Graphite contexts |
+
+## 4. Phased delivery plan
+
+Work on a dedicated branch per phase (or one small commit per slice) so every behavioral change
+can be measured A/B and reverted cleanly. Run focused unit suites per slice; reserve full `--lib`
+and `ui_test` for pre-merge checks.
+
+| Phase | Slice scope | Key files | Effort | Exit gate & verification |
+| --- | --- | --- | --- | --- |
+| **Phase 0: Instrumentation** | Add feature-gated counters (`WINIA_FRAME_STATS` or `fps` counters): `save_layer` count/area, raster surface creations, `para.layout` calls, modifier scans, `Surface::configure` calls, `WaitUntil` overrides, animation ticks per presented frame, `ItemHeightCache` clones, `key_index` rebuilds, `acquire/submit/present` histograms (with latency 1 vs 2) | `app/app_state/handlers.rs`, `render/pass.rs`, `render/wgpu.rs`, `layout/lazy/*`, `runtime/composer/*` | S | Baseline CSV/log captured on release `date_picker_demo`, `lazy_grid_demo`, and a drag-resize probe (without `debug-server`) |
+| **Phase A: Low-risk bugs & pacing** | A1: `min` wake-up arbiter, strict `force_redraw` throttle, single deadline formula, halt `render_disabled` loop, remove `ControlFlow::Poll` leftovers.<br>A2: Coalesce `SurfaceResized` + skip no-op `GpuSurface::resize`, fix `Occluded` recovery, trailing `refresh_frame_interval` with phase reset, 16.667 ms fallback.<br>A3: `BackgroundBrush` clears `last_background`, unify fallback text clip, delete `_rich_paint_dy`, delete empty `register_modifier_deps_recursive` call.<br>A4: Add local bounds to 6 `save_layer` sites + identity `graphics_layer` skip.<br>A5: `parent_idx` / no-clone `find_node_by_id`; `LazyStaggeredGrid` hoist `item_base`; `LazyGrid` per-cell `ctx.key` | `app/app_state/handlers.rs`, `app/per_window/core.rs`, `app.rs`, `render/wgpu.rs`, `render/paint.rs`, `render/pass.rs`, `render/helpers.rs`, `render/text_field.rs`, `app/overlay_host/render.rs`, `layout/node/focus.rs`, `layout/lazy/grid.rs`, `layout/lazy/staggered.rs`, `runtime/composer/engine.rs` | S-M | New regression tests: mixed 3.3 ms anim + 300 ms tap wakes at 3.3 ms; early `RedrawRequested` respects deadline; drag-resize fires 1 `configure`/frame (0 when unchanged); `render_disabled` schedules 0 redraws; `BackgroundBrush` keeps border; `grid`/`staggered` preserve state across shift; focused `app`/`render`/`layout::lazy` suites green |
+| **Phase B: Correctness & frame clock** | B1: Per-pass `remember`/`remember_on_forget` sweep + prune unvisited children in all `end_scope`.<br>B2: `subcompose` inner `State` -> host dirty bridge + keep removed `Box<Composer>` until commit.<br>B3: Pure intrinsics on `LazyListPolicy` / `StaggeredPolicy` + debug write guard under `INTRINSIC_PROBE`; Lazy content-revision invalidation.<br>B4: Move animations/`frame_tick` after throttle gate with single `frame_now`, add owner window + per-window `was_animating`, keep `in_flight` during `update_animations`.<br>B5: Safe cull (`clips_children` or conservative `subtree_paint_bounds`) | `runtime/composer/slot_table.rs`, `runtime/composer/ctx.rs`, `layout/subcompose.rs`, `layout/lazy/{policy,list,grid,staggered}.rs`, `layout/node/measure/{engine,policy}.rs`, `animation/{engine,motion}.rs`, `app/app_state/handlers.rs`, `render/pass.rs` | M | Tests fail before fix and pass after: conditional `remember` resets & forgets on exit; `BoxWithConstraints` inner-only `State` updates; `Row(IntrinsicSize)` wrapping `LazyColumn` leaves cache/offset untouched; same-key payload edit refreshes Lazy item; multi-window animation does not wake static window; overflow text/shadow not culled |
+| **Phase C: Incremental runtime & draw** | C1: Journaled `ComposeDependencyTransaction` + rollback preserving external pending writes + full `Slot`/`arena` rollback contract.<br>C2: Versioned `State` + CAS `update_reactive` + pass-scoped once-per-signal `record_dep` + O(1) pending/batch sets.<br>C3: Per-composer `STRUCTURE_EPOCH`/`DIRTY_EPOCH`, conditional `mark_structure_changed`, dirty-set replacement for `LayoutTransaction::new`, `dispatch_layout_callbacks`, `reindex_selection_registrars`, `collect_layout_bubble`.<br>C4: `Arc`/COW `ItemHeightCache` with Fenwick tree + running extent + cached median; lazy `IntervalList::key_index` + binary search; independent sticky pinned header; incremental `LazyStaggeredGrid` + prune `keyed`.<br>C5: `Modifier::shadow` draw-time/cached GPU texture + O(1) byte-budgeted `CachingImageProvider`; per-node `PaintPlan`; `Paragraph` width/placeholder/aux caching; `ModulateAlpha`; per-window `VISUAL_EPOCH`/`PAINT_REDRAW`; separate `debug`/`semantics` export from `paint` timing | `runtime/composer/{transactions,engine,slot_table,geometry_journal}.rs`, `runtime/{state,materialize}.rs`, `runtime/state/deps.rs`, `layout/lazy/*`, `render/{paint,pass,wgpu,helpers,text_field}.rs`, `graphics/layer.rs`, `semantics/tree.rs` | M-L | Panic rollback preserves mid-pass external notification and subcomposition state; concurrent `update_reactive` loses 0 updates; idle/scroll Phase 0 counters show near-zero redundant clones, scans, raster surfaces, and image misses; `date_picker_demo` holds 300 fps with lower p95/p99 in sec 1 & sec 4; `lazy_column_demo`/`lazy_grid_demo` scroll stays flat as item count scales 10x |
+| **Phase D: Long-term (opt-in, gated by Phase C data)** | D1: Flat arena `SlotTable` + global `remembered` slab + RAII `ParamScope`.<br>D2: Split `place_deps` completely + conservative `relayoutBoundary` + multi-slot constraint cache for FlexBox + explicit `LayoutCtx` replacing TLS (`LAYOUT_HOST`, `INTRINSIC_PROBE`, `geometry_journal`).<br>D3: Platform vsync (`DWM`/`PresentWait`, Wayland frame callback, Android Choreographer), async renderer init for normal windows, explicit battery/background `PresentPolicy`, UI/Raster thread split, opt-in `RepaintBoundary` | `runtime/composer/*`, `layout/node/measure/*`, `layout/flexbox/*`, `render/wgpu.rs`, `app/*` | L | Each slice requires its own A/B benchmark win including p95/p99, power/latency telemetry, and pixel-parity tests before retiring the old path |
+
+## 5. Acceptance metrics and risk guardrails
+
+1. **Correctness gates** (every phase):
+   - Differential tests comparing incremental paths against full recompute/remeasure where applicable.
+   - Panic-injection tests verifying `pending_states` retention, geometry restoration, and
+     `subcomposition_cache` survival.
+   - Existing visual-regression / `ui_test` parity (especially `date_picker`, `lazy_grid`,
+     `box_with_constraints`, `bottom_sheet`, `tab_row`, `text_field`).
+2. **Performance gates** (release, `--features fps` only, never `debug-server`):
+   - **300 Hz `date_picker_demo`**: keep sec 2-3 sustained 300/300 fps; cut sec 4 (`DateRangePicker`
+     scroll) p95 below 3.33 ms and eliminate >15 ms post-startup spikes; cut `paint` p50 below
+     0.82 ms baseline.
+   - **Drag-resize probe**: `Surface::configure` at most once per rendered frame (0 when size is
+     unchanged).
+   - **Scaling probe (1k -> 10k lazy items)**: scroll frame time stays roughly constant instead of
+     growing linearly with `total`.
+   - **Shadow-heavy screen (`BottomSheet`/`NavigationDrawer`/`Snackbar`)**: 0 per-frame raster
+     shadow allocations in steady state.
+3. **Operational guardrails**:
+   - Keep `geometry_snapshot_oracle` in tests/bench until Phase C1 lands and passes fuzz/panic runs.
+   - Benchmark `desired_maximum_frame_latency` 1 vs 2 on both 60 Hz and 300 Hz displays before
+     changing the default from `wgpu`'s 2.
+   - Never delete a fallback path (e.g. legacy materialize, full-tree dirty walk) until differential
+     tests prove parity with the replacement.
+
+## 6. Recommended first PRs
+
+1. **PR 1 (Phase A1 + A2)**: scheduler `min` deadline, strict `force_redraw` gate, `render_disabled`
+   stop, coalesced `SurfaceResized`, `Occluded` recovery, trailing refresh-rate check.
+2. **PR 2 (Phase A3 + A4 + A5)**: `BackgroundBrush` border fix, text clip parity, remove dead
+   `_rich_paint_dy` and empty `register_modifier_deps_recursive`, bounded `save_layer`, identity
+   `graphics_layer` skip, `find_node_by_id` no-clone, `LazyGrid`/`LazyStaggeredGrid` keys.
+3. **PR 3 (Phase 0)**: lightweight counters so Phase B/C trade-offs are driven by release data
+   rather than static estimates.
+
+## 7. Open questions to resolve before Phase C/D
+
+- **Content revision API for Lazy containers**: should `items` / `items_from` accept an explicit
+  `content_key` / `version: u64`, or use `Arc::ptr_eq` on `Arc<Vec<T>>` (plus opt-in version)?
+- **Color management**: is non-sRGB `Bgra8Unorm` with `color_space = None` intentional for winia,
+  or should wide-gamut/HDR targets opt into explicit `ColorSpace`?
+- **Power vs latency policy on laptops**: should `Mailbox` remain default on AC/300 Hz and fall
+  back to `Fifo` / `FifoRelaxed` on battery or background windows?
+- **Single-window vs multi-window `Device` lifetime**: track upstream `skia-safe` Graphite updates
+  to confirm whether shared `Device` support arrives before investing in cross-window texture
+  sharing.
