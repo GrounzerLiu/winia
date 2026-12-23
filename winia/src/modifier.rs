@@ -40,24 +40,28 @@ use std::sync::Arc;
 ///
 /// Each modifier method call returns a new Modifier (internally `elements` appends in a clone-on-write fashion).
 /// Clone is a cheap operation.
-pub(crate) const PAINT_FLAG_SHADOW: u16 = 1 << 0;
-pub(crate) const PAINT_FLAG_INNER_SHADOW: u16 = 1 << 1;
-pub(crate) const PAINT_FLAG_RIPPLE: u16 = 1 << 2;
-pub(crate) const PAINT_FLAG_CLIP: u16 = 1 << 3;
-pub(crate) const PAINT_FLAG_SCROLL: u16 = 1 << 4;
-pub(crate) const PAINT_FLAG_GRAPHICS_LAYER: u16 = 1 << 5;
-pub(crate) const PAINT_FLAG_BLUR: u16 = 1 << 6;
-pub(crate) const PAINT_FLAG_SIZE_OR_FILL: u16 = 1 << 7;
-pub(crate) const PAINT_FLAG_TEXT_VISIBLE: u16 = 1 << 8;
-pub(crate) const PAINT_FLAG_DRAW: u16 = 1 << 9;
-pub(crate) const PAINT_FLAG_BACKDROP_BLUR: u16 = 1 << 10;
-pub(crate) const PAINT_FLAG_MAIN_PASS: u16 = 1 << 11;
-pub(crate) const PAINT_FLAG_TEXT_FIELD: u16 = 1 << 12;
-pub(crate) const PAINT_FLAG_NO_FOCUS_RING: u16 = 1 << 13;
-pub(crate) const PAINT_FLAG_FOCUSABLE: u16 = 1 << 14;
-pub(crate) const PAINT_FLAG_CUSTOM_DRAW: u16 = 1 << 15;
+pub(crate) const PAINT_FLAG_SHADOW: u32 = 1 << 0;
+pub(crate) const PAINT_FLAG_INNER_SHADOW: u32 = 1 << 1;
+pub(crate) const PAINT_FLAG_RIPPLE: u32 = 1 << 2;
+pub(crate) const PAINT_FLAG_CLIP: u32 = 1 << 3;
+pub(crate) const PAINT_FLAG_SCROLL: u32 = 1 << 4;
+pub(crate) const PAINT_FLAG_GRAPHICS_LAYER: u32 = 1 << 5;
+pub(crate) const PAINT_FLAG_BLUR: u32 = 1 << 6;
+pub(crate) const PAINT_FLAG_SIZE_OR_FILL: u32 = 1 << 7;
+pub(crate) const PAINT_FLAG_TEXT_VISIBLE: u32 = 1 << 8;
+pub(crate) const PAINT_FLAG_DRAW: u32 = 1 << 9;
+pub(crate) const PAINT_FLAG_BACKDROP_BLUR: u32 = 1 << 10;
+pub(crate) const PAINT_FLAG_MAIN_PASS: u32 = 1 << 11;
+pub(crate) const PAINT_FLAG_TEXT_FIELD: u32 = 1 << 12;
+pub(crate) const PAINT_FLAG_NO_FOCUS_RING: u32 = 1 << 13;
+pub(crate) const PAINT_FLAG_FOCUSABLE: u32 = 1 << 14;
+pub(crate) const PAINT_FLAG_CUSTOM_DRAW: u32 = 1 << 15;
+pub(crate) const PAINT_FLAG_HAS_VISIBLE: u32 = 1 << 16;
+pub(crate) const PAINT_FLAG_ITEM_HOST: u32 = 1 << 17;
+pub(crate) const PAINT_FLAG_CLIP_SCROLLABLE: u32 = 1 << 18;
+pub(crate) const PAINT_FLAG_TEXT_PAINT: u32 = 1 << 19;
 
-fn element_paint_flags(el: &ModifierElement) -> u16 {
+fn element_paint_flags(el: &ModifierElement) -> u32 {
     match el {
         ModifierElement::Shadow { clip, .. } => {
             PAINT_FLAG_SHADOW | if *clip { PAINT_FLAG_CLIP | PAINT_FLAG_MAIN_PASS } else { 0 }
@@ -75,6 +79,10 @@ fn element_paint_flags(el: &ModifierElement) -> u16 {
         ModifierElement::NoFocusRing => PAINT_FLAG_NO_FOCUS_RING,
         ModifierElement::Focusable { interaction: Some(_) } => PAINT_FLAG_FOCUSABLE,
         ModifierElement::CustomDraw { .. } => PAINT_FLAG_CUSTOM_DRAW | PAINT_FLAG_MAIN_PASS,
+        ModifierElement::Visible { .. } => PAINT_FLAG_HAS_VISIBLE,
+        ModifierElement::ItemAnimationHost(_) => PAINT_FLAG_ITEM_HOST,
+        ModifierElement::ClipScrollableContainer { .. } => PAINT_FLAG_CLIP_SCROLLABLE,
+        ModifierElement::TextPaint { .. } => PAINT_FLAG_TEXT_PAINT,
         ModifierElement::DrawIcon { .. }
         | ModifierElement::ImageContent { .. }
         | ModifierElement::Background { .. }
@@ -109,7 +117,7 @@ pub struct Modifier {
     /// The written order of `elements` and `nodes`, as indices into them.
     chain: Vec<crate::modifier::element::ChainEntry>,
     /// Bitmask summarizing paint-relevant elements for O(1) pass skips.
-    paint_flags: u16,
+    paint_flags: u32,
 }
 
 impl Modifier {
@@ -124,7 +132,7 @@ impl Modifier {
     }
 
     #[inline]
-    pub(crate) fn paint_flags(&self) -> u16 {
+    pub(crate) fn paint_flags(&self) -> u32 {
         self.paint_flags
     }
 
@@ -280,7 +288,7 @@ impl Modifier {
         // the original indices over would name the wrong element.
         let mut layout = Vec::new();
         let mut layout_chain = Vec::new();
-        let mut layout_flags = 0u16;
+        let mut layout_flags = 0u32;
         let mut rest = Vec::new();
         let mut rest_chain = Vec::new();
         let mut rest_flags = self.paint_flags & PAINT_FLAG_DRAW;

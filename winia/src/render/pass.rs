@@ -223,7 +223,7 @@ pub(super) fn can_modulate_alpha_subtree(nodes: &[LayoutNode], idx: usize, is_ro
         return false;
     }
     let flags = node.modifier.paint_flags();
-    const UNSUPPORTED_MASK: u16 = crate::modifier::PAINT_FLAG_DRAW
+    const UNSUPPORTED_MASK: u32 = crate::modifier::PAINT_FLAG_DRAW
         | crate::modifier::PAINT_FLAG_CUSTOM_DRAW
         | crate::modifier::PAINT_FLAG_SHADOW
         | crate::modifier::PAINT_FLAG_INNER_SHADOW
@@ -259,7 +259,7 @@ pub(super) fn node_may_overflow_cull_margin(node: &LayoutNode, margin: f32) -> b
     if (flags & crate::modifier::PAINT_FLAG_DRAW) != 0 {
         return true;
     }
-    const OVERFLOW_MASK: u16 = crate::modifier::PAINT_FLAG_GRAPHICS_LAYER
+    const OVERFLOW_MASK: u32 = crate::modifier::PAINT_FLAG_GRAPHICS_LAYER
         | crate::modifier::PAINT_FLAG_SHADOW
         | crate::modifier::PAINT_FLAG_BLUR
         | crate::modifier::PAINT_FLAG_TEXT_VISIBLE;
@@ -920,10 +920,24 @@ pub(super) fn render_pass1(
     // and shape both match it, the stroke is skipped and the two merge into one fill, so a
     // translucent colour is not blended twice.
     let mut last_background: Option<(crate::graphics::Color, crate::graphics::Shape)> = None;
+    let mut last_ripple_shape_idx: Option<usize> = None;
+    let mut last_focus_shape_idx: Option<usize> = None;
     if (node_paint_flags & crate::modifier::PAINT_FLAG_MAIN_PASS) != 0 {
         #[cfg(feature = "fps")]
         crate::fps::note_modifier_scan();
-        for el in node.modifier.elements() {
+        for (el_idx, el) in node.modifier.elements().iter().enumerate() {
+            match el {
+                ModifierElement::Background { .. }
+                | ModifierElement::BackgroundBrush { .. }
+                | ModifierElement::Border { .. } => {
+                    last_ripple_shape_idx = Some(el_idx);
+                    last_focus_shape_idx = Some(el_idx);
+                }
+                ModifierElement::Clip { .. } => {
+                    last_focus_shape_idx = Some(el_idx);
+                }
+                _ => {}
+            }
             match el {
                 ModifierElement::Blur { radius } => {
                 blur_radius = Some(radius.eval());
@@ -1800,12 +1814,8 @@ pub(super) fn render_pass1(
         // The ring follows the component's shape: the nearest Background/Border/Clip shape, falling
         // back to a rectangle. Its colour was captured from the theme at compose time
         // (`node.focus_color`).
-        let focus_shape = node
-            .modifier
-            .elements()
-            .iter()
-            .rev()
-            .find_map(|el| match el {
+        let focus_shape = last_focus_shape_idx
+            .and_then(|i| match &node.modifier.elements()[i] {
                 ModifierElement::Background { shape, .. }
                 | ModifierElement::BackgroundBrush { shape, .. }
                 | ModifierElement::Border { shape, .. }
@@ -1970,6 +1980,7 @@ pub(super) fn render_pass1(
         paint_rect.height(),
         rect.x(),
         rect.y(),
+        last_ripple_shape_idx,
     );
 
     // Wrapping draw nodes, after half (exp/draw-wrap-node): above children and
@@ -2052,6 +2063,7 @@ pub(super) fn draw_ripple(
     h: f32,
     node_x: f32,
     node_y: f32,
+    last_ripple_shape_idx: Option<usize>,
 ) {
     if (node.modifier.paint_flags() & crate::modifier::PAINT_FLAG_RIPPLE) == 0 {
         return;
@@ -2092,16 +2104,12 @@ pub(super) fn draw_ripple(
         let mut clipped = false;
         if *bounded {
             let clip_shape = shape.clone().map(|shape| shape.eval()).or_else(|| {
-                node.modifier
-                    .elements()
-                    .iter()
-                    .rev()
-                    .find_map(|el| match el {
-                        ModifierElement::Background { shape, .. }
-                        | ModifierElement::BackgroundBrush { shape, .. }
-                        | ModifierElement::Border { shape, .. } => Some(shape.eval()),
-                        _ => None,
-                    })
+                last_ripple_shape_idx.and_then(|i| match &node.modifier.elements()[i] {
+                    ModifierElement::Background { shape, .. }
+                    | ModifierElement::BackgroundBrush { shape, .. }
+                    | ModifierElement::Border { shape, .. } => Some(shape.eval()),
+                    _ => None,
+                })
             });
             canvas.save();
             clipped = true;

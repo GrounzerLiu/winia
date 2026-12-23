@@ -353,6 +353,9 @@ pub(crate) fn text_line_height_px(node: &LayoutNode) -> Option<f32> {
 
 /// The horizontal glyph transform this node carries, if any (Compose's `textGeometricTransform`).
 pub(crate) fn text_transform(node: &LayoutNode) -> Option<crate::text::TextGeometricTransform> {
+    if (node.modifier.paint_flags() & crate::modifier::PAINT_FLAG_TEXT_PAINT) == 0 {
+        return None;
+    }
     // Read the element directly: `text_paint` CLONES the brush and the feature string, and this is
     // called per measure, per paint and per pointer event.
     node.modifier

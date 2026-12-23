@@ -349,6 +349,9 @@ impl Modifier {
     /// Vertical scroll state (if a VerticalScroll modifier is present)
     /// The orientation declared by `clipScrollableContainer`, if the chain carries it.
     pub fn clip_scrollable_vertical(&self) -> Option<bool> {
+        if (self.paint_flags & crate::modifier::PAINT_FLAG_CLIP_SCROLLABLE) == 0 {
+            return None;
+        }
         self.elements.iter().find_map(|el| match el {
             ModifierElement::ClipScrollableContainer { vertical } => Some(*vertical),
             _ => None,
@@ -382,6 +385,9 @@ impl Modifier {
     pub(crate) fn item_animation_host(
         &self,
     ) -> Option<&crate::layout::item_animation::ItemAnimationHost> {
+        if (self.paint_flags & crate::modifier::PAINT_FLAG_ITEM_HOST) == 0 {
+            return None;
+        }
         self.elements.iter().find_map(|el| match el {
             ModifierElement::ItemAnimationHost(host) => Some(host),
             _ => None,
@@ -725,6 +731,9 @@ impl Modifier {
     /// `Modifier.visible` (`Visible.kt:51`). Last value wins, and no `visible` in the chain means
     /// visible.
     pub fn is_visible(&self) -> bool {
+        if (self.paint_flags & crate::modifier::PAINT_FLAG_HAS_VISIBLE) == 0 {
+            return true;
+        }
         self.elements
             .iter()
             .rev()

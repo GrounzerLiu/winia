@@ -1146,6 +1146,45 @@ fn modifier_paint_flags_gate_plain_pass_scans() {
     assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_FOCUSABLE, 0);
     assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_CUSTOM_DRAW, 0);
     assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_MAIN_PASS, 0);
+
+    assert_eq!(
+        std::mem::size_of::<crate::modifier::Modifier>(),
+        80,
+        "widening paint_flags to u32 must not grow Modifier"
+    );
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_HAS_VISIBLE, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_ITEM_HOST, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_CLIP_SCROLLABLE, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_TEXT_PAINT, 0);
+    assert!(plain.is_visible());
+    let hidden = plain.clone().visible(false);
+    assert_ne!(hidden.paint_flags() & crate::modifier::PAINT_FLAG_HAS_VISIBLE, 0);
+    assert!(!hidden.is_visible());
+    assert!(hidden.visible(true).is_visible());
+    let clip_scroll = plain.clone().clip_scrollable_container(crate::overscroll::Orientation::Vertical);
+    assert_ne!(clip_scroll.paint_flags() & crate::modifier::PAINT_FLAG_CLIP_SCROLLABLE, 0);
+    assert_eq!(clip_scroll.clip_scrollable_vertical(), Some(true));
+    let host = crate::layout::item_animation::ItemAnimationHost::default();
+    let hosted = plain.clone().with_item_animation_host(host);
+    assert_ne!(hosted.paint_flags() & crate::modifier::PAINT_FLAG_ITEM_HOST, 0);
+    assert!(hosted.item_animation_host().is_some());
+    let mut extras = crate::modifier::TextExtras::default();
+    extras.transform = Some(crate::text::TextGeometricTransform::new(1.2, 0.0));
+    let scaled = plain.text_content_full(
+        "hi".to_string(),
+        14.0,
+        crate::graphics::Color::BLACK,
+        crate::text::FontWeight::NORMAL,
+        crate::text::FontSlant::Upright,
+        1,
+        crate::text::TextAlign::Start,
+        crate::text::TextOverflow::Clip,
+        true,
+        0.0,
+        None,
+        extras,
+    );
+    assert_ne!(scaled.paint_flags() & crate::modifier::PAINT_FLAG_TEXT_PAINT, 0);
 }
 
 #[test]
