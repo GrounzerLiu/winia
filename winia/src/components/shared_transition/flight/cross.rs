@@ -326,7 +326,7 @@ impl Composer {
                 .get(idx)
                 .is_some_and(|n| n.slot_key == slot)
             {
-                owner.arena.nodes[idx].transition = Some(TransitionVisual {
+                owner.arena.nodes[idx].transition = Some(Box::new(TransitionVisual {
                     start: off_origin(start, so),
                     end: off_origin(end, so),
                     progress: pr,
@@ -350,7 +350,7 @@ impl Composer {
                     scale_parts: None,
                     radius_from_auto,
                     radius_to_auto,
-                });
+                }));
             }
         }
         if let Some(slot) = tslot {
@@ -398,7 +398,7 @@ impl Composer {
                 if !frame.is_idle() && !had_override {
                     peer.layout_override_fresh = true;
                 }
-                peer.arena.nodes[tidx].transition = Some(TransitionVisual {
+                peer.arena.nodes[tidx].transition = Some(Box::new(TransitionVisual {
                     start: off_origin(start, to),
                     end: off_origin(end, to),
                     progress: pr,
@@ -420,7 +420,7 @@ impl Composer {
                     scale_parts: resize.scale_to_bounds_parts(),
                     radius_from_auto,
                     radius_to_auto,
-                });
+                }));
                 if in_overlay {
                     peer.elevated_roots.push(tidx);
                 }

@@ -1214,7 +1214,7 @@ impl Composer {
                 .get(idx)
                 .is_some_and(|n| n.slot_key == slot);
             if matched {
-                self.arena.nodes[idx].transition = Some(TransitionVisual {
+                self.arena.nodes[idx].transition = Some(Box::new(TransitionVisual {
                     start,
                     end,
                     progress: p,
@@ -1238,7 +1238,7 @@ impl Composer {
                     scale_parts: None,
                     radius_from_auto,
                     radius_to_auto,
-                });
+                }));
             }
         }
         if let Some(slot) = tslot
@@ -1322,7 +1322,7 @@ impl Composer {
             if !frame.is_idle() && !had_override {
                 self.layout_override_fresh = true;
             }
-            self.arena.nodes[tidx].transition = Some(TransitionVisual {
+            self.arena.nodes[tidx].transition = Some(Box::new(TransitionVisual {
                 start,
                 end,
                 progress: p,
@@ -1345,7 +1345,7 @@ impl Composer {
                 scale_parts: resize.scale_to_bounds_parts(),
                 radius_from_auto,
                 radius_to_auto,
-            });
+            }));
             if elevated {
                 self.elevated_roots.push(tidx);
             }

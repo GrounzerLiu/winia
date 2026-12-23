@@ -987,7 +987,7 @@ fn an_item_fade_layer_follows_its_placement_offset() {
             .background(Color::RED, Shape::Rectangle),
     );
     node.measured_size = Size::new(20.0, 20.0);
-    node.item_paint = Some(crate::layout::item_animation::ItemPaint {
+    node.item_paint = Some(Box::new(crate::layout::item_animation::ItemPaint {
         offset: State::new(Offset::new(0.0, 40.0)),
         alpha: State::new(0.5),
         key: 7,
@@ -997,7 +997,7 @@ fn an_item_fade_layer_follows_its_placement_offset() {
         exit_store: Arc::new(Mutex::new(
             crate::layout::item_animation::ExitStore::default(),
         )),
-    });
+    }));
     let nodes = vec![node];
     let mut surface = skia_safe::surfaces::raster_n32_premul((100, 100)).expect("surface");
     surface.canvas().clear(skia_safe::Color::WHITE);

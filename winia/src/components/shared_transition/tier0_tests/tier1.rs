@@ -281,8 +281,8 @@ fn tier1_main_to_overlay_opens_and_completes() {
     let bt = marked_in(&b);
     assert_eq!(bt.len(), 1);
     assert!(matches!(
-        b.arena_nodes()[bt[0]].transition.clone(),
-        Some(ref v) if v.role == TransitionRole::Target
+        b.arena_nodes()[bt[0]].transition.as_deref(),
+        Some(v) if v.role == TransitionRole::Target
     ));
 
     // p=0 frame paint: source opaque at A's hero center.

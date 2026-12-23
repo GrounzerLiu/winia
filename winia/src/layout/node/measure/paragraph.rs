@@ -674,7 +674,7 @@ pub(crate) fn measure_and_cache_text_at(
             .unwrap_or(first_baseline)
     };
 
-    *node.cached_paragraph.borrow_mut() = Some(para);
+    *node.cached_paragraph.borrow_mut() = Some(Box::new(para));
     TextMeasure {
         size,
         text_size,
@@ -1035,7 +1035,7 @@ pub(crate) fn measure_and_cache_richtext(node: &LayoutNode, max_width: f32) -> S
                 };
                 size.height = size.height.max(line_height_avg * *min_lines as f32);
             }
-            *node.cached_paragraph.borrow_mut() = Some(para);
+            *node.cached_paragraph.borrow_mut() = Some(Box::new(para));
             return size;
         }
     }

@@ -389,7 +389,7 @@ pub struct LayoutNode {
     /// the hit test skip the ordering work entirely.
     pub(crate) children_have_z: bool,
     /// The Paragraph cached by the measure phase, so the render pass does not rebuild it.
-    pub(crate) cached_paragraph: std::cell::RefCell<Option<crate::text::Paragraph>>,
+    pub(crate) cached_paragraph: std::cell::RefCell<Option<Box<crate::text::Paragraph>>>,
     /// A scroll container's viewport height (written by `measure_node` and read by
     /// `apply_scroll_delta`).
     pub(crate) scroll_viewport_height: f32,
@@ -422,7 +422,7 @@ pub struct LayoutNode {
     /// For a focus-group node: the descendant that had focus when the group was last left.
 
     /// Per-item paint channels from a layout's item animation host: placement offset and opacity.
-    pub(crate) item_paint: Option<crate::layout::item_animation::ItemPaint>,
+    pub(crate) item_paint: Option<Box<crate::layout::item_animation::ItemPaint>>,
     /// Bumped whenever this node is measured, so the item exit-picture cache can tell that content
     /// under the same box may have changed.
     pub(crate) content_epoch: u64,
@@ -469,7 +469,7 @@ pub struct LayoutNode {
     /// The coordinator rewrites it every frame and clears it to `None` when the flight ends. It is
     /// deliberately left out of the node cache — a flight is transient, and a reused node has to be
     /// rebuilt from a clean state (the coordinator refills it by slot).
-    pub(crate) transition: Option<crate::transition::TransitionVisual>,
+    pub(crate) transition: Option<Box<crate::transition::TransitionVisual>>,
     /// Where this node's pixels come from while a shared-element transition runs. One enum instead of
     /// several booleans: the three dispositions are mutually exclusive, the render walk becomes a
     /// single comparison, and an illegal combination (a node that is both elevated chrome and a

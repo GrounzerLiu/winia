@@ -111,12 +111,12 @@ fn tier0_flight_completes_end_to_end() {
     // Exactly one live marked node (the target); it carries Target visuals.
     let marked = marked_indices(&composer);
     assert_eq!(marked.len(), 1, "one live endpoint (target)");
-    let tvis = composer.arena_nodes()[marked[0]].transition.clone();
-    assert!(matches!(tvis, Some(ref v) if v.role == TransitionRole::Target));
+    let tvis = composer.arena_nodes()[marked[0]].transition.as_deref();
+    assert!(matches!(tvis, Some(v) if v.role == TransitionRole::Target));
     // Retained source carries Source visuals at progress ~0.
     let src_idx = composer.transition_layer[0];
-    let svis = composer.arena_nodes()[src_idx].transition.clone();
-    assert!(matches!(svis, Some(ref v) if v.role == TransitionRole::Source && v.progress < 0.5));
+    let svis = composer.arena_nodes()[src_idx].transition.as_deref();
+    assert!(matches!(svis, Some(v) if v.role == TransitionRole::Source && v.progress < 0.5));
 
     // p=0 frame paint: source opaque at its start center.
     let (sx, sy) = node_center(&composer, src_idx);

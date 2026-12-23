@@ -395,7 +395,7 @@ pub(super) fn render_pass1(
     if let Some(paint) = &item_paint {
         capture_item(nodes, root_idx, idx, x, y, paint);
     }
-    let _item_canvas = ItemCanvasGuard::new(canvas, item_paint.as_ref(), rect);
+    let _item_canvas = ItemCanvasGuard::new(canvas, item_paint.as_deref(), rect);
 
     // The box this node's OWN content occupies: `rect` minus whatever its
     // `Modifier::minimum_interactive_size` moved inward. Compose gets the same split by nesting —
@@ -1259,7 +1259,7 @@ pub(super) fn render_pass1(
         let transform = crate::layout::node::text_transform(node);
         let scale_x = transform.map(|t| t.scale_x).unwrap_or(1.0);
         // Prefer the paragraph the measure pass cached, so nothing is rebuilt.
-        if let Some(para) = node.cached_paragraph.borrow_mut().as_mut() {
+        if let Some(para) = node.cached_paragraph.borrow_mut().as_deref_mut() {
             // Only re-lay it out when the text WRAPS. A `soft_wrap(false)` paragraph was built at
             // its intrinsic width (`build_plain_paragraph`), and laying it out again at the node's
             // content width truncates it — which is what cut a button-group label to `Sta` while a
@@ -1664,7 +1664,7 @@ pub(super) fn render_pass1(
 
     // ═══ Rich text ═══
     if node.has_richtext_content
-        && let Some(para) = node.cached_paragraph.borrow_mut().as_mut()
+        && let Some(para) = node.cached_paragraph.borrow_mut().as_deref_mut()
     {
         // The paragraph parameters travel with the payload now, so the paint side has to make
         // the same decisions the measure side did: a nowrap paragraph keeps its infinite-width

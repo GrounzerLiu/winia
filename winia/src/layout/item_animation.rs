@@ -613,7 +613,7 @@ impl ItemAnimationHost {
         item.last_frame = frame;
         item.order = order;
         item.fade_out = spec.fade_out.clone();
-        nodes[child].item_paint = Some(ItemPaint {
+        nodes[child].item_paint = Some(Box::new(ItemPaint {
             offset: item.offset.clone(),
             alpha: item.alpha.clone(),
             key,
@@ -621,7 +621,7 @@ impl ItemAnimationHost {
             paint_epoch: crate::runtime::state::visual_epoch_for_window(crate::animation::current_owner_window()),
             fade_out: spec.fade_out.clone(),
             exit_store: self.store.clone(),
-        });
+        }));
         true
     }
 
