@@ -230,6 +230,61 @@ pub(crate) fn sync_modifier_nodes(node: &mut LayoutNode) {
     node.attached_modifier_nodes = next;
 }
 
+/// Small fixed-capacity LRU cache of probe sizes returned for alternate constraints (for example
+/// `FlexBox` Phase 1 `content_constraints` and pre-stretch Phase 3a `item_constraints`).
+///
+/// Kept behind `Option<Box<_>>` so non-probed nodes pay zero heap allocations.
+pub(crate) struct ConstraintProbeCache {
+    entries: [(Constraints, LayoutDirection, Size); 4],
+    len: u8,
+}
+
+impl ConstraintProbeCache {
+    pub(crate) fn new(constraints: Constraints, direction: LayoutDirection, size: Size) -> Self {
+        let empty = (Constraints::new(0.0, 0.0, 0.0, 0.0), LayoutDirection::Ltr, Size::new(0.0, 0.0));
+        let mut entries = [empty; 4];
+        entries[0] = (constraints, direction, size);
+        Self { entries, len: 1 }
+    }
+
+    pub(crate) fn get(&mut self, constraints: Constraints, direction: LayoutDirection) -> Option<Size> {
+        let n = self.len as usize;
+        for i in 0..n {
+            if self.entries[i].0 == constraints && self.entries[i].1 == direction {
+                let hit = self.entries[i];
+                if i + 1 < n {
+                    self.entries[i..n].rotate_left(1);
+                    self.entries[n - 1] = hit;
+                }
+                return Some(hit.2);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn insert(&mut self, constraints: Constraints, direction: LayoutDirection, size: Size) {
+        let n = self.len as usize;
+        for i in 0..n {
+            if self.entries[i].0 == constraints && self.entries[i].1 == direction {
+                self.entries[i].2 = size;
+                let updated = self.entries[i];
+                if i + 1 < n {
+                    self.entries[i..n].rotate_left(1);
+                    self.entries[n - 1] = updated;
+                }
+                return;
+            }
+        }
+        if n < self.entries.len() {
+            self.entries[n] = (constraints, direction, size);
+            self.len += 1;
+        } else {
+            self.entries.rotate_left(1);
+            self.entries[self.entries.len() - 1] = (constraints, direction, size);
+        }
+    }
+}
+
 pub struct LayoutNode {
     /// The unique identifier (an exact lookup handle for the render pass).
     pub id: u64,
@@ -320,6 +375,9 @@ pub struct LayoutNode {
     /// The layout direction the cached measurement was produced under. Part of the measure record:
     /// a direction flip that leaves constraints unchanged must re-measure, not fold.
     pub(crate) cached_layout_direction: Option<LayoutDirection>,
+    /// Memoized probe results for alternate constraints (for example `FlexBox` probes), cleared
+    /// whenever this node is invalidated or rolled back.
+    pub(crate) probe_cache: Option<Box<ConstraintProbeCache>>,
     /// The layout direction, snapshotted during composition (an explicit modifier beats the
     /// CompositionLocal default): measure and render use it to mirror padding start/end and to align
     /// text.
@@ -589,6 +647,7 @@ impl LayoutNode {
             place_dirty: false,
             cached_constraints: None,
             cached_layout_direction: None,
+            probe_cache: None,
             subcomposed: false,
             subcomposed_child: None,
             subcomposed_measurements: Vec::new(),
@@ -706,6 +765,7 @@ impl Default for LayoutNode {
             place_dirty: false,
             cached_constraints: None,
             cached_layout_direction: None,
+            probe_cache: None,
             subcomposed: false,
             subcomposed_child: None,
             subcomposed_measurements: Vec::new(),

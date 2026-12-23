@@ -749,4 +749,149 @@ mod intrinsic_wiring_tests {
             "the default intrinsic walk lays the items out on one line"
         );
     }
+
+    #[test]
+    fn flex_skips_unused_phase1_probes_and_reuses_probe_cache_for_clean_children() {
+        use crate::layout::node::measure_node;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct CountingBox {
+            width: f32,
+            height: f32,
+            calls: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for CountingBox {
+            fn measure(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _policies: &[Box<dyn MeasurePolicy>],
+                _children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<crate::layout::Placement>) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                (
+                    Size::new(
+                        self.width.clamp(constraints.min_width, constraints.max_width),
+                        self.height.clamp(constraints.min_height, constraints.max_height),
+                    ),
+                    Vec::new(),
+                )
+            }
+
+            fn place(
+                &self,
+                _nodes: &mut Vec<LayoutNode>,
+                _children: &[usize],
+                _placements: &[Placement],
+            ) {}
+
+            fn min_intrinsic_width(
+                &self,
+                _ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+                _children: &[usize],
+                _height: f32,
+            ) -> f32 {
+                self.width
+            }
+
+            fn min_intrinsic_height(
+                &self,
+                _ctx: &mut crate::layout::node::IntrinsicCtx<'_>,
+                _children: &[usize],
+                _width: f32,
+            ) -> f32 {
+                self.height
+            }
+        }
+
+        let fixed_calls = Arc::new(AtomicUsize::new(0));
+        let pct_calls = Arc::new(AtomicUsize::new(0));
+        let auto_calls = Arc::new(AtomicUsize::new(0));
+        let stretch_calls = Arc::new(AtomicUsize::new(0));
+
+        let mut nodes = vec![
+            LayoutNode::new(Modifier::new(), Some(0)),
+            LayoutNode::new(
+                Modifier::new().flex(FlexItemConfig::new().basis(FlexBasis::Dp(80.0))),
+                Some(1),
+            ),
+            LayoutNode::new(
+                Modifier::new().flex(FlexItemConfig::new().basis(FlexBasis::Percent(0.2))),
+                Some(2),
+            ),
+            LayoutNode::new(Modifier::new(), Some(3)),
+            LayoutNode::new(
+                Modifier::new().flex(FlexItemConfig::new().align_self(FlexAlignSelf::Stretch)),
+                Some(4),
+            ),
+        ];
+        nodes[0].children = vec![1, 2, 3, 4];
+        let policies: Vec<Box<dyn MeasurePolicy>> = vec![
+            Box::new(FlexBoxLayout::new(FlexBoxConfig::new())),
+            Box::new(CountingBox { width: 80.0, height: 20.0, calls: fixed_calls.clone() }),
+            Box::new(CountingBox { width: 60.0, height: 20.0, calls: pct_calls.clone() }),
+            Box::new(CountingBox { width: 60.0, height: 25.0, calls: auto_calls.clone() }),
+            Box::new(CountingBox { width: 50.0, height: 30.0, calls: stretch_calls.clone() }),
+        ];
+        let c = Constraints::new(0.0, 300.0, 0.0, 100.0);
+
+        // Pass 1: fixed Dp and bounded Percent bases skip Phase 1 probe (1 call each);
+        // Auto probes + measures (2 calls); Stretch probes + measures + stretches (3 calls).
+        let (size1, _) = measure_node(&mut nodes, &policies, 0, c);
+        assert_eq!(size1, Size::new(250.0, 30.0));
+        assert_eq!(fixed_calls.load(Ordering::Relaxed), 1, "fixed FlexBasis::Dp must skip Phase 1 probe");
+        assert_eq!(pct_calls.load(Ordering::Relaxed), 1, "bounded FlexBasis::Percent must skip Phase 1 probe");
+        assert_eq!(auto_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(stretch_calls.load(Ordering::Relaxed), 3);
+        assert_eq!(nodes[4].measured_size, Size::new(50.0, 30.0));
+        assert_eq!(
+            nodes[4].cached_constraints,
+            Some(Constraints::new(50.0, 50.0, 30.0, 30.0)),
+            "stretch child must retain its final stretched constraints"
+        );
+
+        // Pass 2: FlexBox re-measures while children stay clean. Every child must hit either
+        // cached_constraints or probe_cache with zero additional child measure calls.
+        nodes[0].layout_dirty = true;
+        let (size2, _) = measure_node(&mut nodes, &policies, 0, c);
+        assert_eq!(size2, size1);
+        assert_eq!(fixed_calls.load(Ordering::Relaxed), 1, "clean fixed child must not re-measure");
+        assert_eq!(pct_calls.load(Ordering::Relaxed), 1, "clean percent child must not re-measure");
+        assert_eq!(auto_calls.load(Ordering::Relaxed), 2, "clean auto child must hit probe_cache + fold");
+        assert_eq!(stretch_calls.load(Ordering::Relaxed), 3, "clean stretch child must hit probe_cache + fold");
+
+        // Dirtying a single child clears its probe_cache and re-measures only that child.
+        nodes[0].layout_dirty = true;
+        nodes[3].layout_dirty = true;
+        let _ = measure_node(&mut nodes, &policies, 0, c);
+        assert_eq!(fixed_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(pct_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(auto_calls.load(Ordering::Relaxed), 4, "dirty auto child must re-probe and re-measure");
+        assert_eq!(stretch_calls.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn constraint_probe_cache_separates_directions_and_evicts_lru() {
+        use crate::layout::LayoutDirection;
+        use crate::layout::node::ConstraintProbeCache;
+
+        let c1 = Constraints::new(0.0, 100.0, 0.0, 50.0);
+        let c2 = Constraints::new(10.0, 100.0, 0.0, 50.0);
+        let c3 = Constraints::new(20.0, 100.0, 0.0, 50.0);
+        let c4 = Constraints::new(30.0, 100.0, 0.0, 50.0);
+        let c5 = Constraints::new(40.0, 100.0, 0.0, 50.0);
+        let mut cache = ConstraintProbeCache::new(c1, LayoutDirection::Ltr, Size::new(1.0, 1.0));
+        assert_eq!(cache.get(c1, LayoutDirection::Rtl), None);
+        cache.insert(c2, LayoutDirection::Ltr, Size::new(2.0, 2.0));
+        cache.insert(c3, LayoutDirection::Ltr, Size::new(3.0, 3.0));
+        cache.insert(c4, LayoutDirection::Ltr, Size::new(4.0, 4.0));
+        // Touch c1 so c2 becomes the least recently used entry.
+        assert_eq!(cache.get(c1, LayoutDirection::Ltr), Some(Size::new(1.0, 1.0)));
+        cache.insert(c5, LayoutDirection::Ltr, Size::new(5.0, 5.0));
+        assert_eq!(cache.get(c2, LayoutDirection::Ltr), None);
+        assert_eq!(cache.get(c1, LayoutDirection::Ltr), Some(Size::new(1.0, 1.0)));
+        assert_eq!(cache.get(c5, LayoutDirection::Ltr), Some(Size::new(5.0, 5.0)));
+    }
 }

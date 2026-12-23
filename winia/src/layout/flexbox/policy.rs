@@ -11,6 +11,7 @@ use crate::layout::Constraints;
 use crate::layout::node::intrinsic_size_of;
 use crate::layout::node::{
     IntrinsicCtx, IntrinsicQuery, LayoutNode, MeasurePolicy, Placement, measure_node,
+    measure_node_for_probe,
 };
 use crate::unit::{Offset, Size};
 use std::sync::Arc;
@@ -251,28 +252,32 @@ impl MeasurePolicy for FlexBoxLayout {
         let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
         for (slot, &child) in children.iter().enumerate() {
             let declared = nodes[child].modifier.get_flex_item().unwrap_or_default();
-            // max-content along the main axis: measured once, used by Auto AND by a percentage basis
-            // on an unbounded axis — both are Compose's own fallbacks (:379-395).
-            let probe = measure_node(
-                nodes,
-                policies,
-                child,
-                content_constraints(horizontal, cross_limit),
-            )
-            .0;
-            let max_content = main_of(horizontal, probe);
+            // Probe max-content along the main axis only when the basis needs it (Auto, or Percent
+            // with NaN / unbounded main axis). Fixed dp and bounded percentages skip the probe.
             let base = match declared.basis {
                 FlexBasis::Dp(value) => value.max(0.0),
                 FlexBasis::Percent(fraction) => {
-                    // A NaN fraction (a computed 0.0/0.0) falls back to max-content, as Compose's
-                    // isNaN check does (:386-394), instead of collapsing the item to zero.
                     if fraction.is_nan() || main_limit >= f32::MAX {
-                        max_content
+                        let probe = measure_node_for_probe(
+                            nodes,
+                            policies,
+                            child,
+                            content_constraints(horizontal, cross_limit),
+                        );
+                        main_of(horizontal, probe)
                     } else {
                         (main_limit * fraction.max(0.0)).max(0.0)
                     }
                 }
-                FlexBasis::Auto => max_content,
+                FlexBasis::Auto => {
+                    let probe = measure_node_for_probe(
+                        nodes,
+                        policies,
+                        child,
+                        content_constraints(horizontal, cross_limit),
+                    );
+                    main_of(horizontal, probe)
+                }
             };
             let min_main = intrinsic_size_of(
                 nodes,
@@ -381,13 +386,15 @@ impl MeasurePolicy for FlexBoxLayout {
                     self.effective_self(&items[index], &config),
                     FlexAlignSelf::Baseline
                 );
-                let size = measure_node(
-                    nodes,
-                    policies,
-                    child,
-                    item_constraints(horizontal, items[index].target, line_limit),
-                )
-                .0;
+                let eff_self = self.effective_self(&items[index], &config);
+                let item_c = item_constraints(horizontal, items[index].target, line_limit);
+                let size = if matches!(eff_self, FlexAlignSelf::Stretch) {
+                    // Phase 3c will perform the final stretched measurement that leaves child
+                    // geometry in place, so this pre-stretch pass can reuse probe_cache.
+                    measure_node_for_probe(nodes, policies, child, item_c)
+                } else {
+                    measure_node(nodes, policies, child, item_c).0
+                };
                 items[index].cross = cross_of(horizontal, size);
                 items[index].measured_main = main_of(horizontal, size);
                 if aligns {

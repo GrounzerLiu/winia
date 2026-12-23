@@ -151,6 +151,7 @@ impl LayoutNodeTransactionState {
         node.scroll_content_width = self.scroll_content_width;
         node.scroll_reverse = self.scroll_reverse;
         node.subcomposed = self.subcomposed;
+        node.probe_cache = None;
     }
 }
 

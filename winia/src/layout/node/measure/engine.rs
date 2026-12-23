@@ -254,6 +254,55 @@ pub(crate) fn measure_node(
     out
 }
 
+/// Measures `idx` for a probe whose child placements will be overwritten by a later final
+/// `measure_node` call (such as `FlexBox` Phase 1 `max-content` or pre-stretch Phase 3a).
+///
+/// Reuses `probe_cache` when the node is clean, non-subcomposed, non-flight, and outside an
+/// intrinsic probe query, avoiding `cached_constraints` thrashing across multi-pass containers.
+pub(crate) fn measure_node_for_probe(
+    nodes: &mut Vec<LayoutNode>,
+    policies: &[Box<dyn MeasurePolicy>],
+    idx: usize,
+    constraints: Constraints,
+) -> Size {
+    if intrinsic_probe_query().is_some() {
+        return measure_node(nodes, policies, idx, constraints).0;
+    }
+    let dir = nodes[idx].layout_direction;
+    let can_cache = !nodes[idx].subcomposed && nodes[idx].flight_measure.is_none();
+    let is_clean = !nodes[idx].dirty && !nodes[idx].layout_dirty && !nodes[idx].place_dirty;
+    if can_cache && is_clean {
+        if nodes[idx].cached_constraints == Some(constraints)
+            && nodes[idx].cached_layout_direction == Some(dir)
+        {
+            #[cfg(any(test, feature = "bench-internals"))]
+            MEASURE_FOLDS.with(|c| c.set(c.get() + 1));
+            return nodes[idx].measured_size;
+        }
+        if let Some(cache) = nodes[idx].probe_cache.as_mut() {
+            if let Some(size) = cache.get(constraints, dir) {
+                #[cfg(any(test, feature = "bench-internals"))]
+                MEASURE_FOLDS.with(|c| c.set(c.get() + 1));
+                return size;
+            }
+        }
+    } else if !is_clean {
+        nodes[idx].probe_cache = None;
+    }
+    let size = measure_node(nodes, policies, idx, constraints).0;
+    if can_cache && !nodes[idx].subcomposed && nodes[idx].flight_measure.is_none() {
+        match nodes[idx].probe_cache.as_mut() {
+            Some(cache) => cache.insert(constraints, dir, size),
+            None => {
+                nodes[idx].probe_cache = Some(Box::new(
+                    crate::layout::node::ConstraintProbeCache::new(constraints, dir, size),
+                ));
+            }
+        }
+    }
+    size
+}
+
 /// Replays `place` with the cached placement recipe, skipping measurement. The active slot key is
 /// switched without recording it as measured, so the node keeps its measurement read set; only its
 /// placement reads are replaced by the caller.
@@ -451,6 +500,10 @@ pub(crate) fn measure_node_inner(
 
     // First-write geometry pre-image for every field this pass (or a policy it calls) can change.
     crate::runtime::composer::record_geometry_preimage(nodes, idx);
+    // Clear alternate-constraint probes when this node runs a real dirty re-measure.
+    if nodes[idx].dirty || nodes[idx].layout_dirty || nodes[idx].place_dirty {
+        nodes[idx].probe_cache = None;
+    }
     // A real measure refreshes the recipe, so an old placement-only flag is satisfied.
     nodes[idx].place_dirty = false;
     // Only a real measure counts (a constant-fold hit does not, which is what lets the tests verify
