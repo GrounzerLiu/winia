@@ -1121,7 +1121,16 @@ impl NodeArena {
         }
     }
 
-    pub(crate) fn free_node_skip(&mut self, idx: usize, skip: &NodeMarks, visited: &mut NodeMarks) {
+    /// Frees an unskipped subtree and appends its `on_remove` callbacks to `pending_on_remove`
+    /// without invoking them yet, so a panicking callback cannot leak arena slots, leave stale
+    /// tracking entries, or cut short teardown of remaining siblings.
+    pub(crate) fn free_node_skip_collect(
+        &mut self,
+        idx: usize,
+        skip: &NodeMarks,
+        visited: &mut NodeMarks,
+        pending_on_remove: &mut Vec<Box<dyn FnOnce() + Send>>,
+    ) {
         self.mark_structure_changed();
         if !visited.insert(idx) {
             return;
@@ -1138,17 +1147,33 @@ impl NodeArena {
         );
         let children = std::mem::take(&mut self.nodes[idx].children);
         for c in children {
-            self.free_node_skip(c, skip, visited);
+            self.free_node_skip_collect(c, skip, visited, pending_on_remove);
         }
         self.recycle_policy(idx);
         self.detach_modifier_nodes(idx);
         if let Some(f) = self.nodes[idx].on_remove.take() {
-            f();
+            pending_on_remove.push(f);
         }
         self.nodes[idx] = LayoutNode::default();
         self.remove_node_tracking(idx);
         crate::runtime::composer::record_node_freed(idx);
         self.free.push(idx);
+    }
+
+    pub(crate) fn free_node_skip(&mut self, idx: usize, skip: &NodeMarks, visited: &mut NodeMarks) {
+        let mut pending_on_remove = Vec::new();
+        self.free_node_skip_collect(idx, skip, visited, &mut pending_on_remove);
+        let mut first_panic = None;
+        for cleanup in pending_on_remove {
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup))
+                && first_panic.is_none()
+            {
+                first_panic = Some(payload);
+            }
+        }
+        if let Some(payload) = first_panic {
+            std::panic::resume_unwind(payload);
+        }
     }
 
     /// Frees the whole tree from the root (`free_node` recursion plus `on_remove`) and clears the

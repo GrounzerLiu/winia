@@ -1721,6 +1721,7 @@ impl Composer {
         // Reclaim last frame's nodes not reused this frame (subtrees removed by structural change — triggers on_remove);
         // skip nodes already reused (they are attached to this frame's tree; freeing would recurse into it and form a cycle)
         let mut visited = crate::layout::node::NodeMarks::default();
+        let mut pending_on_remove = Vec::new();
         let drained_prev = std::mem::take(&mut self.prev_node_by_key);
         for (key, handle) in drained_prev {
             let idx = handle.index;
@@ -1742,10 +1743,15 @@ impl Composer {
                 continue;
             }
             self.arena
-                .free_node_skip(idx, &self.reused_nodes, &mut visited);
+                .free_node_skip_collect(idx, &self.reused_nodes, &mut visited, &mut pending_on_remove);
         }
         self.prev_node_by_key.clear();
         self.reused_nodes.clear();
+        if !pending_on_remove.is_empty() {
+            // Run collected removals only after every unreferenced node has been reset and returned
+            // to `arena.free`, and before committing the transactions so a panic still rolls back.
+            run_cleanups(pending_on_remove);
+        }
         // A notification that arrived after the batch was drained may belong to
         // a read removed by this frame. Drop only IDs with no live channel.
         self.pending_states.drain_matching(|id| {

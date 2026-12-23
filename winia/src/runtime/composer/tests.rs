@@ -9682,4 +9682,60 @@ mod cleanup_tests {
         assert_eq!(seen.load(Ordering::Relaxed), 1230, "movable store must survive abort+rollback");
         assert_eq!(forgot.load(Ordering::Relaxed), 0);
     }
+
+    #[test]
+    fn free_node_skip_panic_frees_all_dead_nodes_and_runs_remaining_on_remove() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let show = State::new(true);
+        let ran_b = Arc::new(AtomicUsize::new(0));
+        let mut composer = Composer::new();
+        let constraints = Constraints::new(0.0, 120.0, 0.0, 80.0);
+
+        let build = |ctx: &mut ComposeCtx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            if show.get() {
+                ctx.key("dead-a", |ctx| {
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new().on_globally_positioned(|_| {}));
+                    ctx.end_node();
+                });
+                ctx.key("dead-b", |ctx| {
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new().on_globally_positioned(|_| {}));
+                    ctx.end_node();
+                });
+            }
+            ctx.end_node();
+        };
+
+        assert!(composer.recompose(build));
+        composer.layout(constraints);
+        let root_idx = composer.arena.root.expect("root exists");
+        let a_idx = composer.arena.nodes[root_idx].children[0];
+        let b_idx = composer.arena.nodes[root_idx].children[1];
+        assert!(composer.arena.position_callback_nodes.contains(&a_idx));
+        assert!(composer.arena.position_callback_nodes.contains(&b_idx));
+
+        composer.arena.nodes[a_idx].on_remove = Some(Box::new(|| {
+            panic!("on_remove panic on sibling A");
+        }));
+        let ran_b_cb = ran_b.clone();
+        composer.arena.nodes[b_idx].on_remove = Some(Box::new(move || {
+            ran_b_cb.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        show.set(false);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            composer.compose(build);
+        }));
+        assert!(res.is_err(), "expected on_remove panic to propagate");
+        assert_eq!(ran_b.load(Ordering::Relaxed), 1, "sibling B on_remove must still run");
+        assert!(composer.arena.free.contains(&a_idx), "panicking node A must be returned to free list");
+        assert!(composer.arena.free.contains(&b_idx), "sibling B must be returned to free list");
+        assert!(!composer.arena.position_callback_nodes.contains(&a_idx));
+        assert!(!composer.arena.position_callback_nodes.contains(&b_idx));
+    }
 }
