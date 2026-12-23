@@ -445,6 +445,16 @@ Post-D2 regression check on `v2@a7be453` (after `6a5c7da` checked `geometry_jour
 
 No regression across any D2 slice; `date_picker_demo` steady-state `p50` (`1.31-1.53 ms` vs `1.63-1.65 ms`) and `p95` (`2.15-2.49 ms` vs `2.41-2.49 ms`) remained tightly inside the `3.33 ms` 300 Hz budget.
 
+Post-slimming regression check on `v2@12d1f31` (after `52e3707` nested `ctx.key` full-stack hash, `1c307c1` `RememberedStore` + `LazySlotTarget`, and `cdc22b0` `LayoutNode` `2096 B -> 792 B`; release `--features fps`, RTX 5060 300 Hz, 1381 wheel events):
+
+| probe | result |
+| --- | --- |
+| `date_picker_demo` `latency=2` (steady sec 3-5) | 297 / 300 / 299 fps (`p50=1.77-1.89 ms`, `p95=2.70-2.92 ms`, `p99=3.10-3.25 ms`, `max=4.24-7.86 ms`, `save_layer=0`, `para_layout=0`, `cache_clone=0`, `key_rebuild=0`, `paint=0.82-0.84/1.32-1.39 ms`, `sub=0.32-0.34/0.51-0.55 ms`, `pres=0.16-0.17/0.29-0.32 ms`) |
+| `date_picker_demo` `latency=1` (steady sec 3-5) | 298 / 299 / 298 fps (`p50=1.71-1.81 ms`, `p95=2.54-2.76 ms`, `p99=3.24-3.43 ms`, `max=5.80-8.39 ms`, `save_layer=0`, `para_layout=0`, `cache_clone=0`, `key_rebuild=0`, `paint=0.83-0.85/1.23-1.34 ms`, `sub=0.31-0.33/0.46-0.51 ms`, `pres=0.16-0.17/0.29-0.35 ms`) |
+| `bottom_sheet_demo` `latency=2` (steady sec 2-5) | 283 / 298 / 300 / 298 fps (`p50=0.85-0.89 ms`, `p95=1.21-1.31 ms`, `p99=1.32-1.54 ms`, `max=2.67-9.25 ms`; sec 2 `16.09 ms` draw spike; `save_layer=0`, `para_layout=0`, `paint=0.33-0.36/0.53-0.60 ms`, `sub=0.25-0.27/0.39-0.42 ms`, `pres=0.17/0.26-0.34 ms`) |
+
+Both demos sustained 298-300 fps steady scroll inside the `3.33 ms` budget with `save_layer=0` and `para_layout=0`. Note: `date_picker_demo` still logged `mod_scan=163k-173k/s` (~550 scans/frame), indicating the remaining `MAIN_PASS` modifier loop is the main uncached paint-side CPU work.
+
 Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
 40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
 `FontMgr::default().legacy_make_typeface` on every FPS label change (and holding `STATE` across
