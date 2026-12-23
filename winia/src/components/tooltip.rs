@@ -101,18 +101,13 @@ impl Tooltip {
         if self.hover_trigger {
             anchor_modifier = anchor_modifier.hoverable(&interaction);
         }
-        match ctx.start_restartable_group(
-            anchor_key,
-            anchor_modifier,
-            crate::layout::BoxLayout::new(),
-        ) {
-            GroupStatus::Skip => {}
-            GroupStatus::Enter => {
-                anchor(ctx);
-            }
-        }
+        // Use start_container (not start_restartable_group) so dynamic anchor props
+        // (enabled, icon, contentDescription, click handler) update whenever the caller
+        // recomposes; the anchor widget itself owns any skip boundary.
+        ctx.start_container(anchor_key, anchor_modifier, crate::layout::BoxLayout::new());
+        anchor(ctx);
         let anchor_slot = ctx.composer_slot_key();
-        ctx.end_restartable_group();
+        ctx.end_node();
 
         // Visibility: the hover state (registers a dependency — hover enter/leave triggers recompose) merged with external control
         let hovered = interaction.is_hovered();

@@ -508,6 +508,20 @@ pub const SWITCH_TO_INPUT_MODE_DESCRIPTION: &str = "Switch to text input mode";
 /// (`m3c_date_picker_switch_to_calendar_mode`).
 pub const SWITCH_TO_CALENDAR_MODE_DESCRIPTION: &str = "Switch to calendar input mode";
 
+/// Accessibility label and tooltip for the previous-month arrow
+/// (`m3c_date_picker_switch_to_previous_month`).
+pub const SWITCH_TO_PREVIOUS_MONTH_DESCRIPTION: &str = "Change to previous month";
+
+/// Accessibility label and tooltip for the next-month arrow
+/// (`m3c_date_picker_switch_to_next_month`).
+pub const SWITCH_TO_NEXT_MONTH_DESCRIPTION: &str = "Change to next month";
+
+/// Accessibility label and tooltip for the docked picker previous-year arrow.
+pub const SWITCH_TO_PREVIOUS_YEAR_DESCRIPTION: &str = "Change to previous year";
+
+/// Accessibility label and tooltip for the docked picker next-year arrow.
+pub const SWITCH_TO_NEXT_YEAR_DESCRIPTION: &str = "Change to next year";
+
 /// The input field's floating label (`m3c_date_input_label`).
 pub const DATE_INPUT_LABEL: &str = "Date";
 

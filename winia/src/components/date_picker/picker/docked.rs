@@ -324,6 +324,7 @@ pub(crate) fn docked_navigation(
                         navigation_color,
                         IconButtonSize::XSmall,
                         !panel_open,
+                        SWITCH_TO_PREVIOUS_MONTH_DESCRIPTION,
                     );
                     let panel_toggle = panel.clone();
                     let is_open = months_open;
@@ -362,6 +363,7 @@ pub(crate) fn docked_navigation(
                         navigation_color,
                         IconButtonSize::XSmall,
                         !panel_open,
+                        SWITCH_TO_NEXT_MONTH_DESCRIPTION,
                     );
                 });
             // Year group: step arrows around the year; the button swaps in the year list.
@@ -385,6 +387,7 @@ pub(crate) fn docked_navigation(
                         navigation_color,
                         IconButtonSize::XSmall,
                         !panel_open,
+                        SWITCH_TO_PREVIOUS_YEAR_DESCRIPTION,
                     );
                     let panel_toggle = panel.clone();
                     let is_open = years_open;
@@ -422,6 +425,7 @@ pub(crate) fn docked_navigation(
                         navigation_color,
                         IconButtonSize::XSmall,
                         !panel_open,
+                        SWITCH_TO_NEXT_YEAR_DESCRIPTION,
                     );
                 });
         });

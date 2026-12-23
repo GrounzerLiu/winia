@@ -2469,6 +2469,48 @@ fn date_pickers_expose_zero_scroll_axis_range_and_year_panel_pane_title() {
     );
 }
 
+#[test]
+fn date_picker_show_mode_toggle_and_arrow_descriptions_follow_compose() {
+    let state = state(DatePickerStateInit::default(), (2024, 9, 5));
+    let with_toggle = compose_picker_with(|ctx| DatePicker::new(state.clone()).build(ctx));
+    let without_toggle = compose_picker_with(|ctx| {
+        DatePicker::new(state.clone()).show_mode_toggle(false).build(ctx)
+    });
+
+    let has_toggle = |c: &crate::runtime::composer::Composer| {
+        c.arena_nodes()
+            .iter()
+            .any(|n| n.modifier.get_test_tag() == Some(MODE_TOGGLE_TEST_TAG))
+    };
+    assert!(has_toggle(&with_toggle), "show_mode_toggle defaults to true");
+    assert!(!has_toggle(&without_toggle), "show_mode_toggle(false) hides toggle");
+
+    let descs = |c: &crate::runtime::composer::Composer| -> Vec<String> {
+        c.arena_nodes()
+            .iter()
+            .flat_map(|n| n.modifier.elements())
+            .filter_map(|el| match el {
+                crate::modifier::ModifierElement::Semantics(cfg) => {
+                    cfg.content_description_value().map(str::to_string)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let modal_descs = descs(&with_toggle);
+    assert!(modal_descs.iter().any(|d| d == SWITCH_TO_PREVIOUS_MONTH_DESCRIPTION));
+    assert!(modal_descs.iter().any(|d| d == SWITCH_TO_NEXT_MONTH_DESCRIPTION));
+    assert!(modal_descs.iter().any(|d| d == SWITCH_TO_INPUT_MODE_DESCRIPTION));
+
+    let mut docked = crate::runtime::composer::Composer::new();
+    docked.compose(|ctx| DockedDatePicker::new(state.clone()).build(ctx));
+    let docked_descs = descs(&docked);
+    assert!(docked_descs.iter().any(|d| d == SWITCH_TO_PREVIOUS_MONTH_DESCRIPTION));
+    assert!(docked_descs.iter().any(|d| d == SWITCH_TO_NEXT_MONTH_DESCRIPTION));
+    assert!(docked_descs.iter().any(|d| d == SWITCH_TO_PREVIOUS_YEAR_DESCRIPTION));
+    assert!(docked_descs.iter().any(|d| d == SWITCH_TO_NEXT_YEAR_DESCRIPTION));
+}
+
 struct NoYear(i32);
 impl SelectableDates for NoYear {
     fn is_selectable_year(&self, year: i32) -> bool { year != self.0 }

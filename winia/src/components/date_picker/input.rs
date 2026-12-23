@@ -645,15 +645,19 @@ pub(super) fn display_mode_toggle(
         DisplayMode::Picker => (EDIT_PATH, SWITCH_TO_INPUT_MODE_DESCRIPTION),
         DisplayMode::Input => (DATE_RANGE_PATH, SWITCH_TO_CALENDAR_MODE_DESCRIPTION),
     };
-    IconButton::new()
-        .on_click(on_toggle)
-        .modifier(Modifier::new().test_tag(MODE_TOGGLE_TEST_TAG))
-        .build(ctx, |ctx| {
-            Icon::svg_path(path)
-                .tint(color)
-                .modifier(Modifier::new().semantics(
-                    crate::semantics::SemanticsConfig::new().content_description(description),
-                ))
-                .build(ctx);
-        });
+    ctx.changed(&display_mode);
+    ctx.changed(&color);
+    crate::components::tooltip::Tooltip::new(description).build(ctx, |ctx| {
+        IconButton::new()
+            .on_click(on_toggle)
+            .modifier(Modifier::new().test_tag(MODE_TOGGLE_TEST_TAG))
+            .build(ctx, |ctx| {
+                Icon::svg_path(path)
+                    .tint(color)
+                    .modifier(Modifier::new().semantics(
+                        crate::semantics::SemanticsConfig::new().content_description(description),
+                    ))
+                    .build(ctx);
+            });
+    });
 }

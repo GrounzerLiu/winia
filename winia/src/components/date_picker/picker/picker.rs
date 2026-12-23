@@ -12,6 +12,8 @@ pub struct DatePicker {
     /// its own surface (`DatePickerDialog.android.kt:86`) and invokes the caller's slot with nothing
     /// (`:95`).
     pub(crate) colors: Option<DatePickerColors>,
+    /// Whether to show the display-mode toggle button in the header (`DatePicker.kt:206`).
+    pub(crate) show_mode_toggle: bool,
     pub(crate) modifier: Modifier,
 }
 
@@ -23,6 +25,7 @@ impl DatePicker {
             title: Some(DatePickerDefaults::TITLE.to_string()),
             title_is_default: true,
             colors: None,
+            show_mode_toggle: true,
             modifier: Modifier::new(),
         }
     }
@@ -56,6 +59,13 @@ impl DatePicker {
         self
     }
 
+    /// Whether the header shows the mode toggle button (`showModeToggle`, default `true`,
+    /// matching `DatePicker.kt:206`).
+    pub fn show_mode_toggle(mut self, show: bool) -> Self {
+        self.show_mode_toggle = show;
+        self
+    }
+
     /// Composes the picker.
     #[composable]
     pub fn build(self, ctx: &mut ComposeCtx) {
@@ -67,6 +77,7 @@ impl DatePicker {
         let state = self.state.clone();
         let title = self.title.clone();
         let title_is_default = self.title_is_default;
+        let show_mode_toggle = self.show_mode_toggle;
         let display_mode = state.display_mode();
         // Read the selected date at this scope too: the header reads it inside a nested
         // Column/Row, and declaring it in `ctx.changed` ensures `DatePicker` never skips
@@ -75,6 +86,7 @@ impl DatePicker {
         ctx.changed(&colors);
         ctx.changed(&title);
         ctx.changed(&title_is_default);
+        ctx.changed(&show_mode_toggle);
         ctx.changed(&display_mode);
         ctx.changed(&selected);
         ctx.changed(&month.start_utc_time_millis);
@@ -155,6 +167,7 @@ impl DatePicker {
                     title.as_deref(),
                     &colors,
                     display_mode,
+                    show_mode_toggle,
                     on_toggle_display_mode,
                 );
                 // `SwitchableDateEntryContent` picks between the two by the state's display

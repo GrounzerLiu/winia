@@ -205,6 +205,7 @@ pub(crate) fn header(
     title: Option<&str>,
     colors: &DatePickerColors,
     display_mode: DisplayMode,
+    show_mode_toggle: bool,
     on_toggle_display_mode: impl Fn() + Send + Sync + 'static,
 ) {
     let model = state.calendar_model();
@@ -249,6 +250,7 @@ pub(crate) fn header(
     ctx.changed(&headline_description);
     ctx.changed(&headline_color);
     ctx.changed(&display_mode);
+    ctx.changed(&show_mode_toggle);
     Column::new()
         .modifier(header_modifier)
         .arrangement(Arrangement::SpaceBetween)
@@ -273,9 +275,15 @@ pub(crate) fn header(
             ctx.changed(&headline_description);
             ctx.changed(&headline_color);
             ctx.changed(&display_mode);
+            ctx.changed(&show_mode_toggle);
+            let arrangement = if show_mode_toggle {
+                Arrangement::SpaceBetween
+            } else {
+                Arrangement::Start
+            };
             Row::new()
                 .modifier(Modifier::new().fill_max_width())
-                .arrangement(Arrangement::SpaceBetween)
+                .arrangement(arrangement)
                 .alignment(Alignment::Center)
                 .build(ctx, |ctx| {
                     ProvideTextStyle(
@@ -305,7 +313,9 @@ pub(crate) fn header(
                                 .build(ctx);
                         },
                     );
-                    display_mode_toggle(ctx, display_mode, on_toggle_display_mode, headline_color);
+                    if show_mode_toggle {
+                        display_mode_toggle(ctx, display_mode, on_toggle_display_mode, headline_color);
+                    }
                 });
         });
     // Draw the divider directly beneath the header so input mode never hugs the border cutout.
@@ -386,6 +396,7 @@ pub(crate) fn months_navigation(
                             navigation_color,
                             IconButtonSize::Small,
                             true,
+                            SWITCH_TO_PREVIOUS_MONTH_DESCRIPTION,
                         );
                         let forward = list.clone();
                         let forward_flight = step_in_flight.clone();
@@ -408,6 +419,7 @@ pub(crate) fn months_navigation(
                             navigation_color,
                             IconButtonSize::Small,
                             true,
+                            SWITCH_TO_NEXT_MONTH_DESCRIPTION,
                         );
                     });
             }
@@ -419,7 +431,7 @@ pub(crate) fn months_navigation(
 /// picker's year arrows.
 ///
 /// `on_click` carries what the arrow steps, because that is the only thing that differs between them — the
-/// month arrows read the displayed month at the moment of the click (`DatePickerState::step_displayed_month`),
+/// month arrows animate the paged list (`arrow_target`), and
 /// the year ones step the displayed year by one. Sharing the control keeps the hiding rule in one place.
 ///
 /// The glyph auto-mirrors, which is the second half of RTL and is easy to miss: `Row` already puts the
@@ -436,6 +448,7 @@ pub(crate) fn step_arrow(
     color: Color,
     size: IconButtonSize,
     visible: bool,
+    content_description: &'static str,
 ) {
     // Hidden arrows stay composed at alpha 0 (still disabled): removing them would shift the menu
     // button, and the alpha reads straight into a fade animation later.
@@ -449,17 +462,28 @@ pub(crate) fn step_arrow(
     if !visible {
         modifier = modifier.alpha(0.0);
     }
-    IconButton::new()
-        .size(size)
-        .modifier(modifier)
-        .enabled(enabled && visible)
-        .on_click(on_click)
-        .build(ctx, |ctx| {
-            Icon::svg_path(path)
-                .tint(color)
-                .auto_mirror(true)
-                .build(ctx);
-        });
+    let build_button = |ctx: &mut ComposeCtx| {
+        IconButton::new()
+            .size(size)
+            .modifier(modifier)
+            .enabled(enabled && visible)
+            .on_click(on_click)
+            .build(ctx, |ctx| {
+                Icon::svg_path(path)
+                    .tint(color)
+                    .auto_mirror(true)
+                    .modifier(Modifier::new().semantics(
+                        crate::semantics::SemanticsConfig::new()
+                            .content_description(content_description),
+                    ))
+                    .build(ctx);
+            });
+    };
+    if visible {
+        crate::components::tooltip::Tooltip::new(content_description).build(ctx, build_button);
+    } else {
+        build_button(ctx);
+    }
 }
 
 /// Which page a month arrow should step to, given where the list is and where it is already going.
