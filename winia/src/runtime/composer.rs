@@ -317,8 +317,9 @@ mod slot_table;
 mod transactions;
 
 pub(crate) use geometry_journal::{
-    defer_node_free, record_child_links_preimage, record_geometry_preimage, record_node_allocated,
-    record_node_freed, record_policy_allocated, record_policy_freed, record_scroll_limit_preimage,
+    defer_node_free_for, record_child_links_preimage_for, record_geometry_preimage,
+    record_geometry_preimage_for, record_node_allocated_for, record_node_freed_for,
+    record_policy_allocated_for, record_policy_freed_for, record_scroll_limit_preimage,
 };
 
 #[cfg(target_os = "android")]

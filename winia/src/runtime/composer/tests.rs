@@ -3246,7 +3246,7 @@ fn rolled_back_allocations_cannot_target_a_later_layout() {
         let _transaction = LayoutTransaction::new(&mut composer);
         // Geometry rollback reads the first-write journal, so a writer records its pre-image
         // before it changes a geometry field.
-        crate::runtime::composer::record_geometry_preimage(&composer.arena.nodes, retained);
+        crate::runtime::composer::record_geometry_preimage_for(composer.arena.arena_id, &composer.arena.nodes, retained);
         composer.arena.nodes[retained].subcomposed = false;
         let idx = composer.arena.alloc(LayoutNode::default());
         NodeHandle::capture(&composer.arena.nodes, idx)
@@ -8892,10 +8892,10 @@ mod cleanup_tests {
 
         let mut transaction =
             crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
-        crate::runtime::composer::record_child_links_preimage(&composer.arena.nodes, root);
+        crate::runtime::composer::record_child_links_preimage_for(composer.arena.arena_id, &composer.arena.nodes, root);
         composer.arena.nodes[root].children.clear();
         composer.arena.nodes[root].subcomposed_child = None;
-        assert!(crate::runtime::composer::defer_node_free(child));
+        assert!(crate::runtime::composer::defer_node_free_for(composer.arena.arena_id, child));
         unsafe { transaction.rollback_for_test() };
         assert_eq!(composer.arena.nodes[root].children, vec![child], "rollback restores the links");
         assert_eq!(
@@ -8910,10 +8910,10 @@ mod cleanup_tests {
 
         let mut transaction =
             crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
-        crate::runtime::composer::record_child_links_preimage(&composer.arena.nodes, root);
+        crate::runtime::composer::record_child_links_preimage_for(composer.arena.arena_id, &composer.arena.nodes, root);
         composer.arena.nodes[root].children.clear();
         composer.arena.nodes[root].subcomposed_child = None;
-        assert!(crate::runtime::composer::defer_node_free(child));
+        assert!(crate::runtime::composer::defer_node_free_for(composer.arena.arena_id, child));
         transaction.commit();
         assert!(
             composer.arena.free.contains(&child),
@@ -9143,14 +9143,72 @@ mod cleanup_tests {
         let mut tx = crate::runtime::composer::transactions::LayoutTransaction::new(&mut composer);
         composer.layout_slot_reads_undo.push((1, None));
         composer.place_slot_reads_undo.push((2, None));
-        assert!(crate::runtime::composer::defer_node_free(idx_a));
-        assert!(crate::runtime::composer::defer_node_free(idx_b));
+        assert!(crate::runtime::composer::defer_node_free_for(composer.arena.arena_id, idx_a));
+        assert!(crate::runtime::composer::defer_node_free_for(composer.arena.arena_id, idx_b));
         let result = catch_unwind(AssertUnwindSafe(|| tx.commit()));
         assert!(result.is_err(), "commit must propagate the first on_remove panic");
         assert!(composer.layout_slot_reads_undo.is_empty(), "layout undo log must be cleared before on_remove");
         assert!(composer.place_slot_reads_undo.is_empty(), "place undo log must be cleared before on_remove");
         assert_eq!(removed.load(Ordering::Relaxed), 2, "later deferred nodes must still be freed");
         assert!(composer.arena.free.contains(&idx_a) && composer.arena.free.contains(&idx_b));
+    }
+
+    #[test]
+    fn geometry_journal_ignores_mismatched_arena_and_layout_host_restores_on_unwind() {
+        use crate::layout::node::LayoutNode;
+        use crate::layout::subcompose::{LayoutHostGuard, active_layout_arena_id};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut outer = Composer::new();
+        let mut other = Composer::new();
+        assert_ne!(outer.arena.arena_id, other.arena.arena_id);
+
+        let outer_node = outer.arena.alloc(LayoutNode::default());
+        let outer_free_before = outer.arena.free.clone();
+        let other_node = other.arena.alloc(LayoutNode::default());
+        other.arena.nodes[other_node].subcomposed = true;
+        let other_extra = other.arena.alloc(LayoutNode::default());
+
+        let mut tx = crate::runtime::composer::transactions::LayoutTransaction::new(&mut outer);
+        // Mismatched arena writes must not leak into outer's journal frame.
+        crate::runtime::composer::record_geometry_preimage_for(
+            other.arena.arena_id,
+            &other.arena.nodes,
+            other_node,
+        );
+        assert!(!crate::runtime::composer::defer_node_free_for(
+            other.arena.arena_id,
+            other_node,
+        ));
+        other.arena.free_node(other_extra);
+        let _reused = other.arena.alloc(LayoutNode::default());
+        // Outer's own geometry write still records and rolls back cleanly.
+        crate::runtime::composer::record_geometry_preimage_for(
+            outer.arena.arena_id,
+            &outer.arena.nodes,
+            outer_node,
+        );
+        outer.arena.nodes[outer_node].subcomposed = true;
+        unsafe { tx.rollback_for_test() };
+        assert_eq!(outer.arena.free, outer_free_before, "foreign arena alloc/free must not corrupt outer free list");
+        assert!(!outer.arena.nodes[outer_node].subcomposed, "outer pre-image must still roll back");
+
+        // Nested LayoutHostGuard must restore outer session even if the inner scope panics.
+        assert_eq!(active_layout_arena_id(), None);
+        {
+            let outer_arena = outer.arena.arena_id;
+            let _outer_guard = LayoutHostGuard::arm(&mut outer);
+            assert_eq!(active_layout_arena_id(), Some(outer_arena));
+            let inner_arena = other.arena.arena_id;
+            let res = catch_unwind(AssertUnwindSafe(|| {
+                let _inner_guard = LayoutHostGuard::arm(&mut other);
+                assert_eq!(active_layout_arena_id(), Some(inner_arena));
+                panic!("simulated nested layout failure");
+            }));
+            assert!(res.is_err());
+            assert_eq!(active_layout_arena_id(), Some(outer_arena));
+        }
+        assert_eq!(active_layout_arena_id(), None);
     }
 
     #[test]

@@ -2146,7 +2146,7 @@ impl Composer {
         // tree is measured and BEFORE the reuse index is rebuilt — an adopted subtree has to be in
         // that index, or the next frame's reuse path never sees it.
         self.subcompositions.clear();
-        let _layout_host = crate::layout::subcompose::LayoutHostGuard::arm(self as *mut Composer);
+        let _layout_host = crate::layout::subcompose::LayoutHostGuard::arm(self);
         if let Some(root_idx) = self.arena.root {
             let mut direct_place_done = false;
             if let Some(targets) = direct_place_targets {
@@ -2180,7 +2180,11 @@ impl Composer {
                 );
                 #[cfg(feature = "bench-internals")]
                 profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
-                crate::runtime::composer::record_geometry_preimage(&self.arena.nodes, root_idx);
+                crate::runtime::composer::record_geometry_preimage_for(
+                    self.arena.arena_id,
+                    &self.arena.nodes,
+                    root_idx,
+                );
                 self.arena.nodes[root_idx].measured_size = _size;
                 let parked = std::mem::take(&mut self.subcompositions);
                 crate::layout::subcompose::adopt_parked(

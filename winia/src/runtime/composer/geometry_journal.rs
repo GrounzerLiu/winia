@@ -74,6 +74,8 @@ pub(super) struct GeometryJournalEntries {
 
 struct Frame {
     id: u64,
+    composer_id: u64,
+    arena_id: u64,
     /// One stamp per node index: equal to `id` when this frame already captured that node.
     stamps: Vec<u64>,
     entries: Vec<LayoutNodeTransactionState>,
@@ -103,8 +105,8 @@ thread_local! {
     });
 }
 
-/// Opens a journal frame for a layout transaction and returns its id.
-pub(super) fn begin_geometry_journal() -> u64 {
+/// Opens a journal frame bound to `(composer_id, arena_id)` and returns its id.
+pub(super) fn begin_geometry_journal(composer_id: u64, arena_id: u64) -> u64 {
     JOURNALS.with(|cell| {
         let mut journals = cell.borrow_mut();
         journals.next_id = journals.next_id.wrapping_add(1);
@@ -114,6 +116,8 @@ pub(super) fn begin_geometry_journal() -> u64 {
         let id = journals.next_id;
         let mut frame = journals.spare.pop().unwrap_or(Frame {
             id: 0,
+            composer_id: 0,
+            arena_id: 0,
             stamps: Vec::new(),
             entries: Vec::new(),
             limit_seen: HashSet::new(),
@@ -124,6 +128,8 @@ pub(super) fn begin_geometry_journal() -> u64 {
             deferred_frees: Vec::new(),
         });
         frame.id = id;
+        frame.composer_id = composer_id;
+        frame.arena_id = arena_id;
         frame.entries.clear();
         frame.limit_seen.clear();
         frame.limit_entries.clear();
@@ -137,14 +143,18 @@ pub(super) fn begin_geometry_journal() -> u64 {
     })
 }
 
-/// Captures `nodes[idx]` geometry unless the active pass already captured it. No-op when no
-/// layout transaction is active.
-pub(crate) fn record_geometry_preimage(nodes: &[LayoutNode], idx: usize) {
+/// Captures `nodes[idx]` geometry for `arena_id` unless the active pass already captured it.
+/// Ignores writes whose `arena_id` does not match the active journal frame (e.g. a subcomposition
+/// composing into its private arena while an outer layout pass is active).
+pub(crate) fn record_geometry_preimage_for(arena_id: u64, nodes: &[LayoutNode], idx: usize) {
     JOURNALS.with(|cell| {
         let mut journals = cell.borrow_mut();
         let Some(frame) = journals.frames.last_mut() else {
             return;
         };
+        if frame.arena_id != arena_id {
+            return;
+        }
         let Some(node) = nodes.get(idx) else {
             return;
         };
@@ -157,6 +167,15 @@ pub(crate) fn record_geometry_preimage(nodes: &[LayoutNode], idx: usize) {
         frame.stamps[idx] = frame.id;
         frame.entries.push(LayoutNodeTransactionState::capture(idx, node));
     });
+}
+
+/// Captures `nodes[idx]` geometry using the active checked layout host arena when inside
+/// `MeasurePolicy::measure` (which borrows `&mut [LayoutNode]` without a `NodeArena`).
+pub(crate) fn record_geometry_preimage(nodes: &[LayoutNode], idx: usize) {
+    let Some(arena_id) = crate::layout::subcompose::active_layout_arena_id() else {
+        return;
+    };
+    record_geometry_preimage_for(arena_id, nodes, idx);
 }
 
 /// Captures a scroll limit before a layout writer changes it. No-op outside a layout
@@ -176,14 +195,21 @@ pub(crate) fn record_scroll_limit_preimage(state: &State<f32>) {
     });
 }
 
-/// Captures a parent's child links before a pass re-parents a subtree. No-op outside a layout
-/// transaction; the first call for a parent in the pass stores its pre-image.
-pub(crate) fn record_child_links_preimage(nodes: &[LayoutNode], parent: usize) {
+/// Captures a parent's child links for `arena_id` before a pass re-parents a subtree. No-op
+/// outside a layout transaction or when `arena_id` does not match the active journal frame.
+pub(crate) fn record_child_links_preimage_for(
+    arena_id: u64,
+    nodes: &[LayoutNode],
+    parent: usize,
+) {
     JOURNALS.with(|cell| {
         let mut journals = cell.borrow_mut();
         let Some(frame) = journals.frames.last_mut() else {
             return;
         };
+        if frame.arena_id != arena_id {
+            return;
+        }
         let Some(node) = nodes.get(parent) else {
             return;
         };
@@ -199,53 +225,61 @@ pub(crate) fn record_child_links_preimage(nodes: &[LayoutNode], parent: usize) {
     });
 }
 
-/// Keeps `idx` in the arena instead of freeing it during a layout pass, so rollback can re-link it.
-/// Returns false when no layout transaction is active: the caller must free the node itself.
-pub(crate) fn defer_node_free(idx: usize) -> bool {
+/// Keeps `idx` in `arena_id` instead of freeing it during a layout pass, so rollback can re-link it.
+/// Returns false when no layout transaction for `arena_id` is active: the caller must free it.
+pub(crate) fn defer_node_free_for(arena_id: u64, idx: usize) -> bool {
     JOURNALS.with(|cell| {
         let mut journals = cell.borrow_mut();
         let Some(frame) = journals.frames.last_mut() else {
             return false;
         };
+        if frame.arena_id != arena_id {
+            return false;
+        }
         frame.deferred_frees.push(idx);
         true
     })
 }
 
-fn note_allocation(op: AllocationOp) {
+fn note_allocation(arena_id: u64, op: AllocationOp) {
     JOURNALS.with(|cell| {
         let mut journals = cell.borrow_mut();
         let Some(frame) = journals.frames.last_mut() else {
             return;
         };
+        if frame.arena_id != arena_id {
+            return;
+        }
         frame.allocations.push(op);
     });
 }
 
-/// Records that the arena put `idx` back on its free list. No-op outside a layout transaction.
-pub(crate) fn record_node_freed(idx: usize) {
-    note_allocation(AllocationOp::NodeFreed(idx));
+/// Records that `arena_id` put `idx` back on its free list. No-op outside its layout transaction.
+pub(crate) fn record_node_freed_for(arena_id: u64, idx: usize) {
+    note_allocation(arena_id, AllocationOp::NodeFreed(idx));
 }
 
-/// Records that the arena took `idx` off its free list. No-op outside a layout transaction.
-pub(crate) fn record_node_allocated(idx: usize) {
-    note_allocation(AllocationOp::NodeAllocated(idx));
+/// Records that `arena_id` took `idx` off its free list. No-op outside its layout transaction.
+pub(crate) fn record_node_allocated_for(arena_id: u64, idx: usize) {
+    note_allocation(arena_id, AllocationOp::NodeAllocated(idx));
 }
 
-/// Records that the arena put policy slot `idx` back on its free list.
-pub(crate) fn record_policy_freed(idx: usize) {
-    note_allocation(AllocationOp::PolicyFreed(idx));
+/// Records that `arena_id` put policy slot `idx` back on its free list.
+pub(crate) fn record_policy_freed_for(arena_id: u64, idx: usize) {
+    note_allocation(arena_id, AllocationOp::PolicyFreed(idx));
 }
 
-/// Records that the arena took policy slot `idx` off its free list.
-pub(crate) fn record_policy_allocated(idx: usize) {
-    note_allocation(AllocationOp::PolicyAllocated(idx));
+/// Records that `arena_id` took policy slot `idx` off its free list.
+pub(crate) fn record_policy_allocated_for(arena_id: u64, idx: usize) {
+    note_allocation(arena_id, AllocationOp::PolicyAllocated(idx));
 }
 
 /// Ends the frame opened by [`begin_geometry_journal`]. With `keep_entries` the pre-images are
 /// returned for rollback; otherwise the frame's buffers are recycled for the next pass.
 pub(super) fn end_geometry_journal(
     id: u64,
+    composer_id: u64,
+    arena_id: u64,
     keep_entries: bool,
 ) -> GeometryJournalEntries {
     JOURNALS.with(|cell| {
@@ -261,6 +295,8 @@ pub(super) fn end_geometry_journal(
             };
         };
         debug_assert_eq!(frame.id, id, "journal frames end in order");
+        debug_assert_eq!(frame.composer_id, composer_id, "journal composer matches");
+        debug_assert_eq!(frame.arena_id, arena_id, "journal arena matches");
         let entries = if keep_entries {
             GeometryJournalEntries {
                 geometry: std::mem::take(&mut frame.entries),

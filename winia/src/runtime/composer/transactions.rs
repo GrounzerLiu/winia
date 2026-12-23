@@ -277,7 +277,9 @@ impl LayoutTransaction {
             composer.pending_states.pending_ids().len(),
         );
 
-        let geometry_journal = super::geometry_journal::begin_geometry_journal();
+        let composer_id = composer.composer_id;
+        let arena_id = composer.arena.arena_id;
+        let geometry_journal = super::geometry_journal::begin_geometry_journal(composer_id, arena_id);
         let mut transaction = Self {
             composer: composer as *mut Composer,
             snapshot: Some(LayoutTransactionSnapshot {
@@ -388,8 +390,13 @@ impl LayoutTransaction {
     pub(super) fn commit(&mut self) {
         self.committed = true;
         self.snapshot = None;
-        let entries = super::geometry_journal::end_geometry_journal(self.geometry_journal, false);
         let composer = unsafe { &mut *self.composer };
+        let entries = super::geometry_journal::end_geometry_journal(
+            self.geometry_journal,
+            composer.composer_id,
+            composer.arena.arena_id,
+            false,
+        );
         // Clear pre-image logs before invoking any user `on_remove` callback so a panic during
         // teardown cannot leave stale undo records for the next pass to replay.
         composer.layout_slot_reads_undo.clear();
@@ -418,7 +425,12 @@ impl LayoutTransaction {
         };
         let composer = unsafe { &mut *self.composer };
         let journal_entries =
-            super::geometry_journal::end_geometry_journal(self.geometry_journal, true);
+            super::geometry_journal::end_geometry_journal(
+                self.geometry_journal,
+                composer.composer_id,
+                composer.arena.arena_id,
+                true,
+            );
         for (owner, inner) in composer.subcomposition_removed.drain(..).rev() {
             composer.subcomposition_cache.insert(owner, inner);
         }

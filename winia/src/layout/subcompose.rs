@@ -34,6 +34,19 @@ use crate::runtime::composer::ComposeCtx;
 use crate::runtime::composer::Composer;
 use crate::unit::Size;
 
+/// Checked layout host session pairing the raw composer pointer with its monotonic identities.
+///
+/// The pointer is valid strictly while the matching [`LayoutHostGuard`] stays alive on the stack.
+/// Pairing `(composer_id, arena_id)` lets geometry journaling reject writes aimed at a different
+/// arena (for example a subcomposition composing into its private arena before its own layout
+/// pass begins) and lets guard drop verify LIFO restoration.
+#[derive(Clone, Copy)]
+struct LayoutHostSession {
+    ptr: std::ptr::NonNull<Composer>,
+    composer_id: u64,
+    arena_id: u64,
+}
+
 thread_local! {
     /// The node index currently being measured, or `None`. Set by `measure_node` around a real
     /// measurement; nested measurements swap it in and out (as the frame's own TLS guards do), so a
@@ -48,13 +61,15 @@ thread_local! {
     /// its composition in — the same shape the framework already uses for its composition context
     /// (`ACTIVE_SLOT_KEY`, `GROUP_STACK`), with a guard for the same reason: it must be restored on
     /// panic.
-    static LAYOUT_HOST: std::cell::Cell<Option<*mut Composer>> = const { std::cell::Cell::new(None) };
+    static LAYOUT_HOST: std::cell::Cell<Option<LayoutHostSession>> = const { std::cell::Cell::new(None) };
 }
 
 /// Arms [`LAYOUT_HOST`] for the duration of a layout pass, restoring the previous host on drop
 /// (including a panic mid-measure).
 pub(crate) struct LayoutHostGuard {
-    previous: Option<*mut Composer>,
+    previous: Option<LayoutHostSession>,
+    composer_id: u64,
+    arena_id: u64,
 }
 
 impl LayoutHostGuard {
@@ -63,15 +78,32 @@ impl LayoutHostGuard {
     /// The caller must keep `composer` alive and uniquely borrowed for the guard's lifetime — which
     /// `Composer::layout` does: it holds `&mut self` across the pass, and single-threaded layout is
     /// the framework's contract (`focused_window`, `ACTIVE_SLOT_KEY` and the rest already assume it).
-    pub(crate) fn arm(composer: *mut Composer) -> Self {
-        let previous = LAYOUT_HOST.with(|h| h.replace(Some(composer)));
-        Self { previous }
+    pub(crate) fn arm(composer: &mut Composer) -> Self {
+        let composer_id = composer.composer_id;
+        let arena_id = composer.arena.arena_id;
+        let session = LayoutHostSession {
+            ptr: std::ptr::NonNull::from(composer),
+            composer_id,
+            arena_id,
+        };
+        let previous = LAYOUT_HOST.with(|h| h.replace(Some(session)));
+        Self {
+            previous,
+            composer_id,
+            arena_id,
+        }
     }
 }
 
 impl Drop for LayoutHostGuard {
     fn drop(&mut self) {
-        LAYOUT_HOST.with(|h| h.set(self.previous));
+        LAYOUT_HOST.with(|h| {
+            let current = h.replace(self.previous);
+            debug_assert!(
+                current.is_some_and(|s| s.composer_id == self.composer_id && s.arena_id == self.arena_id),
+                "LayoutHostGuard dropped out of order"
+            );
+        });
     }
 }
 
@@ -96,12 +128,17 @@ impl Drop for MeasuringNodeGuard {
     }
 }
 
+/// Arena identity of the active layout host, or `None` outside a layout pass.
+pub(crate) fn active_layout_arena_id() -> Option<u64> {
+    LAYOUT_HOST.with(|h| h.get().map(|s| s.arena_id))
+}
+
 /// The outer composer's compose count, or `None` outside a layout pass. A subcomposing policy uses it
 /// to distinguish a second measurement of the SAME frame from a measurement in a later one.
 pub(crate) fn compose_generation() -> Option<u64> {
     LAYOUT_HOST
         .with(|h| h.get())
-        .map(|host| unsafe { (*host).compose_generation() })
+        .map(|host| unsafe { host.ptr.as_ref().compose_generation() })
 }
 
 /// The node index being measured right now, if the caller is inside a `measure` call.
@@ -187,15 +224,16 @@ fn compose_keyed(ctx: &mut ComposeCtx, node: Option<usize>, content: impl Fn(&mu
 /// ticks.
 ///
 /// Refresh the host context even on a cache hit: providers may have changed.
-fn inherit_window(host: Option<*mut Composer>, composer: &mut Composer) {
+fn inherit_window(host: Option<LayoutHostSession>, composer: &mut Composer) {
     let Some(host) = host else { return };
     // SAFETY: LAYOUT_HOST is armed for the duration of `Composer::layout` (see `LayoutHostGuard`),
     // and this only runs from a measure pass, i.e. within that window.
     let (window, saveable, back) = unsafe {
+        let host = host.ptr.as_ref();
         (
-            (*host).window_id(),
-            (*host).saveable_registry(),
-            (*host).back_dispatcher(),
+            host.window_id(),
+            host.saveable_registry(),
+            host.back_dispatcher(),
         )
     };
     composer.set_window_id(window);
@@ -220,9 +258,11 @@ fn subcompose_sized(
     // SAFETY: the layout guard owns the host for this pass. Only the cache is accessed;
     // the measurement already holds the node vector. Do not borrow it again here.
     let remembered = host.zip(owner).and_then(|(host, node)| unsafe {
-        let removed = (*host).subcomposition_cache.remove(&node)?;
-        (*host).subcomposition_removed.push((node, removed));
-        (*host)
+        let mut host_ptr = host.ptr;
+        let host_mut = host_ptr.as_mut();
+        let removed = host_mut.subcomposition_cache.remove(&node)?;
+        host_mut.subcomposition_removed.push((node, removed));
+        host_mut
             .subcomposition_removed
             .last_mut()
             .map(|(_, inner)| (&mut **inner) as *mut Composer)
@@ -240,7 +280,7 @@ fn subcompose_sized(
     };
     inherit_window(host, inner);
     if let (Some(host), Some(slot_key)) = (host, owner_slot_key) {
-        let host_sub = unsafe { (*host).subscription_weak() };
+        let host_sub = unsafe { host.ptr.as_ref().subscription_weak() };
         inner.attach_subcomposition_bridge(host_sub, slot_key);
     }
     inner.compose(|ctx| compose_keyed(ctx, owner.map(|node| node.index), content));
@@ -255,9 +295,9 @@ fn subcompose_sized(
     let inner_box = match owned_fresh {
         Some(fresh) => fresh,
         None => {
-            let host_ptr = host.expect("remembered subcomposition requires host");
+            let mut host_ptr = host.expect("remembered subcomposition requires host").ptr;
             unsafe {
-                let removed = &mut (*host_ptr).subcomposition_removed;
+                let removed = &mut host_ptr.as_mut().subcomposition_removed;
                 let pos = removed
                     .iter()
                     .rposition(|(h, _)| Some(*h) == owner)
@@ -274,7 +314,7 @@ fn subcompose_sized(
     match owner {
         Some(node) => match host {
             // SAFETY: park in the host registry only, without touching the measured arena.
-            Some(host) => unsafe { (*host).subcompositions.push((node, entry)) },
+            Some(mut host) => unsafe { host.ptr.as_mut().subcompositions.push((node, entry)) },
             None => debug_assert!(false, "subcompose() ran outside a layout pass"),
         },
         None => {
@@ -304,9 +344,9 @@ pub(crate) fn adopt_parked(
         };
         // Mark the policy that parked the entry, never its measuring ancestors.
         // Adoption also resizes the parent (`sized_by_content`), so capture its pre-image first.
-        crate::runtime::composer::record_geometry_preimage(&arena.nodes, parent);
+        crate::runtime::composer::record_geometry_preimage_for(arena.arena_id, &arena.nodes, parent);
         // The pass is about to replace this parent's links; rollback needs the old ones.
-        crate::runtime::composer::record_child_links_preimage(&arena.nodes, parent);
+        crate::runtime::composer::record_child_links_preimage_for(arena.arena_id, &arena.nodes, parent);
         arena.nodes[parent].subcomposed = true;
         let sized_by_content = entry.sized_by_content();
         let mut inner = entry.into_composer();
@@ -358,7 +398,7 @@ fn adopt_one(
         if previous < arena.nodes.len() {
             // Keep the old subtree intact while the pass can still roll back: its links are the
             // pre-image rollback restores. Commit frees it once the pass is durable.
-            if !crate::runtime::composer::defer_node_free(previous) {
+            if !crate::runtime::composer::defer_node_free_for(arena.arena_id, previous) {
                 arena.free_node(previous);
             }
         }

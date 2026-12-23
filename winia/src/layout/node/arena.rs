@@ -901,7 +901,10 @@ pub(crate) type NodeIndex = SlotKeyMap<NodeHandle>;
 /// The layout-tree node pool: every LayoutNode lives in `nodes` and the tree is expressed through
 /// indices (`children: Vec<usize>`). The nodes PERSIST across recomposition — the composition diff
 /// updates their contents instead of rebuilding the objects.
+static NEXT_ARENA_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct NodeArena {
+    pub(crate) arena_id: u64,
     pub(crate) nodes: Vec<LayoutNode>,
     pub(crate) policies: Vec<Box<dyn MeasurePolicy>>,
     pub(crate) free_policies: Vec<usize>,
@@ -931,6 +934,7 @@ pub struct NodeArena {
 impl NodeArena {
     pub fn new() -> Self {
         Self {
+            arena_id: NEXT_ARENA_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             nodes: Vec::new(),
             policies: Vec::new(),
             free_policies: Vec::new(),
@@ -1059,7 +1063,7 @@ impl NodeArena {
     /// for `LayoutNode::measure_policy`.
     pub fn alloc_policy(&mut self, policy: Box<dyn MeasurePolicy>) -> usize {
         if let Some(idx) = self.free_policies.pop() {
-            crate::runtime::composer::record_policy_allocated(idx);
+            crate::runtime::composer::record_policy_allocated_for(self.arena_id, idx);
             self.policies[idx] = policy;
             idx
         } else {
@@ -1072,7 +1076,7 @@ impl NodeArena {
     /// leak guard).
     pub(crate) fn recycle_policy(&mut self, idx: usize) {
         if let Some(p) = self.nodes[idx].measure_policy.take() {
-            crate::runtime::composer::record_policy_freed(p);
+            crate::runtime::composer::record_policy_freed_for(self.arena_id, p);
             self.free_policies.push(p);
         }
     }
@@ -1094,7 +1098,7 @@ impl NodeArena {
     pub fn alloc(&mut self, node: LayoutNode) -> usize {
         self.mark_structure_changed();
         let idx = if let Some(idx) = self.free.pop() {
-            crate::runtime::composer::record_node_allocated(idx);
+            crate::runtime::composer::record_node_allocated_for(self.arena_id, idx);
             self.nodes[idx] = node;
             idx
         } else {
@@ -1156,7 +1160,7 @@ impl NodeArena {
         }
         self.nodes[idx] = LayoutNode::default();
         self.remove_node_tracking(idx);
-        crate::runtime::composer::record_node_freed(idx);
+        crate::runtime::composer::record_node_freed_for(self.arena_id, idx);
         self.free.push(idx);
     }
 
@@ -1188,7 +1192,7 @@ impl NodeArena {
     pub fn free_node(&mut self, idx: usize) {
         // A layout pass may replace an adopted subtree; rollback then needs the geometry of every
         // node it reset. Outside a layout transaction this recording is a no-op.
-        crate::runtime::composer::record_geometry_preimage(&self.nodes, idx);
+        crate::runtime::composer::record_geometry_preimage_for(self.arena_id, &self.nodes, idx);
         let children = std::mem::take(&mut self.nodes[idx].children);
         for c in children {
             self.free_node(c);
@@ -1198,7 +1202,7 @@ impl NodeArena {
         let on_remove = self.nodes[idx].on_remove.take();
         self.nodes[idx] = LayoutNode::default();
         self.remove_node_tracking(idx);
-        crate::runtime::composer::record_node_freed(idx);
+        crate::runtime::composer::record_node_freed_for(self.arena_id, idx);
         self.free.push(idx);
         if let Some(f) = on_remove {
             f();
