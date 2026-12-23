@@ -10047,4 +10047,71 @@ mod cleanup_tests {
         assert_eq!(t_leaf_calls.load(Ordering::Relaxed), 2);
         assert_eq!(t_sib_calls.load(Ordering::Relaxed), 1);
     }
+
+    #[test]
+    fn nested_ctx_key_scopes_isolate_overlapping_inner_ids_and_preserve_reorder_state() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let flip_outer = State::new(false);
+        let flip_inner = State::new(false);
+        let created = Arc::new(AtomicUsize::new(0));
+        let fo = flip_outer.clone();
+        let fi = flip_inner.clone();
+        let cr = created.clone();
+
+        let mut composer = Composer::new();
+        let build = move |ctx: &mut ComposeCtx| {
+            let outer_order: [u64; 2] = if fo.get() { [1, 0] } else { [0, 1] };
+            let inner_order: [u64; 2] = if fi.get() { [1, 0] } else { [0, 1] };
+            ctx.key("root", |ctx| {
+                let rk = ctx.next_key();
+                ctx.start_container(rk, Modifier::new(), crate::layout::BoxLayout::new());
+                for outer_id in outer_order {
+                    ctx.key(outer_id, |ctx| {
+                        let ok = ctx.next_key();
+                        ctx.start_container(ok, Modifier::new(), crate::layout::BoxLayout::new());
+                        for inner_id in inner_order {
+                            // Reuse the exact same integer ids (0, 1) across both outer scopes.
+                            ctx.key(inner_id, |ctx| {
+                                let ik = ctx.next_key();
+                                if ctx.start_restartable_group(
+                                    ik,
+                                    Modifier::new(),
+                                    crate::layout::BoxLayout::new(),
+                                ) == GroupStatus::Enter
+                                {
+                                    let cr_inner = cr.clone();
+                                    let _ = ctx.remember(|| {
+                                        cr_inner.fetch_add(1, Ordering::Relaxed);
+                                        (outer_id, inner_id)
+                                    });
+                                }
+                                ctx.end_restartable_group();
+                            });
+                        }
+                        ctx.end_node();
+                    });
+                }
+                ctx.end_node();
+            });
+        };
+
+        let c = Constraints::fixed(200.0, 200.0);
+        composer.compose(&build);
+        composer.layout(c);
+        assert_eq!(created.load(Ordering::Relaxed), 4, "all 4 nested (outer, inner) slots must be distinct");
+
+        // Reordering outer scopes preserves all 4 remembered slots.
+        flip_outer.set(true);
+        composer.compose(&build);
+        composer.layout(c);
+        assert_eq!(created.load(Ordering::Relaxed), 4, "outer reorder must keep nested slots alive");
+
+        // Reordering inner scopes inside both outer scopes preserves all 4 remembered slots.
+        flip_inner.set(true);
+        composer.compose(&build);
+        composer.layout(c);
+        assert_eq!(created.load(Ordering::Relaxed), 4, "inner reorder must keep nested slots alive");
+    }
 }

@@ -630,16 +630,21 @@ impl Composer {
     }
 
     pub(crate) fn try_stable_base(&self) -> Option<u64> {
-        if let Some(&(k, entry_depth)) = self.key_override_stack.last() {
-            // ctx.key(id) semantics: an explicit id replaces the outer positional key so reordering
-            // stays stable — mixing the outer call chain (scope_src+sid, no outer seq) isolates
-            // distinct call sites sharing a role (e.g. TextFieldSlotRole::Label), while mixing the
-            // relative counter path below `entry_depth` isolates sibling containers inside the keyed
-            // subtree (so skipping an earlier Row/cell inside a LazyList item cannot shift later
-            // siblings' counters and cause dup-key collisions).
+        if let Some(&(_, entry_depth)) = self.key_override_stack.last() {
+            // ctx.key(id) semantics: explicit ids replace positional keys so reordering stays
+            // stable, while hashing the full key_override_stack isolates nested scopes that reuse
+            // identical inner ids (e.g. row g -> cell i with overlapping integer ranges). Mixing
+            // the outer call chain (scope_src+sid, no outer seq) isolates distinct call sites
+            // sharing a role (e.g. TextFieldSlotRole::Label), and mixing the relative counter path
+            // below the innermost `entry_depth` isolates sibling containers inside that keyed
+            // subtree without reintroducing outer-reorder instability.
             let chain = self.chain_hash_no_seq().unwrap_or(0);
             let mut h: u64 = 0xcbf29ce484222325;
-            h ^= k;
+            for &(k, _) in &self.key_override_stack {
+                h ^= k;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            h ^= self.key_override_stack.len() as u64;
             h = h.wrapping_mul(0x100000001b3);
             h ^= chain;
             h = h.wrapping_mul(0x100000001b3);
