@@ -426,6 +426,13 @@ After adding the bounded `TINTED_SVG_CACHE` (128 entries / 4 MiB / `<=256 px` ax
 
 Note: eliminating the 8 per-frame SVG `save_layer` passes cut Graphite `submit` p50 roughly in half (`0.55-0.75 ms` down to `0.25-0.33 ms`) and dropped `date_picker_demo` `p95` well below the `3.33 ms` 300 Hz budget (`2.26-2.52 ms`). With `save_layer=0`, `latency=1` edged ahead of `latency=2` on 300 Hz (`298/296` vs `287/294` fps, `p50=1.42-1.47` vs `1.58-1.65 ms`); 60 Hz measurement is still required before changing the default from `wgpu` `2`.
 
+Follow-up finding on `bottom_sheet_demo`: the remaining `save_layer=3/frame` (`area=400 px^2`, i.e., `20x20`) came from collapsed `Checkbox` SVG glyphs (`CHECKBOX_SIZE = 20.0`) whose `graphics_layer` had `scale_x == 0.0` / `scale_y == 0.0` (1 dash on the checked row, 2 glyphs on the unchecked row), which bypassed `TINTED_SVG_CACHE` and fell through to `draw_svg_dom_uncached`. Skipping zero-scale shadowless `graphics_layer` subtrees in `render/pass.rs` (restoring `tf_layered`/`tf_saved`) and degenerate zero-scale CTM draws in `draw_svg_dom` eliminates all steady `save_layer` calls:
+
+| probe | result |
+| --- | --- |
+| `bottom_sheet_demo` (300 Hz wheel, sec 2-4) | 247 / 298 / 298 fps (`p50=0.85-0.90 ms`, `p95=1.26-1.38 ms`, `max=7.28-9.47 ms` in sec 3-4, `paint=0.25-0.27/0.46-0.49 ms`, `sub=0.26/0.41-0.46 ms`, `save_layer=0`, `area=0`, `raster=0`; 1 early sec-2 outlier `157.11 ms` with `submit=133.04 ms`) |
+| `date_picker_demo` `latency=1` (300 Hz wheel, sec 2-4) | 266 / 298 / 299 fps (`p50=1.63-1.65 ms`, `p95=2.41-2.49 ms`, `max=4.66-6.93 ms`, `paint=0.58-0.62/0.88-0.95 ms`, `sub=0.28-0.33/0.44-0.49 ms`, `save_layer=0`, `area=0`, `raster=0` in steady sec 3-4) |
+
 Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
 40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
 `FontMgr::default().legacy_make_typeface` on every FPS label change (and holding `STATE` across
