@@ -678,24 +678,14 @@ Each is a real divergence, not a guess.
 
 ### Accessibility
 
-- **Day and year cells carry no role or state.** `day_cell` and `year_cell` set a content description and
-  nothing else. Compose builds each cell on `Surface(selected, onClick)` and then adds
-  `role = Role.Button` with `mergeDescendants = true` (`DatePicker.kt:2013-2016`, `:2149-2152`), so the
-  node also carries `selected`, `enabled` and a click action. winia's `Surface` contributes no semantics of
-  its own, and `Surface::selectable` adds none either. A screen reader announces a named region, not a
-  button.
-- **The header headline announces nothing.** Compose gives it both `liveRegion = LiveRegionMode.Polite` and
-  `contentDescription = headlineDescription` (`DatePicker.kt:719-728`), so picking a date is spoken. winia's
-  headline carries no semantics config. `SemanticsConfig::live_region` already exists.
-- **The nav buttons claim a live region they do not set.** The comment above the month/year nav button says
-  Compose "makes it a polite live region, so a reader announces the month as the arrows move it"
-  (`DatePicker.kt:2205-2216`), and the code sets only the content description. Compose sets
-  `liveRegion = Polite` plus the description on that `Text` (`DatePicker.kt:2208-2214`), inside a `TextButton`
-  that supplies the button role and click action.
-- **The weekday label's description is on the wrong node.** It hangs off the inner `Text` — a glyph-sized
-  node — so its reported a11y bounds are far smaller than the 48 dp cell, and the inner text keeps its own
-  `"S"` where Compose's is cleared. Compose puts the config on the 48 dp `Box` with `clearAndSetSemantics`
-  (`DatePicker.kt:1803-1819`).
+All four accessibility items originally recorded here are now closed and covered by
+`date_picker_semantics_expose_buttons_live_region_and_weekday_cells`:
+
+- `day_cell` and `year_cell` set `SemanticsRole::Button`, `merge_descendants(true)`, and state/description.
+- The header headline sets `content_description` and `LiveRegionMode::Polite`.
+- The month/year nav button sets `Button`, `merge_descendants(true)`, `content_description`, and `LiveRegionMode::Polite`.
+- Weekday descriptions sit on the cleared 48 dp cell `Box` (`clear_and_set_semantics`).
+- Month/year `step_arrow` buttons and `display_mode_toggle` now wrap visible buttons in `Tooltip` and carry `content_description` semantics (matching Compose `IconButtonWithTooltip`).
 
 ### State and API surface
 
@@ -709,16 +699,13 @@ Each is a real divergence, not a guess.
   `rememberDatePickerState`), so a policy closing over state stays live. winia stores it in a `State`
   and `remember_date_picker_state` writes it back each composition, so the two agree: the initial
   values are taken once and the policy is not.
-- **Small things worth a pass**: `horizontalScrollAxisRange = 0..0` on the months list so AT traverses days
-  instead of scrolling months (`DatePicker.kt:1726-1729`); `paneTitle` on the year panel (`:1634`);
-  `PlainTooltip` on the month arrows (`:2281-2289`); `CHECK_PATH` is a public constant nothing draws, and
-  `month_list` marks the displayed month with a fill only; `MODE_TOGGLE_PADDING` and `CONTAINER_HEIGHT` are
-  public and unused, the dialog using a duplicate `MODAL_CONTAINER_HEIGHT`; `step_displayed_month` is now
-  reachable only from tests since both pickers' arrows drive the list, so `step_arrow`'s doc still
-  describing them as calling it is stale; the headline row uses `SpaceBetween` where Compose uses `Start`
-  whenever there is no mode toggle (`DatePicker.kt:1373-1378`); and the header height is pinned to exactly
-  120 where Compose applies it as a `defaultMinSize` minimum (`DatePicker.kt:1680-1685`), so a long locale
-  title clips.
+- **Closed small items**: `horizontalScrollAxisRange = 0..0` on the months list (`DatePicker.kt:1726-1729`);
+  `paneTitle` on `year_panel`; `PlainTooltip` and `content_description` on `step_arrow` and
+  `display_mode_toggle` (plus fixing `Tooltip` to use `start_container` so dynamic anchor props never
+  skip-freeze); `DatePicker::show_mode_toggle` (switching headline row to `Arrangement::Start` when
+  false, matching `DatePicker.kt:1402-1406`); `min_height(HEADER_MIN_HEIGHT)`; and `step_arrow` doc comment.
+- **Still minor/unused**: `CHECK_PATH`, `MODE_TOGGLE_PADDING`, and `CONTAINER_HEIGHT` remain public
+  constants (`MODAL_CONTAINER_HEIGHT` duplicates `CONTAINER_HEIGHT`).
 
 ## Input mode
 

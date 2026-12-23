@@ -301,6 +301,16 @@ and `ui_test` for pre-merge checks.
    - Never delete a fallback path (e.g. legacy materialize, full-tree dirty walk) until differential
      tests prove parity with the replacement.
 
+## Close-out status (2026-12-23, `v2@be61352`)
+
+Phase 0, A, B, and all planned Phase C slices (plus D1/D2/D3 measurements and narrow wins —
+`RememberedStore`, `LazySlotTarget`, `LayoutNode` `2096 B -> 792 B`, `Modifier::paint_flags` `u32`,
+and `PresentPolicy`) are landed and pushed on `v2`. Steady-state 300 Hz release probes hold
+297-300 fps (`bottom_sheet_demo` `p50=0.53-0.65 ms`, `date_picker_demo` `p50=1.17-1.94 ms`,
+`save_layer=0`, `para_layout=0`). Remaining items are intentionally deferred until a real workload
+needs them: full flat-arena `SlotTable` rewrite (D1), 60 Hz display `PresentPolicy::LowLatency` vs
+`Auto` check (D3), and occasional 4-8 ms `date_picker_demo` tail frames.
+
 ## 6. Recommended first PRs
 
 1. **PR 1 (Phase A1 + A2)**: scheduler `min` deadline, strict `force_redraw` gate, `render_disabled`
