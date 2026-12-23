@@ -121,6 +121,8 @@ pub struct Composer {
     pub(super) layout_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
     /// Reverse table of layout dependencies (state_id → slot_key; rebuilt from layout_slot_reads)
     pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
+    /// Reverse table of placement-only dependencies (state_id → slot_key; rebuilt from place_slot_reads)
+    pub(super) place_deps: HashMap<StateId, HashSet<u64>>,
     /// Pre-images of `layout_slot_reads` entries this frame overwrote. Replayed in reverse on a
     /// panic instead of deep-cloning the whole map when layout starts.
     pub(super) layout_slot_reads_undo: Vec<(u64, Option<HashSet<StateId>>)>,
@@ -400,6 +402,7 @@ impl Composer {
             place_slot_reads: crate::layout::node::SlotKeyMap::default(),
             place_slot_reads_undo: Vec::new(),
             layout_deps: HashMap::new(),
+            place_deps: HashMap::new(),
             layout_dirty_keys: crate::layout::node::SlotKeySet::default(),
             place_dirty_keys: crate::layout::node::SlotKeySet::default(),
             layout_valid: false,
@@ -1105,11 +1108,14 @@ impl Composer {
                     .insert(slot_key);
             }
         }
-        // Placement reads still invalidate the layout until a placement-only path exists, so the
-        // reverse table is the union of both forward graphs.
+    }
+
+    /// Rebuild reverse placement dependencies from `place_slot_reads`.
+    pub(super) fn rebuild_place_reverse_deps(&mut self) {
+        self.place_deps.clear();
         for (&slot_key, state_ids) in &self.place_slot_reads {
             for &state_id in state_ids {
-                self.layout_deps
+                self.place_deps
                     .entry(state_id)
                     .or_default()
                     .insert(slot_key);
@@ -1188,9 +1194,10 @@ impl Composer {
                     .insert(slot_key);
             }
         }
+        let mut expected_place = HashMap::<StateId, HashSet<u64>>::new();
         for (&slot_key, state_ids) in &self.place_slot_reads {
             for &state_id in state_ids {
-                expected_layout
+                expected_place
                     .entry(state_id)
                     .or_default()
                     .insert(slot_key);
@@ -1199,6 +1206,10 @@ impl Composer {
         debug_assert_eq!(
             self.layout_deps, expected_layout,
             "layout dependency reverse graph drifted"
+        );
+        debug_assert_eq!(
+            self.place_deps, expected_place,
+            "placement dependency reverse graph drifted"
         );
     }
 
@@ -1349,6 +1360,7 @@ impl Composer {
             live_ids.extend(state_ids.iter().copied());
         }
         live_ids.extend(self.layout_deps.keys().copied());
+        live_ids.extend(self.place_deps.keys().copied());
 
         let mut removed = HashMap::<StateId, Arc<StateSignal>>::new();
         let mut compose_handles = std::mem::take(&mut self.signal_handles);
@@ -1571,6 +1583,16 @@ impl Composer {
                     }
                 }
             }
+            if let Some(keys) = self.place_deps.get(state_id) {
+                for &k in keys {
+                    if !self.layout_dirty_keys.contains(&k)
+                        && !self.layout_slot_reads.get(&k).is_some_and(|r| r.contains(state_id))
+                        && self.place_dirty_keys.insert(k)
+                    {
+                        dependency_transaction.record_place_dirty_added(k);
+                    }
+                }
+            }
         }
         // The `slot_key` → arena-index map is valid for the whole content closure: it is filled by
         // `layout` and consumed by materialize at the END of compose, so during content it still names
@@ -1726,7 +1748,9 @@ impl Composer {
         // A notification that arrived after the batch was drained may belong to
         // a read removed by this frame. Drop only IDs with no live channel.
         self.pending_states.drain_matching(|id| {
-            !self.slot_deps.contains_key(&id) && !self.layout_deps.contains_key(&id)
+            !self.slot_deps.contains_key(&id)
+                && !self.layout_deps.contains_key(&id)
+                && !self.place_deps.contains_key(&id)
         });
         pending_batch.commit();
         // Acknowledge exactly the requests this pass drained: a write that landed while the pass ran
@@ -1932,11 +1956,12 @@ impl Composer {
         let pending_ids = self.pending_states.pending_ids();
         let pending_layout = pending_ids
             .iter()
-            .any(|id| self.layout_deps.contains_key(id));
+            .any(|id| self.layout_deps.contains_key(id) || self.place_deps.contains_key(id));
         let rootless_with_stale_reads = self.arena.root.is_none()
             && (!self.layout_slot_reads.is_empty()
                 || !self.place_slot_reads.is_empty()
-                || !self.layout_deps.is_empty());
+                || !self.layout_deps.is_empty()
+                || !self.place_deps.is_empty());
         // A root whose cached measurement was produced under another layout direction is not a
         // cache hit even when nothing else changed.
         let root_direction_is_current = self.arena.root.is_none_or(|root| {
@@ -2182,7 +2207,9 @@ impl Composer {
                 self.set_place_slot_read(slot_key, None);
             }
             layout_transaction.capture_layout_deps(&self.layout_deps);
+            layout_transaction.capture_place_deps(&self.place_deps);
             self.layout_deps.clear();
+            self.place_deps.clear();
         }
         let mut place_reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
             crate::layout::node::SlotKeyMap::default();
@@ -2262,9 +2289,13 @@ impl Composer {
             self.layout_dirty_keys.remove(&slot_key);
         }
 
-        if changed || place_changed {
+        if changed {
             layout_transaction.capture_layout_deps(&self.layout_deps);
             self.rebuild_layout_reverse_deps();
+        }
+        if place_changed {
+            layout_transaction.capture_place_deps(&self.place_deps);
+            self.rebuild_place_reverse_deps();
         }
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::DepsApply);
@@ -2290,7 +2321,9 @@ impl Composer {
         }
         self.debug_assert_dependency_graphs();
         self.pending_states.drain_matching(|id| {
-            !self.slot_deps.contains_key(&id) && !self.layout_deps.contains_key(&id)
+            !self.slot_deps.contains_key(&id)
+                && !self.layout_deps.contains_key(&id)
+                && !self.place_deps.contains_key(&id)
         });
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::SubscriptionCleanup);
@@ -2646,23 +2679,23 @@ impl Composer {
     pub(super) fn consume_layout_pending(&mut self) {
         let layout_pending = self.pending_states.drain_non_compose_collect_layout(
             |state_id| self.slot_deps.contains_key(state_id),
-            |state_id| self.layout_deps.contains_key(state_id),
+            |state_id| {
+                self.layout_deps.contains_key(state_id) || self.place_deps.contains_key(state_id)
+            },
         );
         for state_id in layout_pending {
             if let Some(keys) = self.layout_deps.get(&state_id) {
                 for &key in keys {
-                    let read_in_place = self
-                        .place_slot_reads
-                        .get(&key)
-                        .is_some_and(|reads| reads.contains(&state_id));
-                    let read_in_measure = self
-                        .layout_slot_reads
-                        .get(&key)
-                        .is_some_and(|reads| reads.contains(&state_id));
-                    if read_in_place && !read_in_measure {
+                    self.layout_dirty_keys.insert(key);
+                    self.place_dirty_keys.remove(&key);
+                }
+            }
+            if let Some(keys) = self.place_deps.get(&state_id) {
+                for &key in keys {
+                    if !self.layout_dirty_keys.contains(&key)
+                        && !self.layout_slot_reads.get(&key).is_some_and(|r| r.contains(&state_id))
+                    {
                         self.place_dirty_keys.insert(key);
-                    } else {
-                        self.layout_dirty_keys.insert(key);
                     }
                 }
             }
@@ -2776,7 +2809,7 @@ impl Composer {
         for &state_id in batch.ids() {
             // Check the drained batch, including notifications that arrived after
             // recompose() last classified the pending layout reads.
-            if self.layout_deps.contains_key(&state_id) {
+            if self.layout_deps.contains_key(&state_id) || self.place_deps.contains_key(&state_id) {
                 return false;
             }
             let Some(readers) = self.slot_deps.get(&state_id) else {

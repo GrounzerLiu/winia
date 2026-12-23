@@ -75,6 +75,8 @@ pub(super) struct LayoutTransactionSnapshot {
     /// Captured only when this pass actually rebuilds the reverse table; a pass that leaves the
     /// dependency graph alone never pays the copy.
     pub(super) layout_deps: Option<HashMap<StateId, HashSet<u64>>>,
+    /// Captured only when this pass rebuilds the placement reverse table.
+    pub(super) place_deps: Option<HashMap<StateId, HashSet<u64>>>,
     pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
     pub(super) removed_slot_keys: HashSet<u64>,
     pub(super) pending_labels: Vec<PendingLabel>,
@@ -296,6 +298,7 @@ impl LayoutTransaction {
                         None
                     }
                 },
+                place_deps: None,
                 layout_signal_handles: composer.layout_signal_handles.clone(),
                 removed_slot_keys: composer.removed_slot_keys.clone(),
                 pending_labels: composer.pending_labels.clone(),
@@ -368,6 +371,14 @@ impl LayoutTransaction {
         if let Some(snapshot) = &mut self.snapshot {
             if snapshot.layout_deps.is_none() {
                 snapshot.layout_deps = Some(deps.clone());
+            }
+        }
+    }
+
+    pub(super) fn capture_place_deps(&mut self, deps: &HashMap<StateId, HashSet<u64>>) {
+        if let Some(snapshot) = &mut self.snapshot {
+            if snapshot.place_deps.is_none() {
+                snapshot.place_deps = Some(deps.clone());
             }
         }
     }
@@ -461,6 +472,9 @@ impl LayoutTransaction {
         composer.pending_labels = snapshot.pending_labels;
         if let Some(layout_deps) = snapshot.layout_deps {
             composer.layout_deps = layout_deps;
+        }
+        if let Some(place_deps) = snapshot.place_deps {
+            composer.place_deps = place_deps;
         }
         composer.arena.root = snapshot.root;
         composer.arena.nodes.truncate(snapshot.nodes_len);
@@ -622,6 +636,7 @@ pub(super) struct ComposeDependencySnapshot {
     pub(super) signal_handles_added: Vec<StateId>,
     /// Keys newly inserted into `layout_dirty_keys` and `removed_slot_keys` during this pass.
     pub(super) layout_dirty_added: Vec<u64>,
+    pub(super) place_dirty_added: Vec<u64>,
     pub(super) removed_slot_keys_added: Vec<u64>,
     pub(super) pending: Vec<StateId>,
     /// Exact set of baseline signal IDs subscribed before this compose pass began (no Arc clones).
@@ -658,6 +673,7 @@ impl ComposeDependencyTransaction {
                 layout_signal_handles_removed: Vec::new(),
                 signal_handles_added: Vec::new(),
                 layout_dirty_added: Vec::new(),
+                place_dirty_added: Vec::new(),
                 removed_slot_keys_added: Vec::new(),
                 pending: composer.pending_states.pending_ids(),
                 baseline_signal_ids,
@@ -721,6 +737,12 @@ impl ComposeDependencyTransaction {
         }
     }
 
+    pub(super) fn record_place_dirty_added(&mut self, slot_key: u64) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.place_dirty_added.push(slot_key);
+        }
+    }
+
     pub(super) fn record_removed_slot_key_added(&mut self, slot_key: u64) {
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.removed_slot_keys_added.push(slot_key);
@@ -758,6 +780,9 @@ impl ComposeDependencyTransaction {
         }
         for key in snapshot.layout_dirty_added {
             composer.layout_dirty_keys.remove(&key);
+        }
+        for key in snapshot.place_dirty_added {
+            composer.place_dirty_keys.remove(&key);
         }
         for key in snapshot.removed_slot_keys_added {
             composer.removed_slot_keys.remove(&key);

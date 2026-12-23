@@ -7969,10 +7969,14 @@ mod cleanup_tests {
         );
         assert!(
             composer
-                .layout_deps
+                .place_deps
                 .get(&read.signal_id())
                 .is_some_and(|keys| keys.contains(&slot_key)),
-            "the reverse layout table is still the union, so invalidation is unchanged"
+            "a placement-only read lands in the dedicated place_deps reverse table"
+        );
+        assert!(
+            !composer.layout_deps.contains_key(&read.signal_id()),
+            "a placement-only read does not enter the measure reverse table"
         );
         assert!(
             composer.place_slot_reads.values().all(|reads| reads.len() == 1),
