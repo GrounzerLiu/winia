@@ -78,11 +78,151 @@ impl NodeDesc {
     }
 }
 
+/// Maximum entries kept inline in a flat `Vec` before promoting to a boxed `HashMap`.
+const REMEMBERED_SMALL_CAP: usize = 8;
+
+/// Compact per-slot remembered value storage: zero heap allocation when empty, a linear `Vec`
+/// for up to 8 entries (avoiding per-slot `HashMap` bucket allocation and hashing), and a boxed
+/// `HashMap` only for dense slots.
+#[derive(Default)]
+pub(super) enum RememberedStore {
+    #[default]
+    Empty,
+    Small(Vec<(u64, u64, Box<dyn Any>)>),
+    Map(Box<HashMap<u64, (u64, Box<dyn Any>)>>),
+}
+
+impl RememberedStore {
+    pub(super) fn get_mut(&mut self, key: u64) -> Option<(&mut u64, &mut Box<dyn Any>)> {
+        match self {
+            Self::Empty => None,
+            Self::Small(entries) => entries
+                .iter_mut()
+                .find(|(k, _, _)| *k == key)
+                .map(|(_, pass, val)| (pass, val)),
+            Self::Map(map) => map.get_mut(&key).map(|(pass, val)| (pass, val)),
+        }
+    }
+
+    pub(super) fn insert(&mut self, key: u64, value: (u64, Box<dyn Any>)) -> Option<(u64, Box<dyn Any>)> {
+        match self {
+            Self::Empty => {
+                *self = Self::Small(vec![(key, value.0, value.1)]);
+                None
+            }
+            Self::Small(entries) => {
+                if let Some((_, used_pass, existing)) = entries.iter_mut().find(|(k, _, _)| *k == key) {
+                    let prev = (
+                        std::mem::replace(used_pass, value.0),
+                        std::mem::replace(existing, value.1),
+                    );
+                    return Some(prev);
+                }
+                if entries.len() < REMEMBERED_SMALL_CAP {
+                    entries.push((key, value.0, value.1));
+                    return None;
+                }
+                let mut map = HashMap::with_capacity(entries.len() + 1);
+                for (k, p, v) in entries.drain(..) {
+                    map.insert(k, (p, v));
+                }
+                map.insert(key, value);
+                *self = Self::Map(Box::new(map));
+                None
+            }
+            Self::Map(map) => map.insert(key, value),
+        }
+    }
+
+    pub(super) fn remove(&mut self, key: u64) -> Option<(u64, Box<dyn Any>)> {
+        match self {
+            Self::Empty => None,
+            Self::Small(entries) => {
+                let idx = entries.iter().position(|(k, _, _)| *k == key)?;
+                let (_, pass, val) = entries.swap_remove(idx);
+                if entries.is_empty() {
+                    *self = Self::Empty;
+                }
+                Some((pass, val))
+            }
+            Self::Map(map) => {
+                let removed = map.remove(&key);
+                if map.is_empty() {
+                    *self = Self::Empty;
+                }
+                removed
+            }
+        }
+    }
+
+    pub(super) fn has_unused(&self, pass: u64) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Small(entries) => entries.iter().any(|(_, used_pass, _)| *used_pass != pass),
+            Self::Map(map) => map.values().any(|(used_pass, _)| *used_pass != pass),
+        }
+    }
+
+    pub(super) fn take_unused(&mut self, pass: u64) -> Vec<(u64, (u64, Box<dyn Any>))> {
+        let mut removed = Vec::new();
+        match self {
+            Self::Empty => {}
+            Self::Small(entries) => {
+                let mut i = 0;
+                while i < entries.len() {
+                    if entries[i].1 != pass {
+                        let (k, p, v) = entries.swap_remove(i);
+                        removed.push((k, (p, v)));
+                    } else {
+                        i += 1;
+                    }
+                }
+                if entries.is_empty() {
+                    *self = Self::Empty;
+                }
+            }
+            Self::Map(map) => {
+                let dead_keys: Vec<u64> = map
+                    .iter()
+                    .filter_map(|(&k, (used_pass, _))| (*used_pass != pass).then_some(k))
+                    .collect();
+                for k in dead_keys {
+                    if let Some(v) = map.remove(&k) {
+                        removed.push((k, v));
+                    }
+                }
+                if map.is_empty() {
+                    *self = Self::Empty;
+                }
+            }
+        }
+        removed
+    }
+
+    pub(super) fn retain_pass(&mut self, pass: u64) {
+        match self {
+            Self::Empty => {}
+            Self::Small(entries) => {
+                entries.retain(|(_, used_pass, _)| *used_pass == pass);
+                if entries.is_empty() {
+                    *self = Self::Empty;
+                }
+            }
+            Self::Map(map) => {
+                map.retain(|_, (used_pass, _)| *used_pass == pass);
+                if map.is_empty() {
+                    *self = Self::Empty;
+                }
+            }
+        }
+    }
+}
+
 /// One slot of a composed node. Each composable call corresponds to one Slot.
 pub(super) struct Slot {
     pub(super) key: u64,
     /// Remembered values keyed by call-site key alongside the compose pass that last used them.
-    pub(super) remembered: HashMap<u64, (u64, Box<dyn Any>)>,
+    pub(super) remembered: RememberedStore,
     pub(super) children: Vec<Slot>,
     /// Whether execution is needed on recomposition (flagged by State changes)
     pub(super) dirty: bool,
@@ -152,7 +292,7 @@ impl Slot {
     pub(super) fn new(key: u64) -> Self {
         Self {
             key,
-            remembered: HashMap::new(),
+            remembered: RememberedStore::Empty,
             children: Vec::new(),
             dirty: true,       // a newly created slot is always dirty (it must execute on the first pass)
             children_count: 1, // itself
@@ -174,15 +314,15 @@ impl Slot {
         slot_key: u64,
         pass: u64,
         init: impl FnOnce() -> State<T>,
-        mut undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
+        undo: Option<(&mut LazySlotTarget<'_>, &mut Vec<SlotUndo>)>,
     ) -> State<T> {
-        if let Some((used_pass, existing)) = self.remembered.get_mut(&slot_key)
+        if let Some((used_pass, existing)) = self.remembered.get_mut(slot_key)
             && let Some(state) = existing.downcast_ref::<State<T>>()
         {
             if *used_pass != pass {
                 if let Some((target, log)) = undo {
                     log.push(SlotUndo::RememberPass {
-                        target: target.clone(),
+                        target: target.get(),
                         slot_key,
                         prev_pass: *used_pass,
                     });
@@ -198,12 +338,12 @@ impl Slot {
         if let Some((target, log)) = undo {
             match prev {
                 Some(prev) => log.push(SlotUndo::RememberReplaced {
-                    target: target.clone(),
+                    target: target.get(),
                     slot_key,
                     prev,
                 }),
                 None => log.push(SlotUndo::RememberInserted {
-                    target: target.clone(),
+                    target: target.get(),
                     slot_key,
                 }),
             }
@@ -216,15 +356,15 @@ impl Slot {
         slot_key: u64,
         pass: u64,
         init: impl FnOnce() -> H,
-        mut undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
+        undo: Option<(&mut LazySlotTarget<'_>, &mut Vec<SlotUndo>)>,
     ) -> H {
-        if let Some((used_pass, existing)) = self.remembered.get_mut(&slot_key)
+        if let Some((used_pass, existing)) = self.remembered.get_mut(slot_key)
             && let Some(handle) = existing.downcast_ref::<H>()
         {
             if *used_pass != pass {
                 if let Some((target, log)) = undo {
                     log.push(SlotUndo::RememberPass {
-                        target: target.clone(),
+                        target: target.get(),
                         slot_key,
                         prev_pass: *used_pass,
                     });
@@ -240,12 +380,12 @@ impl Slot {
         if let Some((target, log)) = undo {
             match prev {
                 Some(prev) => log.push(SlotUndo::RememberReplaced {
-                    target: target.clone(),
+                    target: target.get(),
                     slot_key,
                     prev,
                 }),
                 None => log.push(SlotUndo::RememberInserted {
-                    target: target.clone(),
+                    target: target.get(),
                     slot_key,
                 }),
             }
@@ -259,24 +399,13 @@ impl Slot {
         &mut self,
         pass: u64,
         out: &mut Vec<Box<dyn FnOnce() + Send>>,
-        undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
+        undo: Option<(&mut LazySlotTarget<'_>, &mut Vec<SlotUndo>)>,
     ) {
         if let Some((target, log)) = undo {
-            let mut dead_keys = Vec::new();
-            for (&k, (used_pass, _)) in &self.remembered {
-                if *used_pass != pass {
-                    dead_keys.push(k);
-                }
-            }
-            if !dead_keys.is_empty() {
-                let mut entries = Vec::with_capacity(dead_keys.len());
-                for k in dead_keys {
-                    if let Some(v) = self.remembered.remove(&k) {
-                        entries.push((k, v));
-                    }
-                }
+            if self.remembered.has_unused(pass) {
+                let entries = self.remembered.take_unused(pass);
                 log.push(SlotUndo::RememberRemoved {
-                    target: target.clone(),
+                    target: target.get(),
                     entries,
                 });
             }
@@ -292,13 +421,13 @@ impl Slot {
                 }
                 self.forget = kept;
                 log.push(SlotUndo::ForgetRemoved {
-                    target: target.clone(),
+                    target: target.get(),
                     entries: removed,
                 });
             }
             return;
         }
-        self.remembered.retain(|_, (used_pass, _)| *used_pass == pass);
+        self.remembered.retain_pass(pass);
         if self.forget.iter().any(|(_, used_pass, _)| *used_pass != pass) {
             let mut kept = Vec::with_capacity(self.forget.len());
             let mut dropped = Vec::new();
@@ -318,7 +447,7 @@ impl Slot {
     pub(super) fn prune_unvisited_children(
         &mut self,
         out: &mut Vec<Box<dyn FnOnce() + Send>>,
-        undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
+        undo: Option<(&mut LazySlotTarget<'_>, &mut Vec<SlotUndo>)>,
     ) {
         if let Some((target, log)) = undo {
             if self.children.iter().any(|child| !child.visited) {
@@ -328,7 +457,7 @@ impl Slot {
                         kept.push(child);
                     } else {
                         log.push(SlotUndo::PrunedChild {
-                            parent: target.clone(),
+                            parent: target.get(),
                             idx,
                             slot: child,
                         });
@@ -412,6 +541,31 @@ enum SlotTarget {
     Movable { id: u64, path: Vec<usize> },
 }
 
+/// Defers cloning `SlotTable::path` until an undo entry is actually emitted.
+struct LazySlotTarget<'a> {
+    movable: Option<u64>,
+    path: &'a [usize],
+    cached: Option<SlotTarget>,
+}
+
+impl<'a> LazySlotTarget<'a> {
+    fn new(movable: Option<u64>, path: &'a [usize]) -> Self {
+        Self { movable, path, cached: None }
+    }
+
+    fn get(&mut self) -> SlotTarget {
+        self.cached
+            .get_or_insert_with(|| match self.movable {
+                Some(id) => SlotTarget::Movable {
+                    id,
+                    path: self.path.to_vec(),
+                },
+                None => SlotTarget::Root(self.path.to_vec()),
+            })
+            .clone()
+    }
+}
+
 enum SlotUndo {
     PushedChild { parent: SlotTarget, idx: usize },
     TruncatedChildren { parent: SlotTarget, slots: Vec<Slot> },
@@ -437,6 +591,22 @@ enum SlotUndo {
     MovableStoreRemoved { id: u64, slot: Slot },
     MovableFramePrev { id: u64, prev: Option<u64> },
     ClearedMovableRef { target: SlotTarget, prev: u64 },
+}
+
+fn resolve_path_mut<'a>(
+    root: &'a mut Slot,
+    movable_store: &'a mut std::collections::HashMap<u64, Slot>,
+    movable: Option<u64>,
+    path: &[usize],
+) -> &'a mut Slot {
+    let mut slot = match movable {
+        Some(id) => movable_store.get_mut(&id).unwrap_or(root),
+        None => root,
+    };
+    for &i in path {
+        slot = &mut slot.children[i];
+    }
+    slot
 }
 
 fn resolve_target_mut<'a>(
@@ -715,12 +885,12 @@ impl SlotTable {
                 }
                 SlotUndo::RememberInserted { target, slot_key } => {
                     if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
-                        slot.remembered.remove(&slot_key);
+                        slot.remembered.remove(slot_key);
                     }
                 }
                 SlotUndo::RememberPass { target, slot_key, prev_pass } => {
                     if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target)
-                        && let Some((used_pass, _)) = slot.remembered.get_mut(&slot_key)
+                        && let Some((used_pass, _)) = slot.remembered.get_mut(slot_key)
                     {
                         *used_pass = prev_pass;
                     }
@@ -1446,11 +1616,20 @@ impl SlotTable {
     ) -> State<T> {
         let pass = self.frame_no;
         if self.tx_active {
-            let target = self.current_target();
+            let path = std::mem::take(&mut self.path);
+            let movable = self.movable_composing;
+            let mut target = LazySlotTarget::new(movable, &path);
             let mut undo_log = std::mem::take(&mut self.undo_log);
-            let out = self.current_slot().remember(slot_key, pass, init, Some((&target, &mut undo_log)));
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let slot = resolve_path_mut(&mut self.root_slot, &mut self.movable_store, movable, &path);
+                slot.remember(slot_key, pass, init, Some((&mut target, &mut undo_log)))
+            }));
+            self.path = path;
             self.undo_log = undo_log;
-            out
+            match res {
+                Ok(out) => out,
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
         } else {
             self.current_slot().remember(slot_key, pass, init, None)
         }
@@ -1463,11 +1642,20 @@ impl SlotTable {
     ) -> H {
         let pass = self.frame_no;
         if self.tx_active {
-            let target = self.current_target();
+            let path = std::mem::take(&mut self.path);
+            let movable = self.movable_composing;
+            let mut target = LazySlotTarget::new(movable, &path);
             let mut undo_log = std::mem::take(&mut self.undo_log);
-            let out = self.current_slot().remember_handle(slot_key, pass, init, Some((&target, &mut undo_log)));
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let slot = resolve_path_mut(&mut self.root_slot, &mut self.movable_store, movable, &path);
+                slot.remember_handle(slot_key, pass, init, Some((&mut target, &mut undo_log)))
+            }));
+            self.path = path;
             self.undo_log = undo_log;
-            out
+            match res {
+                Ok(out) => out,
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
         } else {
             self.current_slot().remember_handle(slot_key, pass, init, None)
         }
@@ -1478,9 +1666,13 @@ impl SlotTable {
         let pass = self.frame_no;
         let mut orphaned = Vec::new();
         if self.tx_active {
-            let target = self.current_target();
+            let path = std::mem::take(&mut self.path);
+            let movable = self.movable_composing;
+            let mut target = LazySlotTarget::new(movable, &path);
             let mut undo_log = std::mem::take(&mut self.undo_log);
-            self.current_slot().sweep_unused(pass, &mut orphaned, Some((&target, &mut undo_log)));
+            let slot = resolve_path_mut(&mut self.root_slot, &mut self.movable_store, movable, &path);
+            slot.sweep_unused(pass, &mut orphaned, Some((&mut target, &mut undo_log)));
+            self.path = path;
             self.undo_log = undo_log;
         } else {
             self.current_slot().sweep_unused(pass, &mut orphaned, None);
@@ -1493,11 +1685,14 @@ impl SlotTable {
         let pass = self.frame_no;
         let mut orphaned = Vec::new();
         if self.tx_active {
-            let target = self.current_target();
+            let path = std::mem::take(&mut self.path);
+            let movable = self.movable_composing;
+            let mut target = LazySlotTarget::new(movable, &path);
             let mut undo_log = std::mem::take(&mut self.undo_log);
-            let slot = self.current_slot();
-            slot.prune_unvisited_children(&mut orphaned, Some((&target, &mut undo_log)));
-            slot.sweep_unused(pass, &mut orphaned, Some((&target, &mut undo_log)));
+            let slot = resolve_path_mut(&mut self.root_slot, &mut self.movable_store, movable, &path);
+            slot.prune_unvisited_children(&mut orphaned, Some((&mut target, &mut undo_log)));
+            slot.sweep_unused(pass, &mut orphaned, Some((&mut target, &mut undo_log)));
+            self.path = path;
             self.undo_log = undo_log;
         } else {
             let slot = self.current_slot();
@@ -1559,8 +1754,8 @@ impl SlotTable {
                     });
                 }
             }
-            let target = SlotTarget::Root(Vec::new());
-            self.root_slot.sweep_unused(pass, &mut orphaned, Some((&target, &mut self.undo_log)));
+            let mut target = LazySlotTarget::new(None, &[]);
+            self.root_slot.sweep_unused(pass, &mut orphaned, Some((&mut target, &mut self.undo_log)));
         } else {
             if let Some(&idx) = self.child_counters.first() {
                 orphaned = SlotTable::truncate_children(&mut self.root_slot.children, idx);
@@ -1829,18 +2024,21 @@ impl SlotTable {
         // descriptor replay resurrects removed conditional/list children.
         let mut orphaned = {
             if self.tx_active {
-                let target = self.current_target();
+                let path = std::mem::take(&mut self.path);
+                let movable = self.movable_composing;
+                let mut target = LazySlotTarget::new(movable, &path);
                 let mut undo_log = std::mem::take(&mut self.undo_log);
-                let slot = self.current_slot();
+                let slot = resolve_path_mut(&mut self.root_slot, &mut self.movable_store, movable, &path);
                 let mut out = Vec::new();
                 let slots: Vec<Slot> = slot.children.drain(count.min(slot.children.len())..).collect();
                 if !slots.is_empty() {
                     undo_log.push(SlotUndo::TruncatedChildren {
-                        parent: target.clone(),
+                        parent: target.get(),
                         slots,
                     });
                 }
-                slot.sweep_unused(pass, &mut out, Some((&target, &mut undo_log)));
+                slot.sweep_unused(pass, &mut out, Some((&mut target, &mut undo_log)));
+                self.path = path;
                 self.undo_log = undo_log;
                 out
             } else {

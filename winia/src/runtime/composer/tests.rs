@@ -10114,4 +10114,46 @@ mod cleanup_tests {
         composer.layout(c);
         assert_eq!(created.load(Ordering::Relaxed), 4, "inner reorder must keep nested slots alive");
     }
+
+    #[test]
+    fn remembered_store_handles_empty_small_promotion_overwrite_and_sweep() {
+        use super::super::slot_table::RememberedStore;
+
+        assert!(
+            std::mem::size_of::<RememberedStore>() <= 32,
+            "RememberedStore must stay compact inline (no 48B HashMap)"
+        );
+        let mut store = RememberedStore::Empty;
+        assert!(!store.has_unused(1));
+        assert!(store.remove(1).is_none());
+
+        // Insert 8 entries (stays in Small) and overwrite an existing key.
+        for k in 0..8u64 {
+            assert!(store.insert(k, (1, Box::new(k))).is_none());
+        }
+        assert!(matches!(store, RememberedStore::Small(_)));
+        let prev = store.insert(3, (2, Box::new(30u64))).expect("overwrite returns previous");
+        assert_eq!(prev.0, 1);
+        assert_eq!(*prev.1.downcast_ref::<u64>().unwrap(), 3);
+        assert!(matches!(store, RememberedStore::Small(_)));
+
+        // 9th distinct key promotes seamlessly to boxed HashMap.
+        assert!(store.insert(8, (2, Box::new(8u64))).is_none());
+        assert!(matches!(store, RememberedStore::Map(_)));
+        let (p, v) = store.get_mut(3).expect("key 3 survives promotion");
+        assert_eq!(*p, 2);
+        assert_eq!(*v.downcast_ref::<u64>().unwrap(), 30);
+
+        // Unused entries from pass 1 are collected and removed; pass 2 entries stay.
+        assert!(store.has_unused(2));
+        let removed = store.take_unused(2);
+        assert_eq!(removed.len(), 7);
+        assert!(!store.has_unused(2));
+        assert!(store.get_mut(3).is_some());
+        assert!(store.get_mut(8).is_some());
+
+        // Retaining a newer pass empties the store back to Empty.
+        store.retain_pass(3);
+        assert!(matches!(store, RememberedStore::Empty));
+    }
 }
