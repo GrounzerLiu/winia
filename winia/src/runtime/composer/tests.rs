@@ -5094,15 +5094,15 @@ fn test_panic_residual_desc_cleared_by_next_compose_reset() {
             ctx.end_restartable_group();
         });
     }));
-    assert!(result.is_err(), "帧1 应 panic");
+    assert!(result.is_err(), "frame 1 must panic");
 
-    // After the panic: the desc written by Enter remains on the slot tree (collect_desc_tree never ran)
+    // With SlotTable rollback, the uncommitted slot and its desc are removed immediately on unwind.
     assert!(
-        slot_tree_has_residual_desc(&composer.slot_table.root_slot),
-        "panic 后应存在残留 desc（本修复的触发条件）"
+        !slot_tree_has_residual_desc(&composer.slot_table.root_slot),
+        "rollback must leave no residual desc on the slot tree after panic"
     );
 
-    // Frame 2: reset() at the start of compose clears the leftover desc → Clean reuse no longer collects it by mistake
+    // Frame 2: composes cleanly from the rolled-back slot tree.
     composer.compose(|ctx| {
         let root_key = ctx.next_key();
         match ctx.start_restartable_group(
@@ -5120,12 +5120,12 @@ fn test_panic_residual_desc_cleared_by_next_compose_reset() {
         ctx.end_restartable_group();
     });
 
-    // After a successful frame ends, all descs are taken by collect or cleared by reset — nothing should remain on the tree
+    // After a successful frame ends, all descs have been consumed by collect_desc_tree.
     assert!(
         !slot_tree_has_residual_desc(&composer.slot_table.root_slot),
-        "成功帧后不应残留 desc"
+        "no residual desc may remain after a successful frame"
     );
-    assert!(composer.layout_root_idx().is_some(), "帧2 应成功物化");
+    assert!(composer.layout_root_idx().is_some(), "frame 2 must materialize cleanly");
 }
 
 /// A notification for a read removed during compose must not leave a stale
@@ -9527,5 +9527,159 @@ mod cleanup_tests {
             "sig_b must remain subscribed after undo-log rollback"
         );
         composer.debug_assert_dependency_graphs();
+    }
+
+    #[test]
+    fn slot_table_rollback_preserves_remembered_state_and_defers_forgets_on_content_panic() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let branch = State::new(true);
+        let should_panic = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let forgot_a = Arc::new(AtomicUsize::new(0));
+        let forgot_b = Arc::new(AtomicUsize::new(0));
+        let observed_a = Arc::new(AtomicUsize::new(0));
+        let observed_b = Arc::new(AtomicUsize::new(0));
+        let mut composer = Composer::new();
+
+        let build = |ctx: &mut ComposeCtx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            if branch.get() {
+                ctx.key("branch-a", |ctx| {
+                    let sa = ctx.remember(|| 77usize);
+                    let fa = forgot_a.clone();
+                    ctx.remember_on_forget(move || {
+                        fa.fetch_add(1, Ordering::Relaxed);
+                    });
+                    if sa.peek() == 77 {
+                        sa.set(770);
+                    }
+                    observed_a.store(sa.get(), Ordering::Relaxed);
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new());
+                    ctx.end_node();
+                });
+                ctx.key("branch-b", |ctx| {
+                    let sb = ctx.remember(|| 88usize);
+                    let fb = forgot_b.clone();
+                    ctx.remember_on_forget(move || {
+                        fb.fetch_add(1, Ordering::Relaxed);
+                    });
+                    if sb.peek() == 88 {
+                        sb.set(880);
+                    }
+                    observed_b.store(sb.get(), Ordering::Relaxed);
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new());
+                    ctx.end_node();
+                });
+            } else {
+                ctx.key("replacement", |ctx| {
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new());
+                    ctx.end_node();
+                });
+                if should_panic.load(Ordering::Acquire) {
+                    panic!("content panic after truncating committed children");
+                }
+            }
+            ctx.end_node();
+        };
+
+        assert!(composer.recompose(build));
+        assert_eq!(observed_a.load(Ordering::Relaxed), 770);
+        assert_eq!(observed_b.load(Ordering::Relaxed), 880);
+        assert_eq!(forgot_a.load(Ordering::Relaxed), 0);
+        assert_eq!(forgot_b.load(Ordering::Relaxed), 0);
+
+        // Flip branch to trigger truncation, then panic mid-compose.
+        observed_a.store(0, Ordering::Relaxed);
+        observed_b.store(0, Ordering::Relaxed);
+        branch.set(false);
+        should_panic.store(true, Ordering::Release);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            composer.compose(build);
+        }));
+        assert!(res.is_err(), "expected panic during compose");
+        assert_eq!(forgot_a.load(Ordering::Relaxed), 0, "rollback must not fire forget_a");
+        assert_eq!(forgot_b.load(Ordering::Relaxed), 0, "rollback must not fire forget_b");
+
+        // Flip back to the original branch; remembered state and dirty retry must both survive.
+        should_panic.store(false, Ordering::Release);
+        branch.set(true);
+        assert!(composer.recompose(build));
+        assert_eq!(observed_a.load(Ordering::Relaxed), 770, "slot A remembered value must survive rollback");
+        assert_eq!(observed_b.load(Ordering::Relaxed), 880, "slot B remembered value must survive rollback");
+        assert_eq!(forgot_a.load(Ordering::Relaxed), 0);
+        assert_eq!(forgot_b.load(Ordering::Relaxed), 0);
+
+        // A committing branch change must now fire both forgets exactly once.
+        branch.set(false);
+        assert!(composer.recompose(build));
+        assert_eq!(forgot_a.load(Ordering::Relaxed), 1);
+        assert_eq!(forgot_b.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn slot_table_rollback_restores_movable_store_after_panic() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let trigger = State::new(0u32);
+        let should_panic = Arc::new(AtomicBool::new(false));
+        let forgot = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(AtomicUsize::new(0));
+        let mut composer = Composer::new();
+
+        let build = |ctx: &mut ComposeCtx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            let _ = trigger.get();
+            let movable = ctx.key("holder", |ctx| {
+                let fp = should_panic.clone();
+                let fg = forgot.clone();
+                let sn = seen.clone();
+                ctx.remember_movable_content(move |ctx| {
+                    let val = ctx.remember(|| 123usize);
+                    let fg_inner = fg.clone();
+                    ctx.remember_on_forget(move || {
+                        fg_inner.fetch_add(1, Ordering::Relaxed);
+                    });
+                    if val.peek() == 123 {
+                        val.set(1230);
+                    }
+                    sn.store(val.get(), Ordering::Relaxed);
+                    if fp.load(Ordering::Acquire) {
+                        panic!("movable content panicked");
+                    }
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new());
+                    ctx.end_node();
+                })
+            });
+            ctx.key("invoke", |ctx| movable.compose(ctx));
+            ctx.end_node();
+        };
+
+        assert!(composer.recompose(build));
+        assert_eq!(seen.load(Ordering::Relaxed), 1230);
+        assert_eq!(forgot.load(Ordering::Relaxed), 0);
+
+        // Mutate the remembered value so we can prove the original store (not a fresh one) survived.
+        seen.store(0, Ordering::Relaxed);
+        should_panic.store(true, Ordering::Release);
+        trigger.set(1);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            composer.compose(build);
+        }));
+        assert!(res.is_err(), "expected panic inside movable content");
+        assert_eq!(forgot.load(Ordering::Relaxed), 0, "movable forget must not fire on rollback");
+
+        should_panic.store(false, Ordering::Release);
+        trigger.set(2);
+        assert!(composer.recompose(build));
+        assert_eq!(seen.load(Ordering::Relaxed), 1230, "movable store must survive abort+rollback");
+        assert_eq!(forgot.load(Ordering::Relaxed), 0);
     }
 }

@@ -32,6 +32,7 @@ pub(super) struct ComposeRuntimeTransaction {
 impl ComposeRuntimeTransaction {
     pub(super) fn new(composer: &mut Composer) -> Self {
         composer.compose_transaction = Some(composer.capture_compose_runtime());
+        composer.slot_table.begin_tx();
         Self {
             composer,
             committed: false,
@@ -41,6 +42,7 @@ impl ComposeRuntimeTransaction {
     pub(super) fn commit(&mut self) {
         self.committed = true;
         unsafe {
+            (*self.composer).slot_table.commit_tx();
             (*self.composer).compose_transaction = None;
         }
     }

@@ -174,16 +174,40 @@ impl Slot {
         slot_key: u64,
         pass: u64,
         init: impl FnOnce() -> State<T>,
+        mut undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
     ) -> State<T> {
         if let Some((used_pass, existing)) = self.remembered.get_mut(&slot_key)
             && let Some(state) = existing.downcast_ref::<State<T>>()
         {
-            *used_pass = pass;
+            if *used_pass != pass {
+                if let Some((target, log)) = undo {
+                    log.push(SlotUndo::RememberPass {
+                        target: target.clone(),
+                        slot_key,
+                        prev_pass: *used_pass,
+                    });
+                }
+                *used_pass = pass;
+            }
             return state.clone();
         }
         let state = init();
-        self.remembered
+        let prev = self
+            .remembered
             .insert(slot_key, (pass, Box::new(state.clone())));
+        if let Some((target, log)) = undo {
+            match prev {
+                Some(prev) => log.push(SlotUndo::RememberReplaced {
+                    target: target.clone(),
+                    slot_key,
+                    prev,
+                }),
+                None => log.push(SlotUndo::RememberInserted {
+                    target: target.clone(),
+                    slot_key,
+                }),
+            }
+        }
         state
     }
 
@@ -192,22 +216,88 @@ impl Slot {
         slot_key: u64,
         pass: u64,
         init: impl FnOnce() -> H,
+        mut undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
     ) -> H {
         if let Some((used_pass, existing)) = self.remembered.get_mut(&slot_key)
             && let Some(handle) = existing.downcast_ref::<H>()
         {
-            *used_pass = pass;
+            if *used_pass != pass {
+                if let Some((target, log)) = undo {
+                    log.push(SlotUndo::RememberPass {
+                        target: target.clone(),
+                        slot_key,
+                        prev_pass: *used_pass,
+                    });
+                }
+                *used_pass = pass;
+            }
             return handle.clone();
         }
         let handle = init();
-        self.remembered
+        let prev = self
+            .remembered
             .insert(slot_key, (pass, Box::new(handle.clone())));
+        if let Some((target, log)) = undo {
+            match prev {
+                Some(prev) => log.push(SlotUndo::RememberReplaced {
+                    target: target.clone(),
+                    slot_key,
+                    prev,
+                }),
+                None => log.push(SlotUndo::RememberInserted {
+                    target: target.clone(),
+                    slot_key,
+                }),
+            }
+        }
         handle
     }
 
     /// Drop remembered values and queue `remember_on_forget` callbacks not touched in `pass`.
     /// Forgotten callbacks are emitted in reverse registration order, matching Compose.
-    pub(super) fn sweep_unused(&mut self, pass: u64, out: &mut Vec<Box<dyn FnOnce() + Send>>) {
+    pub(super) fn sweep_unused(
+        &mut self,
+        pass: u64,
+        out: &mut Vec<Box<dyn FnOnce() + Send>>,
+        undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
+    ) {
+        if let Some((target, log)) = undo {
+            let mut dead_keys = Vec::new();
+            for (&k, (used_pass, _)) in &self.remembered {
+                if *used_pass != pass {
+                    dead_keys.push(k);
+                }
+            }
+            if !dead_keys.is_empty() {
+                let mut entries = Vec::with_capacity(dead_keys.len());
+                for k in dead_keys {
+                    if let Some(v) = self.remembered.remove(&k) {
+                        entries.push((k, v));
+                    }
+                }
+                log.push(SlotUndo::RememberRemoved {
+                    target: target.clone(),
+                    entries,
+                });
+            }
+            if self.forget.iter().any(|(_, used_pass, _)| *used_pass != pass) {
+                let mut kept = Vec::with_capacity(self.forget.len());
+                let mut removed = Vec::new();
+                for (idx, entry) in self.forget.drain(..).enumerate() {
+                    if entry.1 == pass {
+                        kept.push(entry);
+                    } else {
+                        removed.push((idx, entry));
+                    }
+                }
+                self.forget = kept;
+                log.push(SlotUndo::ForgetRemoved {
+                    target: target.clone(),
+                    entries: removed,
+                });
+            }
+            return;
+        }
         self.remembered.retain(|_, (used_pass, _)| *used_pass == pass);
         if self.forget.iter().any(|(_, used_pass, _)| *used_pass != pass) {
             let mut kept = Vec::with_capacity(self.forget.len());
@@ -225,7 +315,29 @@ impl Slot {
     }
 
     /// Prune child slots not visited during this entered pass, collecting their forget callbacks.
-    pub(super) fn prune_unvisited_children(&mut self, out: &mut Vec<Box<dyn FnOnce() + Send>>) {
+    pub(super) fn prune_unvisited_children(
+        &mut self,
+        out: &mut Vec<Box<dyn FnOnce() + Send>>,
+        undo: Option<(&SlotTarget, &mut Vec<SlotUndo>)>,
+    ) {
+        if let Some((target, log)) = undo {
+            if self.children.iter().any(|child| !child.visited) {
+                let mut kept = Vec::with_capacity(self.children.len());
+                for (idx, child) in self.children.drain(..).enumerate() {
+                    if child.visited {
+                        kept.push(child);
+                    } else {
+                        log.push(SlotUndo::PrunedChild {
+                            parent: target.clone(),
+                            idx,
+                            slot: child,
+                        });
+                    }
+                }
+                self.children = kept;
+            }
+            return;
+        }
         if self.children.iter().any(|child| !child.visited) {
             let mut kept = Vec::with_capacity(self.children.len());
             for child in self.children.drain(..) {
@@ -289,12 +401,70 @@ pub(crate) struct SlotTable {
     /// not in the middle of it: a callback is user code, and a user write during composition would
     /// feed the very pass that is tearing it down.
     deferred_forgets: Vec<Box<dyn FnOnce() + Send>>,
+    /// Active compose transaction flag and move-only undo log for rolling back slot mutations.
+    tx_active: bool,
+    undo_log: Vec<SlotUndo>,
+}
+
+#[derive(Clone)]
+enum SlotTarget {
+    Root(Vec<usize>),
+    Movable { id: u64, path: Vec<usize> },
+}
+
+enum SlotUndo {
+    PushedChild { parent: SlotTarget, idx: usize },
+    TruncatedChildren { parent: SlotTarget, slots: Vec<Slot> },
+    ReorderedChild { parent: SlotTarget, from: usize, to: usize },
+    PrunedChild { parent: SlotTarget, idx: usize, slot: Slot },
+    SlotMeta {
+        target: SlotTarget,
+        key: u64,
+        dirty: bool,
+        visited: bool,
+        is_scope: bool,
+        movable_ref: Option<u64>,
+    },
+    ChildrenCount { target: SlotTarget, prev: usize },
+    RememberInserted { target: SlotTarget, slot_key: u64 },
+    RememberPass { target: SlotTarget, slot_key: u64, prev_pass: u64 },
+    RememberReplaced { target: SlotTarget, slot_key: u64, prev: (u64, Box<dyn Any>) },
+    RememberRemoved { target: SlotTarget, entries: Vec<(u64, (u64, Box<dyn Any>))> },
+    ForgetInserted { target: SlotTarget, slot_key: u64 },
+    ForgetReplaced { target: SlotTarget, idx: usize, prev: (u64, u64, Box<dyn FnOnce() + Send>) },
+    ForgetRemoved { target: SlotTarget, entries: Vec<(usize, (u64, u64, Box<dyn FnOnce() + Send>))> },
+    MovableStoreInserted { id: u64 },
+    MovableStoreRemoved { id: u64, slot: Slot },
+    MovableFramePrev { id: u64, prev: Option<u64> },
+    ClearedMovableRef { target: SlotTarget, prev: u64 },
+}
+
+fn resolve_target_mut<'a>(
+    root: &'a mut Slot,
+    movable_store: &'a mut std::collections::HashMap<u64, Slot>,
+    target: &SlotTarget,
+) -> Option<&'a mut Slot> {
+    let (mut slot, path) = match target {
+        SlotTarget::Root(path) => (root, path.as_slice()),
+        SlotTarget::Movable { id, path } => (movable_store.get_mut(id)?, path.as_slice()),
+    };
+    for &idx in path {
+        slot = slot.children.get_mut(idx)?;
+    }
+    Some(slot)
 }
 
 impl Drop for SlotTable {
     /// A composer that is dropped — or unwound from a panicking pass — still owes the cleanups it
     /// queued; the queue is the only path to them at that point.
     fn drop(&mut self) {
+        for entry in self.undo_log.drain(..) {
+            if let SlotUndo::ForgetRemoved { entries, .. } = entry {
+                for (_, (_, _, forget)) in entries.into_iter().rev() {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(forget));
+                }
+            }
+        }
         for forget in self.deferred_forgets.drain(..) {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(forget));
         }
@@ -306,6 +476,7 @@ pub(super) struct SlotTableRuntimeSnapshot {
     pub(super) child_counters: Vec<usize>,
     pub(super) active_slot_key: u64,
     dirty_keys: crate::layout::node::SlotKeySet,
+    frame_no: u64,
     pub(super) movable_composing: Option<u64>,
     movable_saved_path: Vec<usize>,
     movable_saved_counters: Vec<usize>,
@@ -452,6 +623,7 @@ impl SlotTable {
             child_counters: self.child_counters.clone(),
             active_slot_key: self.active_slot_key,
             dirty_keys: self.dirty_keys.clone(),
+            frame_no: self.frame_no,
             movable_composing: self.movable_composing,
             movable_saved_path: self.movable_saved_path.clone(),
             movable_saved_counters: self.movable_saved_counters.clone(),
@@ -463,9 +635,159 @@ impl SlotTable {
         self.child_counters = snapshot.child_counters;
         self.active_slot_key = snapshot.active_slot_key;
         self.dirty_keys = snapshot.dirty_keys;
+        self.frame_no = snapshot.frame_no;
         self.movable_composing = snapshot.movable_composing;
         self.movable_saved_path = snapshot.movable_saved_path;
         self.movable_saved_counters = snapshot.movable_saved_counters;
+    }
+
+    pub(super) fn begin_tx(&mut self) {
+        debug_assert!(!self.tx_active && self.undo_log.is_empty(), "nested slot_table tx");
+        self.tx_active = true;
+    }
+
+    pub(super) fn commit_tx(&mut self) {
+        self.tx_active = false;
+        let log = std::mem::take(&mut self.undo_log);
+        for entry in log {
+            match entry {
+                SlotUndo::TruncatedChildren { slots, .. } => {
+                    for dropped in slots {
+                        SlotTable::collect_forgets(dropped, &mut self.deferred_forgets);
+                    }
+                }
+                SlotUndo::PrunedChild { slot, .. } | SlotUndo::MovableStoreRemoved { slot, .. } => {
+                    SlotTable::collect_forgets(slot, &mut self.deferred_forgets);
+                }
+                SlotUndo::ForgetRemoved { entries, .. } => {
+                    self.deferred_forgets
+                        .extend(entries.into_iter().rev().map(|(_, (_, _, f))| f));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn rollback_tx(&mut self) {
+        self.tx_active = false;
+        let log = std::mem::take(&mut self.undo_log);
+        for entry in log.into_iter().rev() {
+            match entry {
+                SlotUndo::PushedChild { parent, idx } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &parent)
+                        && idx < slot.children.len()
+                    {
+                        slot.children.remove(idx);
+                    }
+                }
+                SlotUndo::TruncatedChildren { parent, slots } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &parent) {
+                        slot.children.extend(slots);
+                    }
+                }
+                SlotUndo::ReorderedChild { parent, from, to } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &parent)
+                        && to < slot.children.len()
+                        && from < slot.children.len()
+                    {
+                        let moved = slot.children.remove(to);
+                        slot.children.insert(from, moved);
+                    }
+                }
+                SlotUndo::PrunedChild { parent, idx, slot: restored } => {
+                    if let Some(parent_slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &parent) {
+                        parent_slot.children.insert(idx.min(parent_slot.children.len()), restored);
+                    }
+                }
+                SlotUndo::SlotMeta { target, key, dirty, visited, is_scope, movable_ref } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        slot.key = key;
+                        slot.dirty = dirty;
+                        slot.visited = visited;
+                        slot.is_scope = is_scope;
+                        slot.movable_ref = movable_ref;
+                    }
+                }
+                SlotUndo::ChildrenCount { target, prev } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        slot.children_count = prev;
+                    }
+                }
+                SlotUndo::RememberInserted { target, slot_key } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        slot.remembered.remove(&slot_key);
+                    }
+                }
+                SlotUndo::RememberPass { target, slot_key, prev_pass } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target)
+                        && let Some((used_pass, _)) = slot.remembered.get_mut(&slot_key)
+                    {
+                        *used_pass = prev_pass;
+                    }
+                }
+                SlotUndo::RememberReplaced { target, slot_key, prev } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        slot.remembered.insert(slot_key, prev);
+                    }
+                }
+                SlotUndo::RememberRemoved { target, entries } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        for (k, v) in entries {
+                            slot.remembered.insert(k, v);
+                        }
+                    }
+                }
+                SlotUndo::ForgetInserted { target, slot_key } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target)
+                        && let Some(pos) = slot.forget.iter().rposition(|(k, _, _)| *k == slot_key)
+                    {
+                        slot.forget.remove(pos);
+                    }
+                }
+                SlotUndo::ForgetReplaced { target, idx, prev } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target)
+                        && idx < slot.forget.len()
+                    {
+                        slot.forget[idx] = prev;
+                    }
+                }
+                SlotUndo::ForgetRemoved { target, entries } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        for (idx, entry) in entries {
+                            slot.forget.insert(idx.min(slot.forget.len()), entry);
+                        }
+                    }
+                }
+                SlotUndo::MovableStoreInserted { id } => {
+                    self.movable_store.remove(&id);
+                }
+                SlotUndo::MovableStoreRemoved { id, slot } => {
+                    self.movable_store.insert(id, slot);
+                }
+                SlotUndo::MovableFramePrev { id, prev } => {
+                    match prev {
+                        Some(frame) => {
+                            self.movable_frame.insert(id, frame);
+                        }
+                        None => {
+                            self.movable_frame.remove(&id);
+                        }
+                    }
+                }
+                SlotUndo::ClearedMovableRef { target, prev } => {
+                    if let Some(slot) = resolve_target_mut(&mut self.root_slot, &mut self.movable_store, &target) {
+                        slot.movable_ref = Some(prev);
+                    }
+                }
+            }
+        }
+    }
+
+    fn current_target(&self) -> SlotTarget {
+        match self.movable_composing {
+            Some(id) => SlotTarget::Movable { id, path: self.path.clone() },
+            None => SlotTarget::Root(self.path.clone()),
+        }
     }
 
     pub(super) fn new() -> Self {
@@ -475,6 +797,8 @@ impl SlotTable {
             child_counters: vec![0],
             movable_store: std::collections::HashMap::new(),
             deferred_forgets: Vec::new(),
+            tx_active: false,
+            undo_log: Vec::new(),
             movable_composing: None,
             movable_saved_path: Vec::new(),
             movable_saved_counters: Vec::new(),
@@ -930,8 +1254,51 @@ impl SlotTable {
         {
             let moved = parent.children.remove(found);
             parent.children.insert(idx, moved);
+            if self.tx_active {
+                let parent_target = match self.movable_composing {
+                    Some(id) => SlotTarget::Movable { id, path: self.path.clone() },
+                    None => SlotTarget::Root(self.path.clone()),
+                };
+                self.undo_log.push(SlotUndo::ReorderedChild {
+                    parent: parent_target,
+                    from: found,
+                    to: idx,
+                });
+            }
         }
+        let tx_active = self.tx_active;
+        let movable_composing = self.movable_composing;
+        let parent = self.current_slot();
         if idx < parent.children.len() && (parent.children[idx].key == key || same_position) {
+            let meta_fields = if tx_active
+                && (parent.children[idx].key != key
+                    || parent.children[idx].movable_ref.is_some()
+                    || parent.children[idx].dirty
+                    || is_dirty)
+            {
+                let child = &parent.children[idx];
+                Some((child.key, child.dirty, child.visited, child.is_scope, child.movable_ref))
+            } else {
+                None
+            };
+            if let Some((mkey, mdirty, mvisited, mis_scope, mmovable_ref)) = meta_fields {
+                let mut cpath = self.path.clone();
+                cpath.push(idx);
+                let target = match movable_composing {
+                    Some(id) => SlotTarget::Movable { id, path: cpath },
+                    None => SlotTarget::Root(cpath),
+                };
+                let meta = SlotUndo::SlotMeta {
+                    target,
+                    key: mkey,
+                    dirty: mdirty,
+                    visited: mvisited,
+                    is_scope: mis_scope,
+                    movable_ref: mmovable_ref,
+                };
+                self.undo_log.push(meta);
+            }
+            let parent = self.current_slot();
             parent.children[idx].key = key; // sync the latest key (the counter may drift)
             parent.children[idx].visited = true; // active this frame (the basis for materialization collection)
             // An ordinary scope/node can reuse a former reference position. Only begin_movable may
@@ -957,11 +1324,32 @@ impl SlotTable {
             }
             // Dropped slots take their lifecycle callbacks with them; run them after the
             // structural change so a callback that composes nothing sees a consistent tree.
-            orphaned = SlotTable::truncate_children(&mut parent.children, idx);
-            parent.children.push(Slot::new(key));
-            // Newly created slot: returning Dirty this frame means it already executed; consume the dirty flag immediately,
-            // otherwise a leftover true would make a should-be-clean slot misjudge as Dirty next frame
-            parent.children.last_mut().unwrap().dirty = false;
+            if tx_active {
+                let slots: Vec<Slot> = parent.children.drain(idx.min(parent.children.len())..).collect();
+                let parent_target = match movable_composing {
+                    Some(id) => SlotTarget::Movable { id, path: self.path.clone() },
+                    None => SlotTarget::Root(self.path.clone()),
+                };
+                if !slots.is_empty() {
+                    self.undo_log.push(SlotUndo::TruncatedChildren {
+                        parent: parent_target.clone(),
+                        slots,
+                    });
+                }
+                let parent = self.current_slot();
+                parent.children.push(Slot::new(key));
+                parent.children.last_mut().unwrap().dirty = false;
+                self.undo_log.push(SlotUndo::PushedChild {
+                    parent: parent_target,
+                    idx,
+                });
+            } else {
+                orphaned = SlotTable::truncate_children(&mut parent.children, idx);
+                parent.children.push(Slot::new(key));
+                // Newly created slot: returning Dirty this frame means it already executed; consume the dirty flag immediately,
+                // otherwise a leftover true would make a should-be-clean slot misjudge as Dirty next frame
+                parent.children.last_mut().unwrap().dirty = false;
+            }
             self.path.push(idx);
         }
         if let Some(last) = self.child_counters.last_mut() {
@@ -982,7 +1370,14 @@ impl SlotTable {
             .iter()
             .map(|c| c.children_count)
             .sum::<usize>();
-        self.current_slot().children_count = count;
+        let prev = self.current_slot().children_count;
+        if prev != count {
+            if self.tx_active {
+                let target = self.current_target();
+                self.undo_log.push(SlotUndo::ChildrenCount { target, prev });
+            }
+            self.current_slot().children_count = count;
+        }
         self.path.pop();
         self.child_counters.pop();
     }
@@ -999,13 +1394,20 @@ impl SlotTable {
         });
         // Replace in place, so a recomposition swaps the callback without moving it later in the
         // teardown order.
+        let tx_active = self.tx_active;
+        let target = tx_active.then(|| self.current_target());
         let slot = self.current_slot();
-        if let Some(existing) = slot.forget.iter_mut().find(|(key, _, _)| *key == slot_key) {
-            existing.1 = pass;
-            existing.2 = wrapped;
+        if let Some(idx) = slot.forget.iter().position(|(key, _, _)| *key == slot_key) {
+            let prev = std::mem::replace(&mut slot.forget[idx], (slot_key, pass, wrapped));
+            if let Some(target) = target {
+                self.undo_log.push(SlotUndo::ForgetReplaced { target, idx, prev });
+            }
             return;
         }
         slot.forget.push((slot_key, pass, wrapped));
+        if let Some(target) = target {
+            self.undo_log.push(SlotUndo::ForgetInserted { target, slot_key });
+        }
     }
 
     /// Drain a whole removed subtree's callbacks into `out`. Moves out of the slot rather than
@@ -1043,7 +1445,15 @@ impl SlotTable {
         init: impl FnOnce() -> State<T>,
     ) -> State<T> {
         let pass = self.frame_no;
-        self.current_slot().remember(slot_key, pass, init)
+        if self.tx_active {
+            let target = self.current_target();
+            let mut undo_log = std::mem::take(&mut self.undo_log);
+            let out = self.current_slot().remember(slot_key, pass, init, Some((&target, &mut undo_log)));
+            self.undo_log = undo_log;
+            out
+        } else {
+            self.current_slot().remember(slot_key, pass, init, None)
+        }
     }
 
     pub(super) fn remember_handle<H: Clone + 'static>(
@@ -1052,14 +1462,29 @@ impl SlotTable {
         init: impl FnOnce() -> H,
     ) -> H {
         let pass = self.frame_no;
-        self.current_slot().remember_handle(slot_key, pass, init)
+        if self.tx_active {
+            let target = self.current_target();
+            let mut undo_log = std::mem::take(&mut self.undo_log);
+            let out = self.current_slot().remember_handle(slot_key, pass, init, Some((&target, &mut undo_log)));
+            self.undo_log = undo_log;
+            out
+        } else {
+            self.current_slot().remember_handle(slot_key, pass, init, None)
+        }
     }
 
     /// Sweep unused remembered entries and forget callbacks on the current entered slot.
     pub(super) fn sweep_current_slot(&mut self) {
         let pass = self.frame_no;
         let mut orphaned = Vec::new();
-        self.current_slot().sweep_unused(pass, &mut orphaned);
+        if self.tx_active {
+            let target = self.current_target();
+            let mut undo_log = std::mem::take(&mut self.undo_log);
+            self.current_slot().sweep_unused(pass, &mut orphaned, Some((&target, &mut undo_log)));
+            self.undo_log = undo_log;
+        } else {
+            self.current_slot().sweep_unused(pass, &mut orphaned, None);
+        }
         self.push_forgets(orphaned);
     }
 
@@ -1067,9 +1492,18 @@ impl SlotTable {
     pub(super) fn finish_entered_slot(&mut self) {
         let pass = self.frame_no;
         let mut orphaned = Vec::new();
-        let slot = self.current_slot();
-        slot.prune_unvisited_children(&mut orphaned);
-        slot.sweep_unused(pass, &mut orphaned);
+        if self.tx_active {
+            let target = self.current_target();
+            let mut undo_log = std::mem::take(&mut self.undo_log);
+            let slot = self.current_slot();
+            slot.prune_unvisited_children(&mut orphaned, Some((&target, &mut undo_log)));
+            slot.sweep_unused(pass, &mut orphaned, Some((&target, &mut undo_log)));
+            self.undo_log = undo_log;
+        } else {
+            let slot = self.current_slot();
+            slot.prune_unvisited_children(&mut orphaned, None);
+            slot.sweep_unused(pass, &mut orphaned, None);
+        }
         self.push_forgets(orphaned);
     }
 
@@ -1111,25 +1545,62 @@ impl SlotTable {
     pub(super) fn truncate(&mut self) {
         let pass = self.frame_no;
         let mut orphaned = Vec::new();
-        if let Some(&idx) = self.child_counters.first() {
-            orphaned = SlotTable::truncate_children(&mut self.root_slot.children, idx);
+        if self.tx_active {
+            if let Some(&idx) = self.child_counters.first() {
+                let slots: Vec<Slot> = self
+                    .root_slot
+                    .children
+                    .drain(idx.min(self.root_slot.children.len())..)
+                    .collect();
+                if !slots.is_empty() {
+                    self.undo_log.push(SlotUndo::TruncatedChildren {
+                        parent: SlotTarget::Root(Vec::new()),
+                        slots,
+                    });
+                }
+            }
+            let target = SlotTarget::Root(Vec::new());
+            self.root_slot.sweep_unused(pass, &mut orphaned, Some((&target, &mut self.undo_log)));
+        } else {
+            if let Some(&idx) = self.child_counters.first() {
+                orphaned = SlotTable::truncate_children(&mut self.root_slot.children, idx);
+            }
+            self.root_slot.sweep_unused(pass, &mut orphaned, None);
         }
-        self.root_slot.sweep_unused(pass, &mut orphaned);
         self.push_forgets(orphaned);
     }
 
     pub(super) fn dispose_unplaced_movable(&mut self) {
-        fn clear_references(slot: &mut Slot) {
-            slot.movable_ref = None;
-            for child in &mut slot.children {
-                clear_references(child);
+        fn clear_references(
+            slot: &mut Slot,
+            path: &mut Vec<usize>,
+            mut undo: Option<&mut Vec<SlotUndo>>,
+        ) {
+            if let Some(prev) = slot.movable_ref.take() {
+                if let Some(log) = undo.as_deref_mut() {
+                    log.push(SlotUndo::ClearedMovableRef {
+                        target: SlotTarget::Root(path.clone()),
+                        prev,
+                    });
+                }
+            }
+            for (i, child) in slot.children.iter_mut().enumerate() {
+                path.push(i);
+                clear_references(child, path, undo.as_deref_mut());
+                path.pop();
             }
         }
-        fn references(slot: &mut Slot, in_skip: bool, live: &mut crate::layout::node::SlotKeySet) {
+        fn references(
+            slot: &mut Slot,
+            in_skip: bool,
+            live: &mut crate::layout::node::SlotKeySet,
+            path: &mut Vec<usize>,
+            mut undo: Option<&mut Vec<SlotUndo>>,
+        ) {
             if !slot.visited && !in_skip {
                 // Scope residue can survive in the owning tree. Once omitted from an entered branch,
                 // its references must never revive when that branch skips in a later composition.
-                clear_references(slot);
+                clear_references(slot, path, undo);
                 return;
             }
             if let Some(id) = slot.movable_ref {
@@ -1141,17 +1612,51 @@ impl SlotTable {
             }
             let child_skip =
                 in_skip || (slot.desc.is_none() && !slot.is_scope && slot.skip_modifier.is_some());
-            for child in &mut slot.children {
-                references(child, child_skip, live);
+            for (i, child) in slot.children.iter_mut().enumerate() {
+                path.push(i);
+                references(child, child_skip, live, path, undo.as_deref_mut());
+                path.pop();
             }
         }
         let mut live = crate::layout::node::SlotKeySet::default();
-        for child in &mut self.root_slot.children {
-            references(child, false, &mut live);
+        let mut path = Vec::new();
+        let mut undo_opt = self.tx_active.then(|| std::mem::take(&mut self.undo_log));
+        for (i, child) in self.root_slot.children.iter_mut().enumerate() {
+            path.push(i);
+            references(child, false, &mut live, &mut path, undo_opt.as_mut());
+            path.pop();
+        }
+        if let Some(log) = undo_opt {
+            self.undo_log = log;
         }
         // A movable store that is going away can carry lifecycle callbacks (an effect placed inside
         // movable content). Its slots are dropped here, not truncated out of a parent, so collect
         // them explicitly — otherwise that cleanup would silently never run.
+        if self.tx_active {
+            let dead_ids: Vec<u64> = self
+                .movable_store
+                .keys()
+                .copied()
+                .filter(|id| !live.contains(id))
+                .collect();
+            for id in dead_ids {
+                if let Some(slot) = self.movable_store.remove(&id) {
+                    self.undo_log.push(SlotUndo::MovableStoreRemoved { id, slot });
+                }
+            }
+            let dead_frames: Vec<u64> = self
+                .movable_frame
+                .keys()
+                .copied()
+                .filter(|id| !live.contains(id))
+                .collect();
+            for id in dead_frames {
+                if let Some(prev) = self.movable_frame.remove(&id) {
+                    self.undo_log.push(SlotUndo::MovableFramePrev { id, prev: Some(prev) });
+                }
+            }
+            return;
+        }
         let mut orphaned = Vec::new();
         for (id, store) in self.movable_store.iter_mut() {
             if !live.contains(id) {
@@ -1236,7 +1741,12 @@ impl SlotTable {
     pub(super) fn start_scope(&mut self, key: u64) -> SlotStatus {
         let status = self.start_slot(key);
         // Mark the current (just-entered) slot as a scope
-        self.current_slot().is_scope = true;
+        if !self.current_slot().is_scope {
+            if self.tx_active {
+                self.record_current_meta();
+            }
+            self.current_slot().is_scope = true;
+        }
         status
     }
 
@@ -1259,10 +1769,16 @@ impl SlotTable {
     }
 
     pub(super) fn begin_movable(&mut self, key: u64, id: u64) {
-        self.movable_frame.insert(id, self.frame_no);
+        let prev_frame = self.movable_frame.insert(id, self.frame_no);
+        if self.tx_active {
+            self.undo_log.push(SlotUndo::MovableFramePrev { id, prev: prev_frame });
+        }
         // The reference itself is an ordinary slot in the tree: the position it sits at is where the
         // content's nodes will be parented.
         let status = self.start_slot(key);
+        if self.tx_active && (!self.current_slot().is_scope || self.current_slot().movable_ref != Some(id)) {
+            self.record_current_meta();
+        }
         self.current_slot().is_scope = true;
         self.current_slot().movable_ref = Some(id);
         let _ = status;
@@ -1281,6 +1797,7 @@ impl SlotTable {
             // than skipping clean wrappers around the latest payload. Remembered values stay intact.
             SlotTable::mark_dirty_subtree(store);
         }
+        let store_existed = self.movable_store.contains_key(&id);
         let store = self.movable_store.entry(id).or_insert_with(|| {
             let mut store = Slot::new(mix_key(0x6d6f_7661_626c_6501, id));
             store.is_scope = true;
@@ -1288,6 +1805,9 @@ impl SlotTable {
             store
         });
         store.visited = true;
+        if self.tx_active && !store_existed {
+            self.undo_log.push(SlotUndo::MovableStoreInserted { id });
+        }
         // Save the invoking site's position and hand composition over to the store. The order matters:
         // the save must happen AFTER the ref slot is closed, or the saved path carries the ref's own
         // frame and every later invocation lands one level too deep.
@@ -1308,10 +1828,27 @@ impl SlotTable {
         // This root is not closed by end_restartable_group. Trim its uncomposed tail here, otherwise
         // descriptor replay resurrects removed conditional/list children.
         let mut orphaned = {
-            let slot = self.current_slot();
-            let mut out = SlotTable::truncate_children(&mut slot.children, count);
-            slot.sweep_unused(pass, &mut out);
-            out
+            if self.tx_active {
+                let target = self.current_target();
+                let mut undo_log = std::mem::take(&mut self.undo_log);
+                let slot = self.current_slot();
+                let mut out = Vec::new();
+                let slots: Vec<Slot> = slot.children.drain(count.min(slot.children.len())..).collect();
+                if !slots.is_empty() {
+                    undo_log.push(SlotUndo::TruncatedChildren {
+                        parent: target.clone(),
+                        slots,
+                    });
+                }
+                slot.sweep_unused(pass, &mut out, Some((&target, &mut undo_log)));
+                self.undo_log = undo_log;
+                out
+            } else {
+                let slot = self.current_slot();
+                let mut out = SlotTable::truncate_children(&mut slot.children, count);
+                slot.sweep_unused(pass, &mut out, None);
+                out
+            }
         };
         self.push_forgets(orphaned);
         self.movable_composing = None;
@@ -1324,17 +1861,43 @@ impl SlotTable {
             .movable_composing
             .take()
             .expect("a movable placement is active");
-        self.movable_store.remove(&id);
-        self.movable_frame.remove(&id);
-        fn clear_reference(slot: &mut Slot, id: u64) {
-            if slot.movable_ref == Some(id) {
-                slot.movable_ref = None;
+        let removed_store = self.movable_store.remove(&id);
+        let removed_frame = self.movable_frame.remove(&id);
+        if self.tx_active {
+            if let Some(slot) = removed_store {
+                self.undo_log.push(SlotUndo::MovableStoreRemoved { id, slot });
             }
-            for child in &mut slot.children {
-                clear_reference(child, id);
+            if let Some(prev) = removed_frame {
+                self.undo_log.push(SlotUndo::MovableFramePrev { id, prev: Some(prev) });
             }
         }
-        clear_reference(&mut self.root_slot, id);
+        fn clear_reference(
+            slot: &mut Slot,
+            id: u64,
+            path: &mut Vec<usize>,
+            mut undo: Option<&mut Vec<SlotUndo>>,
+        ) {
+            if slot.movable_ref == Some(id) {
+                slot.movable_ref = None;
+                if let Some(log) = undo.as_deref_mut() {
+                    log.push(SlotUndo::ClearedMovableRef {
+                        target: SlotTarget::Root(path.clone()),
+                        prev: id,
+                    });
+                }
+            }
+            for (i, child) in slot.children.iter_mut().enumerate() {
+                path.push(i);
+                clear_reference(child, id, path, undo.as_deref_mut());
+                path.pop();
+            }
+        }
+        let mut path = Vec::new();
+        let mut undo_opt = self.tx_active.then(|| std::mem::take(&mut self.undo_log));
+        clear_reference(&mut self.root_slot, id, &mut path, undo_opt.as_mut());
+        if let Some(log) = undo_opt {
+            self.undo_log = log;
+        }
         self.path = std::mem::take(&mut self.movable_saved_path);
         self.child_counters = std::mem::take(&mut self.movable_saved_counters);
     }
@@ -1349,7 +1912,26 @@ impl SlotTable {
 
     /// Sets whether the current (top-of-stack) slot is a scope (reset to a plain node when start_node reuses a scope slot)
     pub(super) fn set_current_scope(&mut self, is_scope: bool) {
-        self.current_slot().is_scope = is_scope;
+        if self.current_slot().is_scope != is_scope {
+            if self.tx_active {
+                self.record_current_meta();
+            }
+            self.current_slot().is_scope = is_scope;
+        }
+    }
+
+    fn record_current_meta(&mut self) {
+        let target = self.current_target();
+        let slot = self.current_slot();
+        let meta = SlotUndo::SlotMeta {
+            target,
+            key: slot.key,
+            dirty: slot.dirty,
+            visited: slot.visited,
+            is_scope: slot.is_scope,
+            movable_ref: slot.movable_ref,
+        };
+        self.undo_log.push(meta);
     }
 
     /// Finds the node for `key` in the slot tree and marks it and all its ancestors dirty.

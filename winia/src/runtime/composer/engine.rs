@@ -1421,6 +1421,7 @@ impl Composer {
         let Some(snapshot) = self.compose_transaction.take() else {
             return;
         };
+        self.slot_table.rollback_tx();
         self.slot_table.restore_runtime(snapshot.slot_table);
         self.current_group_key = snapshot.current_group_key;
         self.path_counters = snapshot.path_counters;
