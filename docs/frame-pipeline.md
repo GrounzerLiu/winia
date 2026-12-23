@@ -375,8 +375,10 @@ acquire tear-free and non-blocking (p50 0.03 ms, p95 0.07 ms) without `Immediate
 | `Mailbox` | 233 / **300 / 299** / 208 | 0.03 / 0.06 ms |
 | `Immediate` | 275 / 299 / 301 / 277 | 0.02 / 0.05 ms |
 
-`desired_maximum_frame_latency` remains at `wgpu`'s default of `2` (configurable via
-`WINIA_MAX_FRAME_LATENCY` under `--features fps`). On `date_picker_demo` (release, 1000x1000,
+Use `PresentPolicy` (`WINIA_PRESENT_POLICY=auto|low-latency|power-save|mailbox|fifo|fifo-relaxed`)
+to override swapchain presentation explicitly; `Auto` keeps `Mailbox`-over-`Fifo` and `wgpu`'s
+default `desired_maximum_frame_latency` of `2`, while `LowLatency` defaults queue depth to `1`.
+`WINIA_MAX_FRAME_LATENCY` overrides queue depth on all builds. On `date_picker_demo` (release, 1000x1000,
 300 Hz background wheel stream), both `1` and `2` sustained near-300 fps steady scroll:
 `latency=2` hit 261 / 298 / 300 fps (`p50=1.60-1.78 ms`, `p95=2.50-2.75 ms`, `paint=0.56-0.59 ms`),
 while `latency=1` hit 297 / 286 / 292 fps (`p50=1.55-1.88 ms`, `p95=2.52-2.86 ms`, `paint=0.61-0.69 ms`).
@@ -472,7 +474,8 @@ inspection and capture, never for frame timing.
 | `WINIA_FPS_TRACE=1` | `[draw] acquire= paint= submit= present= total=` (always with `fps`); `[frame] total= compose= layout= draw=` (via `debug_log!`, requires `debug-server` too) | `fps` (+ `debug-server` for `[frame]`) |
 | `WINIA_FPS_LOG=1` | one `[fps]` line per second with `p50/p95/p99/max`, plus `>=16 ms` `[spike]` and `[draw-spike]` phase breakdowns | `fps` |
 | `WINIA_FRAME_STATS=1` | one `[stats]` line per second (`save_layer`, `unbounded`, `area`, `raster`, `para_layout`, `mod_scan`, `cfg`, `cf`, `wait_until`, `anim_tick`, `cache_clone`, `key_rebuild`, and `acq/paint/sub/pres` p50/p95) | `fps` |
-| `WINIA_MAX_FRAME_LATENCY` | override `desired_maximum_frame_latency` (positive integer; default remains `wgpu` 2) | `fps` |
+| `WINIA_PRESENT_POLICY` | swapchain mode policy: `auto`, `low-latency`, `power-save`, `mailbox`, `fifo`, `fifo-relaxed` (default `auto`: prefer `Mailbox`, latency 2) | always |
+| `WINIA_MAX_FRAME_LATENCY` | override `desired_maximum_frame_latency` (positive integer; overrides policy default) | always |
 | `WINIA_RECOMPOSE_TRACE=1` | `[recompose] pending= needs= -> COMPOSE/SKIP` and triggering states | `debug-server` |
 
 The debug stdin (`r` captures the last committed frame, `save <path>` writes PNG, `px x y` reads
