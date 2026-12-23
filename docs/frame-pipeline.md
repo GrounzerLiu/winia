@@ -414,7 +414,17 @@ Follow-up acceptance re-check on `v2@49c90a6` (release `--features fps`, RTX 506
 | `date_picker_demo` drag-resize (50 `SetWindowPos`, 10 unchanged) | 27 + 28 rendered frames (`cfg=26`, `cfg=25`, `<=1` configure/frame; 0 on unchanged size) |
 | `LazyColumn` scroll scaling (release CPU, 120 steps) | `1k`: 110.5 us avg (p50 104.0, p95 146.6); `5k`: 115.3 us avg (p50 105.4, p95 163.3); `10k`: 146.6 us avg (p50 121.7, p95 231.5) |
 
-Follow-up finding: the steady `save_layer=8/frame` (`area=576 px^2`, i.e., `24x24`) on `date_picker_demo` comes from SVG icon tinting via `save_layer` + `color_filter` in `winia/src/render/paint.rs:1129`, not from shadow or graphics layers; `raster=0` and `unbounded=0` hold across all three windows. Also, `desired_maximum_frame_latency=2` outperformed `1` in both throughput (`288` vs `273` fps) and `paint` (`0.65-0.68` vs `0.81-0.82` ms) on 300 Hz.
+Follow-up finding: the steady `save_layer=8/frame` (`area=576 px^2`, i.e., `24x24`) on `date_picker_demo` came from SVG icon tinting via `save_layer` + `color_filter` in `winia/src/render/paint.rs:1129`, not from shadow or graphics layers; `raster=0` and `unbounded=0` held across all three windows.
+
+After adding the bounded `TINTED_SVG_CACHE` (128 entries / 4 MiB / `<=256 px` axis-aligned transforms, keyed by monotonic `DecodedIcon::Svg::id`, device pixel size, and `ColorFilter`, with `alpha` applied on the outer draw paint):
+
+| probe | result |
+| --- | --- |
+| `date_picker_demo` `latency=2` (300 Hz wheel, sec 2-4) | 238 / 287 / 294 fps (`p50=1.58-1.65 ms`, `p95=2.26-2.47 ms`, `paint=0.55-0.57/0.85-0.93 ms`, `sub=0.29-0.33/0.43-0.49 ms`, `save_layer=0`, `area=0`, `raster=0` in steady sec 3-4) |
+| `date_picker_demo` `latency=1` (300 Hz wheel, sec 2-4) | 250 / 298 / 296 fps (`p50=1.42-1.51 ms`, `p95=2.37-2.52 ms`, `max=7.63-9.98 ms` in sec 3-4, `paint=0.47-0.54/0.93-0.97 ms`, `sub=0.23-0.25/0.45-0.53 ms`, `save_layer=0`, `area=0`, `raster=0` in steady sec 3-4) |
+| `bottom_sheet_demo` (300 Hz wheel, sec 2-4) | 294 / 295 / 299 fps (`p50=0.93-0.97 ms`, `p95=1.34-1.51 ms`, `paint=0.30-0.33/0.50-0.53 ms`, `sub=0.26-0.28/0.43-0.54 ms`, `save_layer=3/frame` down from `5/frame`, `area=400 px^2/layer`, `raster=0`) |
+
+Note: eliminating the 8 per-frame SVG `save_layer` passes cut Graphite `submit` p50 roughly in half (`0.55-0.75 ms` down to `0.25-0.33 ms`) and dropped `date_picker_demo` `p95` well below the `3.33 ms` 300 Hz budget (`2.26-2.52 ms`). With `save_layer=0`, `latency=1` edged ahead of `latency=2` on 300 Hz (`298/296` vs `287/294` fps, `p50=1.42-1.47` vs `1.58-1.65 ms`); 60 Hz measurement is still required before changing the default from `wgpu` `2`.
 
 Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
 40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
