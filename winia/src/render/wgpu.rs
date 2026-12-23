@@ -36,6 +36,97 @@ impl HasDisplayHandle for OwnedWindow {
     }
 }
 
+/// Swapchain presentation policy for `wgpu` windows.
+///
+/// Default (`Auto`) prefers tear-free non-blocking triple buffering (`Mailbox`) over `Fifo`
+/// and preserves wgpu's default frame latency (`2`), matching the measured 300 Hz Windows Vulkan
+/// pacing baseline. `LowLatency` prefers `Mailbox` with `desired_maximum_frame_latency = 1`,
+/// while `PowerSave` / `Fifo` / `FifoRelaxed` opt into vsync-throttled queueing.
+///
+/// Set via `WINIA_PRESENT_POLICY` (`auto`, `low-latency`, `power-save`, `mailbox`, `fifo`,
+/// `fifo-relaxed`; underscores and case variants are accepted) and override queue depth with
+/// `WINIA_MAX_FRAME_LATENCY`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentPolicy {
+    #[default]
+    Auto,
+    LowLatency,
+    PowerSave,
+    Mailbox,
+    Fifo,
+    FifoRelaxed,
+}
+
+impl PresentPolicy {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "auto" => Some(Self::Auto),
+            "low-latency" | "lowlatency" => Some(Self::LowLatency),
+            "power-save" | "powersave" => Some(Self::PowerSave),
+            "mailbox" => Some(Self::Mailbox),
+            "fifo" => Some(Self::Fifo),
+            "fifo-relaxed" | "fiforelaxed" => Some(Self::FifoRelaxed),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn from_env() -> Self {
+        std::env::var("WINIA_PRESENT_POLICY")
+            .ok()
+            .and_then(|v| Self::parse(&v))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn default_frame_latency(self) -> Option<u32> {
+        match self {
+            Self::LowLatency => Some(1),
+            Self::Auto | Self::PowerSave | Self::Mailbox | Self::Fifo | Self::FifoRelaxed => None,
+        }
+    }
+}
+
+fn select_present_mode(
+    policy: PresentPolicy,
+    supported: &[wgpu::PresentMode],
+    fallback: wgpu::PresentMode,
+) -> wgpu::PresentMode {
+    let has = |mode: wgpu::PresentMode| supported.contains(&mode);
+    match policy {
+        PresentPolicy::Auto | PresentPolicy::LowLatency | PresentPolicy::Mailbox => {
+            if has(wgpu::PresentMode::Mailbox) {
+                wgpu::PresentMode::Mailbox
+            } else if has(wgpu::PresentMode::Fifo) {
+                wgpu::PresentMode::Fifo
+            } else {
+                fallback
+            }
+        }
+        PresentPolicy::PowerSave | PresentPolicy::Fifo => {
+            if has(wgpu::PresentMode::Fifo) {
+                wgpu::PresentMode::Fifo
+            } else {
+                fallback
+            }
+        }
+        PresentPolicy::FifoRelaxed => {
+            if has(wgpu::PresentMode::FifoRelaxed) {
+                wgpu::PresentMode::FifoRelaxed
+            } else if has(wgpu::PresentMode::Fifo) {
+                wgpu::PresentMode::Fifo
+            } else {
+                fallback
+            }
+        }
+    }
+}
+
+fn resolve_frame_latency(policy: PresentPolicy, default_latency: u32, env_override: Option<u32>) -> u32 {
+    env_override
+        .filter(|&v| v > 0)
+        .or_else(|| policy.default_frame_latency())
+        .unwrap_or(default_latency)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum RendererInitState {
     #[default]
@@ -596,21 +687,20 @@ impl GpuSurface {
         if cancel.load(Ordering::Acquire) {
             return Err("surface initialization cancelled".into());
         }
-        // Prefer Mailbox (non-blocking tear-free triple buffering) over Fifo when the driver
-        // offers it: on 300 Hz Windows Vulkan swapchains, Fifo stalled `get_current_texture()` for
-        // 2.2-4.7 ms per frame and capped scrolling at 216-240 fps, while Mailbox sustained 300 fps
-        // with ~0.03 ms acquire.
-        if capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-            config.present_mode = wgpu::PresentMode::Mailbox;
-        }
-        #[cfg(feature = "fps")]
-        if let Some(latency) = std::env::var("WINIA_MAX_FRAME_LATENCY")
+        let present_policy = PresentPolicy::from_env();
+        config.present_mode = select_present_mode(
+            present_policy,
+            &capabilities.present_modes,
+            config.present_mode,
+        );
+        let env_latency = std::env::var("WINIA_MAX_FRAME_LATENCY")
             .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|&v| v > 0)
-        {
-            config.desired_maximum_frame_latency = latency;
-        }
+            .and_then(|v| v.parse::<u32>().ok());
+        config.desired_maximum_frame_latency = resolve_frame_latency(
+            present_policy,
+            config.desired_maximum_frame_latency,
+            env_latency,
+        );
         Ok(Self {
             surface,
             config,
@@ -951,5 +1041,42 @@ mod tests {
         assert!(!lru.entries.contains_key(&(2, false)));
         assert!(lru.entries.contains_key(&(3, false)));
         assert!(lru.total_bytes <= MAX_CACHED_IMAGE_BYTES);
+    }
+
+    #[test]
+    fn present_policy_parses_known_values_and_rejects_unknown() {
+        assert_eq!(PresentPolicy::parse("auto"), Some(PresentPolicy::Auto));
+        assert_eq!(PresentPolicy::parse("LOW_LATENCY"), Some(PresentPolicy::LowLatency));
+        assert_eq!(PresentPolicy::parse("low-latency"), Some(PresentPolicy::LowLatency));
+        assert_eq!(PresentPolicy::parse("power_save"), Some(PresentPolicy::PowerSave));
+        assert_eq!(PresentPolicy::parse("mailbox"), Some(PresentPolicy::Mailbox));
+        assert_eq!(PresentPolicy::parse("fifo"), Some(PresentPolicy::Fifo));
+        assert_eq!(PresentPolicy::parse("fifo-relaxed"), Some(PresentPolicy::FifoRelaxed));
+        assert_eq!(PresentPolicy::parse("immediate"), None);
+        assert_eq!(PresentPolicy::parse(""), None);
+    }
+
+    #[test]
+    fn present_mode_selection_and_latency_respect_policy_and_fallbacks() {
+        use wgpu::PresentMode::{Fifo, FifoRelaxed, Immediate, Mailbox};
+        let all = [Fifo, FifoRelaxed, Mailbox];
+        let fifo_only = [Fifo];
+        let immediate_only = [Immediate];
+
+        assert_eq!(select_present_mode(PresentPolicy::Auto, &all, Fifo), Mailbox);
+        assert_eq!(select_present_mode(PresentPolicy::Auto, &fifo_only, Fifo), Fifo);
+        assert_eq!(select_present_mode(PresentPolicy::Auto, &immediate_only, Immediate), Immediate);
+        assert_eq!(select_present_mode(PresentPolicy::PowerSave, &all, Mailbox), Fifo);
+        assert_eq!(select_present_mode(PresentPolicy::Fifo, &all, Mailbox), Fifo);
+        assert_eq!(select_present_mode(PresentPolicy::FifoRelaxed, &all, Fifo), FifoRelaxed);
+        assert_eq!(select_present_mode(PresentPolicy::FifoRelaxed, &fifo_only, Immediate), Fifo);
+        assert_eq!(select_present_mode(PresentPolicy::Mailbox, &fifo_only, Fifo), Fifo);
+
+        assert_eq!(resolve_frame_latency(PresentPolicy::Auto, 2, None), 2);
+        assert_eq!(resolve_frame_latency(PresentPolicy::LowLatency, 2, None), 1);
+        assert_eq!(resolve_frame_latency(PresentPolicy::PowerSave, 2, None), 2);
+        assert_eq!(resolve_frame_latency(PresentPolicy::LowLatency, 2, Some(3)), 3);
+        assert_eq!(resolve_frame_latency(PresentPolicy::LowLatency, 2, Some(0)), 1);
+        assert_eq!(resolve_frame_latency(PresentPolicy::Auto, 2, Some(0)), 2);
     }
 }

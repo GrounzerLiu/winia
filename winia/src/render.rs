@@ -93,6 +93,7 @@ mod text_field;
 mod wgpu;
 
 pub(crate) use wgpu::WgpuWindow;
+pub use wgpu::PresentPolicy;
 
 use pass::render_pass1;
 
