@@ -433,6 +433,16 @@ Follow-up finding on `bottom_sheet_demo`: the remaining `save_layer=3/frame` (`a
 | `bottom_sheet_demo` (300 Hz wheel, sec 2-4) | 247 / 298 / 298 fps (`p50=0.85-0.90 ms`, `p95=1.26-1.38 ms`, `max=7.28-9.47 ms` in sec 3-4, `paint=0.25-0.27/0.46-0.49 ms`, `sub=0.26/0.41-0.46 ms`, `save_layer=0`, `area=0`, `raster=0`; 1 early sec-2 outlier `157.11 ms` with `submit=133.04 ms`) |
 | `date_picker_demo` `latency=1` (300 Hz wheel, sec 2-4) | 266 / 298 / 299 fps (`p50=1.63-1.65 ms`, `p95=2.41-2.49 ms`, `max=4.66-6.93 ms`, `paint=0.58-0.62/0.88-0.95 ms`, `sub=0.28-0.33/0.44-0.49 ms`, `save_layer=0`, `area=0`, `raster=0` in steady sec 3-4) |
 
+Post-D2 regression check on `v2@a7be453` (after `6a5c7da` checked `geometry_journal` / `LayoutHostSession`, `a15d6a2` `ConstraintProbeCache` / lazy `FlexBox` probes, and `dc4507e` conservative `relayoutBoundary`; release `--features fps`, RTX 5060 300 Hz, 1381 wheel events):
+
+| probe | result |
+| --- | --- |
+| `date_picker_demo` `latency=2` (steady sec 3-5) | 299 / 300 / 292 fps (`p50=1.32-1.53 ms`, `p95=2.15-2.49 ms`, `p99=2.48-3.14 ms`, `max=2.80-4.10 ms`; sec 2 startup outlier `max=63.91 ms`, 223 fps) |
+| `date_picker_demo` `latency=1` (steady sec 3-5) | 298 / 299 / 296 fps (`p50=1.31-1.42 ms`, `p95=2.18-2.25 ms`, `p99=2.40-2.76 ms`, `max=3.24-9.47 ms`) |
+| `bottom_sheet_demo` `latency=2` (steady sec 2-5) | 298 / 298 / 300 / 299 fps (`p50=0.87-0.93 ms`, `p95=1.38-1.51 ms`, `p99=1.68-1.88 ms`, `max=2.82-8.51 ms`) |
+
+No regression across any D2 slice; `date_picker_demo` steady-state `p50` (`1.31-1.53 ms` vs `1.63-1.65 ms`) and `p95` (`2.15-2.49 ms` vs `2.41-2.49 ms`) remained tightly inside the `3.33 ms` 300 Hz budget.
+
 Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
 40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
 `FontMgr::default().legacy_make_typeface` on every FPS label change (and holding `STATE` across
