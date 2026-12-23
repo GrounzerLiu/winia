@@ -29,7 +29,7 @@ use super::{GridCells, ItemHeightCache, LazyAxis};
 use crate::layout::axis::Axis as _;
 use crate::layout::container::build_container;
 use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
-use crate::layout::staggered::assign_lanes;
+use crate::layout::staggered::{assign_lanes, assign_lanes_from_prefix};
 use crate::layout::{Constraints, LayoutDirection, Stack};
 use crate::modifier::{Modifier, ScrollState};
 use crate::runtime::composer::ComposeCtx;
@@ -55,9 +55,11 @@ struct Shared {
     /// lays that lane out from here instead of from the estimate chain, which is what keeps a cold
     /// jump (or a fast fling) from landing the composed block away from the viewport.
     anchors: Vec<Option<(usize, f32)>>,
+    #[cfg(test)]
+    last_recompute_start: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct CachedStaggeredPlan {
     lanes: usize,
     count: usize,
@@ -66,6 +68,7 @@ struct CachedStaggeredPlan {
     heights_rev: u64,
     heights: Vec<f32>,
     slots: Vec<crate::layout::LaneSlot>,
+    cursors_after: Vec<f32>,
     deepest: f32,
 }
 
@@ -542,6 +545,8 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
                     heights_rev: 0,
                     cached_plan: None,
                     anchors: Vec::new(),
+                    #[cfg(test)]
+                    last_recompute_start: None,
                 }))
             })
             .peek();
@@ -592,8 +597,14 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
                 && cached.keys_sig == keys_sig
                 && cached.heights_rev == shared.heights_rev
             {
-                cached.clone()
+                let cloned = cached.clone();
+                #[cfg(test)]
+                {
+                    shared.last_recompute_start = None;
+                }
+                cloned
             } else {
+                let prev_plan = shared.cached_plan.take();
                 let mut measured_sum = 0.0f32;
                 let mut measured_count = 0usize;
                 let mut priced: Vec<Option<f32>> = Vec::with_capacity(self.count);
@@ -627,17 +638,62 @@ impl<A: LazyAxis> LazyStaggeredGrid<A> {
                     .into_iter()
                     .map(|height| height.unwrap_or(estimate))
                     .collect();
-                let (slots, deepest) = assign_lanes(lanes, &heights, self.spacing);
-                let built = Arc::new(CachedStaggeredPlan {
-                    lanes,
-                    count: self.count,
-                    spacing_bits,
-                    keys_sig,
-                    heights_rev: shared.heights_rev,
-                    heights,
-                    slots,
-                    deepest,
-                });
+                let built = if let Some(mut existing_arc) = prev_plan
+                    && existing_arc.lanes == lanes
+                    && existing_arc.count == self.count
+                    && existing_arc.spacing_bits == spacing_bits
+                    && existing_arc.keys_sig == keys_sig
+                {
+                    let first_changed = heights
+                        .iter()
+                        .zip(existing_arc.heights.iter())
+                        .position(|(a, b)| a.to_bits() != b.to_bits())
+                        .unwrap_or(self.count);
+                    #[cfg(test)]
+                    {
+                        shared.last_recompute_start = Some(first_changed);
+                    }
+                    let existing = Arc::make_mut(&mut existing_arc);
+                    existing.heights_rev = shared.heights_rev;
+                    if first_changed < self.count {
+                        existing.deepest = assign_lanes_from_prefix(
+                            lanes,
+                            &heights,
+                            self.spacing,
+                            first_changed,
+                            &mut existing.slots,
+                            &mut existing.cursors_after,
+                        );
+                        existing.heights = heights;
+                    }
+                    existing_arc
+                } else {
+                    #[cfg(test)]
+                    {
+                        shared.last_recompute_start = Some(0);
+                    }
+                    let mut slots = Vec::new();
+                    let mut cursors_after = Vec::new();
+                    let deepest = assign_lanes_from_prefix(
+                        lanes,
+                        &heights,
+                        self.spacing,
+                        0,
+                        &mut slots,
+                        &mut cursors_after,
+                    );
+                    Arc::new(CachedStaggeredPlan {
+                        lanes,
+                        count: self.count,
+                        spacing_bits,
+                        keys_sig,
+                        heights_rev: shared.heights_rev,
+                        heights,
+                        slots,
+                        cursors_after,
+                        deepest,
+                    })
+                };
                 shared.cached_plan = Some(built.clone());
                 built
             }
@@ -1498,5 +1554,121 @@ mod tests {
         run(&mut composer, 100, 2, "v2");
         run(&mut composer, 100, 3, "v3");
         assert_eq!(*seen.lock().unwrap(), vec!["v3", "v3", "v3", "v3"]);
+    }
+
+    #[test]
+    fn incremental_lane_prefix_skips_unchanged_head_and_handles_stale_prune() {
+        let mut shared = Shared {
+            heights: ItemHeightCache::new(),
+            heights_rev: 0,
+            cached_plan: None,
+            anchors: Vec::new(),
+            last_recompute_start: None,
+        };
+        let lanes = 2usize;
+        let spacing = 4.0f32;
+        let keys: Vec<u64> = (100..112).collect();
+        let mut keys_sig = 0xcbf29ce484222325u64;
+        for &k in &keys {
+            keys_sig ^= k;
+            keys_sig = keys_sig.wrapping_mul(0x100000001b3);
+        }
+        for (i, &k) in keys.iter().enumerate() {
+            shared.heights.record_keyed(k, 40.0 + (i % 3) as f32 * 20.0);
+        }
+        shared.heights_rev = 1;
+        let shared = Arc::new(Mutex::new(shared));
+        let rebuild = |shared: &Arc<Mutex<Shared>>| -> Arc<CachedStaggeredPlan> {
+            let mut s = shared.lock().unwrap();
+            if let Some(cached) = s.cached_plan.as_ref()
+                && cached.heights_rev == s.heights_rev
+            {
+                let cloned = cached.clone();
+                s.last_recompute_start = None;
+                return cloned;
+            }
+            let prev_plan = s.cached_plan.take();
+            let heights: Vec<f32> = keys
+                .iter()
+                .map(|&k| s.heights.height_keyed(k).unwrap_or(ESTIMATE))
+                .collect();
+            let built = if let Some(mut existing_arc) = prev_plan {
+                let first_changed = heights
+                    .iter()
+                    .zip(existing_arc.heights.iter())
+                    .position(|(a, b)| a.to_bits() != b.to_bits())
+                    .unwrap_or(keys.len());
+                s.last_recompute_start = Some(first_changed);
+                let existing = Arc::make_mut(&mut existing_arc);
+                existing.heights_rev = s.heights_rev;
+                if first_changed < keys.len() {
+                    existing.deepest = assign_lanes_from_prefix(
+                        lanes,
+                        &heights,
+                        spacing,
+                        first_changed,
+                        &mut existing.slots,
+                        &mut existing.cursors_after,
+                    );
+                    existing.heights = heights;
+                }
+                existing_arc
+            } else {
+                s.last_recompute_start = Some(0);
+                let mut slots = Vec::new();
+                let mut cursors_after = Vec::new();
+                let deepest = assign_lanes_from_prefix(
+                    lanes,
+                    &heights,
+                    spacing,
+                    0,
+                    &mut slots,
+                    &mut cursors_after,
+                );
+                Arc::new(CachedStaggeredPlan {
+                    lanes,
+                    count: keys.len(),
+                    spacing_bits: spacing.to_bits(),
+                    keys_sig,
+                    heights_rev: s.heights_rev,
+                    heights,
+                    slots,
+                    cursors_after,
+                    deepest,
+                })
+            };
+            s.cached_plan = Some(built.clone());
+            built
+        };
+
+        let p0 = rebuild(&shared);
+        assert_eq!(shared.lock().unwrap().last_recompute_start, Some(0));
+        let p1 = rebuild(&shared);
+        assert_eq!(shared.lock().unwrap().last_recompute_start, None);
+        assert!(Arc::ptr_eq(&p0, &p1));
+        drop(p0);
+        drop(p1);
+
+        // Bump height of item 9 only -> prefix 0..9 must stay untouched.
+        {
+            let mut s = shared.lock().unwrap();
+            s.heights.record_keyed(keys[9], 130.0);
+            s.heights_rev += 1;
+        }
+        let p2 = rebuild(&shared);
+        assert_eq!(shared.lock().unwrap().last_recompute_start, Some(9));
+        let (full_slots, full_ext) = assign_lanes(lanes, &p2.heights, spacing);
+        assert_eq!(p2.slots, full_slots);
+        assert_eq!(p2.deepest, full_ext);
+        drop(p2);
+
+        // Stale key prune bumps heights_rev without changing any live height -> 0 lane recomputes.
+        {
+            let mut s = shared.lock().unwrap();
+            s.heights_rev += 1;
+        }
+        let p3 = rebuild(&shared);
+        assert_eq!(shared.lock().unwrap().last_recompute_start, Some(keys.len()));
+        assert_eq!(p3.slots, full_slots);
     }
 }

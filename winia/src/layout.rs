@@ -68,7 +68,7 @@ pub use lazy::{
 pub use node::*;
 pub use relocation::BringIntoViewRequester;
 pub use row::RowLayout;
-pub use staggered::{LaneSlot, assign_lanes, lane_anchors};
+pub use staggered::{LaneSlot, assign_lanes, assign_lanes_from_prefix, lane_anchors};
 
 // re-export `measure_node` for external use
 pub(crate) use node::measure_node;
