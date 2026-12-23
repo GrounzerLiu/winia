@@ -722,6 +722,20 @@ pub(super) fn render_pass1(
     let gl_saved = if let Some(gl) = gl_params
         && !graphics_layer_is_identity(&gl)
     {
+        // A zero-scale layer without a layer shadow renders no pixels (matches zero-alpha skip
+        // above). Skip the entire subtree before applying transforms or falling back to save_layer
+        // on child SVGs (e.g. collapsed Checkbox check/dash glyphs).
+        if gl.shadow_elevation <= 0.0
+            && (gl.scale_x.abs() <= 1e-4 || gl.scale_y.abs() <= 1e-4)
+        {
+            if tf_layered {
+                canvas.restore();
+            }
+            if tf_saved {
+                canvas.restore();
+            }
+            return;
+        }
         let has_alpha = gl.alpha < 1.0;
         let use_modulate_alpha = has_alpha
             && gl.compositing == crate::graphics::CompositingStrategy::ModulateAlpha

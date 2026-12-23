@@ -1299,3 +1299,56 @@ fn tinted_svg_cache_enforces_entry_cap_and_separates_filters() {
     super::paint::draw_svg_dom(surface.canvas(), *id, dom, dst, Some(&lighting), 1.0);
     assert_eq!(super::paint::tinted_svg_cache_len(), 128);
 }
+
+#[test]
+fn zero_scale_graphics_layer_and_svg_skip_save_layer() {
+    use crate::graphics::{BlendMode, Color, ColorFilter, DecodedIcon, GraphicsLayerParams, IconSource, decoded_icon};
+    use crate::layout::node::{LayoutNode, NodeArena};
+    use std::sync::atomic::Ordering;
+
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" fill="black"/></svg>"#;
+    let decoded = decoded_icon(&IconSource::Svg(svg.into())).expect("decode svg");
+    let DecodedIcon::Svg { id, dom, .. } = decoded.as_ref() else {
+        panic!("expected svg icon");
+    };
+    let cf = ColorFilter::Tint {
+        color: Color::from_argb(255, 255, 0, 0),
+        blend_mode: BlendMode::SrcIn,
+    };
+    let fallbacks0 = super::paint::TINTED_SVG_SAVE_LAYER_FALLBACKS.load(Ordering::Relaxed);
+    let mut surface = skia_safe::surfaces::raster_n32_premul((20, 20)).unwrap();
+    let c = surface.canvas();
+    c.clear(skia_safe::Color::TRANSPARENT);
+    c.save();
+    c.scale((0.0, 1.0));
+    super::paint::draw_svg_dom(c, *id, dom, Rect::from_xywh(0.0, 0.0, 20.0, 20.0), Some(&cf), 1.0);
+    c.restore();
+    assert_eq!(
+        super::paint::TINTED_SVG_SAVE_LAYER_FALLBACKS.load(Ordering::Relaxed),
+        fallbacks0,
+        "zero-scale SVG must return early before uncached save_layer fallback"
+    );
+
+    // Also verify render_pass1 skips a zero-scale graphics_layer subtree entirely.
+    let mut arena = NodeArena::new();
+    let mut node = LayoutNode::leaf(
+        crate::modifier::Modifier::new()
+            .graphics_layer(|| GraphicsLayerParams {
+                scale_x: 0.0,
+                scale_y: 0.0,
+                ..Default::default()
+            })
+            .background(Color::from_argb(255, 255, 0, 0), crate::graphics::Shape::Rectangle),
+    );
+    node.slot_key = 1;
+    node.position = crate::unit::Offset::new(0.0, 0.0);
+    node.measured_size = crate::unit::Size::new(20.0, 20.0);
+    let root = arena.alloc(node);
+    surface.canvas().clear(skia_safe::Color::TRANSPARENT);
+    super::pass::render_pass1(&arena.nodes, root, root, surface.canvas(), 0.0, 0.0, true, false);
+    let pm = surface.peek_pixels().expect("pixmap");
+    assert!(
+        pm.bytes().expect("bytes").iter().all(|&b| b == 0),
+        "zero-scale graphics_layer must draw no pixels"
+    );
+}

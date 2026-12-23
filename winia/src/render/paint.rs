@@ -1293,6 +1293,15 @@ pub(super) fn draw_svg_dom(
     if dst.width() <= 0.0 || dst.height() <= 0.0 {
         return;
     }
+    // Skip degenerate zero-scale SVG draws before creating an offscreen save_layer.
+    {
+        let m = canvas.local_to_device_as_3x3();
+        let x_degenerate = m.scale_x().abs() <= 1e-4 && m.skew_x().abs() <= 1e-4;
+        let y_degenerate = m.scale_y().abs() <= 1e-4 && m.skew_y().abs() <= 1e-4;
+        if !m.has_perspective() && (x_degenerate || y_degenerate) {
+            return;
+        }
+    }
     let need_layer = color_filter.is_some() || alpha < 1.0;
     // Cache tinted or translucent small SVGs at device pixel size to avoid per-frame save_layer.
     // Alpha stays on the outer draw paint so fades reuse a single cached raster entry.
