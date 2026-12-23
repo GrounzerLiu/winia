@@ -404,6 +404,18 @@ Post-Phase-C probes on `v2` (`--features fps`, 1000x1000 background wheel / resi
 | `date_picker_demo` drag-resize (50 `SetWindowPos`, 10 unchanged) | 38 rendered frames, `cfg=36` (<= 1 configure/frame, 0 on unchanged size) |
 | `LazyColumn` scroll scaling (release CPU, 120 steps) | `1k`: 102.2 us avg (p50 87.9, p95 166.4); `5k`: 108.5 us avg (p50 100.8, p95 167.1); `10k`: 133.0 us avg (p50 122.3, p95 220.6) |
 
+Follow-up acceptance re-check on `v2@49c90a6` (release `--features fps`, RTX 5060, hidden-window background `WM_MOUSEWHEEL` / `SetWindowPos`):
+
+| probe | result |
+| --- | --- |
+| `date_picker_demo` `latency=2` (300 Hz wheel, sec 2-4) | 251 / 282 / 288 fps (`p50=1.93-2.01 ms`, `p95=3.17-3.40 ms`, `max=5.30-14.07 ms`, `paint=0.65-0.68/1.07-1.11 ms`, `raster=0`, `unbounded=0`, `para_layout=0`, `cache_clone=0`, `key_rebuild=0`, `save_layer=8/frame` of `576 px^2`) |
+| `date_picker_demo` `latency=1` (300 Hz wheel, sec 2-4) | 265 / 285 / 273 fps (`p50=2.14-2.47 ms`, `p95=2.85-3.78 ms`, `paint=0.81-0.82/1.19-1.22 ms`, `raster=0`, `unbounded=0`, 1 outlier `max=94.79 ms` where `[draw-spike]` was `16.11 ms` vs `draw=93.87 ms`) |
+| `bottom_sheet_demo` (300 Hz wheel, sec 2-4) | 283 / 297 / 299 fps (`p50=1.03-1.13 ms`, `p95=1.45-1.56 ms`, `paint=0.32-0.34/0.55-0.64 ms`, `raster=0`, `unbounded=0`, `para_layout=0`) |
+| `date_picker_demo` drag-resize (50 `SetWindowPos`, 10 unchanged) | 27 + 28 rendered frames (`cfg=26`, `cfg=25`, `<=1` configure/frame; 0 on unchanged size) |
+| `LazyColumn` scroll scaling (release CPU, 120 steps) | `1k`: 110.5 us avg (p50 104.0, p95 146.6); `5k`: 115.3 us avg (p50 105.4, p95 163.3); `10k`: 146.6 us avg (p50 121.7, p95 231.5) |
+
+Follow-up finding: the steady `save_layer=8/frame` (`area=576 px^2`, i.e., `24x24`) on `date_picker_demo` comes from SVG icon tinting via `save_layer` + `color_filter` in `winia/src/render/paint.rs:1129`, not from shadow or graphics layers; `raster=0` and `unbounded=0` hold across all three windows. Also, `desired_maximum_frame_latency=2` outperformed `1` in both throughput (`288` vs `273` fps) and `paint` (`0.65-0.68` vs `0.81-0.82` ms) on 300 Hz.
+
 Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
 40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
 `FontMgr::default().legacy_make_typeface` on every FPS label change (and holding `STATE` across
