@@ -176,6 +176,30 @@ pub(crate) fn can_replay_place_only(node: &LayoutNode) -> bool {
         })
 }
 
+/// Whether `node` can absorb layout-only invalidations as a conservative relayout boundary
+/// without forcing its ancestors to re-measure (Jetpack Compose tight-constraints contract).
+pub(crate) fn can_be_relayout_boundary(node: &LayoutNode) -> bool {
+    let Some(c) = node.cached_constraints else {
+        return false;
+    };
+    c.has_fixed_width()
+        && c.has_fixed_height()
+        && c.max_width.is_finite()
+        && c.max_height.is_finite()
+        && node.cached_layout_direction == Some(node.layout_direction)
+        && node.measure_policy.is_some()
+        && !node.subcomposed
+        && node.flight_measure.is_none()
+        && node.modifier.get_align_by().is_none()
+        && node.modifier.get_minimum_interactive_size().is_none_or(|s| s <= 0.0)
+        && !node.modifier.elements().iter().any(|el| {
+            matches!(
+                el,
+                ModifierElement::WrapContent { .. } | ModifierElement::AlignmentLineValue { .. }
+            )
+        })
+}
+
 /// Replays `place` directly on a placement-only dirty node without entering ancestor `measure`.
 /// Returns `true` when the node's inherited alignment lines changed (so the caller should fall
 /// back to measuring ancestors that may align against them).

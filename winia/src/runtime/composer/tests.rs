@@ -9796,4 +9796,255 @@ mod cleanup_tests {
         assert!(!composer.arena.position_callback_nodes.contains(&a_idx));
         assert!(!composer.arena.position_callback_nodes.contains(&b_idx));
     }
+
+    #[test]
+    fn conservative_relayout_boundary_skips_root_and_falls_back_on_baseline_change() {
+        use crate::layout::{AlignmentLine, Constraints, Placement, measure_node};
+        use crate::prelude::Size;
+        use crate::runtime::state::State;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct RootRow {
+            calls: Arc<AtomicUsize>,
+            tight_first: bool,
+        }
+        impl MeasurePolicy for RootRow {
+            fn measure(
+                &self,
+                nodes: &mut Vec<crate::layout::node::LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let first_c = if self.tight_first {
+                    Constraints::fixed(120.0, 60.0)
+                } else {
+                    Constraints::new(0.0, 120.0, 0.0, 60.0)
+                };
+                let (s0, _) = measure_node(nodes, policies, children[0], first_c);
+                let (s1, _) = measure_node(nodes, policies, children[1], Constraints::fixed(80.0, 60.0));
+                (
+                    Size::new(
+                        (s0.width + s1.width).clamp(constraints.min_width, constraints.max_width),
+                        s0.height.max(s1.height).clamp(constraints.min_height, constraints.max_height),
+                    ),
+                    vec![
+                        Placement { size: s0, position: crate::unit::Offset::new(0.0, 0.0) },
+                        Placement { size: s1, position: crate::unit::Offset::new(s0.width, 0.0) },
+                    ],
+                )
+            }
+            fn place(
+                &self,
+                nodes: &mut Vec<crate::layout::node::LayoutNode>,
+                children: &[usize],
+                placements: &[Placement],
+            ) {
+                for (&c, p) in children.iter().zip(placements.iter()) {
+                    nodes[c].position = p.position;
+                }
+            }
+        }
+
+        #[derive(Debug)]
+        struct FixedBoundary {
+            calls: Arc<AtomicUsize>,
+            loosen_child: bool,
+        }
+        impl MeasurePolicy for FixedBoundary {
+            fn measure(
+                &self,
+                nodes: &mut Vec<crate::layout::node::LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let child_c = if self.loosen_child {
+                    constraints.loosen()
+                } else {
+                    constraints
+                };
+                let (child_s, _) = measure_node(nodes, policies, children[0], child_c);
+                (
+                    Size::new(
+                        child_s.width.clamp(constraints.min_width, constraints.max_width),
+                        child_s.height.clamp(constraints.min_height, constraints.max_height),
+                    ),
+                    vec![Placement { size: child_s, position: crate::unit::Offset::new(0.0, 0.0) }],
+                )
+            }
+            fn place(
+                &self,
+                nodes: &mut Vec<crate::layout::node::LayoutNode>,
+                children: &[usize],
+                placements: &[Placement],
+            ) {
+                for (&c, p) in children.iter().zip(placements.iter()) {
+                    nodes[c].position = p.position;
+                }
+            }
+        }
+
+        #[derive(Debug)]
+        struct ReadingLeaf {
+            calls: Arc<AtomicUsize>,
+            baseline_state: State<f32>,
+        }
+        impl MeasurePolicy for ReadingLeaf {
+            fn measure(
+                &self,
+                _nodes: &mut Vec<crate::layout::node::LayoutNode>,
+                _policies: &[Box<dyn MeasurePolicy>],
+                _children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let _ = self.baseline_state.get();
+                (Size::new(constraints.max_width, constraints.max_height), Vec::new())
+            }
+            fn place(
+                &self,
+                _nodes: &mut Vec<crate::layout::node::LayoutNode>,
+                _children: &[usize],
+                _placements: &[Placement],
+            ) {}
+            fn alignment_lines(
+                &self,
+                _nodes: &[crate::layout::node::LayoutNode],
+                _children: &[usize],
+            ) -> Option<Vec<(AlignmentLine, f32)>> {
+                Some(vec![(AlignmentLine::FIRST_BASELINE, self.baseline_state.peek())])
+            }
+        }
+
+        // Case 1: tight-constrained boundary absorbs layout-only invalidation when its size and
+        // inherited alignment lines stay unchanged; falls back to root when baseline changes.
+        let root_calls = Arc::new(AtomicUsize::new(0));
+        let boundary_calls = Arc::new(AtomicUsize::new(0));
+        let leaf_calls = Arc::new(AtomicUsize::new(0));
+        let sibling_calls = Arc::new(AtomicUsize::new(0));
+        let baseline = State::new(10.0f32);
+        let sibling_state = State::new(5.0f32);
+        let mut composer = Composer::new();
+        let rc = root_calls.clone();
+        let bc = boundary_calls.clone();
+        let lc = leaf_calls.clone();
+        let sc = sibling_calls.clone();
+        let b_state = baseline.clone();
+        let s_state = sibling_state.clone();
+        composer.compose(move |ctx| {
+            let k_root = ctx.next_key();
+            ctx.start_container(k_root, Modifier::new(), RootRow { calls: rc.clone(), tight_first: true });
+            let k_b = ctx.next_key();
+            ctx.start_container(k_b, Modifier::new(), FixedBoundary { calls: bc.clone(), loosen_child: true });
+            let k_l = ctx.next_key();
+            ctx.start_container(k_l, Modifier::new(), ReadingLeaf { calls: lc.clone(), baseline_state: b_state.clone() });
+            ctx.end_node();
+            ctx.end_node();
+            let k_s = ctx.next_key();
+            ctx.start_container(k_s, Modifier::new(), ReadingLeaf { calls: sc.clone(), baseline_state: s_state.clone() });
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let root_c = Constraints::fixed(200.0, 60.0);
+        composer.layout(root_c);
+        assert_eq!((root_calls.load(Ordering::Relaxed), boundary_calls.load(Ordering::Relaxed), leaf_calls.load(Ordering::Relaxed), sibling_calls.load(Ordering::Relaxed)), (1, 1, 1, 1));
+
+        // Same value does not trigger invalidation; mark leaf key directly to simulate a
+        // layout-only state write whose boundary size and baseline stay identical.
+        let root_idx = composer.arena.root.expect("root exists");
+        let b_idx = composer.arena.nodes[root_idx].children[0];
+        let leaf_idx = composer.arena.nodes[b_idx].children[0];
+        let leaf_key = composer.arena.nodes[leaf_idx].slot_key;
+        composer.layout_dirty_keys.insert(leaf_key);
+        composer.layout(root_c);
+        assert_eq!(root_calls.load(Ordering::Relaxed), 1, "tight boundary must shield root from relayout");
+        assert_eq!(sibling_calls.load(Ordering::Relaxed), 1, "untouched sibling must not re-measure");
+        assert_eq!(boundary_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(leaf_calls.load(Ordering::Relaxed), 2);
+
+        // Changing the baseline emitted by the leaf invalidates the boundary's inherited
+        // alignment lines, so Composer::layout must fall back to measuring root_idx.
+        baseline.set(24.0);
+        composer.layout(root_c);
+        assert_eq!(root_calls.load(Ordering::Relaxed), 2, "baseline change must fall back to root");
+        assert_eq!(composer.arena.nodes[root_idx].alignment_line(AlignmentLine::FIRST_BASELINE), Some(5.0));
+
+        // Case 2: loose constraints prevent a node from acting as a relayout boundary.
+        let loose_root_calls = Arc::new(AtomicUsize::new(0));
+        let loose_boundary_calls = Arc::new(AtomicUsize::new(0));
+        let loose_leaf_calls = Arc::new(AtomicUsize::new(0));
+        let loose_sib_calls = Arc::new(AtomicUsize::new(0));
+        let loose_state = State::new(10.0f32);
+        let mut loose_composer = Composer::new();
+        let lrc = loose_root_calls.clone();
+        let lbc = loose_boundary_calls.clone();
+        let llc = loose_leaf_calls.clone();
+        let lsc = loose_sib_calls.clone();
+        let ls = loose_state.clone();
+        let ls2 = State::new(5.0f32);
+        loose_composer.compose(move |ctx| {
+            let k_root = ctx.next_key();
+            ctx.start_container(k_root, Modifier::new(), RootRow { calls: lrc.clone(), tight_first: false });
+            let k_b = ctx.next_key();
+            ctx.start_container(k_b, Modifier::new(), FixedBoundary { calls: lbc.clone(), loosen_child: true });
+            let k_l = ctx.next_key();
+            ctx.start_container(k_l, Modifier::new(), ReadingLeaf { calls: llc.clone(), baseline_state: ls.clone() });
+            ctx.end_node();
+            ctx.end_node();
+            let k_s = ctx.next_key();
+            ctx.start_container(k_s, Modifier::new(), ReadingLeaf { calls: lsc.clone(), baseline_state: ls2.clone() });
+            ctx.end_node();
+            ctx.end_node();
+        });
+        loose_composer.layout(root_c);
+        let l_root = loose_composer.arena.root.expect("loose root exists");
+        let l_b = loose_composer.arena.nodes[l_root].children[0];
+        let l_leaf = loose_composer.arena.nodes[l_b].children[0];
+        let l_leaf_key = loose_composer.arena.nodes[l_leaf].slot_key;
+        loose_composer.layout_dirty_keys.insert(l_leaf_key);
+        loose_composer.layout(root_c);
+        assert_eq!(loose_root_calls.load(Ordering::Relaxed), 2, "loose child must bubble to root");
+
+        // Case 3: a tight leaf itself is the nearest boundary, shielding FixedBoundary too.
+        let t_root_calls = Arc::new(AtomicUsize::new(0));
+        let t_boundary_calls = Arc::new(AtomicUsize::new(0));
+        let t_leaf_calls = Arc::new(AtomicUsize::new(0));
+        let t_sib_calls = Arc::new(AtomicUsize::new(0));
+        let mut tight_composer = Composer::new();
+        let trc = t_root_calls.clone();
+        let tbc = t_boundary_calls.clone();
+        let tlc = t_leaf_calls.clone();
+        let tsc = t_sib_calls.clone();
+        let ts1 = State::new(10.0f32);
+        let ts2 = State::new(5.0f32);
+        tight_composer.compose(move |ctx| {
+            let k_root = ctx.next_key();
+            ctx.start_container(k_root, Modifier::new(), RootRow { calls: trc.clone(), tight_first: true });
+            let k_b = ctx.next_key();
+            ctx.start_container(k_b, Modifier::new(), FixedBoundary { calls: tbc.clone(), loosen_child: false });
+            let k_l = ctx.next_key();
+            ctx.start_container(k_l, Modifier::new(), ReadingLeaf { calls: tlc.clone(), baseline_state: ts1.clone() });
+            ctx.end_node();
+            ctx.end_node();
+            let k_s = ctx.next_key();
+            ctx.start_container(k_s, Modifier::new(), ReadingLeaf { calls: tsc.clone(), baseline_state: ts2.clone() });
+            ctx.end_node();
+            ctx.end_node();
+        });
+        tight_composer.layout(root_c);
+        let t_root = tight_composer.arena.root.expect("tight root exists");
+        let t_b = tight_composer.arena.nodes[t_root].children[0];
+        let t_leaf = tight_composer.arena.nodes[t_b].children[0];
+        tight_composer.layout_dirty_keys.insert(tight_composer.arena.nodes[t_leaf].slot_key);
+        tight_composer.layout(root_c);
+        assert_eq!(t_root_calls.load(Ordering::Relaxed), 1, "tight leaf shields root");
+        assert_eq!(t_boundary_calls.load(Ordering::Relaxed), 1, "tight leaf shields FixedBoundary");
+        assert_eq!(t_leaf_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(t_sib_calls.load(Ordering::Relaxed), 1);
+    }
 }

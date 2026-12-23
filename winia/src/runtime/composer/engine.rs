@@ -2027,6 +2027,7 @@ impl Composer {
         // ancestor is dirtied. A key the reuse index cannot resolve falls back to the ordinary
         // measurement path.
         let mut direct_place_targets: Option<Vec<usize>> = None;
+        let mut place_dirty_fell_back = false;
         if !self.place_dirty_keys.is_empty() {
             let can_try_direct_place = self.layout_valid
                 && root_direction_is_current
@@ -2062,6 +2063,7 @@ impl Composer {
                             resolved_targets.push(idx);
                         } else {
                             direct_ok = false;
+                            place_dirty_fell_back = true;
                             if idx != root_idx
                                 && !self.mark_place_dirty_ancestors(root_idx, idx)
                             {
@@ -2071,6 +2073,7 @@ impl Composer {
                     }
                     None => {
                         direct_ok = false;
+                        place_dirty_fell_back = true;
                         self.layout_dirty_keys.insert(key);
                     }
                 }
@@ -2094,9 +2097,18 @@ impl Composer {
         #[cfg(feature = "bench-internals")]
         profile.mark(crate::layout::node::LayoutPhase::ConsumeInvalidation);
         // The transaction cleared stale marks. Propagate current invalidations to ancestors.
+        let mut relayout_boundary_targets: Option<Vec<usize>> = None;
         if let Some(root_idx) = self.arena.root
             && !self.layout_dirty_keys.is_empty()
         {
+            let can_try_boundary = self.layout_valid
+                && self.last_layout_constraints == Some(root_constraints)
+                && direct_place_targets.is_none()
+                && !place_dirty_fell_back
+                && !self.arena.dirty_bubble_full
+                && self.arena.dirty_nodes.is_empty()
+                && !self.arena.nodes[root_idx].dirty
+                && !self.arena.nodes[root_idx].layout_dirty;
             #[cfg(feature = "bench-internals")]
             let slow_keys = self.bench_dirty_std_hasher.then(|| {
                 self.layout_dirty_keys.iter().copied().collect::<std::collections::HashSet<u64>>()
@@ -2109,6 +2121,20 @@ impl Composer {
                     root_idx,
                     slow_keys,
                 );
+            } else if can_try_boundary {
+                match self.propagate_layout_dirty_to_boundaries(root_idx) {
+                    Some(targets) => relayout_boundary_targets = Some(targets),
+                    None => {
+                        if !self.propagate_layout_dirty_up_parents(root_idx) {
+                            self.arena.layout_dirty_full = true;
+                            crate::layout::node::apply_layout_dirty(
+                                &mut self.arena.nodes,
+                                root_idx,
+                                &self.layout_dirty_keys,
+                            );
+                        }
+                    }
+                }
             } else if !self.propagate_layout_dirty_up_parents(root_idx) {
                 self.arena.layout_dirty_full = true;
                 crate::layout::node::apply_layout_dirty(
@@ -2119,7 +2145,21 @@ impl Composer {
             }
             #[cfg(not(feature = "bench-internals"))]
             {
-                if !self.propagate_layout_dirty_up_parents(root_idx) {
+                if can_try_boundary {
+                    match self.propagate_layout_dirty_to_boundaries(root_idx) {
+                        Some(targets) => relayout_boundary_targets = Some(targets),
+                        None => {
+                            if !self.propagate_layout_dirty_up_parents(root_idx) {
+                                self.arena.layout_dirty_full = true;
+                                crate::layout::node::apply_layout_dirty(
+                                    &mut self.arena.nodes,
+                                    root_idx,
+                                    &self.layout_dirty_keys,
+                                );
+                            }
+                        }
+                    }
+                } else if !self.propagate_layout_dirty_up_parents(root_idx) {
                     self.arena.layout_dirty_full = true;
                     crate::layout::node::apply_layout_dirty(
                         &mut self.arena.nodes,
@@ -2172,20 +2212,66 @@ impl Composer {
                 direct_place_done = !fallback;
             }
             if !direct_place_done {
-                let (_size, _placements) = crate::layout::measure_node(
-                    &mut self.arena.nodes,
-                    &self.arena.policies,
-                    root_idx,
-                    root_constraints,
-                );
-                #[cfg(feature = "bench-internals")]
-                profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
-                crate::runtime::composer::record_geometry_preimage_for(
-                    self.arena.arena_id,
-                    &self.arena.nodes,
-                    root_idx,
-                );
-                self.arena.nodes[root_idx].measured_size = _size;
+                let mut boundary_done = false;
+                if let Some(targets) = relayout_boundary_targets {
+                    let mut fallback = false;
+                    for (pos, &b) in targets.iter().enumerate() {
+                        if !self.arena.nodes[b].layout_dirty && !self.arena.nodes[b].dirty {
+                            continue;
+                        }
+                        let Some(boundary_c) = self.arena.nodes[b].cached_constraints else {
+                            let _ = self.mark_place_dirty_ancestors(root_idx, b);
+                            for &rest in &targets[pos + 1..] {
+                                let _ = self.mark_place_dirty_ancestors(root_idx, rest);
+                            }
+                            fallback = true;
+                            break;
+                        };
+                        let prev_size = self.arena.nodes[b].measured_size;
+                        let prev_lines = if self.arena.nodes[b].alignment_lines.is_empty() {
+                            Vec::new()
+                        } else {
+                            self.arena.nodes[b].alignment_lines.clone()
+                        };
+                        let (new_size, _placements) = crate::layout::measure_node(
+                            &mut self.arena.nodes,
+                            &self.arena.policies,
+                            b,
+                            boundary_c,
+                        );
+                        if new_size != prev_size
+                            || self.arena.nodes[b].alignment_lines != prev_lines
+                        {
+                            self.arena.mark_layout_dirty_at(b);
+                            let _ = self.mark_place_dirty_ancestors(root_idx, b);
+                            for &rest in &targets[pos + 1..] {
+                                let _ = self.mark_place_dirty_ancestors(root_idx, rest);
+                            }
+                            fallback = true;
+                            break;
+                        }
+                    }
+                    boundary_done = !fallback;
+                }
+                if !boundary_done {
+                    let (_size, _placements) = crate::layout::measure_node(
+                        &mut self.arena.nodes,
+                        &self.arena.policies,
+                        root_idx,
+                        root_constraints,
+                    );
+                    #[cfg(feature = "bench-internals")]
+                    profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
+                    crate::runtime::composer::record_geometry_preimage_for(
+                        self.arena.arena_id,
+                        &self.arena.nodes,
+                        root_idx,
+                    );
+                    self.arena.nodes[root_idx].measured_size = _size;
+                } else {
+                    #[cfg(feature = "bench-internals")]
+                    profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
+                }
                 let parked = std::mem::take(&mut self.subcompositions);
                 crate::layout::subcompose::adopt_parked(
                     &mut self.arena,
@@ -2644,6 +2730,55 @@ impl Composer {
     /// parents cannot be resolved to a node of the current tree (a fresh node the index does not
     /// know yet, a detached subtree); the caller then runs the full walk, which is idempotent over
     /// whatever this pass already marked.
+    /// Propagates `layout_dirty_keys` only up to the nearest strict-descendant conservative
+    /// relayout boundary (`b != root_idx`). Returns `None` if any key cannot resolve, reaches
+    /// `root_idx` without encountering a boundary, or hits a broken parent link — in which case
+    /// the caller falls back to propagating all the way to `root_idx`.
+    fn propagate_layout_dirty_to_boundaries(&mut self, root_idx: usize) -> Option<Vec<usize>> {
+        let keys: Vec<u64> = self.layout_dirty_keys.iter().copied().collect();
+        let mut chains: Vec<Vec<usize>> = Vec::with_capacity(keys.len());
+        let mut boundaries: Vec<usize> = Vec::new();
+        for key in keys {
+            let mut idx = self
+                .prev_node_by_key
+                .get(&key)
+                .and_then(|handle| handle.resolve_slot(&self.arena.nodes, key))?;
+            let mut chain = Vec::new();
+            loop {
+                if idx == root_idx {
+                    return None;
+                }
+                chain.push(idx);
+                if crate::layout::node::can_be_relayout_boundary(&self.arena.nodes[idx]) {
+                    if !boundaries.contains(&idx) {
+                        boundaries.push(idx);
+                    }
+                    break;
+                }
+                let parent_key = self.arena.nodes[idx].parent_slot_key?;
+                let parent_idx = self
+                    .prev_node_by_key
+                    .get(&parent_key)
+                    .and_then(|handle| handle.resolve_slot(&self.arena.nodes, parent_key))?;
+                if parent_idx == idx || !self.arena.nodes[parent_idx].children.contains(&idx) {
+                    return None;
+                }
+                idx = parent_idx;
+            }
+            chains.push(chain);
+        }
+        for chain in chains {
+            for idx in chain {
+                self.arena.mark_layout_dirty_at(idx);
+            }
+        }
+        if boundaries.is_empty() {
+            None
+        } else {
+            Some(boundaries)
+        }
+    }
+
     fn propagate_layout_dirty_up_parents(&mut self, root_idx: usize) -> bool {
         let keys: Vec<u64> = self.layout_dirty_keys.iter().copied().collect();
         for key in keys {
