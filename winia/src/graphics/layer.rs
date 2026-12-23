@@ -69,7 +69,9 @@ pub struct GraphicsLayerParams {
     /// How the layer is composited — Compose's `compositingStrategy`. winia supports `Auto` (the
     /// layer appears only when alpha/filter/effect need one) and `Offscreen` (always composite
     /// through an offscreen layer, which is what blend modes and group opacity need). `ModulateAlpha`
-    /// is accepted for API parity and behaves like `Auto`: winia has no per-draw alpha modulation.
+    /// multiplies alpha per draw across subtrees made solely of alpha-aware primitives (shapes,
+    /// borders, brushes, icons, images, and nested compatible layers) and falls back to `Auto`
+    /// otherwise (e.g. text, custom draw closures, shadows, ripples, blur, or focus rings).
     pub compositing: CompositingStrategy,
     /// A render effect applied to the whole layer — Compose's `renderEffect`. Only blur is ported.
     pub render_effect: Option<RenderEffect>,
@@ -82,7 +84,7 @@ pub enum CompositingStrategy {
     Auto,
     /// Always draw through an offscreen layer.
     Offscreen,
-    /// Apply alpha per draw instead of compositing a layer; winia treats it like `Auto`.
+    /// Apply alpha per draw across alpha-aware primitive subtrees; falls back to `Auto` otherwise.
     ModulateAlpha,
 }
 

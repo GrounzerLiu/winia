@@ -32,7 +32,8 @@ pub(super) fn draw_background(
     shape: &crate::graphics::Shape,
 ) {
     let mut paint = Paint::default();
-    paint.set_color4f(Color4f::from(color), None);
+    let color = super::paint::modulate_color(color);
+    paint.set_color4f(Color4f::from(&color), None);
     paint.set_anti_alias(true);
     paint_shape(canvas, rect, &paint, shape);
 }
@@ -272,6 +273,10 @@ pub(super) fn brush_paint(brush: &crate::graphics::Brush, rect: Rect) -> Option<
 
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
+    let m = super::paint::current_modulate_alpha();
+    if m < 1.0 {
+        paint.set_alpha_f(m);
+    }
     paint.set_shader(shader);
     Some(paint)
 }

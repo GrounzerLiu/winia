@@ -228,7 +228,8 @@ pub(super) fn draw_border_morphed(
     r: [(f32, f32); 4],
 ) {
     let mut paint = Paint::default();
-    paint.set_color4f(Color4f::from(color), None);
+    let color = super::paint::modulate_color(color);
+    paint.set_color4f(Color4f::from(&color), None);
     paint.set_style(skia_safe::paint::Style::Stroke);
     paint.set_stroke_width(width);
     paint.set_anti_alias(true);
@@ -252,7 +253,8 @@ pub(super) fn draw_border(
     shape: &crate::graphics::Shape,
 ) {
     let mut paint = Paint::default();
-    paint.set_color4f(Color4f::from(color), None);
+    let color = super::paint::modulate_color(color);
+    paint.set_color4f(Color4f::from(&color), None);
     paint.set_style(skia_safe::paint::Style::Stroke);
     paint.set_stroke_width(width);
     paint.set_anti_alias(true);

@@ -211,6 +211,48 @@ pub(super) fn node_clips_children(node: &LayoutNode) -> bool {
     })
 }
 
+/// Whether a `ModulateAlpha` graphics layer can skip an offscreen `save_layer` and modulate
+/// every primitive's alpha directly across the subtree. Conservatively returns `false` if any
+/// descendant paints text, custom draw closures, shadows, ripples, blur, focus rings, or an
+/// incompatible layer.
+pub(super) fn can_modulate_alpha_subtree(nodes: &[LayoutNode], idx: usize, is_root: bool) -> bool {
+    let Some(node) = nodes.get(idx) else {
+        return false;
+    };
+    if node.has_text_content || node.has_richtext_content || node.focused {
+        return false;
+    }
+    let flags = node.modifier.paint_flags();
+    const UNSUPPORTED_MASK: u16 = crate::modifier::PAINT_FLAG_DRAW
+        | crate::modifier::PAINT_FLAG_CUSTOM_DRAW
+        | crate::modifier::PAINT_FLAG_SHADOW
+        | crate::modifier::PAINT_FLAG_INNER_SHADOW
+        | crate::modifier::PAINT_FLAG_RIPPLE
+        | crate::modifier::PAINT_FLAG_BACKDROP_BLUR
+        | crate::modifier::PAINT_FLAG_BLUR
+        | crate::modifier::PAINT_FLAG_TEXT_FIELD
+        | crate::modifier::PAINT_FLAG_FOCUSABLE;
+    if (flags & UNSUPPORTED_MASK) != 0 {
+        return false;
+    }
+    if !is_root && (flags & crate::modifier::PAINT_FLAG_GRAPHICS_LAYER) != 0 {
+        if let Some(gl) = node.modifier.graphics_layer_params() {
+            let compatible = gl.color_filter.is_none()
+                && gl.render_effect.is_none()
+                && gl.shadow_elevation <= 0.0
+                && gl.compositing != crate::graphics::CompositingStrategy::Offscreen
+                && (gl.alpha >= 1.0
+                    || gl.compositing == crate::graphics::CompositingStrategy::ModulateAlpha);
+            if !compatible {
+                return false;
+            }
+        }
+    }
+    node.children
+        .iter()
+        .all(|&child| can_modulate_alpha_subtree(nodes, child, false))
+}
+
 /// Whether this node's own draw can extend past `margin` outside its layout box.
 pub(super) fn node_may_overflow_cull_margin(node: &LayoutNode, margin: f32) -> bool {
     let flags = node.modifier.paint_flags();
@@ -252,6 +294,10 @@ pub(super) fn node_may_overflow_cull_margin(node: &LayoutNode, margin: f32) -> b
         _ => false,
     })
 }
+
+    #[cfg(test)]
+    pub(super) static MODULATE_ALPHA_FAST_PATH_HITS: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
 
 pub(super) fn render_pass1(
     nodes: &[LayoutNode],
@@ -627,7 +673,10 @@ pub(super) fn render_pass1(
     // which is Compose's backdropBlur semantics. The v1 recipe: snapshot in physical pixels, blur a
     // crop rect, clip to the node, then draw back snapped to the pixel grid (draw_image does not
     // resample).
-    if let Some(radius) = node.modifier.backdrop_blur_radius() {
+    let node_paint_flags = node.modifier.paint_flags();
+    if (node_paint_flags & crate::modifier::PAINT_FLAG_BACKDROP_BLUR) != 0
+        && let Some(radius) = node.modifier.backdrop_blur_radius()
+    {
         // The blurred region is the container, not the node: the node may have been grown to the 48 dp
         // touch target, and blurring that samples outside the control that owns it.
         draw_backdrop_blur(
@@ -642,7 +691,11 @@ pub(super) fn render_pass1(
 
     // The graphic layer wraps the whole node (background, text, children) and applies alpha, a
     // transform and a colour filter.
-    let gl_params = node.modifier.graphics_layer_params();
+    let gl_params = if (node_paint_flags & crate::modifier::PAINT_FLAG_GRAPHICS_LAYER) != 0 {
+        node.modifier.graphics_layer_params()
+    } else {
+        None
+    };
     // Render-time trace (node level): the alpha a `graphics_layer` contributed exists only here — it is read
     // from the modifier chain at paint time and never stored. A `Modifier::alpha` or an animated layer alpha
     // (a fade) was therefore invisible to every other channel.
@@ -665,11 +718,23 @@ pub(super) fn render_pass1(
         ));
         crate::debug::animation::record(r);
     }
+    let mut modulate_guard = ModulateAlphaGuard::inactive();
     let gl_saved = if let Some(gl) = gl_params
         && !graphics_layer_is_identity(&gl)
     {
         let has_alpha = gl.alpha < 1.0;
-        if graphics_layer_needs_layer(&gl) {
+        let use_modulate_alpha = has_alpha
+            && gl.compositing == crate::graphics::CompositingStrategy::ModulateAlpha
+            && gl.color_filter.is_none()
+            && gl.render_effect.is_none()
+            && gl.shadow_elevation <= 0.0
+            && can_modulate_alpha_subtree(nodes, idx, true);
+        if use_modulate_alpha {
+            #[cfg(test)]
+            MODULATE_ALPHA_FAST_PATH_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            modulate_guard = ModulateAlphaGuard::push(gl.alpha);
+            canvas.save();
+        } else if graphics_layer_needs_layer(&gl) {
             let mut paint = skia_safe::Paint::default();
             if let Some(cf) = &gl.color_filter
                 && let Some(filter) = to_skia_color_filter(cf)
@@ -703,8 +768,7 @@ pub(super) fn render_pass1(
                     .elements()
                     .iter()
                     .any(|el| matches!(el, ModifierElement::Shadow { .. }))
-                    || node.modifier.draw_nodes().next().is_some()
-                    || node.modifier.draw_wrap_nodes().next().is_some());
+                    || (node_paint_flags & crate::modifier::PAINT_FLAG_DRAW) != 0);
             let layer_bounds = if may_overflow_unclipped
                 || gl.translation_x != 0.0
                 || gl.translation_y != 0.0
@@ -842,11 +906,12 @@ pub(super) fn render_pass1(
     // and shape both match it, the stroke is skipped and the two merge into one fill, so a
     // translucent colour is not blended twice.
     let mut last_background: Option<(crate::graphics::Color, crate::graphics::Shape)> = None;
-    #[cfg(feature = "fps")]
-    crate::fps::note_modifier_scan();
-    for el in node.modifier.elements() {
-        match el {
-            ModifierElement::Blur { radius } => {
+    if (node_paint_flags & crate::modifier::PAINT_FLAG_MAIN_PASS) != 0 {
+        #[cfg(feature = "fps")]
+        crate::fps::note_modifier_scan();
+        for el in node.modifier.elements() {
+            match el {
+                ModifierElement::Blur { radius } => {
                 blur_radius = Some(radius.eval());
             }
             ModifierElement::Clip { shape } => {
@@ -1042,18 +1107,21 @@ pub(super) fn render_pass1(
             }
         }
     }
+    }
 
     // Open draw nodes (exp/modifier-node): node chain runs after the enum chain
     // (P1-1 fix — nodes used to run before enums and were covered by them).
     // NOTE: chain order is not preserved — nodes paint uniformly after all enum
     // draws (incl. icon/image), before text. Background-layer approximation.
-    for draw_node in node.modifier.draw_nodes() {
-        draw_node.draw(canvas, rect);
-    }
-    // Wrapping draw nodes, before half (exp/draw-wrap-node): same background-layer
-    // slot as DrawNode. The after half runs after children + ripple (see below).
-    for wrap_node in node.modifier.draw_wrap_nodes() {
-        wrap_node.draw_before(canvas, rect, &node.modifier);
+    if (node_paint_flags & crate::modifier::PAINT_FLAG_DRAW) != 0 {
+        for draw_node in node.modifier.draw_nodes() {
+            draw_node.draw(canvas, rect);
+        }
+        // Wrapping draw nodes, before half (exp/draw-wrap-node): same background-layer
+        // slot as DrawNode. The after half runs after children + ripple (see below).
+        for wrap_node in node.modifier.draw_wrap_nodes() {
+            wrap_node.draw_before(canvas, rect, &node.modifier);
+        }
     }
 
     // A content blur is a saveLayer.
@@ -1696,22 +1764,19 @@ pub(super) fn render_pass1(
     // It keeps drawing while the blur's fade-out still has alpha above 0, which is what makes the
     // fade smooth. An M3 text-field container has no focus ring; it signals focus through the
     // indicator or outline colour instead.
-    let has_tf_container = node
-        .modifier
-        .elements()
-        .iter()
-        .any(|el| matches!(el, ModifierElement::TextFieldVisual { .. }));
+    let has_tf_container = (node_paint_flags & crate::modifier::PAINT_FLAG_TEXT_FIELD) != 0;
     // NoFocusRing: the component draws its own ring (a Slider rings the thumb, not the component).
-    let no_focus_ring = node
-        .modifier
-        .elements()
-        .iter()
-        .any(|el| matches!(el, ModifierElement::NoFocusRing));
-    let focus_alpha = node
-        .modifier
-        .focusable_interaction()
-        .map(|src| src.focus_indicator_alpha_value())
-        .unwrap_or(if node.focused { 1.0 } else { 0.0 });
+    let no_focus_ring = (node_paint_flags & crate::modifier::PAINT_FLAG_NO_FOCUS_RING) != 0;
+    let focus_alpha = if (node_paint_flags & crate::modifier::PAINT_FLAG_FOCUSABLE) != 0 {
+        node.modifier
+            .focusable_interaction()
+            .map(|src| src.focus_indicator_alpha_value())
+            .unwrap_or(if node.focused { 1.0 } else { 0.0 })
+    } else if node.focused {
+        1.0
+    } else {
+        0.0
+    };
     // Deferred: the ring sits OUTSIDE the node's own clip (see draw_focus), so it has to be painted
     // after the container clip is restored at the end of this pass. Painting it here clipped the whole
     // ring away on any component that carries Modifier::clip(shape) — IconButton and IconToggleButton
@@ -1897,8 +1962,10 @@ pub(super) fn render_pass1(
     // above ripple, inside the scroll translate (same stack as ripple — the node
     // follows scrolled content). This is the slot a future RippleNode migration
     // would use; the enum Ripple path stays untouched.
-    for wrap_node in node.modifier.draw_wrap_nodes() {
-        wrap_node.draw_after(canvas, rect, &node.modifier);
+    if (node_paint_flags & crate::modifier::PAINT_FLAG_DRAW) != 0 {
+        for wrap_node in node.modifier.draw_wrap_nodes() {
+            wrap_node.draw_after(canvas, rect, &node.modifier);
+        }
     }
 
     if scrolled {
@@ -1939,6 +2006,7 @@ pub(super) fn render_pass1(
     if gl_saved {
         canvas.restore();
     }
+    drop(modulate_guard);
 
     // Flight morph restores (LIFO: the outermost block restores last).
     if tf_layered {

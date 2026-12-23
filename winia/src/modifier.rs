@@ -50,26 +50,48 @@ pub(crate) const PAINT_FLAG_BLUR: u16 = 1 << 6;
 pub(crate) const PAINT_FLAG_SIZE_OR_FILL: u16 = 1 << 7;
 pub(crate) const PAINT_FLAG_TEXT_VISIBLE: u16 = 1 << 8;
 pub(crate) const PAINT_FLAG_DRAW: u16 = 1 << 9;
+pub(crate) const PAINT_FLAG_BACKDROP_BLUR: u16 = 1 << 10;
+pub(crate) const PAINT_FLAG_MAIN_PASS: u16 = 1 << 11;
+pub(crate) const PAINT_FLAG_TEXT_FIELD: u16 = 1 << 12;
+pub(crate) const PAINT_FLAG_NO_FOCUS_RING: u16 = 1 << 13;
+pub(crate) const PAINT_FLAG_FOCUSABLE: u16 = 1 << 14;
+pub(crate) const PAINT_FLAG_CUSTOM_DRAW: u16 = 1 << 15;
 
 fn element_paint_flags(el: &ModifierElement) -> u16 {
     match el {
         ModifierElement::Shadow { clip, .. } => {
-            PAINT_FLAG_SHADOW | if *clip { PAINT_FLAG_CLIP } else { 0 }
+            PAINT_FLAG_SHADOW | if *clip { PAINT_FLAG_CLIP | PAINT_FLAG_MAIN_PASS } else { 0 }
         }
         ModifierElement::InnerShadow { .. } => PAINT_FLAG_INNER_SHADOW,
         ModifierElement::Ripple { .. } => PAINT_FLAG_RIPPLE,
-        ModifierElement::Clip { .. } => PAINT_FLAG_CLIP,
+        ModifierElement::Clip { .. } => PAINT_FLAG_CLIP | PAINT_FLAG_MAIN_PASS,
         ModifierElement::VerticalScroll { .. } | ModifierElement::HorizontalScroll { .. } => {
-            PAINT_FLAG_SCROLL | PAINT_FLAG_CLIP
+            PAINT_FLAG_SCROLL | PAINT_FLAG_CLIP | PAINT_FLAG_MAIN_PASS
         }
         ModifierElement::GraphicsLayer { .. } => PAINT_FLAG_GRAPHICS_LAYER,
-        ModifierElement::Blur { .. } => PAINT_FLAG_BLUR,
+        ModifierElement::Blur { .. } => PAINT_FLAG_BLUR | PAINT_FLAG_MAIN_PASS,
+        ModifierElement::BackdropBlur { .. } => PAINT_FLAG_BACKDROP_BLUR,
+        ModifierElement::TextFieldVisual { .. } => PAINT_FLAG_TEXT_FIELD | PAINT_FLAG_MAIN_PASS,
+        ModifierElement::NoFocusRing => PAINT_FLAG_NO_FOCUS_RING,
+        ModifierElement::Focusable { interaction: Some(_) } => PAINT_FLAG_FOCUSABLE,
+        ModifierElement::CustomDraw { .. } => PAINT_FLAG_CUSTOM_DRAW | PAINT_FLAG_MAIN_PASS,
+        ModifierElement::DrawIcon { .. }
+        | ModifierElement::ImageContent { .. }
+        | ModifierElement::Background { .. }
+        | ModifierElement::BackgroundBrush { .. }
+        | ModifierElement::Border { .. } => PAINT_FLAG_MAIN_PASS,
         ModifierElement::Size { .. }
         | ModifierElement::FillMaxWidth { .. }
         | ModifierElement::FillMaxHeight { .. }
         | ModifierElement::FillMaxSize { .. } => PAINT_FLAG_SIZE_OR_FILL,
-        ModifierElement::TextContent { overflow, .. }
-        | ModifierElement::RichTextContent { overflow, .. } => {
+        ModifierElement::TextContent { overflow, .. } => {
+            if *overflow == crate::text::TextOverflow::Visible {
+                PAINT_FLAG_TEXT_VISIBLE | PAINT_FLAG_MAIN_PASS
+            } else {
+                PAINT_FLAG_MAIN_PASS
+            }
+        }
+        ModifierElement::RichTextContent { overflow, .. } => {
             if *overflow == crate::text::TextOverflow::Visible {
                 PAINT_FLAG_TEXT_VISIBLE
             } else {

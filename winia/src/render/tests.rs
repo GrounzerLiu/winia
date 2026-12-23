@@ -1119,3 +1119,78 @@ fn modifier_paint_flags_track_shadow_clip_scroll_and_split() {
     assert_ne!(rest_m.paint_flags() & crate::modifier::PAINT_FLAG_SHADOW, 0);
     assert_ne!(rest_m.paint_flags() & crate::modifier::PAINT_FLAG_CLIP, 0);
 }
+
+#[test]
+fn modifier_paint_flags_gate_plain_pass_scans() {
+    let plain = crate::modifier::Modifier::new().padding(8.0).size(100.0, 40.0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_MAIN_PASS, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_BACKDROP_BLUR, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_GRAPHICS_LAYER, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_TEXT_FIELD, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_NO_FOCUS_RING, 0);
+    assert_eq!(plain.paint_flags() & crate::modifier::PAINT_FLAG_FOCUSABLE, 0);
+
+    let bg = crate::modifier::Modifier::new()
+        .background(crate::graphics::Color::RED, crate::graphics::Shape::Rectangle);
+    assert_ne!(bg.paint_flags() & crate::modifier::PAINT_FLAG_MAIN_PASS, 0);
+
+    let src = crate::input::interaction::MutableInteractionSource::new();
+    let rich_flags = crate::modifier::Modifier::new()
+        .backdrop_blur(4.0)
+        .no_focus_ring()
+        .focusable_with_source(&src)
+        .draw(|_, _| {})
+        .paint_flags();
+    assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_BACKDROP_BLUR, 0);
+    assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_NO_FOCUS_RING, 0);
+    assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_FOCUSABLE, 0);
+    assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_CUSTOM_DRAW, 0);
+    assert_ne!(rich_flags & crate::modifier::PAINT_FLAG_MAIN_PASS, 0);
+}
+
+#[test]
+fn modulate_alpha_skips_layer_for_primitive_subtree_and_falls_back_for_text() {
+    let mut arena = crate::layout::node::NodeArena::new();
+    let mut gl = crate::graphics::GraphicsLayerParams::default();
+    gl.alpha = 0.5;
+    gl.compositing = crate::graphics::CompositingStrategy::ModulateAlpha;
+    let mut root_node = LayoutNode::leaf(crate::modifier::Modifier::new().graphics_layer(gl));
+    root_node.slot_key = 1;
+    root_node.position = crate::unit::Offset::new(0.0, 0.0);
+    root_node.measured_size = crate::unit::Size::new(40.0, 40.0);
+    let root = arena.alloc(root_node);
+
+    let mut child_node = LayoutNode::leaf(crate::modifier::Modifier::new().background(
+        crate::graphics::Color::from_argb(255, 255, 0, 0),
+        crate::graphics::Shape::Rectangle,
+    ));
+    child_node.slot_key = 2;
+    child_node.position = crate::unit::Offset::new(0.0, 0.0);
+    child_node.measured_size = crate::unit::Size::new(40.0, 40.0);
+    let child = arena.alloc(child_node);
+    arena.nodes[root].children.push(child);
+    assert!(super::pass::can_modulate_alpha_subtree(&arena.nodes, root, true));
+
+    let mut surface = skia_safe::surfaces::raster_n32_premul((40, 40)).unwrap();
+    let canvas = surface.canvas();
+    canvas.clear(skia_safe::Color::WHITE);
+    let before_hits = super::pass::MODULATE_ALPHA_FAST_PATH_HITS.load(std::sync::atomic::Ordering::Relaxed);
+    super::pass::render_pass1(&arena.nodes, root, root, canvas, 0.0, 0.0, true, false);
+    let after_hits = super::pass::MODULATE_ALPHA_FAST_PATH_HITS.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(after_hits, before_hits + 1, "ModulateAlpha primitive subtree must take the non-save_layer fast path");
+    let pm = surface.peek_pixels().expect("pixmap");
+    let px: &[[u8; 4]] = pm.pixels::<[u8; 4]>().expect("pixels");
+    let centre = px[20 * 40 + 20]; // BGRA
+    assert!(centre[2] > 240, "red channel stays bright over white: {centre:?}");
+    assert!((115..=140).contains(&centre[1]), "green channel should blend ~0.5: {centre:?}");
+    assert!((115..=140).contains(&centre[0]), "blue channel should blend ~0.5: {centre:?}");
+    assert_eq!(super::paint::current_modulate_alpha(), 1.0, "modulate alpha must restore");
+
+    // Adding text disables the per-draw shortcut so Skia Paragraph still fades cleanly.
+    let mut text_node = LayoutNode::leaf(crate::modifier::Modifier::new());
+    text_node.slot_key = 3;
+    text_node.has_text_content = true;
+    let text_child = arena.alloc(text_node);
+    arena.nodes[root].children.push(text_child);
+    assert!(!super::pass::can_modulate_alpha_subtree(&arena.nodes, root, true));
+}

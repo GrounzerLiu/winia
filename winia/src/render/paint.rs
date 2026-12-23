@@ -115,9 +115,70 @@ pub(super) fn build_gl_3d_matrix(
     Some(m)
 }
 
+thread_local! {
+    /// Multiplicative per-draw alpha used by `CompositingStrategy::ModulateAlpha` when a
+    /// subtree consists solely of alpha-aware primitives (skipping an offscreen `save_layer`).
+    static MODULATE_ALPHA: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub(super) fn current_modulate_alpha() -> f32 {
+    MODULATE_ALPHA.with(|c| c.get())
+}
+
+pub(super) fn modulate_alpha(alpha: f32) -> f32 {
+    let m = current_modulate_alpha();
+    if m >= 1.0 {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        (alpha.clamp(0.0, 1.0) * m).clamp(0.0, 1.0)
+    }
+}
+
+pub(super) fn modulate_color(color: &crate::graphics::Color) -> crate::graphics::Color {
+    let m = current_modulate_alpha();
+    if m >= 1.0 {
+        *color
+    } else {
+        crate::graphics::Color::from_argb(
+            ((color.a as f32 * m).round().clamp(0.0, 255.0)) as u8,
+            color.r,
+            color.g,
+            color.b,
+        )
+    }
+}
+
+pub(super) struct ModulateAlphaGuard {
+    previous: Option<f32>,
+}
+
+impl ModulateAlphaGuard {
+    pub(super) fn push(factor: f32) -> Self {
+        let previous = MODULATE_ALPHA.with(|c| {
+            let prev = c.get();
+            c.set((prev * factor.clamp(0.0, 1.0)).clamp(0.0, 1.0));
+            prev
+        });
+        Self { previous: Some(previous) }
+    }
+
+    pub(super) fn inactive() -> Self {
+        Self { previous: None }
+    }
+}
+
+impl Drop for ModulateAlphaGuard {
+    fn drop(&mut self) {
+        if let Some(prev) = self.previous {
+            MODULATE_ALPHA.with(|c| c.set(prev));
+        }
+    }
+}
+
 /// Whether the layer needs an offscreen `save_layer`: a colour filter, alpha, a render effect, or
 /// `CompositingStrategy::Offscreen` (blend modes and group opacity need a real offscreen).
-/// `ModulateAlpha` has no per-draw equivalent in winia, so it takes the `Auto` path.
+/// `ModulateAlpha` is handled at paint time in `render_pass1` when the subtree only contains
+/// alpha-aware primitives; otherwise it conservatively falls back to a layer.
 pub(super) fn graphics_layer_needs_layer(gl: &crate::graphics::GraphicsLayerParams) -> bool {
     gl.color_filter.is_some()
         || gl.alpha < 1.0
@@ -592,7 +653,8 @@ pub(super) fn render_modifier_element<'a>(
                 Some(r) => {
                     let mut paint = skia_safe::Paint::default();
                     paint.set_anti_alias(true);
-                    paint.set_color4f(Color4f::from(&color), None);
+                    let modulated = modulate_color(&color);
+                    paint.set_color4f(Color4f::from(&modulated), None);
                     canvas.draw_rrect(
                         skia_safe::RRect::new_rect_radii(
                             rect,
@@ -713,6 +775,10 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
                         let src = Rect::new(0.0, 0.0, *width, *height);
                         let mut paint = Paint::default();
                         paint.set_anti_alias(true);
+                        let m = current_modulate_alpha();
+                        if m < 1.0 {
+                            paint.set_alpha_f(m);
+                        }
                         if let Some(tint) = tint
                             && let Some(filter) =
                                 skia_safe::color_filters::blend(skia_color(tint), BlendMode::SrcIn)
@@ -739,7 +805,7 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
                             dom,
                             fit_rect(rect, *width, *height),
                             cf.as_ref(),
-                            1.0,
+                            modulate_alpha(1.0),
                         );
                     }
                 }
@@ -764,7 +830,8 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
                     let y = rect.top + (rect.height() - size) / 2.0 + size;
                     let mut paint = Paint::default();
                     paint.set_anti_alias(true);
-                    paint.set_color(skia_color(tint.unwrap_or(crate::graphics::Color::BLACK)));
+                    let symbol_color = modulate_color(&tint.unwrap_or(crate::graphics::Color::BLACK));
+                    paint.set_color(skia_color(symbol_color));
                     canvas.draw_text_blob(&blob, (x, y), &paint);
                 }
             }
@@ -968,7 +1035,7 @@ pub(super) fn draw_image_content(
             let src = Rect::new(0.0, 0.0, *width, *height);
             let mut paint = Paint::default();
             paint.set_anti_alias(true);
-            paint.set_alpha_f(alpha.clamp(0.0, 1.0));
+            paint.set_alpha_f(modulate_alpha(alpha));
             if let Some(cf) = color_filter
                 && let Some(filter) = to_skia_color_filter(cf)
             {
@@ -1006,7 +1073,7 @@ pub(super) fn draw_image_content(
                 canvas.save();
                 canvas.clip_rect(rect, None, Some(false));
             }
-            draw_svg_dom(canvas, dom, dst, color_filter, alpha);
+            draw_svg_dom(canvas, dom, dst, color_filter, modulate_alpha(alpha));
             if clipped {
                 canvas.restore();
             }
