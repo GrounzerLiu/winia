@@ -455,6 +455,16 @@ Post-slimming regression check on `v2@12d1f31` (after `52e3707` nested `ctx.key`
 
 Both demos sustained 298-300 fps steady scroll inside the `3.33 ms` budget with `save_layer=0` and `para_layout=0`. Note: `date_picker_demo` still logged `mod_scan=163k-173k/s` (~550 scans/frame), indicating the remaining `MAIN_PASS` modifier loop is the main uncached paint-side CPU work.
 
+After widening `Modifier::paint_flags` from `u16` to `u32` (still `80 B` inline) to gate `is_visible()`, `item_animation_host()`, `clip_scrollable_vertical()`, and `text_transform()` (`PAINT_FLAG_HAS_VISIBLE`, `PAINT_FLAG_ITEM_HOST`, `PAINT_FLAG_CLIP_SCROLLABLE`, `PAINT_FLAG_TEXT_PAINT`), and reusing `last_ripple_shape_idx` / `last_focus_shape_idx` from the `MAIN_PASS` loop instead of reverse-scanning in `draw_ripple` and focus-ring painting (release `--features fps`, RTX 5060 300 Hz, 1381 wheel events):
+
+| probe | result |
+| --- | --- |
+| `bottom_sheet_demo` `latency=2` (steady sec 2-5) | 297 / 298 / 300 / 300 fps (`p50=0.53-0.65 ms`, `p95=1.00-1.17 ms`, `p99=1.14-1.36 ms`, `max=1.28-12.37 ms`, `mod_scan=33/frame`, `paint=0.18-0.20/0.37-0.52 ms` vs `0.33-0.36 ms`, `sub=0.18-0.20/0.32-0.39 ms`, `pres=0.12-0.15/0.21-0.40 ms`) |
+| `date_picker_demo` `latency=2` (idle re-check, steady sec 3-5) | 299 / 296 / 300 fps (`p50=1.17-1.92 ms`, `p95=2.03-2.86 ms`, `p99=2.48-3.57 ms`, `max=4.00-7.58 ms`, `mod_scan=408/frame`, `paint=0.44-0.69/0.69-1.06 ms`, `sub=0.25-0.41/0.45-0.63 ms`, `pres=0.13-0.22/0.24-0.49 ms`) |
+| `date_picker_demo` `latency=1` (idle re-check, steady sec 3-5) | 298 / 294 / 298 fps (`p50=1.58-1.94 ms`, `p95=2.69-3.15 ms`, `p99=3.64-4.12 ms`, `max=4.40-7.24 ms`, `mod_scan=408/frame`, `paint=0.55-0.63/0.94-1.20 ms`, `sub=0.31-0.39/0.57-0.71 ms`, `pres=0.17-0.21/0.35-0.52 ms`; earlier run hit `p50=1.21-1.56 ms`, `paint=0.44-0.53 ms`) |
+
+The uncounted per-node scans (`is_visible`, `item_animation_host`, `text_transform`) and reverse ripple/focus shape lookups are now gated or O(1), cutting `bottom_sheet_demo` steady `paint` by ~44% (`0.33-0.36 -> 0.18-0.20 ms`) and `p50` by ~30% (`0.85-0.89 -> 0.53-0.65 ms`) at identical `mod_scan=33/frame`. The 4 counted `note_modifier_scan()` sites (`SHADOW`, `MAIN_PASS`, `INNER_SHADOW`, `RIPPLE`) were unchanged; the `date_picker_demo` counted delta (`549-572 -> 408/frame`) reflects sample/state differences rather than removing those sites.
+
 Note on the 1-second `fps` overlay spikes: `[draw-spike]` and `[fps-draw-spike]` pinpointed the
 40-150 ms steady-state `paint` spikes to `winia/src/fps.rs::draw` calling
 `FontMgr::default().legacy_make_typeface` on every FPS label change (and holding `STATE` across
