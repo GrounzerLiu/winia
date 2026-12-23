@@ -1194,3 +1194,108 @@ fn modulate_alpha_skips_layer_for_primitive_subtree_and_falls_back_for_text() {
     arena.nodes[root].children.push(text_child);
     assert!(!super::pass::can_modulate_alpha_subtree(&arena.nodes, root, true));
 }
+
+#[test]
+fn tinted_svg_cache_matches_uncached_pixels_and_avoids_repeat_raster() {
+    use crate::graphics::{BlendMode, Color, ColorFilter, DecodedIcon, IconSource, decoded_icon};
+    use std::sync::atomic::Ordering;
+
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" fill="black"/></svg>"#;
+    let decoded = decoded_icon(&IconSource::Svg(svg.into())).expect("decode svg");
+    let DecodedIcon::Svg { id, dom, .. } = decoded.as_ref() else {
+        panic!("expected svg icon");
+    };
+    let cf = ColorFilter::Tint {
+        color: Color::from_argb(255, 220, 40, 80),
+        blend_mode: BlendMode::SrcIn,
+    };
+    let dst = Rect::from_xywh(0.0, 0.0, 24.0, 24.0);
+
+    super::paint::reset_tinted_svg_cache_for_test();
+    let misses0 = super::paint::TINTED_SVG_CACHE_MISSES.load(Ordering::Relaxed);
+    let hits0 = super::paint::TINTED_SVG_CACHE_HITS.load(Ordering::Relaxed);
+    let fallbacks0 = super::paint::TINTED_SVG_SAVE_LAYER_FALLBACKS.load(Ordering::Relaxed);
+
+    let render_ref = |alpha: f32| -> Vec<u8> {
+        let mut surface = skia_safe::surfaces::raster_n32_premul((24, 24)).unwrap();
+        surface.canvas().clear(skia_safe::Color::TRANSPARENT);
+        super::paint::draw_svg_dom_uncached(surface.canvas(), dom, dst, Some(&cf), alpha);
+        let pm = surface.peek_pixels().expect("pixmap");
+        pm.bytes().expect("bytes").to_vec()
+    };
+    let render_cached = |scale: f32, alpha: f32, rotate_deg: f32, target: Rect| -> Vec<u8> {
+        let side = (target.width() * scale).round() as i32;
+        let mut surface = skia_safe::surfaces::raster_n32_premul((side, side)).unwrap();
+        let c = surface.canvas();
+        c.clear(skia_safe::Color::TRANSPARENT);
+        c.scale((scale, scale));
+        if rotate_deg != 0.0 {
+            c.rotate(rotate_deg, None);
+        }
+        super::paint::draw_svg_dom(c, *id, dom, target, Some(&cf), alpha);
+        let pm = surface.peek_pixels().expect("pixmap");
+        pm.bytes().expect("bytes").to_vec()
+    };
+
+    let ref_opaque = render_ref(1.0);
+    let got_opaque = render_cached(1.0, 1.0, 0.0, dst);
+    assert_eq!(got_opaque, ref_opaque, "cached tinted SVG must match uncached pixels");
+    assert_eq!(super::paint::TINTED_SVG_CACHE_MISSES.load(Ordering::Relaxed), misses0 + 1);
+
+    // Fading alpha must reuse the same cached bitmap without a new raster miss.
+    let ref_half = render_ref(0.5);
+    let got_half = render_cached(1.0, 0.5, 0.0, dst);
+    for (i, (&g, &r)) in got_half.iter().zip(ref_half.iter()).enumerate() {
+        assert!((g as i32 - r as i32).abs() <= 1, "alpha pixel mismatch at byte {i}: {g} vs {r}");
+    }
+    assert_eq!(super::paint::TINTED_SVG_CACHE_MISSES.load(Ordering::Relaxed), misses0 + 1);
+    assert_eq!(super::paint::TINTED_SVG_CACHE_HITS.load(Ordering::Relaxed), hits0 + 1);
+
+    // HiDPI scale gets a separate device-pixel-sized entry.
+    let _ = render_cached(2.0, 1.0, 0.0, dst);
+    assert_eq!(super::paint::TINTED_SVG_CACHE_MISSES.load(Ordering::Relaxed), misses0 + 2);
+
+    // Rotated canvas and oversized SVGs fall back to uncached save_layer.
+    let _ = render_cached(1.0, 1.0, 15.0, dst);
+    assert_eq!(super::paint::TINTED_SVG_SAVE_LAYER_FALLBACKS.load(Ordering::Relaxed), fallbacks0 + 1);
+    let big = Rect::from_xywh(0.0, 0.0, 300.0, 300.0);
+    let _ = render_cached(1.0, 1.0, 0.0, big);
+    assert_eq!(super::paint::TINTED_SVG_SAVE_LAYER_FALLBACKS.load(Ordering::Relaxed), fallbacks0 + 2);
+}
+
+#[test]
+fn tinted_svg_cache_enforces_entry_cap_and_separates_filters() {
+    use crate::graphics::{BlendMode, Color, ColorFilter, DecodedIcon, IconSource, decoded_icon};
+
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="white"/></svg>"#;
+    let decoded = decoded_icon(&IconSource::Svg(svg.into())).expect("decode svg");
+    let DecodedIcon::Svg { id, dom, .. } = decoded.as_ref() else {
+        panic!("expected svg icon");
+    };
+    super::paint::reset_tinted_svg_cache_for_test();
+    let mut surface = skia_safe::surfaces::raster_n32_premul((24, 24)).unwrap();
+    let dst = Rect::from_xywh(0.0, 0.0, 24.0, 24.0);
+    for i in 0..140u8 {
+        let cf = ColorFilter::Tint {
+            color: Color::from_argb(255, i, 255 - i, 128),
+            blend_mode: BlendMode::SrcIn,
+        };
+        super::paint::draw_svg_dom(surface.canvas(), *id, dom, dst, Some(&cf), 1.0);
+    }
+    assert_eq!(super::paint::tinted_svg_cache_len(), 128, "LRU cache must stay capped at 128 entries");
+
+    // Matrix and Lighting filters must also key distinctly without colliding.
+    let matrix = ColorFilter::Matrix([
+        1.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.5, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.5, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0, 0.0,
+    ]);
+    let lighting = ColorFilter::Lighting {
+        multiply: Color::from_argb(255, 200, 150, 100),
+        add: Color::from_argb(255, 10, 20, 30),
+    };
+    super::paint::draw_svg_dom(surface.canvas(), *id, dom, dst, Some(&matrix), 1.0);
+    super::paint::draw_svg_dom(surface.canvas(), *id, dom, dst, Some(&lighting), 1.0);
+    assert_eq!(super::paint::tinted_svg_cache_len(), 128);
+}

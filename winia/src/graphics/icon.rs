@@ -226,6 +226,7 @@ pub(crate) enum DecodedIcon {
         height: f32,
     },
     Svg {
+        id: u64,
         dom: RefCell<svg::Dom>,
         width: f32,
         height: f32,
@@ -302,11 +303,14 @@ pub(crate) fn decoded_icon(source: &IconSource) -> Option<Arc<DecodedIcon>> {
     })
 }
 
+static NEXT_SVG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn decode_svg_str(data: &str) -> Option<DecodedIcon> {
     let (w, h) = parse_view_box(data).unwrap_or((24.0, 24.0));
     let mut dom = svg::Dom::from_str(data, skia_safe::FontMgr::default()).ok()?;
     dom.set_container_size((w, h));
     Some(DecodedIcon::Svg {
+        id: NEXT_SVG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         dom: RefCell::new(dom),
         width: w,
         height: h,

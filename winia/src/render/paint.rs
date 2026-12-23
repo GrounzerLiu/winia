@@ -795,13 +795,14 @@ pub(super) fn draw_icon(canvas: &Canvas, rect: Rect, direction: LayoutDirection,
                             &paint,
                         );
                     }
-                    DecodedIcon::Svg { dom, width, height } => {
+                    DecodedIcon::Svg { id, dom, width, height } => {
                         let cf = tint.map(|c| crate::graphics::ColorFilter::Tint {
                             color: c,
                             blend_mode: crate::graphics::BlendMode::SrcIn,
                         });
                         draw_svg_dom(
                             canvas,
+                            *id,
                             dom,
                             fit_rect(rect, *width, *height),
                             cf.as_ref(),
@@ -1052,7 +1053,7 @@ pub(super) fn draw_image_content(
                 canvas.restore();
             }
         }
-        crate::graphics::DecodedIcon::Svg { dom, width, height } => {
+        crate::graphics::DecodedIcon::Svg { id, dom, width, height } => {
             // Same source of truth as the bitmap: content_scale_rect full scaling/alignment + clipToBounds
             let dst = crate::graphics::content_scale_rect(
                 content_scale,
@@ -1073,7 +1074,7 @@ pub(super) fn draw_image_content(
                 canvas.save();
                 canvas.clip_rect(rect, None, Some(false));
             }
-            draw_svg_dom(canvas, dom, dst, color_filter, modulate_alpha(alpha));
+            draw_svg_dom(canvas, *id, dom, dst, color_filter, modulate_alpha(alpha));
             if clipped {
                 canvas.restore();
             }
@@ -1097,18 +1098,154 @@ pub(super) fn fit_rect(rect: Rect, iw: f32, ih: f32) -> Rect {
     )
 }
 
-pub(super) fn draw_svg_dom(
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum ColorFilterKey {
+    Tint { argb: [u8; 4], blend_mode: u8 },
+    Matrix([u32; 20]),
+    Lighting { multiply: [u8; 4], add: [u8; 4] },
+}
+
+impl ColorFilterKey {
+    fn from_filter(cf: &crate::graphics::ColorFilter) -> Self {
+        match cf {
+            crate::graphics::ColorFilter::Tint { color, blend_mode } => Self::Tint {
+                argb: [color.a, color.r, color.g, color.b],
+                blend_mode: *blend_mode as u8,
+            },
+            crate::graphics::ColorFilter::Matrix(m) => {
+                let mut bits = [0u32; 20];
+                for (dst, &v) in bits.iter_mut().zip(m.iter()) {
+                    *dst = if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() };
+                }
+                Self::Matrix(bits)
+            }
+            crate::graphics::ColorFilter::Lighting { multiply, add } => Self::Lighting {
+                multiply: [multiply.a, multiply.r, multiply.g, multiply.b],
+                add: [add.a, add.r, add.g, add.b],
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+struct TintedSvgKey {
+    svg_id: u64,
+    w_px: i32,
+    h_px: i32,
+    filter: Option<ColorFilterKey>,
+}
+
+#[derive(Default)]
+struct TintedSvgCache {
+    map: std::collections::HashMap<TintedSvgKey, (skia_safe::Image, usize)>,
+    order: std::collections::VecDeque<TintedSvgKey>,
+    bytes: usize,
+}
+
+const MAX_TINTED_SVGS: usize = 128;
+const MAX_TINTED_SVG_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TINTED_SVG_DIM: i32 = 256;
+
+thread_local! {
+    static TINTED_SVG_CACHE: std::cell::RefCell<TintedSvgCache> =
+        std::cell::RefCell::new(TintedSvgCache::default());
+}
+
+#[cfg(test)]
+pub(super) static TINTED_SVG_CACHE_HITS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(super) static TINTED_SVG_CACHE_MISSES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(super) static TINTED_SVG_SAVE_LAYER_FALLBACKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(super) fn reset_tinted_svg_cache_for_test() {
+    TINTED_SVG_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.map.clear();
+        cache.order.clear();
+        cache.bytes = 0;
+    });
+}
+
+#[cfg(test)]
+pub(super) fn tinted_svg_cache_len() -> usize {
+    TINTED_SVG_CACHE.with(|cell| cell.borrow().map.len())
+}
+
+fn tinted_svg_cache_get(key: &TintedSvgKey) -> Option<skia_safe::Image> {
+    TINTED_SVG_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let img = cache.map.get(key).map(|(img, _)| img.clone())?;
+        if let Some(pos) = cache.order.iter().position(|k| k == key) {
+            cache.order.remove(pos);
+            cache.order.push_back(*key);
+        }
+        Some(img)
+    })
+}
+
+fn tinted_svg_cache_insert(key: TintedSvgKey, img: skia_safe::Image, bytes: usize) {
+    TINTED_SVG_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, old_bytes)) = cache.map.remove(&key) {
+            cache.bytes = cache.bytes.saturating_sub(old_bytes);
+            if let Some(pos) = cache.order.iter().position(|k| k == &key) {
+                cache.order.remove(pos);
+            }
+        }
+        cache.bytes = cache.bytes.saturating_add(bytes);
+        cache.map.insert(key, (img, bytes));
+        cache.order.push_back(key);
+        while cache.map.len() > MAX_TINTED_SVGS || cache.bytes > MAX_TINTED_SVG_BYTES {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            if cache.map.len() == 1 {
+                break;
+            }
+            if let Some((_, old_bytes)) = cache.map.remove(&oldest) {
+                cache.bytes = cache.bytes.saturating_sub(old_bytes);
+            }
+        }
+    })
+}
+
+/// Returns device pixel dimensions when the current canvas transform is a pure positive
+/// scale+translate and the resulting bitmap fits within the tinted SVG cache bound.
+fn cached_svg_pixel_size(canvas: &Canvas, dst: Rect) -> Option<(i32, i32)> {
+    let m = canvas.local_to_device_as_3x3();
+    if m.has_perspective() {
+        return None;
+    }
+    let sx = m.scale_x();
+    let sy = m.scale_y();
+    if m.skew_x().abs() > 1e-4 || m.skew_y().abs() > 1e-4 || sx <= 1e-4 || sy <= 1e-4 {
+        return None;
+    }
+    let raw_w = dst.width() * sx;
+    let raw_h = dst.height() * sy;
+    if !raw_w.is_finite() || !raw_h.is_finite() || raw_w <= 0.0 || raw_h <= 0.0 {
+        return None;
+    }
+    let w_px = raw_w.round().max(1.0) as i32;
+    let h_px = raw_h.round().max(1.0) as i32;
+    if w_px > MAX_TINTED_SVG_DIM || h_px > MAX_TINTED_SVG_DIM {
+        return None;
+    }
+    Some((w_px, h_px))
+}
+
+pub(super) fn draw_svg_dom_uncached(
     canvas: &Canvas,
     dom: &RefCell<svg::Dom>,
     dst: Rect,
     color_filter: Option<&crate::graphics::ColorFilter>,
     alpha: f32,
 ) {
-    if dst.width() <= 0.0 || dst.height() <= 0.0 {
-        return;
-    }
-    // Direct canvas rendering (consistent with the font path): set the container size to the target size, then render.
-    // colorFilter uses a saveLayer color filter + alpha is applied uniformly during layer compositing.
     canvas.save();
     canvas.translate((dst.left, dst.top));
     let need_layer = color_filter.is_some() || alpha < 1.0;
@@ -1143,4 +1280,86 @@ pub(super) fn draw_svg_dom(
         canvas.restore();
     }
     canvas.restore();
+}
+
+pub(super) fn draw_svg_dom(
+    canvas: &Canvas,
+    svg_id: u64,
+    dom: &RefCell<svg::Dom>,
+    dst: Rect,
+    color_filter: Option<&crate::graphics::ColorFilter>,
+    alpha: f32,
+) {
+    if dst.width() <= 0.0 || dst.height() <= 0.0 {
+        return;
+    }
+    let need_layer = color_filter.is_some() || alpha < 1.0;
+    // Cache tinted or translucent small SVGs at device pixel size to avoid per-frame save_layer.
+    // Alpha stays on the outer draw paint so fades reuse a single cached raster entry.
+    if need_layer {
+        if let Some((w_px, h_px)) = cached_svg_pixel_size(canvas, dst) {
+            let resolved_filter = color_filter.and_then(|cf| {
+                to_skia_color_filter(cf).map(|sk_filter| (ColorFilterKey::from_filter(cf), sk_filter))
+            });
+            let key = TintedSvgKey {
+                svg_id,
+                w_px,
+                h_px,
+                filter: resolved_filter.as_ref().map(|(k, _)| *k),
+            };
+            let image = if let Some(cached) = tinted_svg_cache_get(&key) {
+                #[cfg(test)]
+                TINTED_SVG_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(cached)
+            } else if let Some(mut surface) = skia_safe::surfaces::raster_n32_premul((w_px, h_px)) {
+                #[cfg(test)]
+                TINTED_SVG_CACHE_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                #[cfg(feature = "fps")]
+                crate::fps::note_raster_surface();
+                let sc = surface.canvas();
+                sc.clear(skia_safe::Color::TRANSPARENT);
+                sc.scale((w_px as f32 / dst.width(), h_px as f32 / dst.height()));
+                let local_bounds = Rect::from_xywh(0.0, 0.0, dst.width(), dst.height());
+                let layer = resolved_filter.map(|(_, sk_filter)| {
+                    let mut lp = Paint::default();
+                    lp.set_color_filter(sk_filter);
+                    sc.save_layer(
+                        &skia_safe::canvas::SaveLayerRec::default()
+                            .bounds(&local_bounds)
+                            .paint(&lp),
+                    )
+                });
+                dom.borrow_mut()
+                    .set_container_size((dst.width(), dst.height()));
+                dom.borrow().render(sc);
+                if layer.is_some() {
+                    sc.restore();
+                }
+                let snapshot = surface.image_snapshot();
+                let bytes = (w_px as usize).saturating_mul(h_px as usize).saturating_mul(4);
+                tinted_svg_cache_insert(key, snapshot.clone(), bytes);
+                Some(snapshot)
+            } else {
+                None
+            };
+            if let Some(image) = image {
+                let mut paint = Paint::default();
+                paint.set_anti_alias(true);
+                if alpha < 1.0 {
+                    paint.set_alpha_f(alpha.clamp(0.0, 1.0));
+                }
+                canvas.draw_image_rect_with_sampling_options(
+                    &image,
+                    None,
+                    dst,
+                    SamplingOptions::new(FilterMode::Linear, MipmapMode::None),
+                    &paint,
+                );
+                return;
+            }
+        }
+        #[cfg(test)]
+        TINTED_SVG_SAVE_LAYER_FALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    draw_svg_dom_uncached(canvas, dom, dst, color_filter, alpha);
 }
