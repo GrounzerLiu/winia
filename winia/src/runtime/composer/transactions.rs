@@ -609,24 +609,23 @@ impl Drop for LayoutTransaction {
 
 /// Snapshot of the dependency graph committed by the last successful compose.
 /// This is intentionally narrower than a SlotTable/arena transaction: it restores
-/// only graph state and subscriptions after a late compose panic.
+/// only graph state and subscriptions after a late compose panic using a fine-grained undo log.
 pub(super) struct ComposeDependencySnapshot {
-    /// Lazily populated only right before `reconcile_compose_deps` mutates the graphs.
-    pub(super) graphs: Option<ComposeDependencyGraphs>,
+    /// Pre-images for `compose_slot_reads` entries mutated during `reconcile_compose_deps`.
+    pub(super) compose_slot_reads_undo: Vec<(u64, Option<HashSet<StateId>>)>,
+    /// Captured lazily only when `changed == true` right before `rebuild_compose_reverse_deps()`.
+    pub(super) slot_deps_prev: Option<HashMap<StateId, HashSet<u64>>>,
+    /// Handles removed during `cleanup_signal_subscriptions`, restored and re-subscribed on rollback.
+    pub(super) signal_handles_removed: Vec<(StateId, Arc<StateSignal>)>,
+    pub(super) layout_signal_handles_removed: Vec<(StateId, Arc<StateSignal>)>,
+    /// Signal IDs newly inserted into `signal_handles` during this pass.
+    pub(super) signal_handles_added: Vec<StateId>,
+    /// Keys newly inserted into `layout_dirty_keys` and `removed_slot_keys` during this pass.
+    pub(super) layout_dirty_added: Vec<u64>,
+    pub(super) removed_slot_keys_added: Vec<u64>,
     pub(super) pending: Vec<StateId>,
-    pub(super) dirty_keys: Option<(crate::layout::node::SlotKeySet, crate::layout::node::SlotKeySet, HashSet<u64>)>,
-    /// Exact set of signals subscribed before this compose pass began.
-    pub(super) baseline_signals: HashMap<StateId, Arc<StateSignal>>,
-}
-
-pub(super) struct ComposeDependencyGraphs {
-    pub(super) compose_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
-    pub(super) slot_deps: HashMap<StateId, HashSet<u64>>,
-    pub(super) signal_handles: HashMap<StateId, Arc<StateSignal>>,
-    pub(super) layout_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
-    pub(super) place_slot_reads: crate::layout::node::SlotKeyMap<HashSet<StateId>>,
-    pub(super) layout_deps: HashMap<StateId, HashSet<u64>>,
-    pub(super) layout_signal_handles: HashMap<StateId, Arc<StateSignal>>,
+    /// Exact set of baseline signal IDs subscribed before this compose pass began (no Arc clones).
+    pub(super) baseline_signal_ids: crate::runtime::state::StateIdSet,
 }
 
 /// Restores dependency maps and live signal subscriptions if compose panics
@@ -646,21 +645,22 @@ impl ComposeDependencyTransaction {
         let snapshot = if skip {
             None
         } else {
-            let mut baseline_signals = HashMap::with_capacity(
+            let mut baseline_signal_ids = crate::runtime::state::StateIdSet::with_capacity_and_hasher(
                 composer.signal_handles.len() + composer.layout_signal_handles.len(),
+                Default::default(),
             );
-            for (&id, sig) in composer
-                .signal_handles
-                .iter()
-                .chain(composer.layout_signal_handles.iter())
-            {
-                baseline_signals.entry(id).or_insert_with(|| sig.clone());
-            }
+            baseline_signal_ids.extend(composer.signal_handles.keys().copied());
+            baseline_signal_ids.extend(composer.layout_signal_handles.keys().copied());
             Some(ComposeDependencySnapshot {
-                graphs: None,
+                compose_slot_reads_undo: Vec::new(),
+                slot_deps_prev: None,
+                signal_handles_removed: Vec::new(),
+                layout_signal_handles_removed: Vec::new(),
+                signal_handles_added: Vec::new(),
+                layout_dirty_added: Vec::new(),
+                removed_slot_keys_added: Vec::new(),
                 pending: composer.pending_states.pending_ids(),
-                dirty_keys: None,
-                baseline_signals,
+                baseline_signal_ids,
             })
         };
         Self {
@@ -675,33 +675,55 @@ impl ComposeDependencyTransaction {
         self.committed = true;
     }
 
-    /// Capture the dependency graphs lazily immediately before mutation.
-    pub(super) fn capture_graphs(&mut self, composer: &Composer) {
-        if let Some(snapshot) = &mut self.snapshot
-            && snapshot.graphs.is_none()
-        {
-            snapshot.graphs = Some(ComposeDependencyGraphs {
-                compose_slot_reads: composer.compose_slot_reads.clone(),
-                slot_deps: composer.slot_deps.clone(),
-                signal_handles: composer.signal_handles.clone(),
-                layout_slot_reads: composer.layout_slot_reads.clone(),
-                place_slot_reads: composer.place_slot_reads.clone(),
-                layout_deps: composer.layout_deps.clone(),
-                layout_signal_handles: composer.layout_signal_handles.clone(),
-            });
+    pub(super) fn record_compose_slot_read_prev(
+        &mut self,
+        slot_key: u64,
+        previous: Option<HashSet<StateId>>,
+    ) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.compose_slot_reads_undo.push((slot_key, previous));
         }
     }
 
-    /// Capture dirty/removed key sets lazily before the compose tail modifies them.
-    pub(super) fn capture_dirty_keys(&mut self, composer: &Composer) {
+    pub(super) fn capture_slot_deps(&mut self, slot_deps: &HashMap<StateId, HashSet<u64>>) {
         if let Some(snapshot) = &mut self.snapshot
-            && snapshot.dirty_keys.is_none()
+            && snapshot.slot_deps_prev.is_none()
         {
-            snapshot.dirty_keys = Some((
-                composer.layout_dirty_keys.clone(),
-                composer.place_dirty_keys.clone(),
-                composer.removed_slot_keys.clone(),
-            ));
+            snapshot.slot_deps_prev = Some(slot_deps.clone());
+        }
+    }
+
+    pub(super) fn record_signal_handle_removed(&mut self, id: StateId, signal: Arc<StateSignal>) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.signal_handles_removed.push((id, signal));
+        }
+    }
+
+    pub(super) fn record_layout_signal_handle_removed(
+        &mut self,
+        id: StateId,
+        signal: Arc<StateSignal>,
+    ) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.layout_signal_handles_removed.push((id, signal));
+        }
+    }
+
+    pub(super) fn record_signal_handle_added(&mut self, id: StateId) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.signal_handles_added.push(id);
+        }
+    }
+
+    pub(super) fn record_layout_dirty_added(&mut self, slot_key: u64) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.layout_dirty_added.push(slot_key);
+        }
+    }
+
+    pub(super) fn record_removed_slot_key_added(&mut self, slot_key: u64) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.removed_slot_keys_added.push(slot_key);
         }
     }
 
@@ -710,38 +732,49 @@ impl ComposeDependencyTransaction {
             return;
         };
         let composer = unsafe { &mut *self.composer };
-        if let Some(graphs) = snapshot.graphs {
-            composer.compose_slot_reads = graphs.compose_slot_reads;
-            composer.slot_deps = graphs.slot_deps;
-            composer.signal_handles = graphs.signal_handles;
-            composer.layout_slot_reads = graphs.layout_slot_reads;
-            composer.place_slot_reads = graphs.place_slot_reads;
-            composer.layout_deps = graphs.layout_deps;
-            composer.layout_signal_handles = graphs.layout_signal_handles;
+        for (slot_key, previous) in snapshot.compose_slot_reads_undo.into_iter().rev() {
+            match previous {
+                Some(reads) => {
+                    composer.compose_slot_reads.insert(slot_key, reads);
+                }
+                None => {
+                    composer.compose_slot_reads.remove(&slot_key);
+                }
+            }
         }
-        if let Some((layout_dirty, place_dirty, removed)) = snapshot.dirty_keys {
-            composer.layout_dirty_keys = layout_dirty;
-            composer.place_dirty_keys = place_dirty;
-            composer.removed_slot_keys = removed;
+        if let Some(slot_deps) = snapshot.slot_deps_prev {
+            composer.slot_deps = slot_deps;
+        }
+        for id in snapshot.signal_handles_added {
+            composer.signal_handles.remove(&id);
+        }
+        for (id, signal) in &snapshot.signal_handles_removed {
+            composer.signal_handles.insert(*id, signal.clone());
+            composer.pending_states.subscribe_signal(signal);
+        }
+        for (id, signal) in &snapshot.layout_signal_handles_removed {
+            composer.layout_signal_handles.insert(*id, signal.clone());
+            composer.pending_states.subscribe_signal(signal);
+        }
+        for key in snapshot.layout_dirty_added {
+            composer.layout_dirty_keys.remove(&key);
+        }
+        for key in snapshot.removed_slot_keys_added {
+            composer.removed_slot_keys.remove(&key);
         }
 
         // Remove only subscriptions added during the failed frame; keep baseline subscriptions
         // intact so external notifications arriving concurrently are never dropped.
         composer
             .pending_states
-            .retain_signals_where(|id| snapshot.baseline_signals.contains_key(id));
+            .retain_signals_where(|id| snapshot.baseline_signal_ids.contains(id));
 
         // Restore the pre-pass pending batch without calling `drain()`: concurrent writes from
         // other threads to committed signals must survive a failed compose pass.
         composer
             .pending_states
-            .drain_matching(|id| !snapshot.baseline_signals.contains_key(&id));
+            .drain_matching(|id| !snapshot.baseline_signal_ids.contains(&id));
         composer.pending_states.restore_pending(&snapshot.pending);
-
-        // Ensure every baseline handle removed during cleanup is re-subscribed.
-        for signal in snapshot.baseline_signals.values() {
-            composer.pending_states.subscribe_signal(signal);
-        }
 
         composer.debug_assert_dependency_graphs();
     }

@@ -1211,6 +1211,7 @@ impl Composer {
         recorded: Vec<(Arc<StateSignal>, u64)>,
         live_keys: &crate::layout::node::SlotKeySet,
         entered: &crate::layout::node::SlotKeySet,
+        mut dep_tx: Option<&mut ComposeDependencyTransaction>,
     ) {
         let mut reads_by_slot: crate::layout::node::SlotKeyMap<HashSet<StateId>> =
             crate::layout::node::SlotKeyMap::default();
@@ -1243,10 +1244,20 @@ impl Composer {
         // rows: 110 µs of an idle frame's compose, and the same figure on the frame where one row's
         // state moved, since the container re-records the same 800 reads).
         let mut changed = false;
-        let before = self.compose_slot_reads.len();
-        self.compose_slot_reads
-            .retain(|key, _| live_keys.contains(key));
-        changed |= self.compose_slot_reads.len() != before;
+        let mut dead_keys = Vec::new();
+        for &key in self.compose_slot_reads.keys() {
+            if !live_keys.contains(&key) {
+                dead_keys.push(key);
+            }
+        }
+        for key in dead_keys {
+            if let Some(old) = self.compose_slot_reads.remove(&key) {
+                changed = true;
+                if let Some(tx) = dep_tx.as_deref_mut() {
+                    tx.record_compose_slot_read_prev(key, Some(old));
+                }
+            }
+        }
         for &key in entered {
             let new_set = match reads_by_slot.remove(&key) {
                 Some(reads) if !reads.is_empty() => Some(reads),
@@ -1257,13 +1268,14 @@ impl Composer {
                 (Some(old), Some(new)) => old == new,
                 _ => false,
             };
-            changed |= !same;
-            match new_set {
-                Some(reads) => {
-                    self.compose_slot_reads.insert(key, reads);
+            if !same {
+                changed = true;
+                let previous = self.compose_slot_reads.remove(&key);
+                if let Some(tx) = dep_tx.as_deref_mut() {
+                    tx.record_compose_slot_read_prev(key, previous);
                 }
-                None => {
-                    self.compose_slot_reads.remove(&key);
+                if let Some(reads) = new_set {
+                    self.compose_slot_reads.insert(key, reads);
                 }
             }
         }
@@ -1271,9 +1283,18 @@ impl Composer {
         // reached (for example, a modifier callback during materialization).
         if !reads_by_slot.is_empty() {
             for (key, reads) in reads_by_slot {
-                let slot_reads = self.compose_slot_reads.entry(key).or_default();
-                for id in reads {
-                    changed |= slot_reads.insert(id);
+                let will_add = match self.compose_slot_reads.get(&key) {
+                    Some(existing) => reads.iter().any(|id| !existing.contains(id)),
+                    None => !reads.is_empty(),
+                };
+                if will_add {
+                    changed = true;
+                    if let Some(tx) = dep_tx.as_deref_mut() {
+                        let previous = self.compose_slot_reads.get(&key).cloned();
+                        tx.record_compose_slot_read_prev(key, previous);
+                    }
+                    let slot_reads = self.compose_slot_reads.entry(key).or_default();
+                    slot_reads.extend(reads);
                 }
             }
         }
@@ -1282,10 +1303,19 @@ impl Composer {
         changed |= dropped_reads > 0;
 
         if changed {
+            if let Some(tx) = dep_tx.as_deref_mut() {
+                tx.capture_slot_deps(&self.slot_deps);
+            }
             self.rebuild_compose_reverse_deps();
-            self.cleanup_signal_subscriptions();
+            self.cleanup_signal_subscriptions(dep_tx.as_deref_mut());
         }
-        self.signal_handles.extend(current_signals);
+        for (id, signal) in current_signals {
+            if self.signal_handles.insert(id, signal).is_none() {
+                if let Some(tx) = dep_tx.as_deref_mut() {
+                    tx.record_signal_handle_added(id);
+                }
+            }
+        }
         if changed {
             self.debug_assert_dependency_graphs();
         }
@@ -1313,7 +1343,7 @@ impl Composer {
         }
     }
 
-    fn cleanup_signal_subscriptions(&mut self) {
+    fn cleanup_signal_subscriptions(&mut self, mut dep_tx: Option<&mut ComposeDependencyTransaction>) {
         let mut live_ids = crate::runtime::state::StateIdSet::default();
         for state_ids in self.compose_slot_reads.values() {
             live_ids.extend(state_ids.iter().copied());
@@ -1326,6 +1356,9 @@ impl Composer {
             if live_ids.contains(id) {
                 true
             } else {
+                if let Some(tx) = dep_tx.as_deref_mut() {
+                    tx.record_signal_handle_removed(*id, signal.clone());
+                }
                 removed.insert(*id, signal.clone());
                 false
             }
@@ -1337,6 +1370,9 @@ impl Composer {
             if live_ids.contains(id) {
                 true
             } else {
+                if let Some(tx) = dep_tx.as_deref_mut() {
+                    tx.record_layout_signal_handle_removed(*id, signal.clone());
+                }
                 removed.entry(*id).or_insert_with(|| signal.clone());
                 false
             }
@@ -1529,9 +1565,10 @@ impl Composer {
             }
             // Two-phase dependencies: dependencies registered during the layout phase → mark layout invalidation only (re-measure without recomposing)
             if let Some(keys) = self.layout_deps.get(state_id) {
-                dependency_transaction.capture_dirty_keys(self);
                 for &k in keys {
-                    self.layout_dirty_keys.insert(k);
+                    if self.layout_dirty_keys.insert(k) {
+                        dependency_transaction.record_layout_dirty_added(k);
+                    }
                 }
             }
         }
@@ -1630,9 +1667,10 @@ impl Composer {
                 );
             }
             if declares {
-                dependency_transaction.capture_dirty_keys(self);
-                self.layout_dirty_keys
-                    .insert(self.arena.nodes[idx].slot_key);
+                let slot_key = self.arena.nodes[idx].slot_key;
+                if self.layout_dirty_keys.insert(slot_key) {
+                    dependency_transaction.record_layout_dirty_added(slot_key);
+                }
             }
         }
         // Shared-element flights (Phase 2): detect switches + retain/detach
@@ -1652,8 +1690,7 @@ impl Composer {
         // Dependency registration (State dependencies collected during composition + the modifier phase → converged per slot).
         let recorded = crate::runtime::state::take_deps();
         let entered = std::mem::take(&mut self.entered_compose_keys);
-        dependency_transaction.capture_graphs(self);
-        self.reconcile_compose_deps(recorded, &live_compose_keys, &entered);
+        self.reconcile_compose_deps(recorded, &live_compose_keys, &entered, Some(&mut dependency_transaction));
         // Commit only after the read graph is reconciled. If content/materialize
         // panics first, the guard restores the outer dependency frame and rolls
         // back subscriptions learned by this failed compose.
@@ -1673,8 +1710,9 @@ impl Composer {
                 continue;
             }
             // Collect removed slot_keys (for cleaning dead keys out of layout_deps)
-            dependency_transaction.capture_dirty_keys(self);
-            self.removed_slot_keys.insert(key);
+            if self.removed_slot_keys.insert(key) {
+                dependency_transaction.record_removed_slot_key_added(key);
+            }
             // A parent may already have released this child during the same drain.
             // Keep the dependency removal above even if its allocation is gone.
             if handle.resolve_slot(&self.arena.nodes, key).is_none() {
@@ -2248,7 +2286,7 @@ impl Composer {
         profile.mark(crate::layout::node::LayoutPhase::SelectionReindex);
 
         if graph_moved {
-            self.cleanup_signal_subscriptions();
+            self.cleanup_signal_subscriptions(None);
         }
         self.debug_assert_dependency_graphs();
         self.pending_states.drain_matching(|id| {
@@ -2888,7 +2926,7 @@ impl Composer {
         }
         if graph_changed {
             self.rebuild_compose_reverse_deps();
-            self.cleanup_signal_subscriptions();
+            self.cleanup_signal_subscriptions(None);
         }
         self.signal_handles.extend(handles);
         self.debug_assert_dependency_graphs();

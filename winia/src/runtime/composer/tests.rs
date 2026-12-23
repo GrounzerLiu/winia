@@ -9241,4 +9241,84 @@ mod cleanup_tests {
         assert!(composer.recompose(build));
         composer.layout(constraints);
     }
+
+    #[test]
+    fn compose_dependency_undo_log_rolls_back_post_reconcile_panic() {
+        let branch = State::new(true);
+        let sig_b = State::new(10i32);
+        let sig_c = State::new(20i32);
+        let mut composer = Composer::new();
+        let constraints = Constraints::new(0.0, 120.0, 0.0, 80.0);
+
+        let build = |ctx: &mut ComposeCtx| {
+            let root = ctx.next_key();
+            ctx.start_container(root, Modifier::new(), crate::layout::BoxLayout::new());
+            if branch.get() {
+                ctx.key("branch-a", |ctx| {
+                    let _ = sig_b.get();
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new());
+                    ctx.end_node();
+                });
+            } else {
+                ctx.key("branch-b", |ctx| {
+                    let _ = sig_c.get();
+                    let k = ctx.next_key();
+                    ctx.start_leaf(k, Modifier::new());
+                    ctx.end_node();
+                });
+            }
+            ctx.end_node();
+        };
+
+        assert!(composer.recompose(build));
+        composer.layout(constraints);
+
+        let b_id = sig_b.signal_id();
+        let c_id = sig_c.signal_id();
+        let branch_id = branch.signal_id();
+        let reads_before = composer.compose_slot_reads.clone();
+        let slot_deps_before = composer.slot_deps.clone();
+        let removed_before = composer.removed_slot_keys.clone();
+        let layout_dirty_before = composer.layout_dirty_keys.clone();
+        assert!(composer.slot_deps.contains_key(&b_id));
+        assert!(!composer.slot_deps.contains_key(&c_id));
+
+        // Inject a panic in the removed leaf's `on_remove`, which runs inside `free_node_skip`
+        // AFTER `reconcile_compose_deps` has already mutated the graphs and unsubscribed `sig_b`.
+        let root_idx = composer.arena.root.expect("root exists");
+        let leaf_idx = composer.arena.nodes[root_idx].children[0];
+        composer.arena.nodes[leaf_idx].on_remove = Some(Box::new(|| {
+            panic!("on_remove panic after reconcile_compose_deps");
+        }));
+
+        branch.set(false);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            composer.compose(build);
+        }));
+        assert!(res.is_err(), "expected panic from on_remove during compose drain");
+
+        assert_eq!(composer.compose_slot_reads, reads_before, "compose_slot_reads must roll back");
+        assert_eq!(composer.slot_deps, slot_deps_before, "slot_deps must roll back");
+        assert_eq!(composer.removed_slot_keys, removed_before, "removed_slot_keys must roll back");
+        assert_eq!(composer.layout_dirty_keys, layout_dirty_before, "layout_dirty_keys must roll back");
+        assert!(composer.signal_handles.contains_key(&b_id), "sig_b handle must be restored");
+        assert!(!composer.signal_handles.contains_key(&c_id), "sig_c handle must be removed");
+        assert!(
+            composer.pending_states.pending_ids().contains(&branch_id),
+            "baseline pending notification on branch must survive rollback"
+        );
+        assert!(
+            !composer.pending_states.pending_ids().contains(&c_id),
+            "notification on newly-added signal must not survive rollback"
+        );
+
+        // Verify `sig_b` is still subscribed to the composer queue after rollback.
+        sig_b.set(99);
+        assert!(
+            composer.pending_states.pending_ids().contains(&b_id),
+            "sig_b must remain subscribed after undo-log rollback"
+        );
+        composer.debug_assert_dependency_graphs();
+    }
 }
