@@ -156,6 +156,46 @@ pub(crate) fn synthetic_intrinsic_measure(
     }
 }
 
+/// Whether `node` can replay `place` from its cached placement recipe without measuring.
+pub(crate) fn can_replay_place_only(node: &LayoutNode) -> bool {
+    !node.dirty
+        && !node.layout_dirty
+        && node.cached_constraints.is_some()
+        && node.cached_layout_direction == Some(node.layout_direction)
+        && node.measure_policy.is_some()
+        && node.modifier.get_padding_from().is_empty()
+        && node.modifier.get_minimum_interactive_size().is_none_or(|s| s <= 0.0)
+        && node.modifier.vertical_scroll_state().is_none()
+        && node.modifier.horizontal_scroll_state().is_none()
+        && node.flight_measure.is_none()
+        && !node.modifier.elements().iter().any(|el| {
+            matches!(
+                el,
+                ModifierElement::WrapContent { .. } | ModifierElement::AlignmentLineValue { .. }
+            )
+        })
+}
+
+/// Replays `place` directly on a placement-only dirty node without entering ancestor `measure`.
+/// Returns `true` when the node's inherited alignment lines changed (so the caller should fall
+/// back to measuring ancestors that may align against them).
+pub(crate) fn replay_place_only_node(
+    nodes: &mut Vec<LayoutNode>,
+    policies: &[Box<dyn MeasurePolicy>],
+    idx: usize,
+) -> bool {
+    let Some(pidx) = nodes[idx].measure_policy else {
+        return true;
+    };
+    let prev_lines = if nodes[idx].alignment_lines.is_empty() {
+        Vec::new()
+    } else {
+        nodes[idx].alignment_lines.clone()
+    };
+    replay_place_from_recipe(nodes, policies, pidx, idx);
+    nodes[idx].alignment_lines != prev_lines
+}
+
 pub(crate) fn measure_node(
     nodes: &mut Vec<LayoutNode>,
     policies: &[Box<dyn MeasurePolicy>],
@@ -185,20 +225,9 @@ pub(crate) fn measure_node(
     // the last real measure returned instead of measuring again. This must run before the fold
     // check below, which would otherwise swallow the dirty flag without placing anything.
     if nodes[idx].place_dirty
-        && !nodes[idx].dirty
-        && !nodes[idx].layout_dirty
         && nodes[idx].cached_constraints == Some(constraints)
-        && nodes[idx].cached_layout_direction == Some(nodes[idx].layout_direction)
+        && can_replay_place_only(&nodes[idx])
         && let Some(pidx) = nodes[idx].measure_policy
-        && nodes[idx].modifier.get_padding_from().is_empty()
-        && nodes[idx].modifier.get_minimum_interactive_size().is_none_or(|s| s <= 0.0)
-        && nodes[idx].modifier.vertical_scroll_state().is_none()
-        && nodes[idx].modifier.horizontal_scroll_state().is_none()
-        && nodes[idx].flight_measure.is_none()
-        && !nodes[idx].modifier.elements().iter().any(|el| matches!(
-            el,
-            ModifierElement::WrapContent { .. } | ModifierElement::AlignmentLineValue { .. }
-        ))
     {
         replay_place_from_recipe(nodes, policies, pidx, idx);
         return (nodes[idx].measured_size, Vec::new());

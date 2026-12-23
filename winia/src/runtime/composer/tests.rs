@@ -8150,6 +8150,209 @@ mod cleanup_tests {
     }
 
     #[test]
+    fn a_place_only_invalidation_skips_ancestor_measure_and_falls_back_on_baseline_change() {
+        use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
+        use crate::prelude::Size;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug)]
+        struct CountingBox {
+            measured: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for CountingBox {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.measured.fetch_add(1, Ordering::Relaxed);
+                let mut placements = Vec::with_capacity(children.len());
+                for &child in children {
+                    let (size, _) = crate::layout::node::measure_node(
+                        nodes,
+                        policies,
+                        child,
+                        constraints,
+                    );
+                    placements.push(Placement {
+                        size,
+                        position: crate::unit::Offset::ZERO,
+                    });
+                }
+                (Size::new(120.0, 120.0), placements)
+            }
+            fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], placements: &[Placement]) {
+                for (i, &child) in children.iter().enumerate() {
+                    nodes[child].position = placements[i].position;
+                }
+            }
+        }
+
+        #[derive(Debug)]
+        struct PlaceChild {
+            y_state: State<f32>,
+            baseline_state: State<f32>,
+            report_baseline: bool,
+            measured: Arc<AtomicUsize>,
+            placed: Arc<AtomicUsize>,
+        }
+        impl MeasurePolicy for PlaceChild {
+            fn measure(
+                &self,
+                nodes: &mut Vec<LayoutNode>,
+                policies: &[Box<dyn MeasurePolicy>],
+                children: &[usize],
+                _constraints: Constraints,
+            ) -> (Size, Vec<Placement>) {
+                self.measured.fetch_add(1, Ordering::Relaxed);
+                let mut placements = Vec::with_capacity(children.len());
+                for &child in children {
+                    let (size, _) = crate::layout::node::measure_node(
+                        nodes,
+                        policies,
+                        child,
+                        Constraints::new(0.0, 60.0, 0.0, 20.0),
+                    );
+                    placements.push(Placement {
+                        size,
+                        position: crate::unit::Offset::ZERO,
+                    });
+                }
+                (Size::new(80.0, 80.0), placements)
+            }
+            fn place(&self, nodes: &mut Vec<LayoutNode>, children: &[usize], _p: &[Placement]) {
+                self.placed.fetch_add(1, Ordering::Relaxed);
+                let y = self.y_state.get();
+                for &child in children {
+                    nodes[child].position = crate::unit::Offset::new(0.0, y);
+                }
+            }
+            fn alignment_lines(
+                &self,
+                _nodes: &[LayoutNode],
+                _children: &[usize],
+            ) -> Option<Vec<(crate::layout::AlignmentLine, f32)>> {
+                self.report_baseline.then(|| {
+                    vec![(crate::layout::AlignmentLine::FIRST_BASELINE, self.baseline_state.get())]
+                })
+            }
+        }
+
+        let root_m = Arc::new(AtomicUsize::new(0));
+        let mid_m = Arc::new(AtomicUsize::new(0));
+        let child_m = Arc::new(AtomicUsize::new(0));
+        let child_p = Arc::new(AtomicUsize::new(0));
+        let y_state = State::new(0.0f32);
+        let baseline_state = State::new(10.0f32);
+        let mut composer = Composer::new();
+        let (rm, mm, cm, cp, ys, bs) = (
+            root_m.clone(),
+            mid_m.clone(),
+            child_m.clone(),
+            child_p.clone(),
+            y_state.clone(),
+            baseline_state.clone(),
+        );
+        composer.compose(move |ctx| {
+            let r = ctx.next_key();
+            ctx.start_container(r, Modifier::new(), CountingBox { measured: rm.clone() });
+            let m = ctx.next_key();
+            ctx.start_container(m, Modifier::new(), CountingBox { measured: mm.clone() });
+            let c = ctx.next_key();
+            ctx.start_container(
+                c,
+                Modifier::new(),
+                PlaceChild {
+                    y_state: ys.clone(),
+                    baseline_state: bs.clone(),
+                    report_baseline: false,
+                    measured: cm.clone(),
+                    placed: cp.clone(),
+                },
+            );
+            let l = ctx.next_key();
+            ctx.start_leaf(l, Modifier::new().size(40.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+            ctx.end_node();
+            ctx.end_node();
+        });
+        let bounds = Constraints::new(0.0, 200.0, 0.0, 200.0);
+        composer.layout(bounds);
+        let root_idx = composer.layout_root_idx().unwrap();
+        let mid_idx = composer.arena.nodes[root_idx].children[0];
+        let placed_idx = composer.arena.nodes[mid_idx].children[0];
+        let leaf_idx = composer.arena.nodes[placed_idx].children[0];
+        assert_eq!(root_m.load(Ordering::Relaxed), 1);
+        assert_eq!(mid_m.load(Ordering::Relaxed), 1);
+        assert_eq!(child_m.load(Ordering::Relaxed), 1);
+        let placed_once = child_p.load(Ordering::Relaxed);
+
+        // Plain placement change: ancestors MUST NOT re-measure.
+        y_state.set(24.0);
+        composer.layout(bounds);
+        assert_eq!(composer.arena.nodes[leaf_idx].position.y, 24.0);
+        assert_eq!(root_m.load(Ordering::Relaxed), 1, "root must skip measure");
+        assert_eq!(mid_m.load(Ordering::Relaxed), 1, "mid ancestor must skip measure");
+        assert_eq!(child_m.load(Ordering::Relaxed), 1, "placed node must skip measure");
+        assert_eq!(child_p.load(Ordering::Relaxed), placed_once + 1);
+        assert!(composer.place_dirty_keys.is_empty());
+        assert!(composer.layout_dirty_keys.is_empty());
+
+        // Same tree with baseline reporting: changing the inherited alignment line must fall back
+        // to measuring ancestors so baseline-aligned parents re-run.
+        let root_m2 = Arc::new(AtomicUsize::new(0));
+        let mid_m2 = Arc::new(AtomicUsize::new(0));
+        let child_m2 = Arc::new(AtomicUsize::new(0));
+        let child_p2 = Arc::new(AtomicUsize::new(0));
+        let y2 = State::new(0.0f32);
+        let b2 = State::new(10.0f32);
+        let mut c2 = Composer::new();
+        let (rm2, mm2, cm2, cp2, y2c, b2c) = (
+            root_m2.clone(),
+            mid_m2.clone(),
+            child_m2.clone(),
+            child_p2.clone(),
+            y2.clone(),
+            b2.clone(),
+        );
+        c2.compose(move |ctx| {
+            let r = ctx.next_key();
+            ctx.start_container(r, Modifier::new(), CountingBox { measured: rm2.clone() });
+            let m = ctx.next_key();
+            ctx.start_container(m, Modifier::new(), CountingBox { measured: mm2.clone() });
+            let c = ctx.next_key();
+            ctx.start_container(
+                c,
+                Modifier::new(),
+                PlaceChild {
+                    y_state: y2c.clone(),
+                    baseline_state: b2c.clone(),
+                    report_baseline: true,
+                    measured: cm2.clone(),
+                    placed: cp2.clone(),
+                },
+            );
+            let l = ctx.next_key();
+            ctx.start_leaf(l, Modifier::new().size(40.0, 20.0));
+            ctx.end_node();
+            ctx.end_node();
+            ctx.end_node();
+            ctx.end_node();
+        });
+        c2.layout(bounds);
+        assert_eq!(root_m2.load(Ordering::Relaxed), 1);
+        assert_eq!(mid_m2.load(Ordering::Relaxed), 1);
+        b2.set(18.0);
+        c2.layout(bounds);
+        assert_eq!(root_m2.load(Ordering::Relaxed), 2, "baseline change must re-measure root");
+        assert_eq!(mid_m2.load(Ordering::Relaxed), 2, "baseline change must re-measure mid");
+    }
+
+    #[test]
     fn a_placement_only_replay_matches_a_full_measure() {
         use crate::layout::node::{LayoutNode, MeasurePolicy, Placement};
         use crate::prelude::Size;

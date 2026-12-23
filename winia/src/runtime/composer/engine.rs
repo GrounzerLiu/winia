@@ -2019,7 +2019,21 @@ impl Composer {
         // A placement-only invalidation marks the node itself: its size is unchanged, so no
         // ancestor is dirtied. A key the reuse index cannot resolve falls back to the ordinary
         // measurement path.
+        let mut direct_place_targets: Option<Vec<usize>> = None;
         if !self.place_dirty_keys.is_empty() {
+            let can_try_direct_place = self.layout_valid
+                && root_direction_is_current
+                && self.last_layout_constraints == Some(root_constraints)
+                && self.layout_dirty_keys.is_empty()
+                && !self.arena.layout_dirty_full
+                && self.arena.layout_dirty_nodes.is_empty()
+                && !self.arena.dirty_bubble_full
+                && self.arena.dirty_nodes.is_empty()
+                && self.arena.root.is_some_and(|root| {
+                    !self.arena.nodes[root].dirty && !self.arena.nodes[root].layout_dirty
+                });
+            let mut direct_ok = can_try_direct_place;
+            let mut resolved_targets = Vec::new();
             let place_keys: Vec<u64> = self.place_dirty_keys.iter().copied().collect();
             for key in place_keys {
                 match self
@@ -2029,24 +2043,44 @@ impl Composer {
                 {
                     Some(idx) => {
                         self.arena.nodes[idx].place_dirty = true;
-                        // The walk only reaches a node through its ancestors: mark them layout
-                        // dirty so their measure runs and calls into this node, which then skips
-                        // measurement. Failing to resolve an ancestor falls back to the ordinary
-                        // path for the key.
                         let Some(root_idx) = self.arena.root else {
                             self.layout_dirty_keys.insert(key);
+                            direct_ok = false;
                             continue;
                         };
-                        if idx != root_idx
-                            && !self.mark_place_dirty_ancestors(root_idx, idx)
+                        if direct_ok
+                            && crate::layout::node::can_replay_place_only(&self.arena.nodes[idx])
+                            && (idx == root_idx || self.is_linked_under_root(root_idx, idx))
                         {
-                            self.layout_dirty_keys.insert(key);
+                            resolved_targets.push(idx);
+                        } else {
+                            direct_ok = false;
+                            if idx != root_idx
+                                && !self.mark_place_dirty_ancestors(root_idx, idx)
+                            {
+                                self.layout_dirty_keys.insert(key);
+                            }
                         }
                     }
                     None => {
+                        direct_ok = false;
                         self.layout_dirty_keys.insert(key);
                     }
                 }
+            }
+            if !direct_ok && !resolved_targets.is_empty() {
+                if let Some(root_idx) = self.arena.root {
+                    for idx in resolved_targets {
+                        if idx != root_idx
+                            && !self.mark_place_dirty_ancestors(root_idx, idx)
+                        {
+                            let key = self.arena.nodes[idx].slot_key;
+                            self.layout_dirty_keys.insert(key);
+                        }
+                    }
+                }
+            } else if direct_ok && !resolved_targets.is_empty() {
+                direct_place_targets = Some(resolved_targets);
             }
             self.place_dirty_keys.clear();
         }
@@ -2107,73 +2141,101 @@ impl Composer {
         self.subcompositions.clear();
         let _layout_host = crate::layout::subcompose::LayoutHostGuard::arm(self as *mut Composer);
         if let Some(root_idx) = self.arena.root {
-            let (_size, _placements) = crate::layout::measure_node(
-                &mut self.arena.nodes,
-                &self.arena.policies,
-                root_idx,
-                root_constraints,
-            );
-            #[cfg(feature = "bench-internals")]
-            profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
-            crate::runtime::composer::record_geometry_preimage(&self.arena.nodes, root_idx);
-            self.arena.nodes[root_idx].measured_size = _size;
-            let parked = std::mem::take(&mut self.subcompositions);
-            crate::layout::subcompose::adopt_parked(
-                &mut self.arena,
-                &mut self.reused_nodes,
-                parked,
-                &mut self.subcomposition_cache,
-            );
-            #[cfg(feature = "bench-internals")]
-            profile.mark(crate::layout::node::LayoutPhase::Adoption);
-            // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) +
-            // dirty bubbling. The walk is a pure function of the tree shape and of which nodes are
-            // dirty, so a pass in which neither moved reproduces the map it already holds — and that
-            // is the common incremental frame (49 µs of the walk's 77 µs is key insertion).
-            let (structure, dirty) = self.arena.change_epochs();
-            let mut rebuild = structure != self.index_structure_epoch;
-            #[cfg(feature = "bench-internals")]
-            let rebuild = {
-                let forced = self.bench_force_index_rebuild;
-                rebuild || forced
-            };
-            if rebuild {
-                // Hand the old map to the transaction so a rollback can put it back; taking it also
-                // empties the composer's slot, which is what the rebuild wants.
-                layout_transaction.capture_reuse_index(std::mem::take(&mut self.prev_node_by_key));
-                #[cfg(feature = "bench-internals")]
-                profile.mark(crate::layout::node::LayoutPhase::IndexClear);
-                crate::runtime::materialize::collect_layout_index(
-                    &mut self.arena,
-                    root_idx,
-                    &mut self.prev_node_by_key,
-                );
-                self.arena.dirty_nodes.clear();
-                self.arena.dirty_bubble_full = false;
-                self.index_structure_epoch = structure;
-                self.index_dirty_epoch = dirty;
-                #[cfg(feature = "bench-internals")]
-                profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
-            } else if dirty != self.index_dirty_epoch {
-                // The shape is the same, so the map still describes the tree; only the parent chain of
-                // the newly dirty nodes has to be refreshed.
-                if self.arena.dirty_bubble_full || !self.propagate_dirty_up_parents(root_idx) {
-                    crate::runtime::materialize::collect_layout_bubble(&mut self.arena.nodes, root_idx);
+            let mut direct_place_done = false;
+            if let Some(targets) = direct_place_targets {
+                let mut fallback = false;
+                for (pos, &idx) in targets.iter().enumerate() {
+                    let lines_changed = crate::layout::node::replay_place_only_node(
+                        &mut self.arena.nodes,
+                        &self.arena.policies,
+                        idx,
+                    );
+                    if lines_changed && idx != root_idx {
+                        self.arena.mark_layout_dirty_at(idx);
+                        let _ = self.mark_place_dirty_ancestors(root_idx, idx);
+                        for &rest in &targets[pos + 1..] {
+                            if rest != root_idx {
+                                let _ = self.mark_place_dirty_ancestors(root_idx, rest);
+                            }
+                        }
+                        fallback = true;
+                        break;
+                    }
                 }
-                self.arena.dirty_nodes.clear();
-                self.arena.dirty_bubble_full = false;
-                self.index_dirty_epoch = dirty;
-                #[cfg(test)]
-                INDEX_BUBBLES.with(|count| count.set(count.get() + 1));
-                #[cfg(feature = "bench-internals")]
-                profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
+                direct_place_done = !fallback;
             }
-            // Test-only: the check rebuilds the map it just kept, which would hide the very saving a
-            // benchmark pass is trying to measure.
-            #[cfg(test)]
-            if !rebuild {
-                INDEX_SKIPS.with(|count| count.set(count.get() + 1));
-                self.debug_assert_reuse_index(root_idx);
+            if !direct_place_done {
+                let (_size, _placements) = crate::layout::measure_node(
+                    &mut self.arena.nodes,
+                    &self.arena.policies,
+                    root_idx,
+                    root_constraints,
+                );
+                #[cfg(feature = "bench-internals")]
+                profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
+                crate::runtime::composer::record_geometry_preimage(&self.arena.nodes, root_idx);
+                self.arena.nodes[root_idx].measured_size = _size;
+                let parked = std::mem::take(&mut self.subcompositions);
+                crate::layout::subcompose::adopt_parked(
+                    &mut self.arena,
+                    &mut self.reused_nodes,
+                    parked,
+                    &mut self.subcomposition_cache,
+                );
+                #[cfg(feature = "bench-internals")]
+                profile.mark(crate::layout::node::LayoutPhase::Adoption);
+                // Phase D: rebuild the slot_key → node index map (for next frame's start_node reuse) +
+                // dirty bubbling. The walk is a pure function of the tree shape and of which nodes are
+                // dirty, so a pass in which neither moved reproduces the map it already holds — and that
+                // is the common incremental frame (49 µs of the walk's 77 µs is key insertion).
+                let (structure, dirty) = self.arena.change_epochs();
+                let mut rebuild = structure != self.index_structure_epoch;
+                #[cfg(feature = "bench-internals")]
+                let rebuild = {
+                    let forced = self.bench_force_index_rebuild;
+                    rebuild || forced
+                };
+                if rebuild {
+                    // Hand the old map to the transaction so a rollback can put it back; taking it also
+                    // empties the composer's slot, which is what the rebuild wants.
+                    layout_transaction.capture_reuse_index(std::mem::take(&mut self.prev_node_by_key));
+                    #[cfg(feature = "bench-internals")]
+                    profile.mark(crate::layout::node::LayoutPhase::IndexClear);
+                    crate::runtime::materialize::collect_layout_index(
+                        &mut self.arena,
+                        root_idx,
+                        &mut self.prev_node_by_key,
+                    );
+                    self.arena.dirty_nodes.clear();
+                    self.arena.dirty_bubble_full = false;
+                    self.index_structure_epoch = structure;
+                    self.index_dirty_epoch = dirty;
+                    #[cfg(feature = "bench-internals")]
+                    profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
+                } else if dirty != self.index_dirty_epoch {
+                    // The shape is the same, so the map still describes the tree; only the parent chain of
+                    // the newly dirty nodes has to be refreshed.
+                    if self.arena.dirty_bubble_full || !self.propagate_dirty_up_parents(root_idx) {
+                        crate::runtime::materialize::collect_layout_bubble(&mut self.arena.nodes, root_idx);
+                    }
+                    self.arena.dirty_nodes.clear();
+                    self.arena.dirty_bubble_full = false;
+                    self.index_dirty_epoch = dirty;
+                    #[cfg(test)]
+                    INDEX_BUBBLES.with(|count| count.set(count.get() + 1));
+                    #[cfg(feature = "bench-internals")]
+                    profile.mark(crate::layout::node::LayoutPhase::IndexWalk);
+                }
+                // Test-only: the check rebuilds the map it just kept, which would hide the very saving a
+                // benchmark pass is trying to measure.
+                #[cfg(test)]
+                if !rebuild {
+                    INDEX_SKIPS.with(|count| count.set(count.get() + 1));
+                    self.debug_assert_reuse_index(root_idx);
+                }
+            } else {
+                #[cfg(feature = "bench-internals")]
+                profile.mark(crate::layout::node::LayoutPhase::MeasurePlace);
             }
         } else {
             self.subcompositions.clear();
@@ -2612,6 +2674,29 @@ impl Composer {
     /// descends to it (the node itself keeps `place_dirty`, without a measure flag). Returns false
     /// when a parent link cannot be resolved, in which case the caller falls back to the ordinary
     /// invalidation path.
+    fn is_linked_under_root(&self, root_idx: usize, idx: usize) -> bool {
+        let mut cur = idx;
+        loop {
+            if cur == root_idx {
+                return true;
+            }
+            let Some(parent_key) = self.arena.nodes[cur].parent_slot_key else {
+                return false;
+            };
+            let Some(parent_idx) = self
+                .prev_node_by_key
+                .get(&parent_key)
+                .and_then(|handle| handle.resolve_slot(&self.arena.nodes, parent_key))
+            else {
+                return false;
+            };
+            if parent_idx == cur || !self.arena.nodes[parent_idx].children.contains(&cur) {
+                return false;
+            }
+            cur = parent_idx;
+        }
+    }
+
     fn mark_place_dirty_ancestors(&mut self, root_idx: usize, idx: usize) -> bool {
         let mut cur = idx;
         loop {
